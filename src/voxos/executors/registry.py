@@ -68,7 +68,9 @@ def _closest_labels(target: str, labels: list[str], n: int = 3) -> list[str]:
 # words that describe how something looks: only then may the vision model pick what to click
 _VISUAL = re.compile(r"\b(?:button|icon|coin|logo|image|picture|photo|arrow|star|heart|avatar|symbol|thumbnail|"
                      r"red|green|blue|yellow|orange|purple|pink|black|white|gr[ae]y|gold|silver|big|small|large|tiny|"
-                     r"round|square|circle|triangle|shaped|character|player|enemy|thing|box|square)\b", re.I)
+                     r"round|square|circle|triangle|shaped|character|player|enemy|thing|box|"
+                     r"gear|cog|bell|trash|bin|magnif\w*|hamburger|kebab|dots|plus|minus|cross|checkmark|tick|flag|"
+                     r"pin|lock|shield|camera|mic|microphone|speaker|cart|basket|envelope|globe|clock|avatar)\b", re.I)
 PRESSABLE_ROLES = {"button", "link", "menu_item", "menu_bar_item", "tab", "checkbox", "radio", "popup", "menu_button",
                    "cell", "row", "disclosure", "combo_box", "layout_item"}
 
@@ -265,6 +267,7 @@ class ToolRegistry:
 
         t0 = time.perf_counter()
         try:
+            self._why = action.why or ""        # the words behind the step ("click the gear icon")
             output = getattr(self, "_t_" + action.tool)(**args)
             ok, err = True, None
         except BackendError as e:
@@ -393,7 +396,7 @@ class ToolRegistry:
         if loc is None:
             return {"kind": "none", "label": None,
                     "error": f"couldn't find {target!r} on the screen" + (f" in {app}" if app else "")}
-        if loc.method == "vlm" and not _VISUAL.search(target):
+        if loc.method == "vlm" and not _VISUAL.search(f"{target} {getattr(self, '_why', '')}"):
             # A named label ("markets", "h100 index") must be found as text, in the page's accessibility tree or by
             # OCR. The vision model is for things described by how they look ("the red start button"). Live: no text
             # matched, the vision model guessed, and VoxOS clicked the editor twice.

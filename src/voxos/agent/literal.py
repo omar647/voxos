@@ -93,9 +93,11 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
     targets = [t.strip() for t in _THEN.split(chain) if t and t.strip()]
     has_kind = bool(_KIND.search(chain))
     targets = [_KIND.sub("", t).strip() for t in targets]
-    targets = [re.sub(r"^(?:the|on)\s+", "", t, flags=re.I) for t in targets if t]
+    targets = [re.sub(r"^(?:the|on|a|an|my)\s+", "", t, flags=re.I) for t in targets if t]
     if not targets or not (where or has_kind):
         return None
+    if where and re.search(r"\b(?:folder|directory|dir|repo|project)\b|\s(?:and|then)\s", where, re.I):
+        return None                 # "a terminal in my website folder and run ...": a folder, and more commands
     if any(t.lower() in _VAGUE or _COMMAND.match(t) for t in targets):
         return None                 # "the link" / "play music": not a named thing to click
     apps = {a.lower(): a for a in installed}

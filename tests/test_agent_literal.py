@@ -82,3 +82,19 @@ def test_mac_sends_to_the_group_chat_by_id():
     assert M().send_message("pariti", "yo wasup - vox") == "Pariti (group chat)"
     assert 'send "yo wasup - vox" to chat id "any;+;chat850"' in scripts[-1]
     assert not any("Contacts" in s for s in scripts)          # nobody opens Contacts to text a group
+
+
+@pytest.mark.parametrize("said", ["open a terminal in my website folder and run npm run dev",
+                                  "open a terminal in my voxos folder", "open the terminal in the opengrid repo"])
+def test_folders_and_chained_commands_are_not_click_targets(said):
+    """Benchmark regressions: these are terminals in folders, not things to click on a page."""
+    from voxos.agent.literal import click_steps
+    assert click_steps(said, INSTALLED, SITES) is None
+
+
+def test_click_chain_on_a_site():
+    from voxos.agent.literal import click_steps
+    got = [(a.tool, a.args) for a in click_steps("open markets then h100 index tab on opengrid terminal site",
+                                                  INSTALLED, SITES)]
+    assert got == [("switch_tab", {"query": "opengrid terminal"}), ("click_text", {"target": "markets"}),
+                   ("wait", {"seconds": 1.5}), ("click_text", {"target": "h100 index"})]
