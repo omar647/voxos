@@ -50,6 +50,8 @@ SITES = {
     "hacker news": "https://news.ycombinator.com", "netflix": "https://www.netflix.com",
     "google docs": "https://docs.google.com", "google drive": "https://drive.google.com",
     "wikipedia": "https://www.wikipedia.org", "amazon": "https://www.amazon.com", "linkedin": "https://www.linkedin.com",
+    "chatgpt": "https://chatgpt.com", "chat gpt": "https://chatgpt.com", "perplexity": "https://www.perplexity.ai",
+    "gemini": "https://gemini.google.com", "claude": "https://claude.ai", "claude.ai": "https://claude.ai",
 }
 _NUMBER_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                  "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30,

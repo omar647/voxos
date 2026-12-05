@@ -107,15 +107,15 @@ def test_mac_send_message_resolves_then_sends():
         def running_apps(self):
             return ["Contacts"]
 
-        def run_applescript(self, script):
+        def run_applescript(self, script, timeout=20):
             scripts.append(script)
             return "Arsalan Khan\t+15551234567" if "Contacts" in script else ""
 
     assert M().send_message("Arsalan", "hi") == "Arsalan Khan (+15551234567)"
-    assert "Contacts" in scripts[0] and 'send "hi" to participant "+15551234567"' in scripts[1]
+    assert any("Contacts" in x for x in scripts) and 'send "hi" to participant "+15551234567"' in scripts[-1]
     scripts.clear()
     assert M().send_message("+1 555 123 4567", "yo") == "+1 555 123 4567"
-    assert len(scripts) == 1                    # a number needs no Contacts lookup
+    assert not any("Contacts" in x for x in scripts)       # a number needs no Contacts lookup
 
 
 def test_misheard_name_matches_the_closest_contact():
@@ -140,7 +140,7 @@ def test_mac_fuzzy_lookup_when_no_exact_match():
         def running_apps(self):
             return ["Contacts"]
 
-        def run_applescript(self, script):
+        def run_applescript(self, script, timeout=20):
             scripts.append(script)
             if "Contacts" in script and '"Arsalan Khan"' in script:
                 return "Arsalan Khan\t+15551234567"

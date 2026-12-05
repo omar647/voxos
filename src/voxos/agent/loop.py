@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import split_message
+from voxos.agent.literal import literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import strip_wake
 from voxos.agent.reply import make_reply
@@ -201,6 +202,9 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
+        literal = self._literal(text) if text else None
+        if literal is not None:
+            return literal(tr, t0, timings)
         found = split_message(join_spelled(text), self._contacts()) if text else None
         if found is not None:
             pre, msg = found
@@ -446,6 +450,35 @@ class Agent:
             if a.tool in ("open_app", "focus_app") and app:
                 known.add(app)          # later steps in that app are part of the same request
         return True
+
+    def _literal(self, text: str):
+        """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
+        from voxos.agent.rules import SITES
+        try:
+            installed = self.registry.backend.installed_apps()
+        except Exception:
+            installed = []
+        steps = literal_steps(text, installed, SITES)
+        if steps is None:
+            return None
+
+        def run(tr, t0, timings):
+            plan = Plan(steps, "rules", text, notes="literal")
+            self._emit("plan", plan)
+            done: list[StepResult] = []
+            t = self.clock()
+            for a in steps:
+                if self._token is not None and self._token.cancelled:
+                    break
+                st = self._execute(a)
+                done.append(st)
+                self._emit("step", st)
+                if not st.ok:
+                    break
+            timings["exec_ms"] += self._ms(t)
+            ok = len(done) == len(steps) and all(s.ok for s in done)
+            return self._finish(tr, None, [plan], done, make_reply(done), ok, t0, timings)
+        return run
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)

@@ -165,6 +165,7 @@ class SimBackend:
         self.sent: list[dict] = []
         self.messages_sent: list[dict] = []
         self.contacts: dict[str, str] = dict(setup.get("contacts") or {})   # name -> phone/email
+        self.chats: dict[str, str] = dict(setup.get("chats") or {})         # group chat name -> chat id
         self.inbox: list[dict] = copy.deepcopy(INBOX)
         self.mail_trash: list[dict] = []
         self.mailbox = "Inbox"
@@ -661,12 +662,14 @@ class SimBackend:
         self.active_tab = i
         self.address_buffer = None
 
-    def open_url(self, url: str) -> None:
+    def open_url(self, url: str, browser: str | None = None) -> None:
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")
         url = self._to_url(url.strip())
-        browser = "Safari" if "Safari" in self.installed else next(
-            (a for a in self.installed if KIND.get(a) == "browser"), None)
+        if browser and browser not in self.installed:
+            raise BackendError(f"no app named {browser!r} is installed")
+        browser = browser or ("Safari" if "Safari" in self.installed else next(
+            (a for a in self.installed if KIND.get(a) == "browser"), None))
         if browser is None:
             raise BackendError("no browser installed")
         launching = browser not in self.running
@@ -791,6 +794,10 @@ class SimBackend:
         if "Messages" not in self.installed:
             raise BackendError("Messages is not installed")
         to = str(to).strip()
+        chat = next((n for n in self.chats if n.lower() == to.lower()), None)
+        if chat:
+            self.messages_sent.append({"to": f"{chat} (group chat)", "text": str(text)})
+            return f"{chat} (group chat)"
         if self.contacts:
             hits = [n for n in self.contacts if to.lower() in n.lower()]
             if not hits:

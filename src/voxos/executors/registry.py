@@ -463,7 +463,10 @@ class ToolRegistry:
         return f"{'double-' if double else ''}clicked ({float(x):.0f},{float(y):.0f})" + (
             f" on {label!r}" if label else "")
 
-    def _t_open_url(self, url: str) -> str:
+    def _t_open_url(self, url: str, browser: str | None = None) -> str:
+        if browser:
+            self.backend.open_url(url, browser=browser)
+            return f"opened {url} in {browser}"
         self.backend.open_url(url)
         return f"opened {url}"
 

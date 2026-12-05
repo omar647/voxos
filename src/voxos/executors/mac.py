@@ -179,6 +179,25 @@ def pick_contact(name: str, lookup_output: str) -> tuple[str, str]:
     return who, (phones or handles)[0]
 
 
+CHATS_SCRIPT = """tell application "Messages"
+    set out to {}
+    repeat with c in chats
+        try
+            set n to name of c
+            if n is not missing value then set end of out to (id of c) & tab & n
+        end try
+    end repeat
+    set AppleScript's text item delimiters to linefeed
+    return out as text
+end tell"""
+
+
+def chat_message_script(chat_id: str, text: str) -> str:
+    return ('tell application "Messages"\n'
+            f"    send {applescript_quote(text)} to chat id {applescript_quote(chat_id)}\n"
+            "end tell")
+
+
 def message_script(handle: str, text: str) -> str:
     return ('tell application "Messages"\n'
             "    set svc to 1st account whose service type = iMessage\n"
@@ -350,6 +369,15 @@ class MacBackend:
         app = self._resolve(name)
         path = self._app_paths.get(app)
         self._exec(["open", "-a", path or app], timeout=15)
+        # macOS may not bring an app forward for a process that isn't frontmost itself (live: Notes opened behind
+        # the editor and the step "failed its check"). If it isn't in front shortly after, activate it directly.
+        for _ in range(8):
+            if self.frontmost_app() == app:
+                return
+            time.sleep(0.15)
+        ra = self._running(app)
+        if ra is not None:
+            ra.activateWithOptions_(1 << 1)    # NSApplicationActivateIgnoringOtherApps
 
     def quit_app(self, name: str) -> None:
         app = self._resolve(name)
@@ -579,13 +607,16 @@ class MacBackend:
                 self._post(keycode("return"), False, 0)
 
     # ------------------------------------------------------------------ system
-    def open_url(self, url: str) -> None:
+    def open_url(self, url: str, browser: str | None = None) -> None:
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")
         url = url.strip()
         if "://" not in url and not url.startswith(("mailto:", "tel:")):
             url = "https://" + url
-        self._exec(["open", url], timeout=15)
+        if browser:
+            self._exec(["open", "-a", self._resolve(browser), url], timeout=15)
+        else:
+            self._exec(["open", url], timeout=15)
 
     def run_shell(self, command: str, cwd: str | None = None, timeout_s: float = 30) -> ShellResult:
         wd = self._expand(cwd) if cwd else self.home
@@ -702,8 +733,29 @@ class MacBackend:
                 self._contact_names = []
         return self._contact_names
 
+    def message_chats(self) -> dict[str, str]:
+        """Named conversations in Messages (group chats like "Pariti"): name -> chat id. Cached for 5 minutes."""
+        now = time.time()
+        if getattr(self, "_chats", None) is None or now - getattr(self, "_chats_at", 0) > 300:
+            try:
+                out = self.run_applescript(CHATS_SCRIPT, timeout=20)
+                self._chats = {n.strip(): cid.strip() for cid, n in
+                               (line.split("\t", 1) for line in out.splitlines() if "\t" in line)}
+            except BackendError:
+                self._chats = {}
+            self._chats_at = now
+        return self._chats
+
     def send_message(self, to: str, text: str) -> str:
+        """Send through Messages. A named conversation (group chat) wins, as it would for a person texting; then
+        a phone number or email; then a contact looked up by name."""
         to = str(to).strip()
+        chats = self.message_chats()
+        exact = [n for n in chats if n.lower() == to.lower()]
+        near = exact or [n for n in closest_names(to, list(chats), cutoff=0.8)]
+        if len(near) == 1:
+            self.run_applescript(chat_message_script(chats[near[0]], text))
+            return f"{near[0]} (group chat)"
         if _HANDLE.match(to):
             who, handle = to, to
         else:
