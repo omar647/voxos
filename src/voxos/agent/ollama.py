@@ -238,6 +238,8 @@ class OllamaPlanner:
     def _chat(self, messages: list[dict]) -> str:
         body = {"model": self.model, "messages": messages, "stream": False, "format": "json",
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "num_ctx": self.num_ctx}}
+        if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
+            body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
         try:
             r = self.client.post(f"{self.host}/api/chat", json=body)
         except httpx.HTTPError as e:

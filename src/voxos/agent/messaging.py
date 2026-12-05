@@ -15,7 +15,7 @@ import re
 
 _VERB = (r"(?:please\s+)?(?:can you\s+)?(?P<verb>text|message|imessage|tell|send\s+(?:a\s+)?(?:text|message|imessage)"
          r"\s+to)")
-_SEP = r"(?:\s*[,:]\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
+_SEP = r"(?:\s*(?P<punct>[,:])\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
 _EXPLICIT = re.compile(rf"^{_VERB}\s+(?P<to>[^,:]+?){_SEP}(?P<body>.+)$", re.I)
 _SEND_X_A = re.compile(r"^(?:please\s+)?send\s+(?P<to>[\w' .-]+?)\s+an?\s+(?:text|message|imessage)"
                        r"(?:\s*[,:]\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+|\s+)(?P<body>.+)$", re.I)
@@ -59,6 +59,27 @@ def _base_verb(w: str) -> str:
         return w[:-1]
     return w
 _OBJECT = [(r"\bhimself\b|\bherself\b", "yourself"), (r"\bhis\b", "your"), (r"\bhim\b", "you")]
+
+
+_FEMALE_ROLE = {"mom", "mum", "mother", "mama", "sister", "sis", "wife", "aunt", "auntie", "grandma", "granny",
+                "girlfriend", "daughter", "niece"}
+_MALE_ROLE = {"dad", "father", "papa", "brother", "bro", "husband", "uncle", "grandpa", "boyfriend", "son", "nephew"}
+
+
+def about_recipient(to: str, body: str) -> bool:
+    """Whether 'he/she ...' at the start of a message most likely means the person being texted. Yes by default
+    ("text Fawaz he's a dickhead" -> "You're a dickhead"). No when the recipient is a family-role word of the other
+    gender ("text mom he's here": "he" is someone else), or for "they" (usually other people). Gender is never
+    guessed from a person's name, only from role words like mom and dad."""
+    first = (re.match(r"^\s*(\w+)", body) or [None, ""])[1].lower()
+    if first.startswith("they"):
+        return False
+    role = to.lower().split()[-1] if to.split() else ""
+    if first in ("he", "he's", "his", "him") and role in _FEMALE_ROLE:
+        return False
+    if first in ("she", "she's", "her") and role in _MALE_ROLE:
+        return False
+    return True
 
 
 def to_second_person(body: str) -> str:
@@ -134,8 +155,12 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
         m = pat.match(t)
         if m:
             to, body = m.group("to").strip(), _clean(m.group("body"))
-            reported = (m.groupdict().get("sep") or "").lower() == "that" or \
-                (m.groupdict().get("verb") or "").lower() == "tell"
+            sep = (m.groupdict().get("sep") or "").lower()
+            punct = m.groupdict().get("punct") or ""
+            quoted = punct == ":" or sep in ("saying", "that says", "and say", "to say")
+            reported = not quoted and (sep == "that" or (m.groupdict().get("verb") or "").lower() == "tell"
+                                       or about_recipient(to, _clean(m.group("body"))))
+            # "saying ..." or "X: ..." quotes the message word for word; "that ..." / "tell X ..." reports it
             if to.lower() not in _NOT_A_NAME and body:
                 return to, (to_second_person(body) if reported else body)
     m = _BARE.match(t)
@@ -156,6 +181,6 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
         n = 2           # "Text John Smith see you soon"
     to = " ".join(w.strip(",.") for w in words[:n])
     body = _clean(" ".join(words[n:]))
-    if m.group("verb").lower() == "tell":
+    if m.group("verb").lower() == "tell" or about_recipient(to, body):
         body = to_second_person(body)
     return (to, body) if body else None

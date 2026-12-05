@@ -237,8 +237,14 @@ def test_space_spelled_names_are_joined():
 @pytest.mark.parametrize("said,want", [
     ("tell Fawaz he's a dickhead", ("Fawaz", "You're a dickhead")),
     ("text Fawaz that he's a dickhead", ("Fawaz", "You're a dickhead")),
-    ("text Fawaz he's a dickhead", ("Fawaz", "he's a dickhead")),          # plain "text X ...": sent as said
-    ("text mom he's here", ("mom", "he's here")),                           # "he" is someone else here
+    ("text Fawaz he's a dickhead", ("Fawaz", "You're a dickhead")),        # what people mean almost always
+    ("text mom he's here", ("mom", "he's here")),                           # mom + "he": someone else
+    ("text dad she just left", ("dad", "she just left")),
+    ("text Sara saying he's here", ("Sara", "he's here")),                  # "saying": word for word
+    ("text Sara: he's here", ("Sara", "he's here")),                        # pause/colon: word for word
+    ("text Nikhil they're here", ("Nikhil", "they're here")),               # "they": usually other people
+    ("Text Fawaz, he's a dickhead.", ("Fawaz", "You're a dickhead")),     # recognizers add commas: not a quote
+    ("text Fawaz, he needs to call me", ("Fawaz", "You need to call me")),
     ("tell Sara she owes me 20 bucks", ("Sara", "You owe me 20 bucks")),
     ("tell Nikhil his car is blocking mine", ("Nikhil", "Your car is blocking mine")),
     ("send Fawaz a message that he left his keys here", ("Fawaz", "You left your keys here")),
