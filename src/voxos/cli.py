@@ -336,7 +336,9 @@ def cmd_listen(args) -> int:
         elif kind in ("barge_in", "cancel", "queued", "error"):
             pr.p(c(f"  [{kind}] {payload or ''}", "yellow", pr.color))
 
-    stt = MlxWhisperSTT(model=args.stt_model)
+    from voxos.voice.stt import DEFAULT_VOCAB
+    folders = [os.path.basename(f.rstrip("/")) for f in agent.context.known_folders or []]
+    stt = MlxWhisperSTT(model=args.stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:30]])))
     pr.p("Loading speech model...")
     stt.warmup()
     session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=EnergyVAD(), push_to_talk=ptt,

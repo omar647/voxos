@@ -237,7 +237,10 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
         elif want in b:
             score = 1.5 + len(want) / len(b)
         else:
-            r = difflib.SequenceMatcher(None, want, b).ratio()
+            # speech-to-text mishears names ("appengrid" for "opengrid"): also compare against each part of the
+            # folder name ("opengrid-main" -> "opengrid", "main")
+            parts = [b] + [_tok(x) for x in re.split(r"[-_ .]+", base) if len(_tok(x)) >= 4]
+            r = max(difflib.SequenceMatcher(None, want, x).ratio() for x in parts)
             score = r if r >= 0.75 else 0.0
         # prefer shallower paths on ties
         score -= f.count("/") * 1e-3
