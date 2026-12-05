@@ -24,7 +24,8 @@ Answer with ONE JSON object and nothing else:
 {"actions": [{"tool": "<tool name>", "args": {...}, "why": "<short reason>"}], "done": <true|false>}
 - "actions" are run in order. Use only the tools listed, with their argument names.
 - Set "done": true when these actions finish the whole request (no need to see their results first).
-- Set "done": false when you need to see a result first (read_ui, run_shell, find_files, list_apps, ask_user);
+- Set "done": false when you need to see a result first (read_ui, look, run_shell, find_files, list_apps,
+  ask_user);
   put the observing tool last and you will be shown its output.
 - When everything is already finished, answer {"actions": [], "done": true}."""
 

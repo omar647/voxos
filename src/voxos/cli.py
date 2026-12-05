@@ -119,7 +119,7 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
     backend = make_backend(args.backend, setup)
     registry = make_registry(backend, args.policy, confirm=confirm, dry_run=args.dry_run)
     planners = make_llm_planners(args.planner)
-    planners["rules"] = RulePlanner(folders=folders)
+    planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(registry, "ui_is_thin", None))
     ctx = Context(known_folders=[f for f in folders if f.count("/") <= 4][:40])
     logger = None
     if not getattr(args, "no_log", False):
@@ -341,8 +341,18 @@ def cmd_listen(args) -> int:
     stt = MlxWhisperSTT(model=args.stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:30]])))
     pr.p("Loading speech model...")
     stt.warmup()
-    session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=EnergyVAD(), push_to_talk=ptt,
-                           on_event=on_event)
+    vad = EnergyVAD()
+    session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event)
+    if getattr(agent, "game", None) is not None:
+        # in game mode, end an utterance after a short pause so "left" fires fast
+        normal, quick = vad.hangover_frames, max(1, round(150 / (vad.frame_s * 1000)))
+        control = agent.game.control
+
+        def control_and_tune(text, _control=control):
+            out = _control(text)
+            vad.hangover_frames = quick if agent.game.active else normal
+            return out
+        agent.game.control = control_and_tune
     holder["s"] = session
     stop = threading.Event()
     pr.p(c("Listening. Ctrl-C to quit.", "bold", pr.color))

@@ -52,7 +52,7 @@ CASES = {
     "create_note": ({"title": "groceries", "text": "milk"}, [("create_note", {"title": "groceries", "body": "milk"})]),
     "find_file": ({"query": "resume"}, [("find_files", {"query": "resume"})]),
     "read_screen": ({"app": "safari"}, [("read_ui", {"app": "Safari"})]),
-    "click": ({"target": "sign in", "app": "safari"}, Escalate),
+    "click": ({"target": "sign in", "app": "safari"}, [("click_text", {"target": "sign in", "app": "Safari"})]),
     "cancel": ({}, []),
     "confirm": ({}, []),
     "complex": ({}, Escalate),

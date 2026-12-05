@@ -23,6 +23,7 @@ class Escalate(Exception):
 
 DEFAULT_APPS = ("Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
                 "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude")
+MUSIC_APPS = ("Music", "Spotify")
 BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
 
 APP_ALIASES = {
@@ -93,6 +94,25 @@ def _full_command(cmd: str, text: str) -> str:
             if new != rest and new.strip():
                 rest, changed = new.strip(), True
     return rest if len(rest) >= len(cmd) else cmd
+
+
+_CLICK_TEXT = re.compile(
+    r"^(?:\w+[\s,]+)*?(?:double[- ]click|click|tap|press|hit|select|push)(?:\s+on)?\s+(?:the\s+)?(?P<target>.+?)"
+    r"(?:\s+(?:button|link|icon|tab|option|text))?(?:\s+(?:in|on)\s+(?:the\s+)?[\w .-]+?)?[.!?]*$", re.I)
+
+
+def _click_target(text: str, slot: str | None) -> str | None:
+    """The on-screen target from a click clause. The tagger can stop the span early ("new" out of "click the new note
+    button in notes"), so take the words after the verb (minus "button" and an "in <app>" tail) when they contain
+    the tagged span."""
+    m = _CLICK_TEXT.match(text.strip())
+    if not m:
+        return None
+    t = m.group("target").strip(" ,")
+    t = re.sub(r"\s+(?:button|link|icon|tab|option|text)$", "", t, flags=re.I)
+    if slot and slot.lower() not in t.lower():
+        return None
+    return t or None
 
 
 def _url_from_text(text: str) -> str | None:
@@ -253,7 +273,11 @@ class RulePlanner:
     name = "rules"
 
     def __init__(self, folders: Iterable[str] | Callable[[], Iterable[str]] | None = None,
-                 default_browser: str = "Safari", volume_step: int = 10, installed: Iterable[str] | None = None):
+                 default_browser: str = "Safari", volume_step: int = 10, installed: Iterable[str] | None = None,
+                 screen_probe: Callable[[str], bool] | None = None):
+        """screen_probe(app) -> True when the app's accessibility tree is empty or web-area-only (a game or canvas
+        app), so "what's on the screen" uses look instead of read_ui. ToolRegistry.ui_is_thin fits."""
+        self.screen_probe = screen_probe
         self._folders_src = folders
         self._folders: list[str] | None = None
         self.default_browser = default_browser
@@ -350,7 +374,11 @@ class RulePlanner:
         if i == "mute":
             return [A("set_volume", level=0)]
         if i.startswith("media_"):
-            return [A("media", action=i.split("_", 1)[1])]
+            verb = i.split("_", 1)[1]
+            if re.search(r"\b(?:click|tap|double[- ]click)\b", c.text, re.I) and ctx.frontmost not in MUSIC_APPS:
+                # "click play" is a button on screen (a game's PLAY), not the music player
+                return [A("click_text", target=_click_target(c.text, None) or verb)]
+            return [A("media", action=verb)]
         if i == "new_tab":
             front = ctx.frontmost or ctx.last_app
             if front in BROWSERS or front in ("Terminal",):
@@ -405,13 +433,30 @@ class RulePlanner:
         if i == "read_screen":
             app = self._app(c.slot("app"), ctx, required=False, default_last=True)
             if not app:
-                raise Escalate("read_screen without a known app")
+                return [A("look", question=c.text)]          # "what's on the screen": look at all of it
+            if self._thin(app):
+                return [A("look", app=app, question=c.text)]  # a game / canvas: the AX tree has nothing to read
             return [A("read_ui", app=app)]
         if i == "click":
-            raise Escalate("click needs read_ui and an LLM to pick the element")
+            # one step: click_text tries the app's accessibility tree first (a pressable element with that label),
+            # then OCR, then the vision model (executors/registry.py). A miss fails the step and the agent replans.
+            slot = " ".join(s.value for s in c.slots if s.label == "target").strip()
+            target = _click_target(c.text, slot or None) or slot
+            if not target or is_reference(target) or target.lower() in _PLACEHOLDERS:
+                raise Escalate("click without a target I can name")
+            app = self._app(c.slot("app"), ctx, required=False) if c.slot("app") else None
+            return [A("click_text", target=target, app=app)]
         raise Escalate(f"intent {i!r} needs an LLM")
 
     # -- helpers ------------------------------------------------------------------------------------------------
+    def _thin(self, app: str) -> bool:
+        if self.screen_probe is None:
+            return False
+        try:
+            return bool(self.screen_probe(app))
+        except Exception:
+            return False
+
     def _app(self, phrase: str | None, ctx: Context, required: bool, default_last: bool = False) -> str | None:
         if phrase:
             low = re.sub(r"^(?:the|my)\s+", "", phrase.lower().strip())

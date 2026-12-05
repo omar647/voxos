@@ -15,12 +15,20 @@ Callbacks:
     ask(question: str) -> str                                       (for the ask_user tool)
     sleep(seconds: float) -> None                                   (for the wait tool; injectable for tests)
 
-Screen text and tool output are UNTRUSTED: read_ui is wrapped in <untrusted_screen_content app="...">, and any
-instruction-like text found by the injection guard is flagged with a note. Nothing returned is ever executed.
+Screen text and tool output are UNTRUSTED: read_ui and look are wrapped in <untrusted_screen_content app="...">, and
+any instruction-like text found by the injection guard is flagged with a note. Nothing returned is ever executed.
+
+Vision tools (look, click_text, click_at) go through a ScreenReader (vision/screen.py), passed in or built lazily from
+the backend (SimBackend: fake OCR/VLM over its simulated screen; Mac: Apple Vision OCR + the default vision model).
+click_text resolves its target BEFORE the policy decides, so the policy judges the real thing being clicked:
+    1. a pressable, enabled element of the app's accessibility tree whose label matches the target -> AX press
+    2. otherwise ScreenReader.locate(): OCR text match, then vision-model grounding -> click_at(x, y)
+click_at's label hint is the OCR text under the point. Either way a Send / Delete / Buy / Pay label is DANGEROUS.
 
 Optional backend extensions used when present (both SimBackend and MacBackend implement them):
     new_terminal(command, cwd), start_claude(path, prompt), create_note(title, body), find_files(query),
-    focused_element() -> UINode | None, path_exists(path, cwd) -> bool
+    focused_element() -> UINode | None, path_exists(path, cwd) -> bool,
+    window_bounds(app) -> (x, y, w, h) | None, capture(rect) -> vision.geometry.Capture
 """
 
 from __future__ import annotations
@@ -43,6 +51,8 @@ MEDIA_SYNONYMS = {"play": "play", "resume": "play", "start": "play", "unpause": 
                   "next": "next", "skip": "next", "forward": "next", "next track": "next",
                   "previous": "previous", "prev": "previous", "back": "previous", "previous track": "previous",
                   "last": "previous"}
+PRESSABLE_ROLES = {"button", "link", "menu_item", "menu_bar_item", "tab", "checkbox", "radio", "popup", "menu_button",
+                   "cell", "row", "disclosure", "combo_box", "layout_item"}
 
 
 class ArgError(ValueError):
@@ -128,6 +138,29 @@ def format_tree(root: UINode, budget: int = 6000, max_text: int = 120) -> str:
     return "\n".join(lines)
 
 
+CONTAINER_ROLES = {"application", "window", "group", "scroll_area", "split_group", "layout_area", "unknown", "sheet"}
+CHROME_ROLES = {"menu_bar", "menu_bar_item", "menu", "menu_item", "toolbar", "tab_group", "tab", "scroll_bar"}
+
+
+def tree_is_thin(root: UINode, min_content: int = 2) -> bool:
+    """True when an app's accessibility tree shows (almost) nothing: a game, canvas app or video. With a web area
+    (browsers, Electron), only what is inside it counts; otherwise everything outside menus and toolbars does."""
+    webs = [n for n in root.walk() if n.role == "web_area"]
+    if webs:
+        content = [d for w in webs for d in w.walk() if d is not w and (d.label or d.value)
+                   and d.role not in CONTAINER_ROLES]
+        return len(content) < min_content
+
+    def walk(n: UINode):
+        if n.role in CHROME_ROLES:
+            return
+        if n is not root and n.role not in CONTAINER_ROLES and (n.label or n.value):
+            yield n
+        for c in n.children:
+            yield from walk(c)
+    return len(list(walk(root))) < min_content
+
+
 def _truncate(s: str, n: int) -> str:
     if len(s) <= n:
         return s
@@ -140,7 +173,7 @@ class ToolRegistry:
     def __init__(self, backend: Backend, policy: SafetyPolicy | None = None, confirm: ConfirmFn | None = None,
                  audit: AuditLog | None = None, dry_run: bool = False, *, ask: AskFn | None = None,
                  sleep: Callable[[float], None] = time.sleep, ui_budget: int = 6000, output_budget: int = 4000,
-                 shell_timeout_s: float = 30.0):
+                 shell_timeout_s: float = 30.0, screen: Any = None):
         self.backend = backend
         self.policy = policy or SafetyPolicy()
         self.confirm = confirm
@@ -153,6 +186,15 @@ class ToolRegistry:
         self.shell_timeout_s = shell_timeout_s
         self.injection_notes: list[str] = []
         self._trees: dict[str, dict[str, UINode]] = {}
+        self._screen = screen                    # vision.screen.ScreenReader, built lazily
+        self._resolved: dict[tuple, dict] = {}   # click_text / click_at targets resolved in _hint, used at dispatch
+
+    @property
+    def screen(self):
+        if self._screen is None:
+            from voxos.vision.screen import ScreenReader
+            self._screen = ScreenReader.for_backend(self.backend)
+        return self._screen
 
     # ------------------------------------------------------------------ public API
     def tools(self) -> list[dict]:
@@ -261,6 +303,24 @@ class ToolRegistry:
                 hint.update(focused_role=fe.role, focused_label=fe.label, pending_input=fe.value)
                 if fe.role == "secure_text_field":
                     hint["secret"] = True
+        elif tool == "click_text":
+            hint.update(label=args["target"], role="screen target")
+            if not self.dry_run:
+                try:
+                    res = self._resolve_click_text(args["target"], args.get("app"))
+                except BackendError as e:
+                    res = {"kind": "error", "error": str(e)}
+                self._resolved[("click_text", args["target"], args.get("app"))] = res
+                if res.get("label") is not None:
+                    hint.update(label=res["label"], role=res.get("role") or "screen text", target=args["target"])
+        elif tool == "click_at" and not self.dry_run:
+            try:
+                label = self.screen.text_at(float(args["x"]), float(args["y"]))
+            except Exception:
+                label = None
+            self._resolved[("click_at", args["x"], args["y"])] = {"label": label}
+            if label:
+                hint.update(label=label, role="screen text")
         elif tool in ("run_shell", "new_terminal") and hasattr(b, "path_exists"):
             cwd = args.get("cwd")
 
@@ -274,6 +334,45 @@ class ToolRegistry:
         if fn is None:
             raise BackendError(f"the {self.backend.name} backend does not support {method}")
         return fn
+
+    def ui_is_thin(self, app: str) -> bool:
+        """For RulePlanner(screen_probe=...): is this app's accessibility tree empty / web-area-only?"""
+        try:
+            return tree_is_thin(self.backend.ui_tree(app, 12))
+        except BackendError:
+            return False
+
+    def _resolve_click_text(self, target: str, app: str | None) -> dict:
+        """Find what click_text should click: an accessibility element first, then the screen (OCR, then VLM)."""
+        from voxos.vision.match import best_match
+        from voxos.vision.ocr import TextBox
+        b = self.backend
+        note = ""
+        if app and app not in (b.running_apps() or []):
+            try:
+                b.ui_tree(app, 1)               # resolves aliases ("chrome"); raises if not running / unknown
+            except BackendError:
+                note, app = f"{app} isn't running, so I looked at the whole screen", None
+        app_name = app or b.frontmost_app()
+        if app_name:
+            try:
+                root = b.ui_tree(app_name)
+            except BackendError:
+                root = None
+            if root is not None:
+                self._remember(app_name, root)
+                nodes = [n for n in root.walk() if n.role in PRESSABLE_ROLES and n.enabled and n.label]
+                boxes = [TextBox(n.label, 1.0, float(i * 100), 0.0, 10.0, 10.0) for i, n in enumerate(nodes)]
+                m = best_match(target, boxes, threshold=0.9)
+                if m.best is not None and not m.ambiguous:
+                    node = nodes[int(m.best.box.x // 100)]
+                    return {"kind": "ax", "app": app_name, "path": node.path, "label": node.label, "role": node.role}
+        loc = self.screen.locate(target, app)
+        if loc is None:
+            return {"kind": "none", "label": None,
+                    "error": f"couldn't find {target!r} on the screen" + (f" in {app}" if app else "")}
+        return {"kind": "screen", "x": loc.x, "y": loc.y, "method": loc.method, "confidence": loc.confidence,
+                "label": loc.text or target, "note": "; ".join(x for x in (note, loc.note) if x)}
 
     def _flag(self, text: str, source: str) -> str | None:
         note = injection_note(text, source)
@@ -306,6 +405,9 @@ class ToolRegistry:
         name = _neutralize(root.label or app).replace('"', "'")
         text = f'<untrusted_screen_content app="{name}">\n{body}\n</untrusted_screen_content>'
         note = self._flag("\n".join(f"{n.label}\n{n.value}" for n in root.walk()), f"{name}'s screen")
+        if tree_is_thin(root):
+            text += ("\n[voxos] This accessibility tree is thin (nothing to read or press in the app's content: "
+                     "probably a game or canvas). Use look to see the screen, then click_text or click_at.")
         return text + ("\n" + note if note else "")
 
     def _t_click(self, app: str, path: str) -> str:
@@ -325,6 +427,41 @@ class ToolRegistry:
     def _t_press_keys(self, keys: str) -> str:
         self.backend.key_combo(keys)
         return f"pressed {keys}"
+
+    def _t_hold_keys(self, keys: str, seconds: float) -> str:
+        secs = max(0.0, min(10.0, float(seconds)))
+        self._need("hold_keys")(keys, secs)
+        return f"held {keys} for {secs:g}s"
+
+    def _t_look(self, app: str | None = None, question: str | None = None) -> str:
+        from voxos.vision.screen import format_observation
+        obs = self.screen.observe(app, question)
+        text = format_observation(obs, self.ui_budget)
+        name = _neutralize(app or "the screen").replace('"', "'")
+        note = self._flag("\n".join(obs.raw_texts), f"{name}'s screen" if app else "the screen")
+        return text + ("\n" + note if note else "")
+
+    def _t_click_text(self, target: str, app: str | None = None) -> str:
+        res = self._resolved.pop(("click_text", target, app), None) or self._resolve_click_text(target, app)
+        kind = res.get("kind")
+        if kind == "ax":
+            self.backend.press(res["app"], res["path"])
+            self._trees.pop(res["app"].lower(), None)
+            return f"pressed {res['role']} {res['label']!r} in {res['app']} (accessibility)"
+        if kind == "screen":
+            self._need("click_at")(res["x"], res["y"])
+            what = f"{res['label']!r}" if res.get("label") else repr(target)
+            extra = f"; {res['note']}" if res.get("note") else ""
+            return (f"clicked {what} at ({res['x']:.0f},{res['y']:.0f}) "
+                    f"[{res['method']}, confidence {res['confidence']:.2f}{extra}]")
+        raise BackendError(res.get("error") or f"couldn't find {target!r} on the screen")
+
+    def _t_click_at(self, x: float, y: float, double: bool = False) -> str:
+        res = self._resolved.pop(("click_at", x, y), None) or {}
+        self._need("click_at")(float(x), float(y), bool(double))
+        label = res.get("label")
+        return f"{'double-' if double else ''}clicked ({float(x):.0f},{float(y):.0f})" + (
+            f" on {label!r}" if label else "")
 
     def _t_open_url(self, url: str) -> str:
         self.backend.open_url(url)

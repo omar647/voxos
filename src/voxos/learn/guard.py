@@ -19,9 +19,9 @@ from dataclasses import dataclass, field
 
 from voxos.core.types import Action, StepResult
 
-READ_ONLY_TOOLS = frozenset({"read_ui", "list_apps", "find_files", "screenshot", "say", "done", "wait", "ask_user",
+READ_ONLY_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "screenshot", "say", "done", "wait", "ask_user",
                              "open_app", "focus_app", "notify"})
-OBSERVING_TOOLS = frozenset({"read_ui", "list_apps", "find_files", "run_shell", "applescript", "ask_user"})
+OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_shell", "applescript", "ask_user"})
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?: what| on)?|look at|tell me|show me what|"

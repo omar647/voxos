@@ -260,6 +260,40 @@ def t_done(r, b):
     assert run(r, "done", summary="All set").output == "All set"
 
 
+GAME_SCREEN = {"running": ["Finder", "Safari"], "frontmost": "Safari",
+               "screen": [{"text": "PLAY", "x": 680, "y": 420, "w": 80, "h": 40, "on_click": "play"},
+                          {"text": "Score: {score}", "x": 20, "y": 40, "w": 120, "h": 24}]}
+
+
+@case
+def t_hold_keys(r, b):
+    res = run(r, "hold_keys", keys="right", seconds=1.5)
+    assert res.ok and b.keys[-1]["combo"] == "right"
+
+
+@case
+def t_look(r, b):
+    r2, b2 = reg(GAME_SCREEN)
+    res = run(r2, "look", app="Safari")
+    assert res.ok and res.output.startswith("<untrusted_screen_content")
+    assert '"PLAY" @ (720,440)' in res.output and '"Score: 0"' in res.output
+
+
+@case
+def t_click_text(r, b):
+    r2, b2 = reg(GAME_SCREEN)
+    res = run(r2, "click_text", target="play")
+    assert res.ok and "ocr" in res.output and b2.clicks == [{"x": 720.0, "y": 440.0, "target": "PLAY"}]
+    assert b2.game["state"] == "playing"
+
+
+@case
+def t_click_at(r, b):
+    r2, b2 = reg(GAME_SCREEN)
+    res = run(r2, "click_at", x=700, y=430)
+    assert res.ok and "'PLAY'" in res.output and b2.clicks[-1]["target"] == "PLAY"
+
+
 def test_every_tool_has_a_dispatch_case():
     assert set(DISPATCH_CASES) == set(TOOLS)
 

@@ -23,7 +23,8 @@ import re
 from typing import Any
 
 SNAPSHOT_KEYS = ("running", "frontmost", "volume", "muted", "media", "browser", "terminal", "claude_sessions",
-                 "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications", "spoken")
+                 "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications", "spoken",
+                 "clicks", "screen")
 OPS = ("eq", "ne", "contains", "not_contains", "icontains", "startswith", "endswith", "regex", "in", "gt", "gte",
        "lt", "lte", "len", "len_gte", "len_lte", "len_gt", "len_lt", "exists", "truthy")
 COLLECTION = ("any", "none", "all", "count")

@@ -74,14 +74,16 @@ class Agent:
                  max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
                  ask: Callable[[str], str | None] | None = None, tools: list[dict] | None = None,
                  on_event: Callable[[str, Any], None] | None = None, clock: Callable[[], float] = time.perf_counter,
-                 verifier=None, skills=None, replayer=None, watcher=None, guard="default"):
+                 verifier=None, skills=None, replayer=None, watcher=None, guard="default",
+                 game="default"):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.router = router
         self.context = context if context is not None else Context()
         self.planners: dict = dict(planners or {})
         if "rules" not in self.planners:
-            self.planners["rules"] = RulePlanner(folders=self.context.known_folders or None)
+            self.planners["rules"] = RulePlanner(folders=self.context.known_folders or None,
+                                                 screen_probe=getattr(registry, "ui_is_thin", None))
         self.registry = registry
         self.logger = logger
         self.mode = mode
@@ -102,6 +104,10 @@ class Agent:
             from voxos.learn.guard import InjectionGuard
             guard = InjectionGuard()
         self.guard = guard            # learn/guard.InjectionGuard: read-only turns + screen-text provenance
+        if game == "default":
+            from voxos.game import GameMode
+            game = GameMode()
+        self.game = game              # voxos.game.GameMode: voice-to-keys with no model in the loop
         self._lock = threading.Lock()
         self._token: CancelToken | None = None
         self._busy = threading.Event()
@@ -158,6 +164,10 @@ class Agent:
                         f()
                     except Exception:
                         pass
+        if self.game is not None and text:
+            played = self._play(tr, text, t0, timings)
+            if played is not None:
+                return played
         router: RouterResult | None = None
         if self.router is not None and text:
             t = self.clock()
@@ -328,6 +338,30 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    # -- game mode ----------------------------------------------------------------------------------------------
+    def _play(self, tr, text, t0, timings) -> TurnResult | None:
+        reply, actions = self.game.handle(text)
+        if reply is not None:
+            self._emit("game", reply)
+            return self._finish(tr, None, [Plan([], "game", text, notes="control")], [], reply, True, t0, timings)
+        if not actions:
+            return None
+        plan = Plan(actions, "game", text)
+        self._emit("plan", plan)
+        t = self.clock()
+        steps = []
+        for a in actions:
+            if self._token is not None and self._token.cancelled:
+                break
+            s = self._execute(a)
+            steps.append(s)
+            self._emit("step", s)
+            if not s.ok:
+                break
+        timings["exec_ms"] += self._ms(t)
+        ok = bool(steps) and all(s.ok for s in steps)
+        return self._finish(tr, None, [plan], steps, "" if ok else make_reply(steps), ok, t0, timings)
 
     # -- watch-me and learned skills -------------------------------------------------------------------------------
     def _learning(self, tr, text, router, t0, timings) -> TurnResult | None:

@@ -104,9 +104,11 @@ def action_to_label(action: dict) -> tuple[str, dict] | None:
         return "create_note", {"title": a.get("title"), "text": a.get("body")}
     if tool == "find_files":
         return "find_file", {"query": a.get("query")}
-    if tool == "read_ui":
+    if tool in ("read_ui", "look"):
         return "read_screen", {"app": a.get("app")}
-    return None   # click (needs an AX path, not the spoken target), applescript, ask_user, ...
+    if tool == "click_text":
+        return "click", {"target": a.get("target"), "app": a.get("app")}
+    return None   # click / click_at (an AX path or coordinates, not the spoken target), applescript, ask_user, ...
 
 
 def example_from_record(rec: dict) -> Example | None:

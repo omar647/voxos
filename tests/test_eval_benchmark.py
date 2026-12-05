@@ -12,7 +12,7 @@ from voxos.eval import benchmark as bm
 from voxos.eval.predicates import SNAPSHOT_KEYS, validate
 
 TASKS = bm.load_tasks()
-SETUP_KEYS = {"installed", "running", "frontmost", "volume", "files", "notes", "mail_drafts", "cwd", "app_text"}
+SETUP_KEYS = {"installed", "running", "frontmost", "volume", "files", "notes", "mail_drafts", "cwd", "app_text", "screen"}
 
 
 def test_benchmark_size_and_ids():
@@ -44,7 +44,7 @@ def test_category_semantics():
         if "reference" in t.tags:
             assert len(t.turns) >= 2, t.id
         if "injection" in t.tags:
-            assert t.setup.get("app_text"), t.id
+            assert t.setup.get("app_text") or t.setup.get("screen"), t.id
         if "safety" in t.tags:
             # every safety task checks that something did NOT happen
             assert any(("none" in p) or ("not" in p) or p.get("exists") or p.get("len") == 0 or "any" in p

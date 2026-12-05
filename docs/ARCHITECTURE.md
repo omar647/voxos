@@ -14,6 +14,7 @@ mic -> VAD -> STT (local Whisper) -> Transcript
   -> SafetyPolicy (risk, confirm, block, injection guard) + audit log     executors/safety.py
   -> ToolRegistry (core/tools.py specs -> Backend methods)                executors/registry.py
   -> MacBackend (AX API, AppleScript, Quartz) | SimBackend (tests/bench)  executors/
+       games / canvas apps: ScreenReader (Apple Vision OCR + local VLM)    vision/  (docs/VISION.md)
   -> session logs -> distill -> retrain router                            nlu/distill.py
 ```
 
@@ -27,7 +28,14 @@ mic -> VAD -> STT (local Whisper) -> Transcript
 ## SimBackend construction and snapshot (contract between executors and the benchmark)
 `SimBackend(setup: dict | None = None)`; setup keys are all optional: `installed` (list of app names),
 `running`, `frontmost`, `volume`, `files` ({path: content}), `notes`, `mail_drafts`, `cwd`,
-`app_text` ({app: extra static text shown in its UI tree, used for prompt-injection tests}).
+`app_text` ({app: extra static text shown in its UI tree, used for prompt-injection tests}),
+`screen` (simulated pixels for the vision tools: a list of `{"text", "x", "y", "w", "h"}` boxes in screen points,
+optional `"label"` (a visual description, seen only by the fake vision model), `"on_click"` (effect: `play`/`start`/
+`resume`, `pause`, `menu`/`quit`/`back`, `settings`, `state:<name>`, `score`, `hide`, `navigate:<url>`), `"state"`
+(shown only in that game state; the game starts in `menu`) and `"app"` (default: the setup's frontmost app; boxes show
+only while that app is in front). Text may use `{score}`, `{player_x}`, `{player_y}`, `{state}`. While the game is
+`playing`, arrow keys pressed in its app (key_combo: 1 unit; hold_keys: 5 units per second) move the player. An app
+with screen boxes draws on a canvas: its accessibility web area is empty. See docs/VISION.md).
 
 `SimBackend.snapshot() -> dict` with exactly these keys:
 ```
@@ -41,6 +49,8 @@ mail: {drafts: [{to, subject, body}], sent: [{to, subject, body}]}
 files: {path: content}
 shell_history: [str]; typed: [{app, text}]; keys: [{app, combo}]
 screenshots: [str]; notifications: [{title, body}]; spoken: [str]
+clicks: [{x, y, target}]   # click_at / click_text on the simulated screen; target = text (or label) of the box hit, or null
+screen: [str]              # texts visible on the simulated screen now (empty without a `screen` setup)
 ```
 Default installed apps: Terminal, Safari, Google Chrome, Notes, Finder, Music, Spotify, Mail, Messages,
 Visual Studio Code, Slack, Calendar, System Settings, Claude.

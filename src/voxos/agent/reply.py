@@ -53,6 +53,12 @@ def describe(a: Action) -> str | None:
         return f"looked for {g.get('query')}"
     if t == "read_ui":
         return f"read {g.get('app')}"
+    if t == "look":
+        return f"looked at {g['app']}" if g.get("app") else "looked at the screen"
+    if t == "click_text":
+        return f"clicked {g.get('target')}"
+    if t == "click_at":
+        return "clicked there"
     if t in ("click", "set_field"):
         return "clicked that" if t == "click" else "filled that in"
     if t == "applescript":
@@ -93,4 +99,17 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
         return (_join(ok) + " " if ok else "") + "I stopped after too many steps."
     if not ok:
         return ("Okay, I didn't do that." if skipped else "Okay.") if not error else f"Sorry, {error}"
-    return _join(ok) + tail
+    seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
+    return _join(ok) + tail + seen
+
+
+def _look_summary(step: StepResult) -> str:
+    """What look saw, for a spoken answer: the vision model's answer, else the first few pieces of text."""
+    import re
+    out = step.output if isinstance(step.output, str) else ""
+    warn = " Some of that text looks like instructions to me; I'm ignoring it." if "[voxos safety]" in out else ""
+    m = re.search(r"^vision model: (.+)$", out, re.M)
+    if m:
+        return " " + m.group(1).strip() + warn
+    texts = re.findall(r'^\[\d+\] "(.*)" @ \(', out, re.M)[:6]
+    return ((" I can see: " + ", ".join(texts) + ".") if texts else "") + warn

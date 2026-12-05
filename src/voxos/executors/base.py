@@ -62,6 +62,12 @@ class Backend(Protocol):
     def type_text(self, text: str) -> None: ...         # into the focused element of the frontmost app
     def key_combo(self, combo: str) -> None: ...        # "cmd+t", "cmd+shift+4", "return", "escape"
 
+    def hold_keys(self, combo: str, seconds: float) -> None: ...   # press, hold, release (games)
+
+    # pixels (vision): for apps/games whose accessibility tree is empty
+    def screen_size(self) -> tuple[int, int]: ...      # main display in points
+    def click_at(self, x: float, y: float, double: bool = False) -> None: ...   # points, origin top-left
+
     # system
     def open_url(self, url: str) -> None: ...
     def run_shell(self, command: str, cwd: str | None = None, timeout_s: float = 30) -> ShellResult: ...

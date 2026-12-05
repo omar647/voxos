@@ -69,12 +69,12 @@ def test_auto_uses_ollama_when_claude_unavailable():
 
 
 def test_rules_escalation_falls_back_to_llm():
-    # "click" is a confident simple intent the rules can't do
-    r = FakeRouter().add("click sign in", clause("click sign in", "click", 0.99, target="sign in", app="safari"))
+    # "click it" is a confident simple intent the rules can't do (no target they can name)
+    r = FakeRouter().add("click it", clause("click it", "click", 0.99, target="it", app="safari"))
     ollama = ScriptedPlanner("ollama", plans=[[A("read_ui", app="Safari")]],
                              replans=[[A("click", app="Safari", path="0/1"), done("Clicked sign in.")]])
     agent, reg = make(r, {"ollama": ollama})
-    res = agent.handle("click sign in")
+    res = agent.handle("click it")
     assert [p.source for p in res.plans] == ["ollama", "ollama"]
     assert [a.tool for a in reg.calls] == ["read_ui", "click"]
     assert res.success and res.spoken_reply == "Clicked sign in."

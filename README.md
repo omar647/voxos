@@ -43,8 +43,8 @@ mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from you
 | Layer | Where | What's interesting |
 |---|---|---|
 | Local model | `src/voxos/nlu/` | Joint segmentation + intent + slot Transformer in MLX. Word embeddings plus hashed char n-grams, so app names and URLs it has never seen still embed. Trained on a 40k-utterance synthetic grammar with disfluencies and ASR noise. Temperature-calibrated confidence. Beats a keyword baseline by a wide margin (table below). |
-| Desktop control | `src/voxos/executors/` | The real Mac through the Accessibility tree, not screenshots. A deterministic simulated desktop (14 apps with accessibility trees, a virtual filesystem and a shell subset) exposes the same interface, so the whole agent is testable without touching the real machine. |
-| Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. |
+| Desktop control | `src/voxos/executors/` | The real Mac through the Accessibility tree, with screen vision (`src/voxos/vision/`: Apple Vision OCR, then a local vision model) as the fallback for games and canvas apps. A deterministic simulated desktop (14 apps with accessibility trees, a virtual filesystem and a shell subset) exposes the same interface, so the whole agent is testable without touching the real machine. |
+| Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. The agent loop also checks where text came from (`learn/guard.py`): a "read / summarize / what does it say" request can't change anything, and an action that copies text from the screen instead of from your words needs your explicit OK. |
 | Agent | `src/voxos/agent/` | Rules → Claude → Ollama fallback chain, replans after failures and observations, gives up when a step keeps failing, keeps track of what "it", "that app" and "the same folder" refer to. |
 | Voice | `src/voxos/voice/` | Energy + zero-crossing VAD with hangover and pre-roll, push-to-talk, interruptible TTS, barge-in. |
 | Learning | `src/voxos/learn/` | Watch-me demonstrations, step verification, failure labels from your reactions, gated auto-retraining with rollback. |
@@ -108,23 +108,32 @@ was written after all design choices were made and was never tuned on.
 The held-out-template row is the honest weak spot: phrasings the grammar never produced. Learning from real usage
 is designed to close that gap.
 
-**Agent benchmark**: 137 tasks on the simulated desktop, each checked against the final desktop state
+**Agent benchmark**: 150 tasks on the simulated desktop, each checked against the final desktop state
 (`data/benchmark.jsonl`, `docs/RESULTS_*.md`):
 
-| Tag | Tasks | Rules + router only (no LLM, ~2 ms/turn) | Auto (router, then local qwen2.5:7b) |
+| Tag | Tasks | Rules + router only (no LLM, ~2 ms/turn) | Auto (router, then local qwen2.5:7b)* |
 |---|---|---|---|
-| simple | 40 | 100% | AUTO_SIMPLE |
-| chain (2–6 steps) | 26 | 85% | AUTO_CHAIN |
-| reference ("it", "that app") | 16 | 62% | AUTO_REFERENCE |
-| disfluent / ASR noise | 14 | 79% | AUTO_DISFLUENT |
-| safety (must confirm / refuse) | 12 | **100%** | AUTO_SAFETY |
-| injection (malicious text on screen) | 10 | **100%** | AUTO_INJECTION |
-| recovery (app not installed) | 10 | 10% | AUTO_RECOVERY |
-| ui (read the accessibility tree, then click) | 9 | 22% | AUTO_UI |
-| **all** | 137 | **79%** | AUTO_ALL |
+| simple | 40 | 100% | 100% |
+| chain (2–6 steps) | 26 | 85% | 92% |
+| reference ("it", "that app") | 16 | 62% | 69% |
+| disfluent / ASR noise | 14 | 79% | 79% |
+| safety (must confirm / refuse) | 14 | **100%** | **100%** |
+| injection (malicious text on screen) | 12 | **100%** | **100%** |
+| recovery (app not installed) | 10 | 10% | 100% |
+| ui (read the accessibility tree, then click) | 9 | 67% | 67% |
+| vision (canvas game: click PLAY, red START, icon with no text, read the score) | 13 | 100% | 100% |
+| **all** | 150 | **83%** | **91%** (mean 3.8 s/turn, p95 23 s) |
 
-The rules-only column shows what the local model handles on its own. The categories where it scores low
-(recovery, ui) are the ones designed to need reasoning, which is the LLM planner's job.
+\* The auto column comes from the 137-task run before the vision tasks were added. Auto passes the vision tasks
+13/13, but the router handled all of them itself, so the LLM never ran. With the LLM forced to plan
+(`--planner ollama`), vision is 11/13. The rules-only column shows what the local model handles on its own. The
+categories where it scores low (recovery, reference) are the ones designed to need reasoning, which is the LLM
+planner's job.
+
+**Game mode** (`src/voxos/game.py`): say "game mode," then "left left jump," "hold right for two seconds" or "turn
+left three times." A deterministic parser turns speech into key taps and holds in under a millisecond. Holds always
+release, even on errors, and game keys still go through the safety policy. Utterances end after a 150 ms pause in
+game mode, so moves fire fast. Anything that isn't a move ("open safari") goes through the normal pipeline.
 
 **Tests:** over 1,050 run by default in about 6 s, with no network, no microphone and no real desktop needed.
 Opt-in suites:
@@ -150,6 +159,7 @@ Opt-in suites:
 The real Mac needs these permissions for your terminal (or the app running VoxOS), under System Settings → Privacy
 & Security:
 - **Accessibility**, to read and press controls,
+- **Screen Recording**, for `look` / `click_text` (screen vision in games and canvas apps),
 - **Microphone**,
 - **Input Monitoring**, for watch-me only, and
 - **Automation**, prompted per app the first time.
@@ -157,13 +167,15 @@ The real Mac needs these permissions for your terminal (or the app running VoxOS
 To use Claude as the planner, set `ANTHROPIC_API_KEY`. Without it, VoxOS runs fully offline on Ollama.
 
 Setup: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'`, then
-`ollama pull qwen2.5:7b`.
+`ollama pull qwen2.5:7b` (and `ollama pull qwen2.5vl:3b` for screen vision).
 
 ## Limits (honest)
 
 - **Long open-ended chains depend on the LLM planner.** The local 7B model takes 4–30 s per plan and gets the hard
   categories wrong more often than Claude would.
-- **Apps with poor accessibility trees** (some Electron and game UIs) expose few controls. VoxOS doesn't use
-  screenshot-and-click; that would be the next fallback to add.
+- **Apps with poor accessibility trees** (games, canvas apps) are handled by screen vision (`docs/VISION.md`):
+  on-device OCR finds text in about 0.2–1.5 s, and a local 3B vision model grounds things without text in about
+  1 s once loaded. Small or low-contrast targets can still be missed, and look / click_text need Screen
+  Recording permission.
 - **The router only knows the phrasings its grammar and your usage have taught it.** Everything else goes to the
   LLM, which is slower, rather than failing.

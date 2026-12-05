@@ -5,14 +5,17 @@
 - UI: the Accessibility API (AXUIElement*) through pyobjc. ui_tree() caches the AX element for every path so
   press(path) / set_value(path) hit exactly the element the planner saw.
 - keys: Quartz CGEvents (key_combo with the full keycode map, type_text via CGEventKeyboardSetUnicodeString)
+- pixels: screen_size (CGDisplayBounds of the main display, points), click_at (Quartz mouse events: move, down, up;
+  double-click via kCGMouseEventClickState), window_bounds (CGWindowListCopyWindowInfo), capture (screencapture -R)
 - system: osascript (volume, media, notifications, Notes, Terminal), `open`, `screencapture -x`, `mdfind`, `say`
 
 Every subprocess has a timeout. All AppleScript string literals go through applescript_quote(); all shell words
 through shlex.quote(). pyobjc is imported lazily and every OS dependency is injectable, so the command construction
 is unit-tested without touching the machine.
 
-Permissions: Accessibility (for AX and synthetic key events) and Automation (Apple Events to Terminal, Notes, Music,
-System Events) for whichever app runs VoxOS (your terminal, or the VoxOS app).
+Permissions: Accessibility (for AX and synthetic key/mouse events), Automation (Apple Events to Terminal, Notes, Music,
+System Events) and Screen Recording (for look / click_text screenshots of other apps' windows) for whichever app runs
+VoxOS (your terminal, or the VoxOS app).
 """
 
 from __future__ import annotations
@@ -21,12 +24,14 @@ import html
 import os
 import shlex
 import subprocess
+import tempfile
 import time
 from typing import Any, Callable
 
 from voxos.executors.apps import resolve_app
 from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, flags_for, keycode, parse_combo
+from voxos.vision.geometry import Capture, Rect
 
 ACCESSIBILITY_HELP = ("VoxOS needs Accessibility access to read and control apps: open System Settings > Privacy & "
                       "Security > Accessibility and enable your terminal app (or VoxOS), then restart it.")
@@ -377,6 +382,90 @@ class MacBackend:
         self._post(keycode(key), False, flags)
         for m in reversed(mods):
             self._post(keycode(m), False, 0)
+
+    def hold_keys(self, combo: str, seconds: float) -> None:
+        self._require_ax()
+        try:
+            mods, key = parse_combo(combo)
+        except KeyComboError as e:
+            raise BackendError(str(e)) from None
+        seconds = max(0.0, min(10.0, float(seconds)))
+        flags = flags_for(mods)
+        for m in mods:
+            self._post(keycode(m), True, flags)
+        self._post(keycode(key), True, flags)
+        try:
+            self._sleep(seconds)
+        finally:   # never leave a key stuck down
+            self._post(keycode(key), False, flags)
+            for m in reversed(mods):
+                self._post(keycode(m), False, 0)
+
+    # ------------------------------------------------------------------ pixels (vision)
+    def screen_size(self) -> tuple[int, int]:
+        q = self.quartz
+        b = q.CGDisplayBounds(q.CGMainDisplayID())
+        return int(b.size.width), int(b.size.height)
+
+    def _mouse(self, kind: int, x: float, y: float, clicks: int = 0) -> None:
+        q = self.quartz
+        ev = q.CGEventCreateMouseEvent(None, kind, (float(x), float(y)), q.kCGMouseButtonLeft)
+        if clicks:
+            q.CGEventSetIntegerValueField(ev, q.kCGMouseEventClickState, clicks)
+        q.CGEventPost(q.kCGHIDEventTap, ev)
+
+    def click_at(self, x: float, y: float, double: bool = False) -> None:
+        """Left-click at screen points (top-left origin, main display): move there, then down/up (twice for a
+        double-click, the second pair with click state 2 so apps see a real double-click)."""
+        self._require_ax()
+        w, h = self.screen_size()
+        x, y = float(x), float(y)
+        if not (0 <= x <= w and 0 <= y <= h):
+            raise BackendError(f"({x:g}, {y:g}) is off the main display ({w}x{h} points)")
+        q = self.quartz
+        self._mouse(q.kCGEventMouseMoved, x, y)
+        self._sleep(0.03)
+        for n in ((1, 2) if double else (1,)):
+            self._mouse(q.kCGEventLeftMouseDown, x, y, n)
+            self._mouse(q.kCGEventLeftMouseUp, x, y, n)
+            if double and n == 1:
+                self._sleep(0.05)
+
+    def window_bounds(self, app: str) -> tuple[float, float, float, float] | None:
+        """The app's front on-screen window (layer 0, front-to-back order) in screen points, or None."""
+        name = self._resolve(app)
+        q = self.quartz
+        opts = q.kCGWindowListOptionOnScreenOnly | q.kCGWindowListExcludeDesktopElements
+        for wi in q.CGWindowListCopyWindowInfo(opts, q.kCGNullWindowID) or []:
+            if str(wi.get("kCGWindowOwnerName", "")) != name or int(wi.get("kCGWindowLayer", 0)) != 0:
+                continue
+            b = wi.get("kCGWindowBounds") or {}
+            w, h = float(b.get("Width", 0)), float(b.get("Height", 0))
+            if w >= 50 and h >= 50:
+                return float(b.get("X", 0)), float(b.get("Y", 0)), w, h
+        return None
+
+    def image_size(self, path: str) -> tuple[int, int]:
+        q = self.quartz
+        from Foundation import NSURL
+        src = q.CGImageSourceCreateWithURL(NSURL.fileURLWithPath_(path), None)
+        props = q.CGImageSourceCopyPropertiesAtIndex(src, 0, None) if src is not None else None
+        if not props:
+            raise BackendError(f"cannot read screenshot {path}")
+        return int(props["PixelWidth"]), int(props["PixelHeight"])
+
+    def capture(self, rect: tuple[float, float, float, float] | None = None) -> Capture:
+        """Screenshot a region (screen points; default the main display) to a temp PNG for OCR / the vision model.
+        Needs Screen Recording permission, or other apps' windows come out blank."""
+        if rect is None:
+            w, h = self.screen_size()
+            rect = (0, 0, w, h)
+        x, y, w, h = (int(round(v)) for v in rect)
+        fd, path = tempfile.mkstemp(prefix="voxos-look-", suffix=".png")
+        os.close(fd)
+        self._exec(["screencapture", "-x", "-t", "png", f"-R{x},{y},{w},{h}", path], timeout=20)
+        pw, ph = self.image_size(path)
+        return Capture(path, Rect(float(x), float(y), float(w), float(h)), pw, ph)
 
     def type_text(self, text: str) -> None:
         self._require_ax()

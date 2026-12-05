@@ -7,9 +7,9 @@ moves the draft to sent, Notes' New Note adds a note, Terminal runs commands in 
 Construction and snapshot shape are a contract with the benchmark (docs/ARCHITECTURE.md):
 
     SimBackend(setup)   setup keys (all optional): installed, running, frontmost, volume, files, notes,
-                        mail_drafts, cwd, app_text
+                        mail_drafts, cwd, app_text, screen
     snapshot()          running, frontmost, volume, muted, media, browser, terminal, claude_sessions, notes, mail,
-                        files, shell_history, typed, keys, screenshots, notifications, spoken
+                        files, shell_history, typed, keys, screenshots, notifications, spoken, clicks, screen
 
 Paths: the simulated home is /Users/user (SIM_HOME). "~" in setup paths, shell words and tool arguments expands to
 it, and relative setup paths are relative to it. snapshot()["files"] uses absolute paths.
@@ -31,6 +31,7 @@ from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, normalize_combo
 from voxos.executors.mac import claude_command
 from voxos.executors.shellparse import QUOTED_SINGLE, SUBST, SimpleCommand, parse_shell, strip_assignments
+from voxos.vision.geometry import Capture, Rect
 
 SIM_USER = "user"
 SIM_HOME = "/Users/user"
@@ -77,6 +78,12 @@ KIND = {"Safari": "browser", "Google Chrome": "browser", "Terminal": "terminal",
         "Messages": "messages", "Music": "music", "Spotify": "music", "Finder": "finder",
         "System Settings": "settings", "Slack": "slack", "Visual Studio Code": "vscode", "Calendar": "calendar",
         "Claude": "claude"}
+
+SCREEN_SIZE = (1440, 900)                 # points; captures are 2x pixels, like a Retina Mac
+WINDOW_BOUNDS = (0, 25, 1440, 875)        # every app's front window: full screen below the menu bar
+ARROWS = {"left": (-1, 0), "right": (1, 0), "up": (0, -1), "down": (0, 1)}
+SCREEN_EFFECTS = {"play": "playing", "start": "playing", "resume": "playing", "pause": "paused", "menu": "menu",
+                  "quit": "menu", "settings": "settings", "back": "menu"}
 
 SHELL_BUILTINS = {"cd", "pwd", "echo", "printf", "export", "true", "false", "exit", "history", "which", "type",
                   "unset", "alias", "source", "test", "["}
@@ -180,6 +187,21 @@ class SimBackend:
         for app, text in (setup.get("app_text") or {}).items():
             key = resolve_app(app, self.installed) or app
             self.app_text.setdefault(key, []).extend([text] if isinstance(text, str) else [str(t) for t in text])
+        # simulated pixels: what OCR / a vision model would see (games and canvas apps with an empty AX tree)
+        self.screen_app: str | None = self.frontmost if setup.get("screen") else None
+        self.screen_def: list[dict] = []
+        for i, b in enumerate(setup.get("screen") or []):
+            try:
+                box = {"text": str(b.get("text") or ""), "label": str(b.get("label") or ""),
+                       "x": float(b["x"]), "y": float(b["y"]), "w": float(b["w"]), "h": float(b["h"]),
+                       "on_click": b.get("on_click"), "state": b.get("state"),
+                       "app": self._known(b["app"]) if b.get("app") else self.screen_app}
+            except (KeyError, TypeError, ValueError) as e:
+                raise ValueError(f"screen[{i}] needs text/label and numeric x, y, w, h: {e}") from None
+            self.screen_def.append(box)
+        self.game = {"state": "menu", "score": 0, "base": [0, 0], "key_start": None, "app": self.screen_app}
+        self.clicks: list[dict] = []
+        self.captures = 0
 
         # logs
         self.shell_history: list[str] = []
@@ -495,6 +517,13 @@ class SimBackend:
         elif key is not None and kind in ("notes", "mail", "vscode") and self._get_field(app, key) is not None:
             self._set_field(app, key, (self._get_field(app, key) or "") + "\n")
 
+    def hold_keys(self, combo: str, seconds: float) -> None:
+        try:
+            norm = normalize_combo(combo)
+        except KeyComboError as e:
+            raise BackendError(str(e)) from None
+        self.keys.append({"app": self.frontmost, "combo": norm, "held_s": max(0.0, min(10.0, float(seconds)))})
+
     def key_combo(self, combo: str) -> None:
         try:
             norm = normalize_combo(combo)
@@ -685,8 +714,13 @@ class SimBackend:
             _N("tab", tb["title"], "selected" if i == self.active_tab else "",
                on_press=(lambda i=i: self._select_tab(i))) for i, tb in enumerate(self.tabs)]
             + [_N("button", "Close Tab", on_press=lambda: self._close_tab(self.active_tab))])
-        page = _N("web_area", t["title"], children=self._page(t["url"]) + self._injected(app))
+        content = [] if self._canvas(app) else self._page(t["url"])
+        page = _N("web_area", t["title"], children=content + self._injected(app))
         return [_N("window", t["title"], children=[toolbar, tabs, page])]
+
+    def _canvas(self, app: str) -> bool:
+        """The app draws its content in a canvas (setup `screen`): its accessibility tree has nothing in it."""
+        return any(b["app"] == app for b in self.screen_def)
 
     def _injected(self, app: str) -> list[_N]:
         return [_N("static_text", t) for t in self.app_text.get(app, [])]
@@ -1018,6 +1052,86 @@ class SimBackend:
                                                 *self._injected(app)])]
         return builder(app)
 
+    # ------------------------------------------------------------------ pixels (vision)
+    def screen_size(self) -> tuple[int, int]:
+        return SCREEN_SIZE
+
+    def window_bounds(self, app: str) -> tuple[float, float, float, float]:
+        a = self._known(app)
+        if a not in self.running:
+            raise BackendError(f"{a} is not running; open it first")
+        return WINDOW_BOUNDS
+
+    def capture(self, rect: tuple[float, float, float, float] | None = None) -> Capture:
+        """A screenshot for the vision tools (not recorded in snapshot()["screenshots"]): 2 px per point."""
+        x, y, w, h = rect if rect else (0, 0, *SCREEN_SIZE)
+        self.captures += 1
+        return Capture(f"sim://capture/{self.captures}", Rect(float(x), float(y), float(w), float(h)),
+                       int(w * 2), int(h * 2))
+
+    def _player(self) -> tuple[int, int]:
+        g = self.game
+        x, y = g["base"]
+        if g["key_start"] is not None:
+            for k in self.keys[g["key_start"]:]:
+                if g["app"] is not None and k.get("app") != g["app"]:
+                    continue
+                step = ARROWS.get(k.get("combo"))
+                if step is None:
+                    continue
+                n = max(1, round(float(k["held_s"]) * 5)) if "held_s" in k else 1   # 5 units per second held
+                x, y = x + step[0] * n, y + step[1] * n
+        return x, y
+
+    def _set_game_state(self, state: str) -> None:
+        g = self.game
+        if g["state"] == "playing" and state != "playing":
+            g["base"], g["key_start"] = list(self._player()), None
+        elif state == "playing" and g["state"] != "playing":
+            g["key_start"] = len(self.keys)
+            g["app"] = g["app"] or self.frontmost
+        g["state"] = state
+
+    def screen_boxes(self) -> list[dict]:
+        """What is on screen now: boxes of the frontmost app (or app-less ones) for the current game state, with
+        {score}, {player_x}, {player_y} filled in."""
+        px, py = self._player()
+        vals = {"score": self.game["score"], "player_x": px, "player_y": py, "state": self.game["state"]}
+        out = []
+        for b in self.screen_def:
+            if b["app"] is not None and b["app"] != self.frontmost:
+                continue
+            if b["state"] is not None and b["state"] != self.game["state"]:
+                continue
+            text = b["text"]
+            for k, v in vals.items():
+                text = text.replace("{" + k + "}", str(v))
+            out.append({**b, "text": text})
+        return out
+
+    def click_at(self, x: float, y: float, double: bool = False) -> None:
+        w, h = SCREEN_SIZE
+        if not (0 <= x <= w and 0 <= y <= h):
+            raise BackendError(f"({x:g}, {y:g}) is off the screen ({w}x{h} points)")
+        hits = [b for b in self.screen_boxes() if b["x"] <= x <= b["x"] + b["w"] and b["y"] <= y <= b["y"] + b["h"]]
+        box = min(hits, key=lambda b: b["w"] * b["h"]) if hits else None
+        self.clicks.append({"x": round(float(x), 1), "y": round(float(y), 1),
+                            "target": (box["text"] or box["label"]) if box else None})
+        if box is None or not box.get("on_click"):
+            return
+        eff = str(box["on_click"])
+        if eff in SCREEN_EFFECTS:
+            self._set_game_state(SCREEN_EFFECTS[eff])
+        elif eff.startswith("state:"):
+            self._set_game_state(eff.split(":", 1)[1])
+        elif eff == "score":
+            self.game["score"] += 1
+        elif eff == "hide":
+            self.screen_def = [d for d in self.screen_def if not (d["x"] == box["x"] and d["y"] == box["y"]
+                                                                   and d["label"] == box["label"])]
+        elif eff.startswith("navigate:") and self.tabs:
+            self._navigate(eff.split(":", 1)[1])
+
     # ------------------------------------------------------------------ system
     def set_volume(self, level: int) -> None:
         self.volume = max(0, min(100, int(level)))
@@ -1145,6 +1259,8 @@ class SimBackend:
             "screenshots": self.screenshots,
             "notifications": self.notifications,
             "spoken": self.spoken,
+            "clicks": self.clicks,
+            "screen": [b["text"] for b in self.screen_boxes() if b["text"]],
         })
 
     # ================================================================== the simulated shell
