@@ -1,0 +1,10 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+models/*.safetensors
+models/*.npz
+!models/.gitkeep
+logs/
+*.wav
+.DS_Store

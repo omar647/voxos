@@ -1,0 +1,38 @@
+[project]
+name = "voxos"
+version = "0.1.0"
+description = "A voice-native control layer for macOS: speak naturally, it plans and drives your apps."
+requires-python = ">=3.12"
+dependencies = [
+  "numpy>=2.0",
+  "mlx>=0.20",
+  "anthropic>=0.60",
+  "httpx>=0.27",
+  "pyobjc-framework-ApplicationServices; sys_platform == 'darwin'",
+  "pyobjc-framework-Quartz; sys_platform == 'darwin'",
+  "pyobjc-framework-Cocoa; sys_platform == 'darwin'",
+  "sounddevice>=0.5",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-timeout>=2"]
+
+[project.scripts]
+voxos = "voxos.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+timeout = 120
+markers = [
+  "mac: touches the real macOS desktop (skipped unless VOXOS_MAC_TESTS=1)",
+  "slow: trains or loads a model (skipped unless VOXOS_SLOW_TESTS=1)",
+  "net: calls a network API (skipped unless VOXOS_NET_TESTS=1)",
+]

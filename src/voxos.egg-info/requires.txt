@@ -1,0 +1,14 @@
+numpy>=2.0
+mlx>=0.20
+anthropic>=0.60
+httpx>=0.27
+sounddevice>=0.5
+
+[:sys_platform == "darwin"]
+pyobjc-framework-ApplicationServices
+pyobjc-framework-Quartz
+pyobjc-framework-Cocoa
+
+[dev]
+pytest>=8
+pytest-timeout>=2
