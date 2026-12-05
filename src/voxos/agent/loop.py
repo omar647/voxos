@@ -18,6 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from voxos.agent.messaging import parse_message
 from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
@@ -168,6 +169,9 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
+        msg = parse_message(text) if text else None
+        if msg is not None:
+            return self._text_someone(tr, text, msg, t0, timings)
         router: RouterResult | None = None
         if self.router is not None and text:
             t = self.clock()
@@ -338,6 +342,22 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    # -- texting ----------------------------------------------------------------------------------------------------
+    def _text_someone(self, tr, text, msg, t0, timings) -> TurnResult:
+        to, body = msg
+        action = Action("send_message", {"to": to, "text": body}, why=f'"{body}" to {to}')
+        plan = Plan([action], "rules", text, notes="messaging")
+        self._emit("plan", plan)
+        t = self.clock()
+        step = self._execute(action)
+        self._emit("step", step)
+        timings["exec_ms"] += self._ms(t)
+        if step.ok:
+            reply = f"Sent to {str(step.output).split(' to ', 1)[-1]}." if step.output else "Sent."
+        else:
+            reply = make_reply([step])
+        return self._finish(tr, None, [plan], [step], reply, step.ok, t0, timings)
 
     # -- game mode ----------------------------------------------------------------------------------------------
     def _play(self, tr, text, t0, timings) -> TurnResult | None:

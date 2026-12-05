@@ -45,7 +45,7 @@ mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from you
 |---|---|---|
 | Local model | `src/voxos/nlu/` | Joint segmentation + intent + slot Transformer in MLX. Word embeddings plus hashed char n-grams, so app names and URLs it has never seen still embed. Trained on a 40k-utterance synthetic grammar with disfluencies and ASR noise. Temperature-calibrated confidence. Beats a keyword baseline by a wide margin (table below). |
 | Desktop control | `src/voxos/executors/` | The real Mac through the Accessibility tree, with screen vision (`src/voxos/vision/`: Apple Vision OCR, then a local vision model) as the fallback for games and canvas apps. A deterministic simulated desktop (14 apps with accessibility trees, a virtual filesystem and a shell subset) exposes the same interface, so the whole agent is testable without touching the real machine. |
-| Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. The agent loop also checks where text came from (`learn/guard.py`): a "read / summarize / what does it say" request can't change anything, and an action that copies text from the screen instead of from your words needs your explicit OK. |
+| Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons, and every text message ("text Arsalan hi" → Contacts → Messages), require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. The agent loop also checks where text came from (`learn/guard.py`): a "read / summarize / what does it say" request can't change anything, and an action that copies text from the screen instead of from your words needs your explicit OK. |
 | Agent | `src/voxos/agent/` | Rules → Claude → Ollama fallback chain, replans after failures and observations, gives up when a step keeps failing, keeps track of what "it", "that app" and "the same folder" refer to. |
 | Voice | `src/voxos/voice/` | Energy + zero-crossing VAD with hangover and pre-roll, push-to-talk, interruptible TTS, barge-in. In game mode, a streaming grammar-limited recognizer is checked by an unrestricted one. |
 | Learning | `src/voxos/learn/` | Watch-me demonstrations, step verification, failure labels from your reactions, gated auto-retraining with rollback. |
@@ -182,6 +182,7 @@ Opt-in suites:
 ./voxos say "open notes and make a note called ideas" --snapshot
 ./voxos listen --backend mac                     # the real thing: talk to your Mac
 ./voxos listen --backend mac --policy strict     # confirm anything that changes state
+./voxos listen --backend mac --barge-in          # with headphones: talk over it to interrupt
 ./voxos bench --planner rules                    # the 137-task benchmark
 ./voxos retrain --status | --force | --rollback  # the learning loop
 ```

@@ -70,6 +70,14 @@ class EnergyVAD:
         self._last_speech_frame = 0
         self._silence = 0
 
+    def abort(self) -> None:
+        """Drop any utterance in progress (and the pre-roll) but keep the learned noise floor."""
+        self._pre.clear()
+        self._cand = 0
+        self._in_speech = False
+        self._frames = []
+        self._silence = 0
+
     @property
     def in_speech(self) -> bool:
         """True while an utterance is open (used for barge-in)."""

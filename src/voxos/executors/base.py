@@ -77,4 +77,5 @@ class Backend(Protocol):
     def media(self, action: str) -> None: ...           # play | pause | next | previous
     def screenshot(self, path: str | None = None) -> str: ...   # returns file path
     def notify(self, title: str, body: str) -> None: ...
+    def send_message(self, to: str, text: str) -> str: ...   # Messages; returns who it went to ("Arsalan (+1…)")
     def speak(self, text: str) -> None: ...             # TTS to the user

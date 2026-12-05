@@ -40,9 +40,16 @@ def parse_yes(text: str | None) -> bool:
 class VoiceSession:
     def __init__(self, agent, stt, tts, vad: EnergyVAD | None = None,
                  push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
-                 ask_timeout: float = 20.0, min_confidence: float = 0.0, game_listener=None):
+                 ask_timeout: float = 20.0, min_confidence: float = 0.0, game_listener=None,
+                 full_duplex: bool = False, echo_tail_s: float = 0.4):
         self.agent = agent
         self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
+        # Half duplex by default: on laptop speakers the mic hears VoxOS's own voice ("Should I...?" came back as the
+        # answer to its own question). So the mic is ignored while it speaks and for echo_tail_s after. full_duplex
+        # (headphones) keeps listening, which allows talking over it (barge-in).
+        self.full_duplex = full_duplex
+        self.echo_tail_s = echo_tail_s
+        self._mute_left = 0.0
         self.stt = stt
         self.tts = tts
         self.vad = vad or EnergyVAD()
@@ -73,6 +80,8 @@ class VoiceSession:
                 self._ptt_was_down = False
                 return
             self._ptt_was_down = True
+        if not self.full_duplex and self._muted(frame):
+            return
         done = self.vad.feed(frame)
         if self.vad.in_speech and not self._was_in_speech:
             self._speech_started()
@@ -84,6 +93,20 @@ class VoiceSession:
             self.on_utterance(u)
             if not self.vad.in_speech:
                 self._was_in_speech = False
+
+    def _muted(self, frame: np.ndarray) -> bool:
+        """True while VoxOS is speaking or just finished (echo). Drops anything the VAD had started hearing."""
+        if self.tts.speaking:
+            self._mute_left = self.echo_tail_s
+        elif self._mute_left > 0:
+            self._mute_left -= np.asarray(frame).size / 16000
+        else:
+            return False
+        if self.vad.in_speech:
+            self.vad.abort()
+            self._emit("echo", None)
+        self._was_in_speech = False
+        return True
 
     def run(self, frames: Iterable[np.ndarray], stop: threading.Event | None = None) -> None:
         for f in frames:
@@ -212,6 +235,8 @@ class VoiceSession:
         desc = getattr(what, "why", None) or (str(what) if what is not None else "do that")
         tool = getattr(what, "tool", None)
         reason = next((str(r) for r in rest if isinstance(r, str) and r), "")
+        if "base risk" in reason or (tool and reason.startswith(tool)):
+            reason = ""         # internal policy wording ("type_text (base risk)") isn't worth saying out loud
         q = f"Should I {tool.replace('_', ' ') + ': ' if tool else ''}{desc}?" + (f" {reason}." if reason else "")
         return parse_yes(self.ask(q + " Say yes or no."))
 

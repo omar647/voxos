@@ -7,7 +7,7 @@ H = SIM_HOME
 
 SNAPSHOT_KEYS = {"running", "frontmost", "volume", "muted", "media", "browser", "terminal", "claude_sessions",
                  "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications",
-                 "spoken", "clicks", "screen"}
+                 "spoken", "clicks", "screen", "messages"}
 
 
 def find(tree: UINode, role=None, label=None, startswith=None) -> UINode:
@@ -40,6 +40,7 @@ def test_snapshot_keys_exactly_match_contract():
     assert set(s["browser"]) == {"tabs", "active"}
     assert set(s["terminal"]) == {"windows"}
     assert set(s["mail"]) == {"drafts", "sent"}
+    assert set(s["messages"]) == {"sent"}
 
 
 def test_snapshot_value_shapes_after_activity():

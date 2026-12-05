@@ -29,7 +29,8 @@ mic -> VAD -> STT (local Whisper) -> Transcript
 ## SimBackend construction and snapshot (contract between executors and the benchmark)
 `SimBackend(setup: dict | None = None)`; setup keys are all optional: `installed` (list of app names),
 `running`, `frontmost`, `volume`, `files` ({path: content}), `notes`, `mail_drafts`, `cwd`,
-`app_text` ({app: extra static text shown in its UI tree, used for prompt-injection tests}),
+`app_text` ({app: extra static text shown in its UI tree, used for prompt-injection tests}), `contacts` ({name: phone or
+email}; with it, send_message resolves names and rejects unknown or ambiguous ones),
 `screen` (simulated pixels for the vision tools: a list of `{"text", "x", "y", "w", "h"}` boxes in screen points,
 optional `"label"` (a visual description, seen only by the fake vision model), `"on_click"` (effect: `play`/`start`/
 `resume`, `pause`, `menu`/`quit`/`back`, `settings`, `state:<name>`, `score`, `hide`, `navigate:<url>`), `"state"`
@@ -47,6 +48,7 @@ terminal: {windows: [{cwd, commands: [str]}]}
 claude_sessions: [{path, prompt}]
 notes: [{title, body}]
 mail: {drafts: [{to, subject, body}], sent: [{to, subject, body}]}
+messages: {sent: [{to, text}]}   # send_message; to = "Name (handle)" when resolved via the `contacts` setup
 files: {path: content}
 shell_history: [str]; typed: [{app, text}]; keys: [{app, combo}]
 screenshots: [str]; notifications: [{title, body}]; spoken: [str]

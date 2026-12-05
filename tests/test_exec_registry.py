@@ -100,6 +100,16 @@ def case(fn):
 
 
 @case
+def t_send_message(r, b):
+    assert not run(r, "send_message", to="Arsalan", text="hi").ok          # DANGEROUS: no confirm callback -> refused
+    assert b.snapshot()["messages"]["sent"] == []
+    r2, b2 = reg(confirm=lambda *a: True)
+    assert run(r2, "send_message", to="Arsalan", text="hi").ok
+    assert b2.snapshot()["messages"]["sent"] == [{"to": "Arsalan", "text": "hi"}]
+    assert not run(r2, "send_message", to="Arsalan", text="  ").ok          # empty message
+
+
+@case
 def t_open_app(r, b):
     assert run(r, "open_app", name="Notes").ok and b.frontmost_app() == "Notes"
 

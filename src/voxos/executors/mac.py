@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import shlex
 import subprocess
 import tempfile
@@ -116,6 +117,50 @@ def note_script(title: str, body: str) -> str:
         "<div><h1>" + html.escape(title) + "</h1></div>"
     return ('tell application "Notes"\n'
             f"    make new note with properties {{name:{applescript_quote(title)}, body:{applescript_quote(html_body)}}}\n"
+            "end tell")
+
+
+_HANDLE = re.compile(r"^\+?[\d\s().-]{7,}$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def contacts_lookup_script(name: str) -> str:
+    """Every phone/email of people whose name contains `name`, as 'Full Name<TAB>handle' lines."""
+    return ('tell application "Contacts"\n'
+            f"    set ps to (every person whose name contains {applescript_quote(name)})\n"
+            "    set out to {}\n"
+            "    repeat with p in ps\n"
+            "        set n to name of p\n"
+            "        repeat with ph in phones of p\n"
+            "            set end of out to n & tab & (value of ph)\n"
+            "        end repeat\n"
+            "        repeat with em in emails of p\n"
+            "            set end of out to n & tab & (value of em)\n"
+            "        end repeat\n"
+            "    end repeat\n"
+            "    set AppleScript's text item delimiters to linefeed\n"
+            "    return out as text\n"
+            "end tell")
+
+
+def pick_contact(name: str, lookup_output: str) -> tuple[str, str]:
+    """(full name, handle) from contacts_lookup_script output; BackendError if none or ambiguous."""
+    rows = [line.split("\t", 1) for line in lookup_output.splitlines() if "\t" in line]
+    if not rows:
+        raise BackendError(f"no contact named {name!r} with a phone number or email")
+    names = list(dict.fromkeys(r[0] for r in rows))
+    exact = [n for n in names if n.lower() == name.lower() or n.lower().split()[0] == name.lower()]
+    if len(names) > 1 and len(exact) != 1:
+        raise BackendError(f"several contacts match {name!r}: {', '.join(names[:4])}. Say the full name")
+    who = exact[0] if len(names) > 1 else names[0]
+    handles = [h.strip() for n, h in rows if n == who]
+    phones = [h for h in handles if "@" not in h]
+    return who, (phones or handles)[0]
+
+
+def message_script(handle: str, text: str) -> str:
+    return ('tell application "Messages"\n'
+            "    set svc to 1st account whose service type = iMessage\n"
+            f"    send {applescript_quote(text)} to participant {applescript_quote(handle)} of svc\n"
             "end tell")
 
 
@@ -573,6 +618,15 @@ class MacBackend:
 
     def create_note(self, title: str, body: str = "") -> None:
         self.run_applescript(note_script(str(title), str(body or "")))
+
+    def send_message(self, to: str, text: str) -> str:
+        to = str(to).strip()
+        if _HANDLE.match(to):
+            who, handle = to, to
+        else:
+            who, handle = pick_contact(to, self.run_applescript(contacts_lookup_script(to)))
+        self.run_applescript(message_script(handle, text))
+        return who if who == handle else f"{who} ({handle})"
 
     def find_files(self, query: str, limit: int = 50) -> list[str]:
         q = (query or "").strip()

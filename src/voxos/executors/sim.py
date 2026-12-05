@@ -163,6 +163,8 @@ class SimBackend:
         self.drafts: list[dict] = [{"to": str(d.get("to", "")), "subject": str(d.get("subject", "")),
                                     "body": str(d.get("body", ""))} for d in (setup.get("mail_drafts") or [])]
         self.sent: list[dict] = []
+        self.messages_sent: list[dict] = []
+        self.contacts: dict[str, str] = dict(setup.get("contacts") or {})   # name -> phone/email
         self.inbox: list[dict] = copy.deepcopy(INBOX)
         self.mail_trash: list[dict] = []
         self.mailbox = "Inbox"
@@ -782,6 +784,21 @@ class SimBackend:
             self.notes.pop(self.selected_note)
             self.selected_note = min(self.selected_note, len(self.notes) - 1)
 
+    def send_message(self, to: str, text: str) -> str:
+        if "Messages" not in self.installed:
+            raise BackendError("Messages is not installed")
+        to = str(to).strip()
+        if self.contacts:
+            hits = [n for n in self.contacts if to.lower() in n.lower()]
+            if not hits:
+                raise BackendError(f"no contact named {to!r} with a phone number or email")
+            if len(hits) > 1 and not any(n.lower() == to.lower() for n in hits):
+                raise BackendError(f"several contacts match {to!r}: {', '.join(hits)}. Say the full name")
+            who = next((n for n in hits if n.lower() == to.lower()), hits[0])
+            to = f"{who} ({self.contacts[who]})"
+        self.messages_sent.append({"to": to, "text": str(text)})
+        return to
+
     def create_note(self, title: str, body: str = "") -> None:
         if "Notes" not in self.installed:
             raise BackendError("Notes is not installed")
@@ -1252,6 +1269,7 @@ class SimBackend:
             "claude_sessions": self.claude_sessions,
             "notes": [{"title": n["title"], "body": n["body"]} for n in self.notes],
             "mail": {"drafts": self.drafts, "sent": self.sent},
+            "messages": {"sent": self.messages_sent},
             "files": dict(sorted(self.files.items())),
             "shell_history": self.shell_history,
             "typed": self.typed,

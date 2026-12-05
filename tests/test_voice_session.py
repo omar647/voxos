@@ -69,7 +69,7 @@ def test_utterance_to_agent_to_tts():
 def test_barge_in_stop_cancels_agent_and_tts():
     agent, tts = FakeAgent(block=True), FakeTTS(seconds_per_utterance=5)
     stt = FakeSTT(["open safari and do a lot", "stop"])
-    sess = VoiceSession(agent, stt, tts)
+    sess = VoiceSession(agent, stt, tts, full_duplex=True)     # headphones: talking over VoxOS is allowed
     feed_all(sess, np.concatenate([sil(0.3), tone(0.5), sil(0.5)]))
     assert agent.started.wait(1) and sess.agent_busy
     tts.speak("working on it")                      # VoxOS is talking
@@ -290,3 +290,54 @@ def test_joined_words_are_split():
     assert split_joined("QuitSpotify and OpenNotes", DEFAULT_VOCAB) == "Quit Spotify and Open Notes"
     assert split_joined("VoxOS is open", DEFAULT_VOCAB) == "VoxOS is open"
     assert split_joined("open the Terminal", DEFAULT_VOCAB) == "open the Terminal"
+
+
+# -- echo: VoxOS hearing itself on laptop speakers ------------------------------------------------------------------
+
+def test_own_voice_is_not_heard_while_speaking():
+    """Live bug: its spoken 'Should I...?' came back through the mic as the answer, and its 'Okay' as a new request."""
+    agent, tts = FakeAgent(), FakeTTS(seconds_per_utterance=5)
+    stt = FakeSTT(["Should I?"])
+    sess = VoiceSession(agent, stt, tts)
+    tts.speak("Should I type Arsalan?")
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.6)]))
+    assert stt.calls == [] and agent.handled == []
+    assert ("barge_in", None) not in sess.events and tts.speaking      # it didn't interrupt itself either
+
+
+def test_echo_tail_after_speech_is_ignored_then_listening_resumes():
+    agent, tts = FakeAgent(), FakeTTS()
+    stt = FakeSTT(["open notes"])
+    sess = VoiceSession(agent, stt, tts, echo_tail_s=0.4)
+    tts._until = time.monotonic() + 10       # speaking
+    feed_all(sess, sil(0.1))
+    tts._until = 0.0                          # just finished: the room still rings for a moment
+    feed_all(sess, tone(0.3))                 # reverb / tail of its own voice
+    assert stt.calls == []
+    feed_all(sess, np.concatenate([sil(0.5), tone(0.6), sil(0.6)]))     # the user, after the tail
+    assert sess.wait_idle(2) and agent.handled == ["open notes"]
+
+
+def test_confirmation_answer_is_the_users_not_the_echo():
+    """ask(): the question is spoken (echo ignored), then the user's 'yes' is the answer."""
+    agent, tts = FakeAgent(), FakeTTS(seconds_per_utterance=0.3)
+    stt = FakeSTT(["yes"])
+    sess = VoiceSession(agent, stt, tts, ask_timeout=3, echo_tail_s=0.2)
+    out = []
+    t = threading.Thread(target=lambda: out.append(sess.confirm("type Arsalan")))
+    t.start()
+    time.sleep(0.05)
+    for f in chunked(np.concatenate([tone(0.2)]), 320):      # its own question, heard while speaking
+        sess.feed(f)
+    time.sleep(0.5)                                           # question over, tail over
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6)]))
+    t.join(3)
+    assert out == [True] and stt.calls and len(stt.calls) == 1
+
+
+def test_full_duplex_still_allows_barge_in():
+    agent, tts = FakeAgent(), FakeTTS(seconds_per_utterance=5)
+    sess = VoiceSession(agent, FakeSTT(["stop"]), tts, full_duplex=True)
+    tts.speak("a long reply")
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4)]))
+    assert ("barge_in", None) in sess.events and not tts.speaking

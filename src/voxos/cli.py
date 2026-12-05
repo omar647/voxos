@@ -363,7 +363,7 @@ def cmd_listen(args) -> int:
     if getattr(agent, "game", None) is not None and not args.no_vosk:
         listener = make_game_listener(agent.game, log=pr.p)
     session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event,
-                           game_listener=listener)
+                           game_listener=listener, full_duplex=args.barge_in)
     if getattr(agent, "game", None) is not None:
         # in game mode, end an utterance after a short pause so "left" fires fast
         normal, quick = vad.hangover_frames, max(1, round(150 / (vad.frame_s * 1000)))
@@ -495,6 +495,8 @@ def build_parser() -> argparse.ArgumentParser:
     li = sub.add_parser("listen", parents=[common], help="voice loop")
     li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
     li.add_argument("--stt-model", default="mlx-community/whisper-small.en-mlx")
+    li.add_argument("--barge-in", action="store_true",
+                    help="keep listening while VoxOS talks so you can interrupt it (use headphones, or it hears itself)")
     li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
     li.add_argument("--voice", default=None, help="say -v voice")
     b = sub.add_parser("bench", parents=[common], help="run the benchmark on SimBackend")

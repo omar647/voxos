@@ -512,6 +512,12 @@ class ToolRegistry:
         self._need("create_note")(title, body or "")
         return f"created note {title!r}"
 
+    def _t_send_message(self, to: str, text: str) -> str:
+        if not str(text or "").strip():
+            raise BackendError("empty message")
+        who = self._need("send_message")(str(to), str(text))
+        return f"sent {text!r} to {who}"
+
     def _t_find_files(self, query: str) -> list[str]:
         return list(self._need("find_files")(query))
 
