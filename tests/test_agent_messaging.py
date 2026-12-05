@@ -258,3 +258,14 @@ def test_reported_speech_becomes_direct(said, want):
 @pytest.mark.parametrize("said", ["tell me a joke", "tell me the time", "tell them I said hi", "tell everyone"])
 def test_tell_without_a_recipient_is_not_a_text(said):
     assert parse_message(said) is None
+
+
+def test_typed_spelled_name_and_dry_run_reply():
+    """Live test: typed 'text N-I-K-E-L ...' kept the hyphens; the dry-run reply said 'Sent to [dry run]...'."""
+    b = SimBackend({"contacts": {"Nikel Shah": "+15550000001"}})
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda *a: True, sleep=lambda s: None, dry_run=True)
+    agent = Agent(router=None, planners={}, registry=reg, mode="rules")
+    r = agent.handle("text N-I-K-E-L I'm running late")
+    assert r.plans[0].actions[0].args == {"to": "Nikel", "text": "I'm running late"}
+    assert r.spoken_reply == 'Would send "I\'m running late" to Nikel (dry run).'
+    assert b.snapshot()["messages"]["sent"] == []

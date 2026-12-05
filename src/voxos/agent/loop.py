@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import split_message
+from voxos.voice.stt import join_spelled
 from voxos.voice.wake import strip_wake
 from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
@@ -200,7 +201,7 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
-        found = split_message(text, self._contacts()) if text else None
+        found = split_message(join_spelled(text), self._contacts()) if text else None
         if found is not None:
             pre, msg = found
             if not pre:
@@ -469,7 +470,11 @@ class Agent:
         self._emit("step", step)
         timings["exec_ms"] += self._ms(t)
         if step.ok:
-            reply = f"Sent to {str(step.output).split(' to ', 1)[-1]}." if step.output else "Sent."
+            out = str(step.output or "")
+            if out.startswith("[dry run]"):
+                reply = f'Would send "{body}" to {to} (dry run).'
+            else:
+                reply = f"Sent to {out.split(' to ', 1)[-1]}." if out else "Sent."
         else:
             reply = make_reply([step])
         return self._finish(tr, None, [plan], [step], reply, step.ok, t0, timings)

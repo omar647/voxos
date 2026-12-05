@@ -256,3 +256,13 @@ def test_truncated_command_slot_keeps_dangerous_tail(rp):
     t = "run git status in the voxos folder"
     assert calls(plan1(rp, "run_command", utt=t, command="git status")) == [
         ("run_shell", {"command": "git status", "cwd": "/Users/me/code/voxos"})]
+
+
+def test_filler_word_app_goes_to_the_llm_first():
+    """Live: 'open the app where I keep my notes' planned open_app('The'), failed, then reached the LLM."""
+    import pytest as _pytest
+    from voxos.agent.rules import Escalate, RulePlanner
+    from voxos.core.context import Context
+    with _pytest.raises(Escalate):
+        RulePlanner()._app("the", Context(), required=True)
+    assert RulePlanner()._app("the notes", Context(), required=True) == "Notes"

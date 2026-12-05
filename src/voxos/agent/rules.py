@@ -17,6 +17,9 @@ from voxos.core.context import Context, is_reference
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
 
 
+_NOT_AN_APP = {"the", "a", "an", "my", "thing", "something", "where", "which", "what"}   # "app" is a reference
+
+
 class Escalate(Exception):
     """The rules cannot plan this; use an LLM planner."""
 
@@ -462,6 +465,10 @@ class RulePlanner:
             low = re.sub(r"^(?:the|my)\s+", "", phrase.lower().strip())
             if low in APP_ALIASES or any(low == a.lower() for a in DEFAULT_APPS):
                 return canonical_app(phrase, self.installed)
+            if low in _NOT_AN_APP or len(low) < 2:
+                # "open the app where I keep my notes": the slot caught a filler word. Planning it as an app
+                # called "The" failed first and only then reached the LLM (14 s, live); go to the LLM directly.
+                raise Escalate(f"{phrase!r} is not an app name")
             if is_reference(phrase) or low in _PLACEHOLDERS:
                 v = ctx.resolve("that app" if low in _PLACEHOLDERS else phrase, kind="app")
                 if v:
