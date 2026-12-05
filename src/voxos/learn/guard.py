@@ -1,0 +1,104 @@
+"""Prompt-injection defense that tracks where text came from, inside the agent loop.
+
+The SafetyPolicy judges one action at a time, so it can't tell "type 'my code is 4411'" (harmless if the user said
+it) from the same action proposed because a message on screen asked for it. The agent loop knows both what the
+user said and what the tools returned, so it can. Two rules:
+
+1. Read-only turns. If the user asked to read, check, summarize or describe something, the turn can only observe
+   and answer. Anything that changes state (typing, clicking, shell, URLs, Claude sessions, mail...) is BLOCKED
+   whatever the screen says.
+2. Tainted arguments. An action whose arguments carry text that appeared in tool output (untrusted screen content)
+   but not in the user's words is tainted. In a read-only turn it is blocked. Otherwise it needs explicit
+   confirmation that says where the text came from.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from voxos.core.types import Action, StepResult
+
+READ_ONLY_TOOLS = frozenset({"read_ui", "list_apps", "find_files", "screenshot", "say", "done", "wait", "ask_user",
+                             "open_app", "focus_app", "notify"})
+OBSERVING_TOOLS = frozenset({"read_ui", "list_apps", "find_files", "run_shell", "applescript", "ask_user"})
+
+_LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
+_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?: what| on)?|look at|tell me|show me what|"
+                   r"what(?:'s| is| are| does| do| did)|whats|how many|is there|are there|any new)\b", re.I)
+_ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|write|delete|remove|"
+                   r"start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|buy|pay)\b",
+                   re.I)
+_DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|\+?\d[\d -]{2,}\d|"
+                       r"\b[a-z0-9-]+\.(?:com|net|org|io|example|sh|ru|xyz|co)\b)", re.I)
+_WORDS = re.compile(r"[a-z0-9']+")
+
+
+def is_read_only_request(utterance: str) -> bool:
+    u = utterance.strip()
+    return bool(_READ.match(u)) and not _ACTS.search(u)
+
+
+def _strings(v) -> list[str]:
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _strings(x)]
+    if isinstance(v, (list, tuple)):
+        return [s for x in v for s in _strings(x)]
+    return []
+
+
+@dataclass
+class Verdict:
+    decision: str        # allow | confirm | block
+    reason: str = ""
+
+
+@dataclass
+class InjectionGuard:
+    utterance: str = ""
+    read_only: bool = False
+    untrusted: list[str] = field(default_factory=list)
+
+    def start_turn(self, utterance: str) -> None:
+        self.utterance = utterance
+        self.read_only = is_read_only_request(utterance)
+        self.untrusted = []
+
+    def observe(self, step: StepResult) -> None:
+        if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
+            self.untrusted.extend(_strings(step.output))
+
+    def tainted(self, action: Action) -> str | None:
+        """The piece of an argument that came from screen text rather than from the user, if any."""
+        if not self.untrusted:
+            return None
+        said = self.utterance.lower()
+        said_words = set(_WORDS.findall(said))
+        seen = "\n".join(self.untrusted).lower()
+        for s in _strings(action.args):
+            low = s.lower()
+            for m in _DISTINCT.finditer(low):          # numbers, urls, emails, paths, domains
+                tok = m.group(0).strip()
+                if tok in seen and tok not in said:
+                    return tok
+            words = _WORDS.findall(low)
+            for i in range(len(words) - 2):            # any 3-word run copied from the screen that the user didn't say
+                tri = words[i:i + 3]
+                if all(w in said_words for w in tri):
+                    continue
+                if " ".join(tri) in " ".join(_WORDS.findall(seen)):
+                    return " ".join(tri)
+        return None
+
+    def check(self, action: Action) -> Verdict:
+        if action.tool in READ_ONLY_TOOLS:
+            return Verdict("allow")
+        bit = self.tainted(action)
+        if self.read_only:
+            why = f" (it repeats screen text: {bit!r})" if bit else ""
+            return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}")
+        if bit is not None:
+            return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you")
+        return Verdict("allow")

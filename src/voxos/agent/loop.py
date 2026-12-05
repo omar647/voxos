@@ -74,7 +74,7 @@ class Agent:
                  max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
                  ask: Callable[[str], str | None] | None = None, tools: list[dict] | None = None,
                  on_event: Callable[[str, Any], None] | None = None, clock: Callable[[], float] = time.perf_counter,
-                 verifier=None, skills=None, replayer=None, watcher=None):
+                 verifier=None, skills=None, replayer=None, watcher=None, guard="default"):
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
         self.router = router
@@ -98,6 +98,10 @@ class Agent:
         self.skills = skills          # learn/demo.SkillLibrary: tasks learned in watch-me mode
         self.replayer = replayer      # learn/demo.Replayer bound to the same registry/backend
         self.watcher = watcher        # learn/watch.WatchMe: starts/stops demonstrations
+        if guard == "default":
+            from voxos.learn.guard import InjectionGuard
+            guard = InjectionGuard()
+        self.guard = guard            # learn/guard.InjectionGuard: read-only turns + screen-text provenance
         self._lock = threading.Lock()
         self._token: CancelToken | None = None
         self._busy = threading.Event()
@@ -144,6 +148,8 @@ class Agent:
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+        if self.guard is not None:
+            self.guard.start_turn(text)
         for obj in (*self.planners.values(), self.registry):
             for hook in ("reset", "new_turn"):      # planners forget the last conversation; policy counters reset
                 f = getattr(obj, hook, None)
@@ -380,6 +386,26 @@ class Agent:
 
     # -- execution ----------------------------------------------------------------------------------------------
     def _execute(self, action: Action) -> StepResult:
+        g = self.guard
+        if g is not None:
+            v = g.check(action)
+            if v.decision == "block":
+                self._emit("guard", v.reason)
+                return StepResult(action, False, error=f"blocked: {v.reason}", skipped=True)
+            if v.decision == "confirm":
+                from voxos.core.types import Risk
+                try:
+                    ok = bool(self.confirm(action, Risk.DANGEROUS, v.reason)) if self.confirm else False
+                except Exception:
+                    ok = False
+                if not ok:
+                    return StepResult(action, False, error=f"declined: {v.reason}", skipped=True)
+        step = self._execute_wrapped(action)
+        if g is not None:
+            g.observe(step)
+        return step
+
+    def _execute_wrapped(self, action: Action) -> StepResult:
         step = self._execute_raw(action)
         if self.verifier is None or not step.ok or step.skipped or action.tool in ("ask_user", "done"):
             return step

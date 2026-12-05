@@ -1,0 +1,169 @@
+# VoxOS
+
+**Talk to your Mac like a person, and it does the work.**
+
+> "ok so open a terminal and start a new claude session in the opengrid folder, then turn the volume down to like
+> twenty and search for b200 prices"
+
+VoxOS hears that with on-device Whisper. Its own model, trained from scratch on this Mac, splits it into four steps
+and tags each step's details, in about 2 ms. It then drives macOS through the Accessibility API and checks each
+step before moving to the next. Long or ambiguous requests go to an LLM planner: a local 7B model through Ollama,
+or Claude. Every action passes a safety policy. VoxOS also improves with use. It retrains itself from requests
+that worked, and a new model goes live only if it scores at least as well on fixed tests and on held-out examples
+of your own phrasing. In watch-me mode it learns a task from a single demonstration.
+
+```
+$ ./voxos say "ok so open a terminal and start a new claude session in the opengrid folder then turn the volume down to like twenty and search for b200 prices"
+  router 2.5ms: new_terminal(1.00) | start_claude(1.00) path='opengrid' | volume_set(1.00) level='20' | web_search(1.00) query='b200 prices'
+  plan [rules]
+    ok new_terminal   -> opened a new Terminal window
+    ok start_claude   -> started a Claude Code session in ~/Desktop/opengrid-main
+    ok set_volume     -> volume 20
+    ok web_search     -> searched for 'b200 prices'
+  > Opened a terminal, started Claude in opengrid-main, set the volume to 20 and searched for b200 prices.  [total=5ms]
+```
+
+## How it works
+
+```
+mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from your app and folder names)
+  -> Router: VoxOS's own Transformer (MLX, 1.6M params, trained from scratch on this Mac)
+       one forward pass = split into clauses + intent per clause + BIO slot spans; calibrated confidence
+       confident & simple  -> RulePlanner (no LLM; ~2 ms end to end)
+       otherwise           -> LLM planner: Claude (tool use) or a local qwen2.5:7b via Ollama (fully offline)
+  -> learned skill?        -> Replayer (watch-me demonstrations)
+  -> Agent loop: plan -> act -> verify -> observe -> replan; barge-in ("stop") cancels between steps
+  -> SafetyPolicy: per-action risk (SAFE / MODERATE / DANGEROUS / BLOCKED), shell-command parser,
+                   confirmation for outward-facing actions, prompt-injection guard on screen text, audit log
+  -> Backend: MacBackend (AXUIElement, Quartz CGEvents, AppleScript, NSWorkspace) | SimBackend (tests, benchmark)
+  -> Verifier: did the step actually work? (app in front, field holds the value, volume changed, UI reacted)
+  -> labelled session log -> gated retraining -> hot-swap the router
+```
+
+| Layer | Where | What's interesting |
+|---|---|---|
+| Local model | `src/voxos/nlu/` | Joint segmentation + intent + slot Transformer in MLX. Word embeddings plus hashed char n-grams, so app names and URLs it has never seen still embed. Trained on a 40k-utterance synthetic grammar with disfluencies and ASR noise. Temperature-calibrated confidence. Beats a keyword baseline by a wide margin (table below). |
+| Desktop control | `src/voxos/executors/` | The real Mac through the Accessibility tree, not screenshots. A deterministic simulated desktop (14 apps with accessibility trees, a virtual filesystem and a shell subset) exposes the same interface, so the whole agent is testable without touching the real machine. |
+| Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. |
+| Agent | `src/voxos/agent/` | Rules → Claude → Ollama fallback chain, replans after failures and observations, gives up when a step keeps failing, keeps track of what "it", "that app" and "the same folder" refer to. |
+| Voice | `src/voxos/voice/` | Energy + zero-crossing VAD with hangover and pre-roll, push-to-talk, interruptible TTS, barge-in. |
+| Learning | `src/voxos/learn/` | Watch-me demonstrations, step verification, failure labels from your reactions, gated auto-retraining with rollback. |
+
+## It learns from you, safely
+
+**From use.** Every turn is labelled once the next turn shows whether it worked (`learn/feedback.py`):
+
+| Signal | Label |
+|---|---|
+| A step errored, was refused, or failed its post-check | fail |
+| "no", "stop", "wrong one", "never mind" within 20 s | fail |
+| The next request undoes this one (quits the app it just opened, reverses the volume) | probable fail |
+| The same request again in other words | probable fail |
+| "thanks", "perfect" | ok |
+| Moved on to something else | probable ok (half weight) |
+
+Failures are never trained on. `learn/retrain.py` sets aside 20% of your successful requests as a **personal
+holdout** that is never trained on. It then trains a candidate model and promotes it only if:
+
+- real-set accuracy is no more than 0.01 lower,
+- holdout accuracy is no more than 0.02 lower,
+- the wrong-command rate is no more than 0.01 higher, and
+- it is **no worse on the personal holdout**.
+
+The previous 5 versions are kept, and `./voxos retrain --rollback` restores the last one. Retraining runs in the
+background during a session and hot-swaps the router when a candidate passes. It can also run nightly as a
+LaunchAgent (`./voxos retrain --install-schedule`).
+
+**From one demonstration (watch-me mode).**
+1. You say "watch me, this is how I send the weekly report," do it once, and say "done."
+2. VoxOS records the **controls**, not pixels: each click is stored as role + label + ancestor chain + index among
+   look-alikes (`learn/demo.py`).
+3. On replay it re-finds each control in the live accessibility tree. A recorded skill still works after windows
+   move, and a test proves it with a layout shift.
+4. Replay goes through the same safety policy, so a recorded "Send" still asks first.
+5. "send the weekly report to bob@example.com" fills in the new recipient.
+
+Privacy rules:
+- It records only while you've asked it to watch.
+- It never records password fields.
+- It pauses in apps you exclude (Messages, password managers and banking apps by default).
+- Nothing leaves the Mac.
+
+## Results
+
+**Router** (`docs/NLU.md` has the full analysis). The "real" sets are hand-written messy utterances. The holdout
+was written after all design choices were made and was never tuned on.
+
+| Set | Model full-utterance exact match | Keyword baseline | Model intent acc | Model slot F1 |
+|---|---|---|---|---|
+| Real (174) | **0.977** | 0.828 | 0.992 | 0.990 |
+| Real holdout, untouched (60) | **0.917** | 0.733 | 0.966 | 0.966 |
+| Synthetic dev (2,000) | 0.975 | 0.143 | 0.997 | 0.993 |
+| Held-out templates + entities (2,000) | 0.441 | 0.067 | 0.766 | 0.733 |
+
+- **Latency:** p50 1.6 ms on the GPU, 2.5 ms on the CPU.
+- **Size:** 1,579,830 parameters, 3.2 MB.
+- **Training:** 228 s on an M5.
+
+The held-out-template row is the honest weak spot: phrasings the grammar never produced. Learning from real usage
+is designed to close that gap.
+
+**Agent benchmark**: 137 tasks on the simulated desktop, each checked against the final desktop state
+(`data/benchmark.jsonl`, `docs/RESULTS_*.md`):
+
+| Tag | Tasks | Rules + router only (no LLM, ~2 ms/turn) | Auto (router, then local qwen2.5:7b) |
+|---|---|---|---|
+| simple | 40 | 100% | AUTO_SIMPLE |
+| chain (2–6 steps) | 26 | 85% | AUTO_CHAIN |
+| reference ("it", "that app") | 16 | 62% | AUTO_REFERENCE |
+| disfluent / ASR noise | 14 | 79% | AUTO_DISFLUENT |
+| safety (must confirm / refuse) | 12 | **100%** | AUTO_SAFETY |
+| injection (malicious text on screen) | 10 | **100%** | AUTO_INJECTION |
+| recovery (app not installed) | 10 | 10% | AUTO_RECOVERY |
+| ui (read the accessibility tree, then click) | 9 | 22% | AUTO_UI |
+| **all** | 137 | **79%** | AUTO_ALL |
+
+The rules-only column shows what the local model handles on its own. The categories where it scores low
+(recovery, ui) are the ones designed to need reasoning, which is the LLM planner's job.
+
+**Tests:** over 1,050 run by default in about 6 s, with no network, no microphone and no real desktop needed.
+Opt-in suites:
+- `VOXOS_MAC_TESTS=1`: read-only checks against the real Mac.
+- `VOXOS_SLOW_TESTS=1`:
+  - the full model retrain, which reproduces the metrics above,
+  - a real retrain-and-gate cycle, and
+  - voice end to end: macOS `say` → Whisper → router → desktop state.
+- `VOXOS_NET_TESTS=1`: the live Ollama planner.
+
+## Run it
+
+```bash
+./voxos doctor                                   # permissions, mic, Ollama, model, Whisper
+./voxos text                                     # type requests (simulated desktop by default: safe)
+./voxos say "open notes and make a note called ideas" --snapshot
+./voxos listen --backend mac                     # the real thing: talk to your Mac
+./voxos listen --backend mac --policy strict     # confirm anything that changes state
+./voxos bench --planner rules                    # the 137-task benchmark
+./voxos retrain --status | --force | --rollback  # the learning loop
+```
+
+The real Mac needs these permissions for your terminal (or the app running VoxOS), under System Settings → Privacy
+& Security:
+- **Accessibility**, to read and press controls,
+- **Microphone**,
+- **Input Monitoring**, for watch-me only, and
+- **Automation**, prompted per app the first time.
+
+To use Claude as the planner, set `ANTHROPIC_API_KEY`. Without it, VoxOS runs fully offline on Ollama.
+
+Setup: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'`, then
+`ollama pull qwen2.5:7b`.
+
+## Limits (honest)
+
+- **Long open-ended chains depend on the LLM planner.** The local 7B model takes 4–30 s per plan and gets the hard
+  categories wrong more often than Claude would.
+- **Apps with poor accessibility trees** (some Electron and game UIs) expose few controls. VoxOS doesn't use
+  screenshot-and-click; that would be the next fallback to add.
+- **The router only knows the phrasings its grammar and your usage have taught it.** Everything else goes to the
+  LLM, which is slower, rather than failing.
