@@ -19,6 +19,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import split_message
+from voxos.voice.wake import strip_wake
 from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
@@ -195,6 +196,10 @@ class Agent:
                 self._emit("error", f"router failed: {e}")
             timings["router_ms"] = self._ms(t)
             self._emit("router", router)
+        if (router is not None and router.clauses and all(c.intent == "unknown" for c in router.clauses)
+                and min(c.confidence for c in router.clauses) >= 0.9):
+            # "I'm sorry." / chatter: the router is sure it isn't a request. Sending it to the LLM made it chat back.
+            return self._finish(tr, router, [], [], "", False, t0, timings)
         if router is not None and len(router.clauses) == 1 and router.clauses[0].intent == "cancel":
             return self._finish(tr, router, [], [], "Okay.", True, t0, timings)
         learned = self._learning(tr, text, router, t0, timings)
@@ -207,6 +212,7 @@ class Agent:
         done_summary: str | None = None
         cancelled = limit_hit = stuck = False
         done_sigs: set = set()
+        asked: dict[str, int] = {}
         failures: dict[str, int] = {}
 
         t = self.clock()
@@ -242,6 +248,12 @@ class Agent:
                 if sig in prior_sigs and not (spec is not None and spec.observes):
                     repeats += 1                   # an earlier plan already did exactly this: skip it
                     continue
+                if action.tool == "ask_user":
+                    q = re.sub(r"\W+", " ", str((action.args or {}).get("question", ""))).strip().lower()
+                    if q in asked or len(asked) >= 2:
+                        done_summary, finished = "Sorry, I didn't get that. Try again, starting with Vox.", True
+                        break           # live: the same "Could you provide more details?" six times in a row
+                    asked[q] = 1
                 t = self.clock()
                 step = self._execute(action)
                 timings["exec_ms"] += self._ms(t)
@@ -383,6 +395,11 @@ class Agent:
     # -- texting ----------------------------------------------------------------------------------------------------
     def _text_someone(self, tr, text, msg, t0, timings) -> TurnResult:
         to, body = msg
+        if not body:
+            answer = self.ask(f"What should I say to {to}?") if self.ask is not None else None
+            if not answer or _declines(answer):
+                return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
+            body = strip_wake(answer).strip() or answer.strip()
         action = Action("send_message", {"to": to, "text": body}, why=f'"{body}" to {to}')
         plan = Plan([action], "rules", text, notes="messaging")
         self._emit("plan", plan)

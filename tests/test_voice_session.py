@@ -499,3 +499,17 @@ def test_make_stt_picks_the_engine():
     assert isinstance(make_stt("hybrid"), HybridSTT)
     assert isinstance(make_stt("mlx-community/parakeet-tdt-0.6b-v2"), ParakeetSTT)
     assert isinstance(make_stt("mlx-community/whisper-small.en-mlx"), MlxWhisperSTT)
+
+
+def test_backend_speech_mutes_the_mic():
+    """Live: the agent's `say` tool spoke through the backend, the mic stayed open, and VoxOS answered itself."""
+    from voxos.executors.sim import SimBackend
+    agent, tts = FakeAgent(), FakeTTS(seconds_per_utterance=5)
+    stt = FakeSTT(["I can read text from the screen"])
+    sess = VoiceSession(agent, stt, tts)
+    b = SimBackend()
+    sess.attach_backend(b)
+    threading.Thread(target=lambda: b.speak("I can read text from the screen"), daemon=True).start()
+    time.sleep(0.05)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.6)]))
+    assert tts.spoken == ["I can read text from the screen"] and stt.calls == [] and agent.handled == []

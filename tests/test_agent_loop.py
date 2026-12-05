@@ -404,3 +404,28 @@ def test_stops_when_planner_keeps_repeating_a_failing_step():
     res = agent.handle("open zork")
     assert len(reg.calls) == 2 and len(llm.replan_calls) == 2 and not res.success
     assert "failed" in res.spoken_reply
+
+
+def test_the_same_question_is_not_asked_twice():
+    """Live: 'Could you please provide more details about what?' six times in a row."""
+    q = A("ask_user", question="Could you please provide more details about what?")
+    llm = ScriptedPlanner("ollama", plans=[[q]], replans=[[q] for _ in range(6)])
+    agent, reg = make(None, {"ollama": llm})
+    asked = []
+    agent.ask = lambda question: asked.append(question) or "Text."
+    res = agent.handle("something unclear")
+    assert len(asked) == 1 and "didn't get that" in res.spoken_reply
+
+
+def test_confident_non_request_does_not_reach_the_llm():
+    """Live: 'I'm sorry.' went to the LLM, which chatted back with say('No problem.')."""
+    from voxos.core.types import Clause, RouterResult
+
+    class R:
+        def parse(self, text):
+            return RouterResult(text, (Clause(text, "unknown", 1.0),), 1.0)
+
+    llm = ScriptedPlanner("ollama", plans=[[A("say", text="No problem.")]])
+    agent, reg = make(R(), {"ollama": llm})
+    res = agent.handle("I'm sorry.")
+    assert reg.calls == [] and res.spoken_reply == "" and not llm.plan_calls

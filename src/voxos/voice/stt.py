@@ -35,6 +35,18 @@ def split_joined(text: str, vocabulary: Iterable[str]) -> str:
     return pat.sub(r"\1 \2", text)
 
 
+_SPELLED = re.compile(r"\b(?:[A-Za-z][-.]){2,}[A-Za-z]\b\.?")
+
+
+def join_spelled(text: str) -> str:
+    """'text N-I-K-E-L' -> 'text Nikel': a name spelled out letter by letter becomes one word."""
+    return _SPELLED.sub(lambda m: re.sub(r"[-.]", "", m.group(0)).capitalize(), text)
+
+
+def postprocess(text: str, vocabulary: Iterable[str]) -> str:
+    return split_joined(join_spelled(text), vocabulary)
+
+
 class STT(Protocol):
     def transcribe(self, audio: np.ndarray, sample_rate: int = 16000) -> Transcript: ...
 
@@ -74,7 +86,7 @@ class MlxWhisperSTT:
         out = self._transcribe_fn()(x, path_or_hf_repo=self.model, language=self.language,
                                     initial_prompt=self.initial_prompt, temperature=0.0,
                                     condition_on_previous_text=False, verbose=None)
-        text = split_joined((out.get("text") or "").strip(), self.vocabulary)
+        text = postprocess((out.get("text") or "").strip(), self.vocabulary)
         segs = out.get("segments") or []
         if segs:
             lp = float(np.mean([s.get("avg_logprob", 0.0) for s in segs]))
@@ -135,7 +147,7 @@ class ParakeetSTT:
         if x.size < 1600:
             return Transcript(text="", confidence=0.0, started_at=t0, duration_s=x.size / 16000)
         res = m.generate(get_logmel(mx.array(x), m.preprocessor_config))[0]
-        text = split_joined(res.text.strip(), self.vocabulary)
+        text = postprocess(res.text.strip(), self.vocabulary)
         toks = [t for sent in res.sentences for t in sent.tokens]
         conf = float(np.mean([t.confidence for t in toks])) if toks else 0.0
         return Transcript(text=text, confidence=conf, started_at=t0, duration_s=x.size / 16000)

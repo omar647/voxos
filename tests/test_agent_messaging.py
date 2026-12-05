@@ -27,7 +27,7 @@ def test_parse_message(said, want):
     assert parse_message(said) == want
 
 
-@pytest.mark.parametrize("said", ["open text edit", "type text hello", "text", "text Arsalan", "open messages",
+@pytest.mark.parametrize("said", ["open text edit", "type text hello", "text", "Text?", "open messages",
                                   "read my messages", "text editor please", "make a note called text ideas",
                                   "what does the message say"])
 def test_not_a_message(said):
@@ -154,8 +154,8 @@ def test_glued_name_and_message_are_split():
     from voxos.agent.messaging import parse_message
     assert parse_message("text Arsalanhi", ["Arslan Ahmed", "Nikhil Rao"]) == ("Arsalan", "hi")
     assert parse_message("text Nikhilyo", ["Arslan Ahmed", "Nikhil Rao"]) == ("Nikhil", "yo")
-    assert parse_message("text Arsalanhi", []) is None
-    assert parse_message("text Zzzzqq", ["Arslan Ahmed"]) is None
+    assert parse_message("text Nikhila", ["Nikhil Rao"]) == ("Nikhila", "")     # not every tail is a glued greeting
+    assert parse_message("text Arsalanhi", []) == ("Arsalanhi", "")              # no contacts to split against
 
 
 @pytest.mark.parametrize("said,pre,msg", [
@@ -207,3 +207,22 @@ def test_contacts_is_started_when_it_is_not_running():
 
     assert M().contact_names() == ["Arsalan Khan", "Nikhil Rao"]
     assert calls and calls[0][:2] == ["open", "-g"] and "-j" not in calls[0]
+
+
+def test_text_without_a_message_asks_for_it():
+    """Live: 'Open iMessages and text N-I-K-E-L.' then the message came as the next utterance."""
+    b = SimBackend({"contacts": {"Nikhil Rao": "+15550000000"}})
+    agent, asked = agent_on(b, True)
+    agent.ask = lambda q: "Vox, hi there"
+    r = agent.handle("Open iMessages and text Nikel.")
+    assert r.success and b.snapshot()["messages"]["sent"] == [{"to": "Nikhil Rao (+15550000000)", "text": "hi there"}]
+    agent.ask = lambda q: "never mind"
+    r = agent.handle("text Nikhil")
+    assert not r.success and len(b.snapshot()["messages"]["sent"]) == 1
+
+
+def test_spelled_names_are_joined():
+    from voxos.voice.stt import join_spelled
+    assert join_spelled("Open iMessages and text N-I-K-E-L.") == "Open iMessages and text Nikel"
+    assert join_spelled("text A.R.S.L.A.N hi") == "text Arslan hi"
+    assert join_spelled("open the U-S site") == "open the U-S site"       # two letters: left alone

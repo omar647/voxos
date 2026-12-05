@@ -386,6 +386,7 @@ def cmd_listen(args) -> int:
             vad.hangover_frames = quick if agent.game.active else normal
             return out
         agent.game.control = control_and_tune
+    session.attach_backend(getattr(agent.registry, "backend", None))
     holder["s"] = session
     stop = threading.Event()
     pr.p(c("Listening. Ctrl-C to quit." + ("" if args.no_wake else ' Start each request with "Vox", e.g. "Vox, open Safari".'),

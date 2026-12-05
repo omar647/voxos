@@ -25,23 +25,11 @@ import numpy as np
 from voxos.agent.loop import is_cancel_phrase
 from voxos.core.types import Transcript
 from voxos.voice.stt import is_junk
+from voxos.voice.wake import strip_wake_word  # noqa: F401  (re-exported)
 from voxos.voice.vad import EnergyVAD, Utterance
 
 _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|please do|correct|affirmative|send it)\b")
 _NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|never ?mind|negative|wait)\b")
-
-
-_WAKE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|yo)[\s,]+)?(?:vox(?:\s?os)?|voxos|vocs|vocks|vox's|box|fox|vaux)\b[\s,.!?:-]*",
-                   re.I)
-
-
-def strip_wake_word(text: str) -> str | None:
-    """The request after a leading wake word ("Vox, open Safari" -> "open Safari"); '' for the wake word alone;
-    None when the utterance doesn't start with it."""
-    m = _WAKE.match(text or "")
-    if not m:
-        return None
-    return text[m.end():].strip()
 
 
 def parse_yes(text: str | None) -> bool:
@@ -114,6 +102,12 @@ class VoiceSession:
             self.on_utterance(u)
             if not self.vad.in_speech:
                 self._was_in_speech = False
+
+    def attach_backend(self, backend) -> None:
+        """Route the backend's speech (the agent's `say` tool) through this session's TTS. Live bug: `say` played
+        through the backend, the mic stayed open, and VoxOS transcribed and answered its own sentences."""
+        if backend is not None and hasattr(backend, "speak"):
+            backend.speak = lambda text: self.tts.speak(str(text), block=True)
 
     def _muted(self, frame: np.ndarray) -> bool:
         """True while VoxOS is speaking or just finished (echo). Drops anything the VAD had started hearing."""

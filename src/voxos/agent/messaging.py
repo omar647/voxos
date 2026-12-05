@@ -32,6 +32,9 @@ _MESSAGE_START = {
 _NOT_A_NAME = {"the", "a", "an", "it", "that", "this", "me", "editor", "edit", "field", "box", "message", "messages"}
 
 
+_GLUED_TAILS = {"hi", "hey", "hello", "yo", "sup", "ok", "okay", "thanks", "lol", "omw", "bro", "man", "dude"}
+
+
 def _clean(body: str) -> str:
     body = body.strip().strip('"').strip()
     if body.endswith(".") and body.count(".") == 1:
@@ -54,7 +57,8 @@ def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
     if best[0] >= 0.8:
         k = best[1]
         clean = word.strip(",.")
-        return clean[:k], clean[k:]
+        if clean[k:].lower() in _GLUED_TAILS:     # only a short greeting gets glued on; "Nikhila" stays a name
+            return clean[:k], clean[k:]
     return None
 
 
@@ -96,6 +100,8 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
         glued = _unglue(words[0], contacts)
         if glued and glued[1]:
             return glued[0], _clean(glued[1])
+    if len(words) == 1 and words[0].lower().strip(",.") not in _NOT_A_NAME and len(words[0].strip(",.")) > 1:
+        return words[0].strip(",."), ""          # "text Nikhil": a recipient, no message yet (the agent asks)
     if len(words) < 2 or words[0].lower().strip(",.") in _NOT_A_NAME:
         return None
     n = 1
