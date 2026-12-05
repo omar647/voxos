@@ -266,3 +266,71 @@ def test_filler_word_app_goes_to_the_llm_first():
     with _pytest.raises(Escalate):
         RulePlanner()._app("the", Context(), required=True)
     assert RulePlanner()._app("the notes", Context(), required=True) == "Notes"
+
+
+def test_close_tab_asks_the_browser_and_close_window_focuses_first():
+    """Live: 'close tab' pressed Cmd+W into the editor in front instead of closing the browser tab."""
+    from voxos.agent.rules import RulePlanner
+    from voxos.core.context import Context
+    from voxos.core.types import Clause, RouterResult
+    rp = RulePlanner()
+    plan = rp.plan("close tab", RouterResult("close tab", (Clause("close tab", "close_window", 1.0),), 1.0), Context(), None)
+    assert [(a.tool, a.args) for a in plan.actions] == [("close_tab", {})]
+    ctx = Context()
+    ctx.push("app", "Notes")
+    plan = rp.plan("close the window", RouterResult("close the window", (Clause("close the window", "close_window", 1.0),),
+                                                     1.0), ctx, None)
+    assert [a.tool for a in plan.actions] == ["focus_app", "press_keys"] and plan.actions[0].args == {"name": "Notes"}
+
+
+def test_close_tab_closes_only_the_tab():
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    from voxos.executors.sim import SimBackend
+    from voxos.nlu.router import LocalRouter
+    b = SimBackend()
+    agent = Agent(router=LocalRouter(), planners={"rules": RulePlanner()},
+                  registry=ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda *a: True, sleep=lambda s: None),
+                  mode="rules")
+    agent.handle("look up the price of bitcoin")
+    agent.handle("open youtube")
+    tabs = [t["url"] for t in b.snapshot()["browser"]["tabs"]]
+    assert agent.handle("close tab").success
+    after = b.snapshot()
+    assert len(after["browser"]["tabs"]) == len(tabs) - 1 and "Safari" in after["running"]   # the app stays open
+    assert after["keys"] == []                                                                 # no blind Cmd+W
+
+
+def test_one_shot_commands_share_recent_memory(tmp_path):
+    from voxos.core.context import Context
+    a = Context()
+    a.push("app", "Google Chrome")
+    a.save(tmp_path / "c.json", now=1000.0)
+    b = Context()
+    assert b.load(tmp_path / "c.json", now=1300.0) and b.last_app == "Google Chrome"
+    c = Context()
+    assert not c.load(tmp_path / "c.json", now=1000.0 + 3600) and c.last_app is None     # stale after 10 minutes
+
+
+def test_mac_close_tab_uses_the_browser_not_keys():
+    from voxos.executors.mac import MacBackend
+    scripts = []
+
+    class M(MacBackend):
+        def __init__(self):
+            pass
+
+        def running_apps(self):
+            return ["Antigravity IDE", "Google Chrome", "Safari"]      # the editor is in front
+
+        def _resolve(self, name):
+            return name
+
+        def run_applescript(self, script, timeout=20):
+            scripts.append(script)
+            return "https://www.google.com/search?q=bitcoin" if "get URL" in script else ""
+
+    assert M().close_tab() == "https://www.google.com/search?q=bitcoin in Google Chrome"
+    assert scripts[-1] == 'tell application "Google Chrome" to close active tab of front window'

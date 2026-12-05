@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import os
 import shutil
 import sys
@@ -295,7 +296,15 @@ def cmd_say(args) -> int:
     interactive = sys.stdin.isatty() and not args.yes
     confirm = (lambda *a, **k: True) if args.yes else tty_confirm(pr, interactive)
     agent, backend = make_agent(args, confirm=confirm, ask=tty_ask(pr) if interactive else None, on_event=pr.event)
+    # One-shot commands on the real Mac share memory for 10 minutes, like one conversation: "close tab" right after
+    # "look up bitcoin" knows which browser. (Live: a fresh process had none and pressed Cmd+W into the editor.)
+    ctx_path = Path.home() / ".voxos" / "last_context.json"
+    shared = args.backend == "mac" and not args.dry_run
+    if shared:
+        agent.context.load(ctx_path)
     tr = agent.handle(" ".join(args.utterance))
+    if shared:
+        agent.context.save(ctx_path)
     flush = getattr(agent.logger, "flush", None)
     if callable(flush):     # one-shot: no next turn will come to judge this one
         flush()

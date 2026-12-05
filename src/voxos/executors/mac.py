@@ -607,6 +607,33 @@ class MacBackend:
                 self._post(keycode("return"), False, 0)
 
     # ------------------------------------------------------------------ system
+    _TAB_SCRIPTS = {   # browser -> (url of the active tab, close it): asks the browser itself, no key press
+        "Safari": ('tell application "Safari" to get URL of current tab of front window',
+                   'tell application "Safari" to close current tab of front window'),
+    }
+    _CHROMIUM = ("Google Chrome", "Arc", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
+
+    def close_tab(self, app: str | None = None) -> str:
+        """Close only the active tab of the browser (named, else the one used most recently). Live bug: Cmd+W went
+        to whatever app was in front (the editor), not the browser that had the tab."""
+        browsers = (*self._TAB_SCRIPTS, *self._CHROMIUM)
+        target = self._resolve(app) if app else next((a for a in self.running_apps() if a in browsers), None)
+        if target is None:
+            raise BackendError("no browser is open")
+        if target in self._TAB_SCRIPTS:
+            get, close = self._TAB_SCRIPTS[target]
+        elif target in self._CHROMIUM:
+            get = f'tell application "{target}" to get URL of active tab of front window'
+            close = f'tell application "{target}" to close active tab of front window'
+        else:
+            raise BackendError(f"{target} is not a browser VoxOS can close tabs in")
+        try:
+            url = self.run_applescript(get).strip()
+        except BackendError:
+            url = ""
+        self.run_applescript(close)
+        return f"{url or 'the tab'} in {target}"
+
     def open_url(self, url: str, browser: str | None = None) -> None:
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")

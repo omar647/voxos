@@ -272,6 +272,32 @@ class Context:
         """A scratch copy (planners simulate their own actions on it to resolve intra-utterance references)."""
         return copy.deepcopy(self)
 
+    def save(self, path, now: float | None = None) -> None:
+        """Remember the referable state for the next one-shot command ("close tab" right after a search)."""
+        import json
+        import time as _t
+        from pathlib import Path
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text(json.dumps({"at": now or _t.time(), "entities": [(e.kind, e.value) for e in self.entities],
+                                          "frontmost": self.frontmost, "last_utterance": self.last_utterance}))
+
+    def load(self, path, max_age_s: float = 600, now: float | None = None) -> bool:
+        """Restore what save() wrote if it is recent; True if anything was restored."""
+        import json
+        import time as _t
+        from pathlib import Path
+        try:
+            d = json.loads(Path(path).read_text())
+        except (OSError, ValueError):
+            return False
+        if (now or _t.time()) - float(d.get("at", 0)) > max_age_s:
+            return False
+        for kind, value in d.get("entities", []):
+            self.push(kind, value)
+        self.frontmost = d.get("frontmost") or self.frontmost
+        self.last_utterance = d.get("last_utterance")
+        return True
+
     def to_dict(self) -> dict:
         return {"entities": [(e.kind, e.value) for e in self.entities], "frontmost": self.frontmost,
                 "history": [r.__dict__ for r in self.history], "last_utterance": self.last_utterance}

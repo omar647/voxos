@@ -470,6 +470,9 @@ class ToolRegistry:
         self.backend.open_url(url)
         return f"opened {url}"
 
+    def _t_close_tab(self, app: str | None = None) -> str:
+        return "closed " + self._need("close_tab")(app)
+
     def _t_web_search(self, query: str) -> str:
         url = "https://www.google.com/search?q=" + quote_plus(query)
         self.backend.open_url(url)

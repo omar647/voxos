@@ -390,7 +390,11 @@ class RulePlanner:
                 return [A("press_keys", keys="cmd+t")]
             return [A("open_app", name=self.default_browser), A("press_keys", keys="cmd+t")]
         if i == "close_window":
-            return [A("press_keys", keys="cmd+w")]
+            if re.search(r"\btabs?\b", c.text, re.I):
+                return [A("close_tab")]          # the browser closes its own tab: never Cmd+W into the wrong app
+            last = ctx.last_app
+            # a window: bring the app it belongs to forward first, so Cmd+W can't land in another app
+            return ([A("focus_app", name=last)] if last else []) + [A("press_keys", keys="cmd+w")]
         if i == "screenshot":
             return [A("screenshot")]
         if i == "type_text":

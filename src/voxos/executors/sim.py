@@ -662,6 +662,13 @@ class SimBackend:
         self.active_tab = i
         self.address_buffer = None
 
+    def close_tab(self, app: str | None = None) -> str:
+        if not self.tabs:
+            raise BackendError("no browser is open")
+        tab = self.tabs.pop(self.active_tab if 0 <= self.active_tab < len(self.tabs) else -1)
+        self.active_tab = max(0, min(self.active_tab, len(self.tabs) - 1))
+        return f"{tab['url']} in {app or 'the browser'}"
+
     def open_url(self, url: str, browser: str | None = None) -> None:
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")

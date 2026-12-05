@@ -100,6 +100,15 @@ def case(fn):
 
 
 @case
+def t_close_tab(r, b):
+    assert not run(r, "close_tab").ok                         # no browser open
+    run(r, "open_url", url="https://example.com")
+    run(r, "open_url", url="https://example.org")
+    n = len(b.snapshot()["browser"]["tabs"])
+    assert run(r, "close_tab").ok and len(b.snapshot()["browser"]["tabs"]) == n - 1
+
+
+@case
 def t_send_message(r, b):
     assert not run(r, "send_message", to="Arsalan", text="hi").ok          # DANGEROUS: no confirm callback -> refused
     assert b.snapshot()["messages"]["sent"] == []
