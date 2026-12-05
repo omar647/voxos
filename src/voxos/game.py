@@ -168,6 +168,9 @@ class GameMode:
                 apply_hold(LONG_HOLD)
                 i += 1
                 continue
+            if w == "four" and i + 1 < n and _number(words, i + 1)[0] is not None:
+                i += 1                          # "hold right four two seconds": a misheard "for"
+                continue
             num, used = _number(words, i)
             if num is not None and moves:
                 after = words[i + used:i + used + 2]
@@ -228,3 +231,38 @@ def _number(words: list[str], i: int) -> tuple[float | None, int]:
     if w in ("to", "too", "for") and i + 1 < len(words) and words[i + 1] in ("times", "seconds", "second"):
         return float(NUMBERS[w]), 1
     return None, 0
+
+
+# words that change a move rather than name one ("hold right for two seconds", "a little left")
+MODIFIERS = ("hold", "holding", "keep", "going", "little", "bit", "tad", "slightly", "tap", "nudge", "lot", "lots",
+             "far", "long", "second", "seconds", "sec", "secs", "for")
+EXTRA = ("again", "repeat", "same", "more", "once")
+
+
+# Kept out of the recogniser's word list. "write" is a Whisper mishearing of "right" that a grammar recogniser doesn't
+# make. The rest are fillers a grammar recogniser snaps other speech onto: "click the start button" came out as "quick the
+# start button" and fired start; "up" came out as "okay". Left out, such speech becomes [unk] and goes to Whisper.
+GRAMMAR_EXCLUDE = {"write", "ok", "okay", "uh", "uhh", "um", "umm", "quick", "quickly", "like", "yeah", "so", "do", "it",
+                   "of", "key", "button", "arrow", "x", "an", "open", "door", "talk", "hit"}
+
+
+def parser_words() -> list[str]:
+    """Every word the game parser reads."""
+    words: set[str] = set()
+    for phrase in (*VERBS, *NUMBERS, *FILLER, *MODIFIERS, *EXTRA):
+        words.update(phrase.split())
+    return sorted(words)
+
+
+def vocabulary() -> list[str]:
+    """The word list for the restricted streaming recogniser (voice/game_listener.py): parser words minus fillers that
+    other speech gets snapped onto."""
+    return sorted(set(parser_words()) - GRAMMAR_EXCLUDE)
+
+
+def render(move: Move) -> str:
+    """A move as text the parser reads back to exactly that move: 'left', 'left 3 times', 'left for 1.5 seconds'."""
+    if move.hold:
+        one = f"{move.action} for {round(move.hold, 2):g} seconds"
+        return " ".join([one] * max(1, move.count))
+    return move.action if move.count == 1 else f"{move.action} {move.count} times"

@@ -27,6 +27,7 @@ $ ./voxos say "ok so open a terminal and start a new claude session in the openg
 
 ```
 mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from your app and folder names)
+       game mode: + streaming Vosk limited to game words, fires moves mid-sentence
   -> Router: VoxOS's own Transformer (MLX, 1.6M params, trained from scratch on this Mac)
        one forward pass = split into clauses + intent per clause + BIO slot spans; calibrated confidence
        confident & simple  -> RulePlanner (no LLM; ~2 ms end to end)
@@ -46,7 +47,7 @@ mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from you
 | Desktop control | `src/voxos/executors/` | The real Mac through the Accessibility tree, with screen vision (`src/voxos/vision/`: Apple Vision OCR, then a local vision model) as the fallback for games and canvas apps. A deterministic simulated desktop (14 apps with accessibility trees, a virtual filesystem and a shell subset) exposes the same interface, so the whole agent is testable without touching the real machine. |
 | Safety | `executors/safety.py` | A real shell parser that handles pipes, `$(...)`, backticks and redirects, with 175 adversarial commands in its tests. Risk comes from the arguments, not just the tool. `rm -rf ~` and `curl \| sh` are BLOCKED; Send, Delete and Pay buttons require confirmation; password fields are never typed into. Instruction-like text on screen is flagged and never executed. The agent loop also checks where text came from (`learn/guard.py`): a "read / summarize / what does it say" request can't change anything, and an action that copies text from the screen instead of from your words needs your explicit OK. |
 | Agent | `src/voxos/agent/` | Rules → Claude → Ollama fallback chain, replans after failures and observations, gives up when a step keeps failing, keeps track of what "it", "that app" and "the same folder" refer to. |
-| Voice | `src/voxos/voice/` | Energy + zero-crossing VAD with hangover and pre-roll, push-to-talk, interruptible TTS, barge-in. |
+| Voice | `src/voxos/voice/` | Energy + zero-crossing VAD with hangover and pre-roll, push-to-talk, interruptible TTS, barge-in. In game mode, a streaming grammar-limited recognizer is checked by an unrestricted one. |
 | Learning | `src/voxos/learn/` | Watch-me demonstrations, step verification, failure labels from your reactions, gated auto-retraining with rollback. |
 
 ## It learns from you, safely
@@ -130,18 +131,47 @@ is designed to close that gap.
 categories where it scores low (recovery, reference) are the ones designed to need reasoning, which is the LLM
 planner's job.
 
-**Game mode** (`src/voxos/game.py`): say "game mode," then "left left jump," "hold right for two seconds" or "turn
-left three times." A deterministic parser turns speech into key taps and holds in under a millisecond. Holds always
-release, even on errors, and game keys still go through the safety policy. Utterances end after a 150 ms pause in
-game mode, so moves fire fast. Anything that isn't a move ("open safari") goes through the normal pipeline.
+**Game mode** (`src/voxos/game.py`, `src/voxos/voice/game_listener.py`): say "game mode," then "left left jump,"
+"hold right for two seconds" or "turn left three times." A deterministic parser turns words into key taps and holds
+in under a millisecond. Holds always release, even on errors, and game keys still go through the safety policy.
 
-**Tests:** over 1,050 run by default in about 6 s, with no network, no microphone and no real desktop needed.
+In game mode, speech goes through a second, streaming recognizer as well as Whisper. Vosk (a small Kaldi model on the
+CPU) is limited to the ~130 game words and fires each move as soon as it is complete, while you're still talking:
+"left left jump" fires the first "left" as you start the second. A late "...three times" or "...for two seconds"
+adds to a move that already fired, even after a pause. A word-list-restricted recognizer snaps unrelated speech
+onto game words ("click the start button" came out as "play the start"). So an unrestricted Vosk recognizer runs
+alongside it as a check. If it hears a non-game word, the utterance goes to Whisper and the normal pipeline. Its
+own mishearings of game words ("john" for "jump", "cause" for "pause") are allowed. They were learned by
+`scripts/learn_game_aliases.py` from 15 macOS voices, and none of those voices is used in the tests below.
+
+Results on 90 game commands and 60 non-game commands, spoken by 5 macOS voices kept out of alias learning:
+
+| | Streaming Vosk + Whisper fallback | Whisper only |
+|---|---|---|
+| Moves exactly right | **86%** | 74% |
+| First move, measured from when you start speaking | **0.80 s** | 1.10 s |
+| Last move, measured from when you stop speaking (median) | 176 ms | 200 ms |
+| Non-game speech that fired a key | 2 / 60 | 0 / 60 |
+| CPU | 0.4 ms per 20 ms of audio (both recognizers) | |
+
+Whisper is fast on one-word clips, so a single move only gets a little faster. The gains are accuracy on short
+commands (Whisper hears "jump" as "job" and "duck" as "doc") and moves that fire while you're still speaking.
+
+Known limits:
+- Quickly repeated words ("up up") can merge into one.
+- A two-word non-game command with a pause in the middle ("click … play") is split by game mode's 150 ms
+  end-of-speech pause, and the lone "play" counts as a game word. Whisper-only game mode does the same.
+
+`--no-vosk` turns streaming off.
+
+**Tests:** over 1,270 run by default in about 4 s, with no network, no microphone and no real desktop needed.
 Opt-in suites:
 - `VOXOS_MAC_TESTS=1`: read-only checks against the real Mac.
 - `VOXOS_SLOW_TESTS=1`:
   - the full model retrain, which reproduces the metrics above,
   - a real retrain-and-gate cycle, and
-  - voice end to end: macOS `say` → Whisper → router → desktop state.
+  - voice end to end: macOS `say` → Whisper → router → desktop state, and
+  - streaming game mode: `say` → Vosk → moves.
 - `VOXOS_NET_TESTS=1`: the live Ollama planner.
 
 ## Run it
@@ -167,7 +197,8 @@ The real Mac needs these permissions for your terminal (or the app running VoxOS
 To use Claude as the planner, set `ANTHROPIC_API_KEY`. Without it, VoxOS runs fully offline on Ollama.
 
 Setup: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'`, then
-`ollama pull qwen2.5:7b` (and `ollama pull qwen2.5vl:3b` for screen vision).
+`ollama pull qwen2.5:7b` (and `ollama pull qwen2.5vl:3b` for screen vision). The Vosk game-mode model (~40 MB)
+downloads on the first `listen`.
 
 ## Limits (honest)
 

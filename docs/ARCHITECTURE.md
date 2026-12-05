@@ -7,6 +7,7 @@ passes a safety policy, and the whole agent is tested against a simulated deskto
 
 ```
 mic -> VAD -> STT (local Whisper) -> Transcript
+  game mode: + streaming Vosk (game words only, checked by an unrestricted Vosk)   voice/game_listener.py
   -> LocalRouter (our MLX model: clause split + intent + slots)          nlu/
        simple & confident -> RulePlanner (no LLM, ~ms)                    agent/rules.py
        else               -> OllamaPlanner (offline) | ClaudePlanner      agent/

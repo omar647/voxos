@@ -237,3 +237,39 @@ def test_fake_tts():
     assert t.speaking and t.spoken == ["a"]
     t.stop()
     assert not t.speaking and t.stops == 1
+
+
+def test_rapid_utterances_are_never_dropped():
+    """Regression: the worker could see an empty queue and exit just as on_text queued behind it (it believed the
+    worker was still alive), silently losing the utterance. Streaming game moves arrive microseconds apart. The
+    queue below pauses before reporting "empty" to hold that window open on every turn."""
+    import queue as q
+
+    class SlowEmpty(q.Queue):
+        def get_nowait(self):
+            try:
+                return super().get_nowait()
+            except q.Empty:
+                time.sleep(0.01)            # the worker decided "empty" and is preempted before it exits
+                raise
+
+    class Quick:
+        busy = False
+
+        def __init__(self):
+            self.handled = []
+
+        def handle(self, tr):
+            self.handled.append(tr.text)
+            return TurnResult(tr, None, [], [], "", True)
+
+    agent = Quick()
+    sess = VoiceSession(agent, FakeSTT([]), FakeTTS())
+    sess._pending = SlowEmpty()
+    for i in range(5):
+        sess.on_text(f"move {i}")
+        time.sleep(0.005)                   # lands inside the window
+    deadline = time.time() + 2
+    while len(agent.handled) < 5 and time.time() < deadline:
+        time.sleep(0.001)
+    assert agent.handled == [f"move {i}" for i in range(5)]

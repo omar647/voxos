@@ -305,6 +305,23 @@ def cmd_say(args) -> int:
     return 0 if tr.success else 1
 
 
+def make_game_listener(game, log=print):
+    """Streaming Vosk recogniser for game mode, or None (then game mode uses Whisper, as before)."""
+    try:
+        import vosk  # noqa: F401
+    except ImportError:
+        log("vosk not installed: game mode will use Whisper (uv pip install vosk for faster moves).")
+        return None
+    from voxos.voice.game_listener import StreamingGameListener, VoskRecognizer, ensure_model, vocabulary
+    path = ensure_model(log=log)
+    if path is None:
+        return None
+    listener = StreamingGameListener(game, lambda: VoskRecognizer(vocabulary(), path),
+                                     check_factory=lambda: VoskRecognizer(None, path))
+    listener.warmup()
+    return listener
+
+
 def cmd_listen(args) -> int:
     from voxos.voice.audio import MicStream
     from voxos.voice.session import VoiceSession
@@ -342,7 +359,11 @@ def cmd_listen(args) -> int:
     pr.p("Loading speech model...")
     stt.warmup()
     vad = EnergyVAD()
-    session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event)
+    listener = None
+    if getattr(agent, "game", None) is not None and not args.no_vosk:
+        listener = make_game_listener(agent.game, log=pr.p)
+    session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event,
+                           game_listener=listener)
     if getattr(agent, "game", None) is not None:
         # in game mode, end an utterance after a short pause so "left" fires fast
         normal, quick = vad.hangover_frames, max(1, round(150 / (vad.frame_s * 1000)))
@@ -429,6 +450,16 @@ def doctor_checks() -> list[tuple[str, bool, str]]:
         out.append(("mlx-whisper", ok, "installed" if ok else "uv pip install mlx-whisper"))
     except Exception as e:
         out.append(("mlx-whisper", False, str(e)))
+    try:
+        import importlib.util
+        from voxos.voice.game_listener import default_model_path
+        has = importlib.util.find_spec("vosk") is not None
+        model = (default_model_path() / "am").exists()
+        out.append(("Vosk (game mode)", has and model,
+                    "installed, model present" if has and model else
+                    ("uv pip install vosk" if not has else f"model downloads on first listen to {default_model_path()}")))
+    except Exception as e:
+        out.append(("Vosk (game mode)", False, str(e)))
     out.append(("say (TTS)", shutil.which("say") is not None, shutil.which("say") or "not found"))
     return out
 
@@ -464,6 +495,7 @@ def build_parser() -> argparse.ArgumentParser:
     li = sub.add_parser("listen", parents=[common], help="voice loop")
     li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
     li.add_argument("--stt-model", default="mlx-community/whisper-small.en-mlx")
+    li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
     li.add_argument("--voice", default=None, help="say -v voice")
     b = sub.add_parser("bench", parents=[common], help="run the benchmark on SimBackend")
     b.add_argument("--file", default=None)

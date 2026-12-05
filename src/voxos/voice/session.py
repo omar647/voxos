@@ -5,6 +5,9 @@ utterance is transcribed: "stop" / "cancel" / "never mind" cancels the running t
 handled after the current turn. While the agent is waiting on ask_user / a confirmation, the next utterance is the
 answer.
 
+Game mode: with a game_listener (voice/game_listener.py), every frame also goes to a streaming recogniser limited to
+game words, and moves are dispatched as soon as they are complete. An utterance it handled skips Whisper.
+
 Push-to-talk: pass push_to_talk=callable returning True while the talk key is held; audio is only listened to
 while held and the utterance closes on release.
 """
@@ -36,8 +39,9 @@ def parse_yes(text: str | None) -> bool:
 class VoiceSession:
     def __init__(self, agent, stt, tts, vad: EnergyVAD | None = None,
                  push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
-                 ask_timeout: float = 20.0, min_confidence: float = 0.0):
+                 ask_timeout: float = 20.0, min_confidence: float = 0.0, game_listener=None):
         self.agent = agent
+        self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
         self.stt = stt
         self.tts = tts
         self.vad = vad or EnergyVAD()
@@ -48,6 +52,7 @@ class VoiceSession:
         self.events: list[tuple[str, Any]] = []
         self.results: list = []
         self._worker: threading.Thread | None = None
+        self._running = False       # a worker owns the queue; set and cleared only under _lock
         self._pending: "queue.Queue[Transcript]" = queue.Queue()
         self._answers: "queue.Queue[str]" = queue.Queue()
         self._asking = threading.Event()
@@ -70,6 +75,9 @@ class VoiceSession:
         done = self.vad.feed(frame)
         if self.vad.in_speech and not self._was_in_speech:
             self._speech_started()
+        if self.game_listener is not None:
+            for text in self._listen_game(frame):
+                self._game_text(text)
         self._was_in_speech = self.vad.in_speech
         for u in done:
             self.on_utterance(u)
@@ -94,6 +102,17 @@ class VoiceSession:
     def on_utterance(self, u: Utterance | np.ndarray) -> Transcript | None:
         audio = u.audio if isinstance(u, Utterance) else np.asarray(u, dtype=np.float32)
         sr = u.sample_rate if isinstance(u, Utterance) else 16000
+        gl = self.game_listener
+        if gl is not None and gl.active:
+            try:
+                texts, handled = gl.end_utterance()
+            except Exception as e:
+                self._emit("error", f"game listener: {e}")
+                texts, handled = [], False
+            for text in texts:
+                self._game_text(text)
+            if handled:
+                return None
         tr = self.stt.transcribe(audio, sr)
         self._emit("transcript", tr)
         if not tr.text.strip() or tr.confidence < self.min_confidence:
@@ -123,12 +142,25 @@ class VoiceSession:
             self.tts.stop()
             self._start(tr)
 
+    def _listen_game(self, frame: np.ndarray) -> list[str]:
+        try:
+            return self.game_listener.feed(frame, speaking=self.vad.in_speech)
+        except Exception as e:      # a broken recogniser must not kill the voice loop; Whisper still works
+            self._emit("error", f"game listener: {e}")
+            self.game_listener = None
+            return []
+
+    def _game_text(self, text: str) -> None:
+        tr = Transcript(text, confidence=1.0)
+        self._emit("transcript", tr)
+        self.on_text(tr)
+
     @property
     def agent_busy(self) -> bool:
-        w = self._worker
-        return (w is not None and w.is_alive()) or bool(getattr(self.agent, "busy", False))
+        return self._running or bool(getattr(self.agent, "busy", False))
 
     def _start(self, tr: Transcript) -> None:
+        self._running = True        # caller holds _lock
         self._worker = threading.Thread(target=self._work, args=(tr,), daemon=True, name="voxos-agent")
         self._worker.start()
 
@@ -145,10 +177,13 @@ class VoiceSession:
                 reply = getattr(res, "spoken_reply", "")
                 if reply:
                     self.tts.speak(reply)
-            try:
-                tr = self._pending.get_nowait()
-            except queue.Empty:
-                return
+            # under the lock, so on_text can't queue an utterance between "queue empty" and "worker gone"
+            with self._lock:
+                try:
+                    tr = self._pending.get_nowait()
+                except queue.Empty:
+                    self._running = False
+                    return
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
         w = self._worker

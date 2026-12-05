@@ -13,6 +13,7 @@ dependencies = [
   "pyobjc-framework-Cocoa; sys_platform == 'darwin'",
   "pyobjc-framework-Vision; sys_platform == 'darwin'",
   "sounddevice>=0.5",
+  "vosk>=0.3.44",
 ]
 
 [project.optional-dependencies]
@@ -37,3 +38,6 @@ markers = [
   "slow: trains or loads a model (skipped unless VOXOS_SLOW_TESTS=1)",
   "net: calls a network API (skipped unless VOXOS_NET_TESTS=1)",
 ]
+
+[tool.setuptools.package-data]
+voxos = ["voice/*.json"]
