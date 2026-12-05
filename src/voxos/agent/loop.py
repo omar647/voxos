@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import parse_message
+from voxos.agent.messaging import split_message
 from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
@@ -176,9 +176,16 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
-        msg = parse_message(text) if text else None
-        if msg is not None:
-            return self._text_someone(tr, text, msg, t0, timings)
+        found = split_message(text, self._contacts()) if text else None
+        if found is not None:
+            pre, msg = found
+            if not pre:
+                return self._text_someone(tr, text, msg, t0, timings)
+            first = self._run(tr, pre, t0, token)           # "open safari and text Arsalan hi": the rest first
+            sent = self._text_someone(tr, text, msg, t0, timings)
+            reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
+            return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
+                                first.success and sent.success, t0, timings)
         router: RouterResult | None = None
         if self.router is not None and text:
             t = self.clock()
@@ -365,6 +372,13 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    def _contacts(self) -> list[str]:
+        fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)
+        try:
+            return list(fn()) if callable(fn) else []
+        except Exception:
+            return []
 
     # -- texting ----------------------------------------------------------------------------------------------------
     def _text_someone(self, tr, text, msg, t0, timings) -> TurnResult:

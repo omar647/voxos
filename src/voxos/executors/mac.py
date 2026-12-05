@@ -638,11 +638,30 @@ class MacBackend:
     def create_note(self, title: str, body: str = "") -> None:
         self.run_applescript(note_script(str(title), str(body or "")))
 
+    def _contacts_script(self, script: str) -> str:
+        """Run a Contacts script. Contacts refuses scripting until it is running (-600), so start it hidden first."""
+        def go():
+            return self.run_applescript(script)
+        if "Contacts" not in self.running_apps():
+            self._exec(["open", "-g", "-a", "Contacts"], timeout=10)    # -j (hidden) leaves it unscriptable
+            for _ in range(24):
+                if "Contacts" in self.running_apps():
+                    break
+                time.sleep(0.25)
+        for attempt in range(3):
+            try:
+                return go()
+            except BackendError as e:
+                if "-600" not in str(e) or attempt == 2:
+                    raise
+                time.sleep(1.0)
+        return ""
+
     def contact_names(self) -> list[str]:
         """Names of all people in Contacts (cached; needs the Contacts permission)."""
         if getattr(self, "_contact_names", None) is None:
             try:
-                out = self.run_applescript(CONTACT_NAMES_SCRIPT)
+                out = self._contacts_script(CONTACT_NAMES_SCRIPT)
                 self._contact_names = [n.strip() for n in out.split(", ") if n.strip() and n.strip() != "missing value"]
             except BackendError:
                 self._contact_names = []
@@ -653,13 +672,13 @@ class MacBackend:
         if _HANDLE.match(to):
             who, handle = to, to
         else:
-            found = self.run_applescript(contacts_lookup_script(to))
+            found = self._contacts_script(contacts_lookup_script(to))
             if not found.strip():       # no exact substring match: try names that sound alike
                 near = closest_names(to, self.contact_names())
                 if len(near) > 1:
                     raise BackendError(f"several contacts sound like {to!r}: {', '.join(near[:4])}. Say the full name")
                 if near:
-                    found = self.run_applescript(contacts_lookup_script(near[0]))
+                    found = self._contacts_script(contacts_lookup_script(near[0]))
             who, handle = pick_contact(to, found)
         self.run_applescript(message_script(handle, text))
         return who if who == handle else f"{who} ({handle})"

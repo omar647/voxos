@@ -371,3 +371,90 @@ def test_short_answer_accepted_at_low_confidence_while_asking():
     feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6)]))
     t.join(3)
     assert out == ["yes"]
+
+
+# -- wake word ------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("said,want", [
+    ("Vox, open Safari.", "open Safari."), ("Hey Vox open notes", "open notes"), ("VoxOS: quit spotify", "quit spotify"),
+    ("Vox OS turn it down", "turn it down"), ("Box, text Arsalan hi", "text Arsalan hi"), ("Vox.", ""), ("vox", ""),
+    ("Alexis, and she's pregnant.", None), ("I love the cute room.", None), ("Voxel art is cool", None),
+    ("open safari", None),
+])
+def test_strip_wake_word(said, want):
+    from voxos.voice.session import strip_wake_word
+    assert strip_wake_word(said) == want
+
+
+class Clock:
+    def __init__(self):
+        self.t = 100.0
+
+    def __call__(self):
+        return self.t
+
+
+def say_into(sess, n=1):
+    for _ in range(n):
+        feed_all(sess, np.concatenate([sil(0.3), tone(0.5), sil(0.6)]))
+        sess.wait_idle(2)
+
+
+def test_wake_word_filters_other_peoples_speech():
+    """Live: the mic test recorded the room ('Alexis, and she's pregnant'), and every bit of chatter became a request."""
+    agent, clock = FakeAgent(), Clock()
+    stt = FakeSTT(["Alexis, and she's pregnant.", "Be somebody I can get to, bro.", "Vox, open Safari."])
+    sess = VoiceSession(agent, stt, FakeTTS(), wake_words=True, clock=clock, echo_tail_s=0.0)
+    say_into(sess, 3)
+    assert agent.handled == ["open Safari."]
+    assert sum(k == "ignored" for k, _ in sess.events) == 2
+
+
+def test_follow_up_needs_no_wake_word_until_the_window_closes():
+    agent, clock = FakeAgent(), Clock()
+    stt = FakeSTT(["Vox open notes", "and make a note called ideas", "random chatter"])
+    sess = VoiceSession(agent, stt, FakeTTS(), wake_words=True, follow_up_s=8, clock=clock, echo_tail_s=0.0)
+    say_into(sess, 1)
+    clock.t += 5
+    say_into(sess, 1)                    # within 8 s of the reply: a follow-up
+    clock.t += 20
+    say_into(sess, 1)                    # long after: chatter again
+    assert agent.handled == ["open notes", "and make a note called ideas"]
+
+
+def test_wake_word_alone_answers_and_listens():
+    agent, clock, tts = FakeAgent(), Clock(), FakeTTS()
+    sess = VoiceSession(agent, FakeSTT(["Vox.", "open safari"]), tts, wake_words=True, clock=clock, echo_tail_s=0.0)
+    say_into(sess, 2)
+    assert tts.spoken[0] == "Yes?" and agent.handled == ["open safari"]
+
+
+def test_answers_and_game_moves_need_no_wake_word():
+    from voxos.game import GameMode
+    agent, clock = FakeAgent(), Clock()
+    agent.game = GameMode(active=True)
+    sess = VoiceSession(agent, FakeSTT(["left left jump"]), FakeTTS(), wake_words=True, clock=clock, echo_tail_s=0.0)
+    say_into(sess, 1)
+    assert agent.handled == ["left left jump"]
+    sess2 = VoiceSession(FakeAgent(), FakeSTT(["yes"]), FakeTTS(), wake_words=True, clock=Clock(), ask_timeout=3,
+                         echo_tail_s=0.0)
+    out = []
+    t = threading.Thread(target=lambda: out.append(sess2.ask("Send it?")))
+    t.start()
+    time.sleep(0.05)
+    say_into(sess2, 1)
+    t.join(3)
+    assert out == ["yes"]
+
+
+def test_unclear_confirmation_is_asked_again():
+    """Live: 'Text.' was taken as the answer to 'Should I...?' and counted as no."""
+    tts = FakeTTS()
+    sess = VoiceSession(FakeAgent(), FakeSTT([]), tts)
+    answers = iter(["Text.", "yes"])
+    sess.ask = lambda q: (tts.spoken.append(q), next(answers))[1]
+    assert sess.confirm("send it") is True
+    assert tts.spoken[-1] == "Sorry, was that a yes or a no?"
+    answers2 = iter(["mumble", "hmm"])
+    sess.ask = lambda q: next(answers2)
+    assert sess.confirm("send it") is False

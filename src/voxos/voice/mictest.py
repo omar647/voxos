@@ -87,6 +87,26 @@ def evaluate(clips: list[tuple[str, np.ndarray]], make_stt: Callable[[str], obje
     return out
 
 
+MATCH_WER = 0.6        # a clip no model gets within this of the prompt probably isn't the prompt
+MIN_VALID = 4
+
+
+def valid_clips(clips: list[tuple[str, np.ndarray]], results: list[dict], match_wer: float = MATCH_WER) -> list[int]:
+    """Indices of clips that sound like the line that was asked for. The first live mic test recorded people
+    talking nearby ("Alexis, and she's pregnant") instead, and picked a model based on that."""
+    return [i for i, (ref, _) in enumerate(clips)
+            if min(wer(ref, r["heard"][i]) for r in results) <= match_wer]
+
+
+def restrict(clips: list[tuple[str, np.ndarray]], results: list[dict], keep: list[int]) -> list[dict]:
+    """Results re-scored on the kept clips only."""
+    out = []
+    for r in results:
+        errs = [wer(clips[i][0], r["heard"][i]) for i in keep]
+        out.append({**r, "wer": float(np.mean(errs)) if errs else 1.0})
+    return out
+
+
 def choose(results: list[dict], max_latency_s: float = MAX_LATENCY_S) -> str:
     ok = [r for r in results if r["median_s"] <= max_latency_s] or results
     best = min(ok, key=lambda r: (round(r["wer"], 3), r["median_s"]))

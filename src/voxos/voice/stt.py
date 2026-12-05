@@ -11,7 +11,7 @@ import numpy as np
 
 from voxos.core.types import Transcript
 
-DEFAULT_VOCAB = ("VoxOS", "Terminal", "Safari", "Chrome", "Notes", "Finder", "Spotify", "Slack", "VS Code", "Claude",
+DEFAULT_VOCAB = ("Vox", "VoxOS", "Terminal", "Safari", "Chrome", "Notes", "Finder", "Spotify", "Slack", "VS Code", "Claude",
                  "Claude Code", "opengrid", "H100", "Messages", "Mail", "System Settings")
 
 

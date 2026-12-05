@@ -39,7 +39,47 @@ def _clean(body: str) -> str:
     return body
 
 
-def parse_message(text: str) -> tuple[str, str] | None:
+def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
+    """'Arsalanhi' -> ('Arsalan', 'hi'): Whisper sometimes glues the name and the message together. Splits where the
+    front sounds most like a contact's first name."""
+    import difflib
+    firsts = {n.split()[0].lower() for n in contacts if n.split()}
+    w = word.strip(",.").lower()
+    best = (0.0, 0)
+    for k in range(3, len(w)):
+        for fn in firsts:
+            r = difflib.SequenceMatcher(None, w[:k], fn).ratio()
+            if r > best[0]:
+                best = (r, k)
+    if best[0] >= 0.8:
+        k = best[1]
+        clean = word.strip(",.")
+        return clean[:k], clean[k:]
+    return None
+
+
+_OPEN_MESSAGES = re.compile(r"^(?:please\s+)?(?:open|launch|go to|pull up)\s+(?:the\s+)?(?:i\s?messages?|messages?)"
+                            r"(?:\s+app)?$", re.I)
+_CLAUSE_SPLIT = re.compile(r"\s*,?\s+(?:and then|and|then)\s+(?=(?:please\s+)?(?:text|message|imessage|send)\b)", re.I)
+
+
+def split_message(text: str, contacts: list[str] | None = None) -> tuple[str, tuple[str, str]] | None:
+    """('open safari', ('Arsalan', 'hi')) for 'open safari and text Arsalan hi'. The prefix is '' when there is none,
+    or when it only opens Messages (sending does that anyway). The message runs to the end of the utterance, so
+    'text mom I'm home and safe' keeps its 'and'."""
+    whole = parse_message(text, contacts)
+    if whole:
+        return "", whole
+    parts = _CLAUSE_SPLIT.split(text.strip(), maxsplit=1)
+    if len(parts) == 2:
+        msg = parse_message(parts[1], contacts)
+        if msg:
+            pre = parts[0].strip().rstrip(",.")
+            return ("" if _OPEN_MESSAGES.match(pre) else pre), msg
+    return None
+
+
+def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, str] | None:
     """(recipient, message) if the utterance is a request to text someone, else None."""
     t = text.strip().rstrip("!?").strip()
     for pat in (_EXPLICIT, _SEND_X_A):
@@ -52,6 +92,10 @@ def parse_message(text: str) -> tuple[str, str] | None:
     if not m:
         return None
     words = m.group("rest").split()
+    if len(words) == 1 and contacts:
+        glued = _unglue(words[0], contacts)
+        if glued and glued[1]:
+            return glued[0], _clean(glued[1])
     if len(words) < 2 or words[0].lower().strip(",.") in _NOT_A_NAME:
         return None
     n = 1

@@ -104,6 +104,9 @@ def test_mac_send_message_resolves_then_sends():
         def __init__(self):
             pass
 
+        def running_apps(self):
+            return ["Contacts"]
+
         def run_applescript(self, script):
             scripts.append(script)
             return "Arsalan Khan\t+15551234567" if "Contacts" in script else ""
@@ -134,6 +137,9 @@ def test_mac_fuzzy_lookup_when_no_exact_match():
         def __init__(self):
             self._contact_names = ["Arsalan Khan", "Nikhil Rao"]
 
+        def running_apps(self):
+            return ["Contacts"]
+
         def run_applescript(self, script):
             scripts.append(script)
             if "Contacts" in script and '"Arsalan Khan"' in script:
@@ -141,3 +147,63 @@ def test_mac_fuzzy_lookup_when_no_exact_match():
             return ""
 
     assert M().send_message("Arsalon", "hi") == "Arsalan Khan (+15551234567)"
+
+
+def test_glued_name_and_message_are_split():
+    """Live: Whisper wrote 'text Arsalanhi'."""
+    from voxos.agent.messaging import parse_message
+    assert parse_message("text Arsalanhi", ["Arslan Ahmed", "Nikhil Rao"]) == ("Arsalan", "hi")
+    assert parse_message("text Nikhilyo", ["Arslan Ahmed", "Nikhil Rao"]) == ("Nikhil", "yo")
+    assert parse_message("text Arsalanhi", []) is None
+    assert parse_message("text Zzzzqq", ["Arslan Ahmed"]) is None
+
+
+@pytest.mark.parametrize("said,pre,msg", [
+    ("Open iMessages and text Arsalan Hi.", "", ("Arsalan", "Hi")),
+    ("open messages then text mom I'm home", "", ("mom", "I'm home")),
+    ("open safari and text Arsalan hi", "open safari", ("Arsalan", "hi")),
+    ("text mom I'm home and safe", "", ("mom", "I'm home and safe")),
+    ("turn the volume down, then message dad call me", "turn the volume down", ("dad", "call me")),
+])
+def test_text_inside_a_bigger_request(said, pre, msg):
+    from voxos.agent.messaging import split_message
+    assert split_message(said, ["Arslan Ahmed"]) == (pre, msg)
+
+
+def test_compound_request_runs_both_parts():
+    from voxos.agent.rules import RulePlanner
+    from voxos.nlu.router import LocalRouter
+    b = SimBackend({"contacts": {"Arslan Ahmed": "+15551234567"}})
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda *a: True, sleep=lambda s: None)
+    agent = Agent(router=LocalRouter(), planners={"rules": RulePlanner()}, registry=reg, mode="rules")
+    r = agent.handle("open safari and text Arsalanhi")
+    assert r.success, r.spoken_reply
+    assert "Safari" in b.snapshot()["running"]
+    assert b.snapshot()["messages"]["sent"] == [{"to": "Arslan Ahmed (+15551234567)", "text": "hi"}]
+
+
+def test_contacts_is_started_when_it_is_not_running():
+    """Live: 'Contacts got an error: Application isn't running (-600)'."""
+    from voxos.executors.mac import MacBackend
+    calls = []
+
+    class M(MacBackend):
+        def __init__(self):
+            self.up = False
+
+        def running_apps(self):
+            return ["Contacts"] if self.up else []
+
+        def _exec(self, cmd, timeout=10, input=None):
+            calls.append(cmd)
+            if cmd[:1] == ["open"]:
+                self.up = True
+            return ""
+
+        def run_applescript(self, script, timeout=20):
+            if not self.up:
+                raise BackendError("execution error: Application isn't running. (-600)")
+            return "Arsalan Khan, Nikhil Rao"
+
+    assert M().contact_names() == ["Arsalan Khan", "Nikhil Rao"]
+    assert calls and calls[0][:2] == ["open", "-g"] and "-j" not in calls[0]

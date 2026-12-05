@@ -17,6 +17,7 @@ from __future__ import annotations
 import queue
 import re
 import threading
+import time
 from typing import Any, Callable, Iterable
 
 import numpy as np
@@ -30,6 +31,19 @@ _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|plea
 _NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|never ?mind|negative|wait)\b")
 
 
+_WAKE = re.compile(r"^\W*(?:(?:hey|hi|ok|okay|yo)[\s,]+)?(?:vox(?:\s?os)?|voxos|vocs|vocks|vox's|box|fox|vaux)\b[\s,.!?:-]*",
+                   re.I)
+
+
+def strip_wake_word(text: str) -> str | None:
+    """The request after a leading wake word ("Vox, open Safari" -> "open Safari"); '' for the wake word alone;
+    None when the utterance doesn't start with it."""
+    m = _WAKE.match(text or "")
+    if not m:
+        return None
+    return text[m.end():].strip()
+
+
 def parse_yes(text: str | None) -> bool:
     t = (text or "").lower()
     if _NO.search(t):
@@ -41,12 +55,19 @@ class VoiceSession:
     def __init__(self, agent, stt, tts, vad: EnergyVAD | None = None,
                  push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
                  ask_timeout: float = 20.0, min_confidence: float = 0.3, game_listener=None,
-                 full_duplex: bool = False, echo_tail_s: float = 0.4):
+                 full_duplex: bool = False, echo_tail_s: float = 0.4,
+                 wake_words: bool = False, follow_up_s: float = 8.0, clock: Callable[[], float] | None = None):
         self.agent = agent
         self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
         # Half duplex by default: on laptop speakers the mic hears VoxOS's own voice ("Should I...?" came back as the
         # answer to its own question). So the mic is ignored while it speaks and for echo_tail_s after. full_duplex
         # (headphones) keeps listening, which allows talking over it (barge-in).
+        # Wake word: in a room with other people talking, only requests that start with "Vox" count. For follow_up_s
+        # after a reply, and while answering a question, no wake word is needed.
+        self.wake_words = wake_words
+        self.follow_up_s = follow_up_s
+        self._clock = clock or time.monotonic
+        self._awake_until = 0.0
         self.full_duplex = full_duplex
         self.echo_tail_s = echo_tail_s
         self._mute_left = 0.0
@@ -146,9 +167,24 @@ class VoiceSession:
         if tr.confidence < floor:
             self._emit("ignored", (tr, f"unclear ({tr.confidence:.2f})"))
             return None
+        if self.wake_words and not self._asking.is_set() and not self._game_active():
+            rest = strip_wake_word(tr.text)
+            if rest is None and self._clock() > self._awake_until:
+                self._emit("ignored", (tr, 'no wake word (start with "Vox")'))
+                return None
+            if rest is not None:
+                if not rest:
+                    self._awake_until = self._clock() + self.follow_up_s
+                    self.tts.speak("Yes?")
+                    return None
+                tr = Transcript(rest, confidence=tr.confidence, started_at=tr.started_at, duration_s=tr.duration_s)
+            self._awake_until = self._clock() + self.follow_up_s
         self._emit("transcript", tr)
         self.on_text(tr)
         return tr
+
+    def _game_active(self) -> bool:
+        return bool(getattr(getattr(self.agent, "game", None), "active", False))
 
     def on_text(self, tr: Transcript | str) -> None:
         tr = tr if isinstance(tr, Transcript) else Transcript(tr)
@@ -207,6 +243,7 @@ class VoiceSession:
                 reply = getattr(res, "spoken_reply", "")
                 if reply:
                     self.tts.speak(reply)
+                self._awake_until = self._clock() + self.follow_up_s
             # under the lock, so on_text can't queue an utterance between "queue empty" and "worker gone"
             with self._lock:
                 try:
@@ -244,7 +281,18 @@ class VoiceSession:
         if "base risk" in reason or (tool and reason.startswith(tool)):
             reason = ""         # internal policy wording ("type_text (base risk)") isn't worth saying out loud
         q = f"Should I {tool.replace('_', ' ') + ': ' if tool else ''}{desc}?" + (f" {reason}." if reason else "")
-        return parse_yes(self.ask(q + " Say yes or no."))
+        prompt = q + " Say yes or no."
+        for _ in range(2):          # an unclear answer ("Text.") gets one more try instead of counting as no
+            ans = self.ask(prompt)
+            if ans is None:
+                return False
+            t = ans.lower()
+            if _NO.search(t):
+                return False
+            if _YES.search(t):
+                return True
+            prompt = "Sorry, was that a yes or a no?"
+        return False
 
     def _emit(self, kind: str, payload: Any) -> None:
         self.events.append((kind, payload))

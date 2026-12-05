@@ -59,3 +59,14 @@ def test_wav_round_trip(tmp_path):
 
 def test_phrases_use_a_real_contact_name():
     assert any("Nikhil" in p for p in mictest.phrases("Nikhil"))
+
+
+def test_recordings_of_other_people_are_not_scored():
+    """The first live mic test recorded the room; both models 'failed' on speech that wasn't the prompt."""
+    clips = [("open safari", None), ("quit spotify", None), ("take a screenshot", None)]
+    results = [{"model": "a", "heard": ["Open Safari.", "Alexis, and she's pregnant.", "take a screen shot"]},
+               {"model": "b", "heard": ["open safari", "And they're like, she's pregnant.", "take a screenshot"]}]
+    keep = mictest.valid_clips(clips, results)
+    assert keep == [0, 2]
+    scored = mictest.restrict(clips, results, keep)
+    assert scored[1]["wer"] == 0.0 and scored[0]["wer"] > 0

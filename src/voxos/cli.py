@@ -358,16 +358,15 @@ def cmd_listen(args) -> int:
 
     from voxos.voice.stt import DEFAULT_VOCAB
     folders = [os.path.basename(f.rstrip("/")) for f in agent.context.known_folders or []]
-    contacts: list[str] = []
     names_fn = getattr(getattr(agent.registry, "backend", None), "contact_names", None)
     if callable(names_fn):
-        pr.p("Reading contact names (so the speech model knows them)...")
-        contacts = list(dict.fromkeys(n.split()[0] for n in names_fn() if n.split()))[:40]
+        pr.p("Reading contact names (to match misheard names)...")
+        names_fn()      # cached; a Whisper prompt can't hold hundreds of names, so names are matched afterwards
     from voxos.voice.mictest import configured_model
     stt_model = args.stt_model or configured_model("mlx-community/whisper-large-v3-turbo")
     pr.p(c(f"Speech model: {stt_model.split('/')[-1]}", "dim", pr.color))
     stt = MlxWhisperSTT(model=stt_model,
-                        vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *contacts, *folders[:15]])))
+                        vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:15]])))
     pr.p("Loading speech model...")
     stt.warmup()
     vad = EnergyVAD()
@@ -375,7 +374,7 @@ def cmd_listen(args) -> int:
     if getattr(agent, "game", None) is not None and not args.no_vosk:
         listener = make_game_listener(agent.game, log=pr.p)
     session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event,
-                           game_listener=listener, full_duplex=args.barge_in)
+                           game_listener=listener, full_duplex=args.barge_in, wake_words=not args.no_wake)
     if getattr(agent, "game", None) is not None:
         # in game mode, end an utterance after a short pause so "left" fires fast
         normal, quick = vad.hangover_frames, max(1, round(150 / (vad.frame_s * 1000)))
@@ -388,7 +387,8 @@ def cmd_listen(args) -> int:
         agent.game.control = control_and_tune
     holder["s"] = session
     stop = threading.Event()
-    pr.p(c("Listening. Ctrl-C to quit.", "bold", pr.color))
+    pr.p(c("Listening. Ctrl-C to quit." + ("" if args.no_wake else ' Start each request with "Vox", e.g. "Vox, open Safari".'),
+           "bold", pr.color))
     try:
         with MicStream() as mic:
             session.run(mic.frames(stop), stop)
@@ -505,13 +505,25 @@ def cmd_mic_test(args) -> int:
     pr.p("\nComparing speech models on your recordings...")
     vocab = list(DEFAULT_VOCAB) + ([contact] if contact else [])
     results = mictest.evaluate(clips, lambda m: MlxWhisperSTT(model=m, vocabulary=vocab), log=pr.p)
+    keep = mictest.valid_clips(clips, results)
+    dropped = [clips[i][0] for i in range(len(clips)) if i not in keep]
+    results = mictest.restrict(clips, results, keep)
     pr.p("")
     for r in results:
         pr.p(f"  {r['model'].split('/')[-1]:26s} word error {r['wer']:6.1%}   median {r['median_s'] * 1000:5.0f} ms")
+    if dropped:
+        pr.p(c(f"\n  {len(dropped)} recording(s) didn't match the line at all (someone else talking, or a different "
+               f"phrase), so they weren't scored:", "yellow", pr.color))
+        for d in dropped:
+            pr.p(c(f"    - {d}", "yellow", pr.color))
     for (ref, _), *heard in zip(clips, *[r["heard"] for r in results]):
         pr.p(c(f"    said:  {ref}", "dim", pr.color))
         for r, h in zip(results, heard):
             pr.p(c(f"      {r['model'].split('/')[-1][:20]:20s} {h}", "dim", pr.color))
+    if len(keep) < mictest.MIN_VALID:
+        pr.p(c(f"\nOnly {len(keep)} usable recordings: not enough to choose a model, so nothing was changed. Try "
+               "again somewhere quieter, reading each line right after it appears.", "yellow", pr.color))
+        return 1
     best = mictest.choose(results)
     mictest.write_choice(best)
     pr.p(c(f"\nUsing {best.split('/')[-1]} from now on (saved to {mictest.CONFIG}).", "green", pr.color))
@@ -550,6 +562,9 @@ def build_parser() -> argparse.ArgumentParser:
     li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
     li.add_argument("--stt-model", default=None, help="Whisper model (default: the one `voxos mic-test` chose, "
                     "else whisper-large-v3-turbo)")
+    li.add_argument("--no-wake", action="store_true",
+                    help='act on everything heard (default: only requests starting with "Vox", for rooms with other '
+                         'people talking)')
     li.add_argument("--barge-in", action="store_true",
                     help="keep listening while VoxOS talks so you can interrupt it (use headphones, or it hears itself)")
     li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
