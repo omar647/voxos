@@ -35,6 +35,13 @@ LLM_ORDER = ("claude", "ollama")
 MODES = ("auto", "rules", "ollama", "claude")
 
 
+_DECLINE = re.compile(r"^\W*(?:no|nope|nah|never ?mind|cancel|stop|forget it|no thanks|nothing|none)\b", re.I)
+
+
+def _declines(answer) -> bool:
+    return isinstance(answer, str) and bool(_DECLINE.match(answer.strip()))
+
+
 def _signature(a: Action) -> str:
     return a.tool + json.dumps(a.args, sort_keys=True, default=str)
 
@@ -192,6 +199,7 @@ class Agent:
         errors: list[str] = []
         done_summary: str | None = None
         cancelled = limit_hit = stuck = False
+        done_sigs: set = set()
         failures: dict[str, int] = {}
 
         t = self.clock()
@@ -206,6 +214,8 @@ class Agent:
             plans.append(plan)
             self._emit("plan", plan)
             need_replan = finished = False
+            prior_sigs = set(done_sigs)     # repeats inside one plan are fine ("tab, tab"); across plans they loop
+            repeats = 0
             for action in plan.actions:
                 if token.cancelled:
                     cancelled = True
@@ -221,6 +231,10 @@ class Agent:
                 if failures.get(sig, 0) >= 2:      # the planner keeps proposing a step that keeps failing
                     stuck = True
                     break
+                spec = TOOLS.get(action.tool)
+                if sig in prior_sigs and not (spec is not None and spec.observes):
+                    repeats += 1                   # an earlier plan already did exactly this: skip it
+                    continue
                 t = self.clock()
                 step = self._execute(action)
                 timings["exec_ms"] += self._ms(t)
@@ -232,15 +246,24 @@ class Agent:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
                     break
-                spec = TOOLS.get(action.tool)
+                done_sigs.add(sig)
+                if action.tool == "ask_user" and _declines(step.output):
+                    done_summary, finished = "Okay, never mind.", True    # "no" to a clarifying question ends it
+                    break
                 if spec is not None and spec.observes and pname not in ("rules", "replay"):
                     need_replan = True
                     break
+            real = [a for a in plan.actions if a.tool != "done"]
+            if real and repeats == len(real):
+                finished = True                     # nothing new in this plan: the planner is going in circles
             if finished or cancelled or limit_hit or stuck or token.cancelled:
                 cancelled = cancelled or token.cancelled
                 break
-            if not need_replan and pname in ("rules", "replay"):
-                break
+            if not need_replan and (pname in ("rules", "replay") or not failures):
+                break       # every step ran, nothing new was observed and nothing failed: the plan is complete.
+                            # (The local LLM often omits "done", and asking it again made it repeat a search 8
+                            # times.) After a failure, the recovery plan may cover only the failed step ("open
+                            # Spotify on the web" without "play"), so ask again; the repeat guard stops loops.
             if replans >= self.max_replans:
                 limit_hit = True
                 break

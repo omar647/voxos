@@ -40,7 +40,7 @@ def parse_yes(text: str | None) -> bool:
 class VoiceSession:
     def __init__(self, agent, stt, tts, vad: EnergyVAD | None = None,
                  push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
-                 ask_timeout: float = 20.0, min_confidence: float = 0.0, game_listener=None,
+                 ask_timeout: float = 20.0, min_confidence: float = 0.3, game_listener=None,
                  full_duplex: bool = False, echo_tail_s: float = 0.4):
         self.agent = agent
         self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
@@ -138,9 +138,15 @@ class VoiceSession:
             if handled:
                 return None
         tr = self.stt.transcribe(audio, sr)
-        self._emit("transcript", tr)
-        if not tr.text.strip() or tr.confidence < self.min_confidence or is_junk(tr.text):
+        if not tr.text.strip() or is_junk(tr.text):
+            self._emit("ignored", (tr, "no words / noise"))
             return None
+        # a yes/no answer is short and often scores low; anything else needs real confidence
+        floor = 0.0 if self._asking.is_set() else self.min_confidence
+        if tr.confidence < floor:
+            self._emit("ignored", (tr, f"unclear ({tr.confidence:.2f})"))
+            return None
+        self._emit("transcript", tr)
         self.on_text(tr)
         return tr
 

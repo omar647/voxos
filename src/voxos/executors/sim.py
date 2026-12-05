@@ -784,12 +784,18 @@ class SimBackend:
             self.notes.pop(self.selected_note)
             self.selected_note = min(self.selected_note, len(self.notes) - 1)
 
+    def contact_names(self) -> list[str]:
+        return list(self.contacts)
+
     def send_message(self, to: str, text: str) -> str:
         if "Messages" not in self.installed:
             raise BackendError("Messages is not installed")
         to = str(to).strip()
         if self.contacts:
             hits = [n for n in self.contacts if to.lower() in n.lower()]
+            if not hits:
+                from voxos.executors.mac import closest_names
+                hits = closest_names(to, list(self.contacts))
             if not hits:
                 raise BackendError(f"no contact named {to!r} with a phone number or email")
             if len(hits) > 1 and not any(n.lower() == to.lower() for n in hits):

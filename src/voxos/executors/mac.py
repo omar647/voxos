@@ -142,6 +142,25 @@ def contacts_lookup_script(name: str) -> str:
             "end tell")
 
 
+CONTACT_NAMES_SCRIPT = 'tell application "Contacts" to get name of every person'
+
+
+def closest_names(name: str, names: list[str], cutoff: float = 0.72) -> list[str]:
+    """Contact names that sound like `name`: speech-to-text spells names wrong ('ARSALON' for 'Arsalan')."""
+    import difflib
+    key = name.lower().strip()
+    scored = []
+    for full in names:
+        parts = [full.lower()] + full.lower().split()
+        best = max(difflib.SequenceMatcher(None, key, p).ratio() for p in parts)
+        if best >= cutoff:
+            scored.append((best, full))
+    scored.sort(key=lambda x: -x[0])
+    if len(scored) > 1 and scored[0][0] - scored[1][0] >= 0.12:
+        return [scored[0][1]]           # one clearly closest
+    return [n for _, n in scored]
+
+
 def pick_contact(name: str, lookup_output: str) -> tuple[str, str]:
     """(full name, handle) from contacts_lookup_script output; BackendError if none or ambiguous."""
     rows = [line.split("\t", 1) for line in lookup_output.splitlines() if "\t" in line]
@@ -619,12 +638,29 @@ class MacBackend:
     def create_note(self, title: str, body: str = "") -> None:
         self.run_applescript(note_script(str(title), str(body or "")))
 
+    def contact_names(self) -> list[str]:
+        """Names of all people in Contacts (cached; needs the Contacts permission)."""
+        if getattr(self, "_contact_names", None) is None:
+            try:
+                out = self.run_applescript(CONTACT_NAMES_SCRIPT)
+                self._contact_names = [n.strip() for n in out.split(", ") if n.strip() and n.strip() != "missing value"]
+            except BackendError:
+                self._contact_names = []
+        return self._contact_names
+
     def send_message(self, to: str, text: str) -> str:
         to = str(to).strip()
         if _HANDLE.match(to):
             who, handle = to, to
         else:
-            who, handle = pick_contact(to, self.run_applescript(contacts_lookup_script(to)))
+            found = self.run_applescript(contacts_lookup_script(to))
+            if not found.strip():       # no exact substring match: try names that sound alike
+                near = closest_names(to, self.contact_names())
+                if len(near) > 1:
+                    raise BackendError(f"several contacts sound like {to!r}: {', '.join(near[:4])}. Say the full name")
+                if near:
+                    found = self.run_applescript(contacts_lookup_script(near[0]))
+            who, handle = pick_contact(to, found)
         self.run_applescript(message_script(handle, text))
         return who if who == handle else f"{who} ({handle})"
 

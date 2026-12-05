@@ -178,6 +178,7 @@ Opt-in suites:
 
 ```bash
 ./voxos doctor                                   # permissions, mic, Ollama, model, Whisper
+./voxos mic-test                                 # read 8 commands aloud; picks the speech model for your voice
 ./voxos text                                     # type requests (simulated desktop by default: safe)
 ./voxos say "open notes and make a note called ideas" --snapshot
 ./voxos listen --backend mac                     # the real thing: talk to your Mac

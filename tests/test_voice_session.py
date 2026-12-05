@@ -341,3 +341,33 @@ def test_full_duplex_still_allows_barge_in():
     tts.speak("a long reply")
     feed_all(sess, np.concatenate([sil(0.3), tone(0.4)]))
     assert ("barge_in", None) in sess.events and not tts.speaking
+
+
+def test_low_confidence_is_ignored_and_reported():
+    """Live: 'Thank you. (0.11)' and 'Ooh. (0.21)' reached the planner, which invented actions for them."""
+    class Low(FakeSTT):
+        def transcribe(self, audio, sample_rate=16000):
+            tr = super().transcribe(audio, sample_rate)
+            return Transcript(tr.text, confidence=0.2)
+
+    agent = FakeAgent()
+    sess = VoiceSession(agent, Low(["open safari"]), FakeTTS())
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.5), sil(0.6)]))
+    assert sess.wait_idle(2) and agent.handled == []
+    assert [k for k, _ in sess.events] == ["ignored"]
+
+
+def test_short_answer_accepted_at_low_confidence_while_asking():
+    class Low(FakeSTT):
+        def transcribe(self, audio, sample_rate=16000):
+            tr = super().transcribe(audio, sample_rate)
+            return Transcript(tr.text, confidence=0.2)
+
+    sess = VoiceSession(FakeAgent(), Low(["yes"]), FakeTTS(), ask_timeout=3, echo_tail_s=0.0)
+    out = []
+    t = threading.Thread(target=lambda: out.append(sess.ask("Send it?")))
+    t.start()
+    time.sleep(0.05)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6)]))
+    t.join(3)
+    assert out == ["yes"]

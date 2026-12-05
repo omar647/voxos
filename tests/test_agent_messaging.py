@@ -113,3 +113,31 @@ def test_mac_send_message_resolves_then_sends():
     scripts.clear()
     assert M().send_message("+1 555 123 4567", "yo") == "+1 555 123 4567"
     assert len(scripts) == 1                    # a number needs no Contacts lookup
+
+
+def test_misheard_name_matches_the_closest_contact():
+    """Live: Whisper wrote 'ARSALON' / 'Arslan'; an exact-substring lookup found nobody."""
+    b = SimBackend({"contacts": {"Arsalan Khan": "+15551234567", "Nikhil Rao": "+15550000000"}})
+    agent, _ = agent_on(b, True)
+    assert agent.handle("Text ARSALON hi").success
+    assert agent.handle("text Nikil see you soon").success
+    sent = b.snapshot()["messages"]["sent"]
+    assert [m["to"] for m in sent] == ["Arsalan Khan (+15551234567)", "Nikhil Rao (+15550000000)"]
+    assert not agent.handle("text Bob hi").success
+
+
+def test_mac_fuzzy_lookup_when_no_exact_match():
+    from voxos.executors.mac import MacBackend
+    scripts = []
+
+    class M(MacBackend):
+        def __init__(self):
+            self._contact_names = ["Arsalan Khan", "Nikhil Rao"]
+
+        def run_applescript(self, script):
+            scripts.append(script)
+            if "Contacts" in script and '"Arsalan Khan"' in script:
+                return "Arsalan Khan\t+15551234567"
+            return ""
+
+    assert M().send_message("Arsalon", "hi") == "Arsalan Khan (+15551234567)"

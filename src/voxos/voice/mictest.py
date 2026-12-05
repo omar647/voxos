@@ -1,0 +1,128 @@
+"""`voxos mic-test`: pick the speech model on your own voice, mic and room instead of on synthetic speech.
+
+You read a few short commands aloud. Each one is saved to ~/.voxos/mic_test/. Then every candidate Whisper model
+transcribes all of them, and the word error rate (WER) and latency are printed. The most accurate model whose median
+latency is acceptable is written to ~/.voxos/config.json, and `voxos listen` uses it from then on.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import wave
+from pathlib import Path
+from typing import Callable, Iterable
+
+import numpy as np
+
+CANDIDATES = ("mlx-community/whisper-small.en-mlx", "mlx-community/whisper-large-v3-turbo")
+CONFIG = Path.home() / ".voxos" / "config.json"
+OUT_DIR = Path.home() / ".voxos" / "mic_test"
+MAX_LATENCY_S = 1.2       # a slower model has to be clearly better to be worth the wait
+
+
+def phrases(contact: str | None = None) -> list[str]:
+    name = contact or "Arsalan"
+    return [
+        "open safari and search for b200 prices",
+        f"text {name} hi I'm running late",
+        "turn the volume down to twenty",
+        "open a new terminal and start claude in opengrid",
+        "make a note called groceries",
+        "what's on the screen",
+        "quit spotify",
+        "take a screenshot",
+    ]
+
+
+def words(text: str) -> list[str]:
+    t = text.lower().replace("’", "'")
+    t = re.sub(r"\b20\b", "twenty", t)
+    return re.findall(r"[a-z0-9']+", t)
+
+
+def wer(ref: str, hyp: str) -> float:
+    """Word error rate: word-level edit distance divided by the reference length."""
+    r, h = words(ref), words(hyp)
+    d = list(range(len(h) + 1))
+    for i in range(1, len(r) + 1):
+        prev, d[0] = d[0], i
+        for j in range(1, len(h) + 1):
+            cur = min(d[j] + 1, d[j - 1] + 1, prev + (r[i - 1] != h[j - 1]))
+            prev, d[j] = d[j], cur
+    return d[len(h)] / max(1, len(r))
+
+
+def save_wav(path: Path, audio: np.ndarray, sr: int = 16000) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(sr)
+        w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+def load_wav(path: Path) -> np.ndarray:
+    with wave.open(str(path)) as w:
+        return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+
+
+def evaluate(clips: list[tuple[str, np.ndarray]], make_stt: Callable[[str], object],
+             models: Iterable[str] = CANDIDATES, log: Callable[[str], None] = print) -> list[dict]:
+    """[{model, wer, median_s, heard: [...]}] for each model over the clips (reference text, audio)."""
+    out = []
+    for m in models:
+        log(f"  transcribing with {m.split('/')[-1]}...")
+        stt = make_stt(m)
+        getattr(stt, "warmup", lambda: None)()
+        errs, times, heard = [], [], []
+        for ref, audio in clips:
+            t = time.perf_counter()
+            text = stt.transcribe(audio, 16000).text
+            times.append(time.perf_counter() - t)
+            errs.append(wer(ref, text))
+            heard.append(text)
+        out.append({"model": m, "wer": float(np.mean(errs)), "median_s": float(np.median(times)), "heard": heard})
+    return out
+
+
+def choose(results: list[dict], max_latency_s: float = MAX_LATENCY_S) -> str:
+    ok = [r for r in results if r["median_s"] <= max_latency_s] or results
+    best = min(ok, key=lambda r: (round(r["wer"], 3), r["median_s"]))
+    return best["model"]
+
+
+def write_choice(model: str, path: Path = CONFIG) -> None:
+    cfg = json.loads(path.read_text()) if path.exists() else {}
+    cfg["stt_model"] = model
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(cfg, indent=1) + "\n")
+
+
+def configured_model(default: str, path: Path = CONFIG) -> str:
+    try:
+        return json.loads(path.read_text()).get("stt_model") or default
+    except (OSError, ValueError):
+        return default
+
+
+def record_one(prompt_fn: Callable[[], None], timeout_s: float = 12.0) -> np.ndarray | None:
+    """Record one utterance from the mic: from speech onset until a pause."""
+    from voxos.voice.audio import MicStream
+    from voxos.voice.vad import EnergyVAD
+    import threading
+    vad = EnergyVAD(hangover_ms=700)
+    stop = threading.Event()
+    deadline = time.time() + timeout_s
+    with MicStream() as mic:
+        for _ in range(15):                     # ~0.3 s to learn the room's noise floor
+            next(mic.frames(stop), None)
+        prompt_fn()
+        for f in mic.frames(stop):
+            for u in vad.feed(f):
+                return u.audio
+            if time.time() > deadline:
+                break
+    u = vad.flush()
+    return u.audio if u is not None else None

@@ -154,11 +154,45 @@ def test_observing_tool_triggers_replan_and_rest_of_plan_is_replanned():
     assert llm.replan_calls[0][0].output == {"exit_code": 0, "stdout": "", "stderr": ""}
 
 
-def test_exhausted_llm_plan_without_done_asks_for_more_then_stops():
+def test_llm_plan_without_done_is_complete_when_nothing_was_observed():
+    """Live bug: asking the local LLM for more after a finished plan made it repeat the same search 8 times."""
     llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes")]], replans=[None])
     agent, _ = make(None, {"ollama": llm})
     res = agent.handle("open notes")
-    assert res.success and len(llm.replan_calls) == 1
+    assert res.success and len(llm.replan_calls) == 0
+
+
+def test_replan_repeating_a_finished_action_stops():
+    llm = ScriptedPlanner("ollama", plans=[[A("web_search", query="salon"), A("read_ui", app="Safari")]],
+                          replans=[[A("web_search", query="salon")] for _ in range(8)])
+    agent, reg = make(None, {"ollama": llm})
+    res = agent.handle("search salon")
+    searches = [c for c in reg.calls if c.tool == "web_search"]
+    assert len(searches) == 1 and len(llm.replan_calls) == 1
+
+
+def test_after_a_failure_the_llm_is_asked_to_finish_the_job():
+    """Benchmark rec-spotify-play: the recovery plan only replaced the failed step; 'play' still had to happen."""
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="NoSuchApp"), A("media", action="play")]],
+                          replans=[[A("open_url", url="https://open.spotify.com")], [A("media", action="play")], None])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("open nosuchapp and play music")
+    assert [c.tool for c in reg.calls][-1] == "media"
+
+
+def test_repeats_inside_one_plan_are_allowed():
+    llm = ScriptedPlanner("ollama", plans=[[A("press_keys", keys="tab"), A("press_keys", keys="tab"), A("done", summary="ok")]])
+    agent, reg = make(None, {"ollama": llm})
+    assert agent.handle("press tab twice").success and len(reg.calls) == 2
+
+
+def test_no_to_a_clarifying_question_ends_the_turn():
+    llm = ScriptedPlanner("ollama", plans=[[A("ask_user", question="Open the salon website?")]],
+                          replans=[[A("ask_user", question="Something else?")] for _ in range(5)])
+    agent, reg = make(None, {"ollama": llm})
+    agent.ask = lambda q: "No."
+    res = agent.handle("our salon")
+    assert len(llm.replan_calls) == 0 and "never mind" in res.spoken_reply.lower()
 
 
 def test_max_steps_bound():

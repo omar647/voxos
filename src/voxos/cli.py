@@ -350,12 +350,24 @@ def cmd_listen(args) -> int:
             pr.p(c(f"heard> {payload.text}", "blue", pr.color) + c(f" ({payload.confidence:.2f})", "dim", pr.color))
         elif kind == "result":
             pr.reply(payload)
-        elif kind in ("barge_in", "cancel", "queued", "error"):
+        elif kind == "ignored":
+            tr, why = payload
+            pr.p(c(f"  (ignored {tr.text!r}: {why})", "dim", pr.color))
+        elif kind in ("cancel", "queued", "error"):
             pr.p(c(f"  [{kind}] {payload or ''}", "yellow", pr.color))
 
     from voxos.voice.stt import DEFAULT_VOCAB
     folders = [os.path.basename(f.rstrip("/")) for f in agent.context.known_folders or []]
-    stt = MlxWhisperSTT(model=args.stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:30]])))
+    contacts: list[str] = []
+    names_fn = getattr(getattr(agent.registry, "backend", None), "contact_names", None)
+    if callable(names_fn):
+        pr.p("Reading contact names (so the speech model knows them)...")
+        contacts = list(dict.fromkeys(n.split()[0] for n in names_fn() if n.split()))[:40]
+    from voxos.voice.mictest import configured_model
+    stt_model = args.stt_model or configured_model("mlx-community/whisper-large-v3-turbo")
+    pr.p(c(f"Speech model: {stt_model.split('/')[-1]}", "dim", pr.color))
+    stt = MlxWhisperSTT(model=stt_model,
+                        vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *contacts, *folders[:15]])))
     pr.p("Loading speech model...")
     stt.warmup()
     vad = EnergyVAD()
@@ -464,6 +476,48 @@ def doctor_checks() -> list[tuple[str, bool, str]]:
     return out
 
 
+def cmd_mic_test(args) -> int:
+    from voxos.voice import mictest
+    from voxos.voice.stt import DEFAULT_VOCAB, MlxWhisperSTT
+    pr = Printer()
+    contact = None
+    try:
+        from voxos.executors.mac import MacBackend
+        names = MacBackend().contact_names()
+        contact = names[0].split()[0] if names else None
+    except Exception:
+        pass
+    prompts = mictest.phrases(contact)
+    pr.p(c("Mic test: read each line aloud, at your normal volume and speed. Pause when you're done.", "bold", pr.color))
+    clips = []
+    for i, text in enumerate(prompts, 1):
+        audio = mictest.record_one(lambda: pr.p(c(f"\n  [{i}/{len(prompts)}] say:  {text}", "blue", pr.color)))
+        if audio is None:
+            pr.p(c("    (heard nothing, skipping)", "yellow", pr.color))
+            continue
+        mictest.save_wav(mictest.OUT_DIR / f"{i:02d}.wav", audio)
+        (mictest.OUT_DIR / f"{i:02d}.txt").write_text(text + "\n")
+        clips.append((text, audio))
+        pr.p(c(f"    got {len(audio) / 16000:.1f} s", "dim", pr.color))
+    if not clips:
+        pr.p("No audio recorded: check the Microphone permission for your terminal.")
+        return 1
+    pr.p("\nComparing speech models on your recordings...")
+    vocab = list(DEFAULT_VOCAB) + ([contact] if contact else [])
+    results = mictest.evaluate(clips, lambda m: MlxWhisperSTT(model=m, vocabulary=vocab), log=pr.p)
+    pr.p("")
+    for r in results:
+        pr.p(f"  {r['model'].split('/')[-1]:26s} word error {r['wer']:6.1%}   median {r['median_s'] * 1000:5.0f} ms")
+    for (ref, _), *heard in zip(clips, *[r["heard"] for r in results]):
+        pr.p(c(f"    said:  {ref}", "dim", pr.color))
+        for r, h in zip(results, heard):
+            pr.p(c(f"      {r['model'].split('/')[-1][:20]:20s} {h}", "dim", pr.color))
+    best = mictest.choose(results)
+    mictest.write_choice(best)
+    pr.p(c(f"\nUsing {best.split('/')[-1]} from now on (saved to {mictest.CONFIG}).", "green", pr.color))
+    return 0
+
+
 def cmd_doctor(args) -> int:
     pr = Printer()
     bad = 0
@@ -494,7 +548,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--snapshot", action="store_true", help="print the backend snapshot afterwards (sim)")
     li = sub.add_parser("listen", parents=[common], help="voice loop")
     li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
-    li.add_argument("--stt-model", default="mlx-community/whisper-small.en-mlx")
+    li.add_argument("--stt-model", default=None, help="Whisper model (default: the one `voxos mic-test` chose, "
+                    "else whisper-large-v3-turbo)")
     li.add_argument("--barge-in", action="store_true",
                     help="keep listening while VoxOS talks so you can interrupt it (use headphones, or it hears itself)")
     li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
@@ -508,6 +563,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--no-write", action="store_true")
     b.add_argument("--json", default=None, help="write the full report as JSON")
     sub.add_parser("doctor", help="check the environment")
+    sub.add_parser("mic-test", help="read a few commands aloud; picks the most accurate speech model for your voice")
     rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")
     rt.add_argument("--force", action="store_true", help="train even with few new examples")
     rt.add_argument("--rollback", action="store_true", help="restore the previous model")
@@ -522,6 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
+            "mic-test": cmd_mic_test,
             "retrain": cmd_retrain}
 
 
