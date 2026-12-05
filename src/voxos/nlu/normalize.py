@@ -1,0 +1,208 @@
+"""Post-processing of slot values: spoken numbers -> digits, "google dot com" -> "google.com", key names -> "cmd+t",
+fuzzy app-name canonicalization, filler stripping. Every function is idempotent (normalize(normalize(x)) ==
+normalize(x)), which the metrics rely on when comparing predictions to gold.
+"""
+
+from __future__ import annotations
+
+import difflib
+import re
+
+DEFAULT_APPS: tuple[str, ...] = (
+    "Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
+    "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude",
+)
+
+# spoken alias -> canonical name (only used when the canonical is in the known-app list, or for well-known apps)
+APP_ALIASES: dict[str, str] = {
+    "chrome": "Google Chrome", "google chrome": "Google Chrome", "chrome browser": "Google Chrome",
+    "vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "visual studio": "Visual Studio Code",
+    "code": "Visual Studio Code", "visual studio code": "Visual Studio Code", "v s code": "Visual Studio Code",
+    "settings": "System Settings", "system preferences": "System Settings", "preferences": "System Settings",
+    "imessage": "Messages", "i message": "Messages", "text messages": "Messages",
+    "apple music": "Music", "itunes": "Music", "apple mail": "Mail", "email": "Mail", "apple notes": "Notes",
+    "the terminal": "Terminal", "terminal app": "Terminal", "claude desktop": "Claude", "claude app": "Claude",
+    "iterm": "iTerm", "iterm2": "iTerm", "iterm two": "iTerm", "word": "Microsoft Word", "excel": "Microsoft Excel",
+    "powerpoint": "Microsoft PowerPoint", "teams": "Microsoft Teams", "one password": "1Password",
+    "x code": "Xcode", "face time": "FaceTime", "app store": "App Store", "text edit": "TextEdit",
+}
+
+FILLERS = frozenset("um umm uh uhh uhm er erm ah hmm hm like mm".split())
+FILLER_PHRASES = ("you know", "i mean", "so yeah", "kind of", "sort of")
+
+ONES = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen "
+        "seventeen eighteen nineteen").split()
+TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fourty": 40, "fifty": 50, "sixty": 60, "seventy": 70,
+        "eighty": 80, "ninety": 90}
+SPECIAL_LEVELS = {"half": 50, "halfway": 50, "max": 100, "maximum": 100, "full": 100, "full blast": 100,
+                  "all the way": 100, "a quarter": 25, "quarter": 25, "nothing": 0, "zero": 0, "min": 0,
+                  "minimum": 0, "three quarters": 75}
+
+
+def words_to_int(s: str) -> int | None:
+    """'fifty' -> 50, 'twenty five' / 'twenty-five' -> 25, 'a hundred' -> 100, '50' / '50%' -> 50, 'half' -> 50."""
+    s = s.lower().strip().replace("-", " ").replace("%", " ").replace("percent", " ")
+    s = re.sub(r"\s+", " ", s).strip()
+    if not s:
+        return None
+    if s in SPECIAL_LEVELS:
+        return SPECIAL_LEVELS[s]
+    if re.fullmatch(r"\d+(\.\d+)?", s):
+        return int(round(float(s)))
+    words = [w for w in s.split() if w not in ("a", "and", "like", "about", "around", "uh", "um")]
+    if not words:
+        return None
+    total, cur, seen = 0, 0, False
+    for w in words:
+        if w in ("hundred",):
+            cur = (cur or 1) * 100
+            seen = True
+        elif w in ONES or w in TENS:
+            cur += ONES.index(w) if w in ONES else TENS[w]
+            seen = True
+        elif w.isdigit():
+            cur += int(w)
+            seen = True
+        else:
+            return None
+    total += cur
+    return total if seen else None
+
+
+def strip_fillers(s: str) -> str:
+    out = s.strip()
+    changed = True
+    while changed:
+        changed = False
+        low = out.lower()
+        for p in FILLER_PHRASES:
+            if low.startswith(p + " ") or low == p:
+                out, changed = out[len(p):].strip(), True
+                break
+            if low.endswith(" " + p):
+                out, changed = out[: -len(p)].strip(), True
+                break
+        if changed:
+            continue
+        parts = out.split()
+        if parts and parts[0].lower().strip(",.") in FILLERS and len(parts) > 1:
+            out, changed = " ".join(parts[1:]), True
+        elif parts and parts[-1].lower().strip(",.") in FILLERS and len(parts) > 1:
+            out, changed = " ".join(parts[:-1]), True
+    return out.strip(" ,.;!?")
+
+
+def normalize_level(s: str) -> str:
+    n = words_to_int(s)
+    if n is None:
+        return s.strip()
+    return str(max(0, min(100, n)))
+
+
+def _spoken_symbols(s: str, table: tuple[tuple[str, str], ...]) -> str:
+    for word, sym in table:
+        s = re.sub(rf"\s*\b{word}\b\s*", sym, s)
+    return s
+
+
+def normalize_url(s: str) -> str:
+    u = _spoken_symbols(s.lower().strip(), (("dot", "."), ("slash", "/"), ("colon", ":"), ("dash", "-"),
+                                            ("hyphen", "-"), ("underscore", "_"), ("period", ".")))
+    return re.sub(r"\s+", "", u).strip(".,")
+
+
+KEY_NAMES = {
+    "command": "cmd", "cmd": "cmd", "commands": "cmd", "control": "ctrl", "ctrl": "ctrl", "option": "option",
+    "alt": "option", "opt": "option", "shift": "shift", "function": "fn", "fn": "fn",
+    "return": "return", "enter": "return", "escape": "escape", "esc": "escape", "tab": "tab", "space": "space",
+    "spacebar": "space", "delete": "delete", "backspace": "delete", "up": "up", "down": "down", "left": "left",
+    "right": "right", "home": "home", "end": "end",
+}
+_MODS = ("cmd", "ctrl", "option", "shift", "fn")
+
+
+def normalize_keys(s: str) -> str:
+    t = s.lower().replace("+", " ").replace(" plus ", " ").replace("-", " ")
+    words = [w for w in t.split() if w not in ("the", "key", "keys", "arrow", "button", "and", "plus")]
+    out = []
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if w == "page" and i + 1 < len(words) and words[i + 1] in ("up", "down"):
+            out.append("page" + words[i + 1])
+            i += 2
+            continue
+        if w in KEY_NAMES:
+            out.append(KEY_NAMES[w])
+        elif w in ONES[:10]:
+            out.append(str(ONES.index(w)))
+        else:
+            out.append(w)
+        i += 1
+    mods = [m for m in _MODS if m in out]
+    rest = [w for w in out if w not in _MODS]
+    return "+".join(mods + rest)
+
+
+def normalize_command(s: str) -> str:
+    c = " " + s.strip() + " "
+    c = re.sub(r" dash dash (?=\w)", " --", c)
+    c = re.sub(r" dash (?=\w)", " -", c)
+    return re.sub(r"\s+", " ", c).strip()
+
+
+def normalize_path(s: str) -> str:
+    p = _spoken_symbols(s.strip(), (("slash", "/"), ("tilde", "~")))
+    return re.sub(r"\s*/\s*", "/", p).strip()
+
+
+class Normalizer:
+    def __init__(self, known_apps: tuple[str, ...] | list[str] = DEFAULT_APPS, app_cutoff: float = 0.8):
+        self.known_apps = tuple(known_apps)
+        self.cutoff = app_cutoff
+        self._lower = {a.lower(): a for a in self.known_apps}
+
+    def app(self, s: str) -> str:
+        raw = re.sub(r"\s+", " ", s.strip(" ,.;!?")).strip()
+        key = raw.lower()
+        key = re.sub(r"^(the|my)\s+", "", key)
+        key = re.sub(r"\s+(app|application)$", "", key)
+        if key in self._lower:
+            return self._lower[key]
+        if key in APP_ALIASES:
+            return APP_ALIASES[key]
+        compact = key.replace(" ", "")
+        for low, canon in self._lower.items():
+            if low.replace(" ", "") == compact:
+                return canon
+        m = difflib.get_close_matches(key, list(self._lower), n=1, cutoff=self.cutoff)
+        if m:
+            return self._lower[m[0]]
+        # unknown app: keep it, but in a canonical-looking form (and leave already-cased names alone)
+        return raw if any(ch.isupper() for ch in raw) else " ".join(w.capitalize() for w in key.split())
+
+    def slot(self, label: str, value: str) -> str:
+        v = strip_fillers(value)
+        if label == "app":
+            return self.app(v)
+        if label == "level":
+            return normalize_level(v)
+        if label == "url":
+            return normalize_url(v)
+        if label == "keys":
+            return normalize_keys(v)
+        if label == "command":
+            return normalize_command(v)
+        if label == "path":
+            return normalize_path(v)
+        return v
+
+
+def canon(label: str, value: str, norm: Normalizer | None = None) -> str:
+    """Comparison key for metrics: normalized, lowercased, whitespace/punctuation-insensitive at the edges."""
+    norm = norm or _DEFAULT
+    v = norm.slot(label, value).lower()
+    return re.sub(r"\s+", " ", v).strip(" .,;!?'\"")
+
+
+_DEFAULT = Normalizer()

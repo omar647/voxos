@@ -8,3 +8,7 @@ models/*.npz
 logs/
 *.wav
 .DS_Store
+models/router.candidate/
+models/router.versions/
+models/router.rolledback/
+models/router.state.json

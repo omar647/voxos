@@ -1,0 +1,4 @@
+#!/bin/sh
+# VoxOS launcher: works even if macOS hides the venv's .pth files (Python 3.12+ skips hidden .pth files).
+DIR="$(cd "$(dirname "$0")" && pwd)"
+PYTHONPATH="$DIR/src${PYTHONPATH:+:$PYTHONPATH}" exec "$DIR/.venv/bin/python" -m voxos.cli "$@"

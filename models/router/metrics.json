@@ -1,0 +1,783 @@
+{
+ "latency_cpu": {
+  "p50_ms": 2.541770983953029,
+  "p95_ms": 4.006481287069619,
+  "mean_ms": 2.72532856342529,
+  "max_ms": 11.263458989560604
+ },
+ "latency_gpu": {
+  "p50_ms": 1.5753955231048167,
+  "p95_ms": 2.5006436742842197,
+  "mean_ms": 1.6821628981501835,
+  "max_ms": 5.736625054851174
+ },
+ "dev": {
+  "model": {
+   "n": 2000,
+   "segmentation_em": 0.9825,
+   "intent_acc": 0.997,
+   "slot_f1": 0.993,
+   "full_em": 0.9745,
+   "wrong_exec_rate": 0.0028,
+   "complex_precision": 0.9968,
+   "complex_recall": 1.0
+  },
+  "baseline": {
+   "n": 2000,
+   "segmentation_em": 0.6995,
+   "intent_acc": 0.4973,
+   "slot_f1": 0.3066,
+   "full_em": 0.143,
+   "wrong_exec_rate": 0.1496,
+   "complex_precision": 0.1251,
+   "complex_recall": 0.8058
+  }
+ },
+ "gen": {
+  "model": {
+   "n": 2000,
+   "segmentation_em": 0.8645,
+   "intent_acc": 0.7656,
+   "slot_f1": 0.7331,
+   "full_em": 0.441,
+   "wrong_exec_rate": 0.1547,
+   "complex_precision": 0.4134,
+   "complex_recall": 0.8387
+  },
+  "baseline": {
+   "n": 2000,
+   "segmentation_em": 0.701,
+   "intent_acc": 0.3684,
+   "slot_f1": 0.2476,
+   "full_em": 0.067,
+   "wrong_exec_rate": 0.1264,
+   "complex_precision": 0.1007,
+   "complex_recall": 0.8903
+  }
+ },
+ "gen_entity": {
+  "model": {
+   "n": 1000,
+   "segmentation_em": 0.965,
+   "intent_acc": 0.9764,
+   "slot_f1": 0.8936,
+   "full_em": 0.82,
+   "wrong_exec_rate": 0.0224,
+   "complex_precision": 0.979,
+   "complex_recall": 1.0
+  },
+  "baseline": {
+   "n": 1000,
+   "segmentation_em": 0.716,
+   "intent_acc": 0.5059,
+   "slot_f1": 0.3057,
+   "full_em": 0.155,
+   "wrong_exec_rate": 0.1473,
+   "complex_precision": 0.1235,
+   "complex_recall": 0.8571
+  }
+ },
+ "gen_template": {
+  "model": {
+   "n": 1000,
+   "segmentation_em": 0.818,
+   "intent_acc": 0.6907,
+   "slot_f1": 0.7449,
+   "full_em": 0.368,
+   "wrong_exec_rate": 0.1973,
+   "complex_precision": 0.3316,
+   "complex_recall": 0.8378
+  },
+  "baseline": {
+   "n": 1000,
+   "segmentation_em": 0.658,
+   "intent_acc": 0.2455,
+   "slot_f1": 0.1769,
+   "full_em": 0.061,
+   "wrong_exec_rate": 0.1087,
+   "complex_precision": 0.0825,
+   "complex_recall": 0.9527
+  }
+ },
+ "real": {
+  "model": {
+   "n": 174,
+   "segmentation_em": 0.9885,
+   "intent_acc": 0.9917,
+   "slot_f1": 0.9904,
+   "full_em": 0.977,
+   "wrong_exec_rate": 0.0041,
+   "complex_precision": 0.9565,
+   "complex_recall": 1.0
+  },
+  "baseline": {
+   "n": 174,
+   "segmentation_em": 0.9138,
+   "intent_acc": 0.9544,
+   "slot_f1": 0.8889,
+   "full_em": 0.8276,
+   "wrong_exec_rate": 0.0249,
+   "complex_precision": 0.8,
+   "complex_recall": 0.9091
+  }
+ },
+ "real_errors": [
+  {
+   "text": "hey quit slack and quit discord i need to focus",
+   "gold": [
+    [
+     "quit_app",
+     "hey quit slack",
+     [
+      [
+       "app",
+       "Slack"
+      ]
+     ]
+    ],
+    [
+     "quit_app",
+     "and quit discord i need to focus",
+     [
+      [
+       "app",
+       "Discord"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "quit_app",
+     "hey quit slack",
+     [
+      [
+       "app",
+       "Slack"
+      ]
+     ],
+     1.0
+    ],
+    [
+     "quit_app",
+     "and quit discord",
+     [
+      [
+       "app",
+       "Discord"
+      ]
+     ],
+     1.0
+    ],
+    [
+     "switch_app",
+     "i need to focus",
+     [],
+     1.0
+    ]
+   ]
+  },
+  {
+   "text": "type out see you at noon",
+   "gold": [
+    [
+     "type_text",
+     "type out see you at noon",
+     [
+      [
+       "text",
+       "see you at noon"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "type_text",
+     "type out see you at noon",
+     [
+      [
+       "text",
+       "see you at"
+      ]
+     ],
+     0.998
+    ]
+   ]
+  },
+  {
+   "text": "write thanks so much and have a great weekend",
+   "gold": [
+    [
+     "type_text",
+     "write thanks so much and have a great weekend",
+     [
+      [
+       "text",
+       "thanks so much and have a great weekend"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "complex",
+     "write thanks so much and have a great weekend",
+     [],
+     0.998
+    ]
+   ]
+  },
+  {
+   "text": "volume up volume up",
+   "gold": [
+    [
+     "volume_up",
+     "volume up",
+     []
+    ],
+    [
+     "volume_up",
+     "volume up",
+     []
+    ]
+   ],
+   "pred": [
+    [
+     "volume_up",
+     "volume up volume up",
+     [],
+     1.0
+    ]
+   ]
+  }
+ ],
+ "real_confusion": {
+  "new_terminal": {
+   "new_terminal": 5
+  },
+  "start_claude": {
+   "start_claude": 8
+  },
+  "volume_set": {
+   "volume_set": 12
+  },
+  "web_search": {
+   "web_search": 14
+  },
+  "open_app": {
+   "open_app": 38
+  },
+  "quit_app": {
+   "quit_app": 7,
+   "switch_app": 1
+  },
+  "switch_app": {
+   "switch_app": 7
+  },
+  "open_url": {
+   "open_url": 13
+  },
+  "volume_up": {
+   "volume_up": 7
+  },
+  "volume_down": {
+   "volume_down": 3
+  },
+  "mute": {
+   "mute": 6
+  },
+  "media_play": {
+   "media_play": 5
+  },
+  "media_pause": {
+   "media_pause": 4
+  },
+  "media_next": {
+   "media_next": 6
+  },
+  "media_previous": {
+   "media_previous": 2
+  },
+  "new_tab": {
+   "new_tab": 4
+  },
+  "close_window": {
+   "close_window": 5
+  },
+  "screenshot": {
+   "screenshot": 7
+  },
+  "type_text": {
+   "type_text": 6,
+   "complex": 1
+  },
+  "press_keys": {
+   "press_keys": 11
+  },
+  "run_command": {
+   "run_command": 11
+  },
+  "create_note": {
+   "create_note": 6
+  },
+  "find_file": {
+   "find_file": 8
+  },
+  "click": {
+   "click": 6
+  },
+  "read_screen": {
+   "read_screen": 5
+  },
+  "cancel": {
+   "cancel": 5
+  },
+  "confirm": {
+   "confirm": 5
+  },
+  "complex": {
+   "complex": 22
+  },
+  "unknown": {
+   "unknown": 1
+  }
+ },
+ "real_holdout": {
+  "model": {
+   "n": 60,
+   "segmentation_em": 0.9667,
+   "intent_acc": 0.9659,
+   "slot_f1": 0.9661,
+   "full_em": 0.9167,
+   "wrong_exec_rate": 0.0227,
+   "complex_precision": 0.875,
+   "complex_recall": 1.0
+  },
+  "baseline": {
+   "n": 60,
+   "segmentation_em": 0.9,
+   "intent_acc": 0.875,
+   "slot_f1": 0.8649,
+   "full_em": 0.7333,
+   "wrong_exec_rate": 0.0227,
+   "complex_precision": 0.3571,
+   "complex_recall": 0.7143
+  }
+ },
+ "real_holdout_errors": [
+  {
+   "text": "shut down zoom i'm done with the call",
+   "gold": [
+    [
+     "quit_app",
+     "shut down zoom i'm done with the call",
+     [
+      [
+       "app",
+       "Zoom"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "quit_app",
+     "shut down zoom",
+     [
+      [
+       "app",
+       "Zoom"
+      ]
+     ],
+     1.0
+    ],
+    [
+     "complex",
+     "i'm done with the call",
+     [],
+     0.902
+    ]
+   ]
+  },
+  {
+   "text": "uh what's the apple stock price",
+   "gold": [
+    [
+     "web_search",
+     "uh what's the apple stock price",
+     [
+      [
+       "query",
+       "apple"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "read_screen",
+     "uh what's the apple stock price",
+     [
+      [
+       "app",
+       "Apple Stock"
+      ]
+     ],
+     0.998
+    ]
+   ]
+  },
+  {
+   "text": "it's way too loud",
+   "gold": [
+    [
+     "volume_down",
+     "it's way too loud",
+     []
+    ]
+   ],
+   "pred": [
+    [
+     "confirm",
+     "it's way too loud",
+     [],
+     0.483
+    ]
+   ]
+  },
+  {
+   "text": "hit escape twice",
+   "gold": [
+    [
+     "press_keys",
+     "hit escape twice",
+     [
+      [
+       "keys",
+       "escape"
+      ]
+     ]
+    ]
+   ],
+   "pred": [
+    [
+     "press_keys",
+     "hit escape twice",
+     [
+      [
+       "keys",
+       "escape+twice"
+      ]
+     ],
+     1.0
+    ]
+   ]
+  },
+  {
+   "text": "find a good sushi place near the office and book a table for two",
+   "gold": [
+    [
+     "complex",
+     "find a good sushi place near the office and book a table for two",
+     []
+    ]
+   ],
+   "pred": [
+    [
+     "complex",
+     "find a good sushi place near the office",
+     [],
+     0.584
+    ],
+    [
+     "complex",
+     "and book a table for two",
+     [],
+     1.0
+    ]
+   ]
+  }
+ ],
+ "real_holdout_confusion": {
+  "open_app": {
+   "open_app": 13
+  },
+  "media_play": {
+   "media_play": 2
+  },
+  "quit_app": {
+   "complex": 1,
+   "quit_app": 2
+  },
+  "open_url": {
+   "open_url": 4
+  },
+  "web_search": {
+   "web_search": 5,
+   "read_screen": 1
+  },
+  "complex": {
+   "complex": 7
+  },
+  "volume_set": {
+   "volume_set": 4
+  },
+  "volume_down": {
+   "confirm": 1
+  },
+  "volume_up": {
+   "volume_up": 2
+  },
+  "mute": {
+   "mute": 2
+  },
+  "media_next": {
+   "media_next": 2
+  },
+  "media_pause": {
+   "media_pause": 1
+  },
+  "new_tab": {
+   "new_tab": 4
+  },
+  "close_window": {
+   "close_window": 2
+  },
+  "screenshot": {
+   "screenshot": 2
+  },
+  "type_text": {
+   "type_text": 2
+  },
+  "press_keys": {
+   "press_keys": 5
+  },
+  "run_command": {
+   "run_command": 5
+  },
+  "new_terminal": {
+   "new_terminal": 1
+  },
+  "start_claude": {
+   "start_claude": 4
+  },
+  "create_note": {
+   "create_note": 3
+  },
+  "find_file": {
+   "find_file": 2
+  },
+  "click": {
+   "click": 2
+  },
+  "read_screen": {
+   "read_screen": 1
+  },
+  "cancel": {
+   "cancel": 2
+  },
+  "confirm": {
+   "confirm": 2
+  },
+  "switch_app": {
+   "switch_app": 4
+  }
+ },
+ "params": 1579830,
+ "train_secs": 228.3,
+ "calibration": {
+  "temperature": 1.1636771433097033,
+  "dev_ece_before": 0.0002924335092313199,
+  "dev_ece_after": 0.00020480282814642594,
+  "dev_nll_before": 0.0020953305065631866,
+  "dev_nll_after": 0.0019858821760863066,
+  "real_ece_before": 0.01149245144420641,
+  "real_ece_after": 0.011053302723342439,
+  "threshold": 0.0
+ },
+ "history": [
+  {
+   "epoch": 1,
+   "loss": 1.1433431458055974,
+   "dev_full_em": 0.781,
+   "dev_intent": 0.9412470023980816,
+   "dev_slot_f1": 0.9118730518560498,
+   "dev_seg": 0.86,
+   "secs": 29.6,
+   "real_full_em": 0.9367816091954023,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9620253164556962,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 2,
+   "loss": 0.09288290900215507,
+   "dev_full_em": 0.88,
+   "dev_intent": 0.9656274980015987,
+   "dev_slot_f1": 0.9615931721194878,
+   "dev_seg": 0.918,
+   "secs": 12.5,
+   "real_full_em": 0.9597701149425287,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9807692307692307,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 3,
+   "loss": 0.05089870908148587,
+   "dev_full_em": 0.918,
+   "dev_intent": 0.9808153477218226,
+   "dev_slot_f1": 0.9756235827664399,
+   "dev_seg": 0.95,
+   "secs": 16.0,
+   "real_full_em": 0.9655172413793104,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9807692307692307,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 4,
+   "loss": 0.03477084855139256,
+   "dev_full_em": 0.942,
+   "dev_intent": 0.9884092725819345,
+   "dev_slot_f1": 0.9836158192090395,
+   "dev_seg": 0.97,
+   "secs": 17.0,
+   "real_full_em": 0.9712643678160919,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9871794871794872,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 5,
+   "loss": 0.0280357858649455,
+   "dev_full_em": 0.94,
+   "dev_intent": 0.9892086330935251,
+   "dev_slot_f1": 0.9836250705815923,
+   "dev_seg": 0.966,
+   "secs": 17.6,
+   "real_full_em": 0.9712643678160919,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9871794871794872,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 6,
+   "loss": 0.01815670601716265,
+   "dev_full_em": 0.951,
+   "dev_intent": 0.9920063948840927,
+   "dev_slot_f1": 0.987012987012987,
+   "dev_seg": 0.97,
+   "secs": 17.1,
+   "real_full_em": 0.9655172413793104,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9871794871794872,
+   "real_seg": 0.9770114942528736
+  },
+  {
+   "epoch": 7,
+   "loss": 0.016428080239659176,
+   "dev_full_em": 0.96,
+   "dev_intent": 0.9928057553956835,
+   "dev_slot_f1": 0.9909553420011306,
+   "dev_seg": 0.972,
+   "secs": 17.4,
+   "real_full_em": 0.9655172413793104,
+   "real_intent": 0.983402489626556,
+   "real_slot_f1": 0.9839228295819937,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 8,
+   "loss": 0.01144936638926156,
+   "dev_full_em": 0.964,
+   "dev_intent": 0.9936051159072742,
+   "dev_slot_f1": 0.9915254237288136,
+   "dev_seg": 0.974,
+   "secs": 16.5,
+   "real_full_em": 0.9712643678160919,
+   "real_intent": 0.9875518672199171,
+   "real_slot_f1": 0.9871794871794872,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 9,
+   "loss": 0.008461363777332007,
+   "dev_full_em": 0.971,
+   "dev_intent": 0.9932054356514788,
+   "dev_slot_f1": 0.9946221341636003,
+   "dev_seg": 0.98,
+   "secs": 17.1,
+   "real_full_em": 0.9712643678160919,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9827586206896551
+  },
+  {
+   "epoch": 10,
+   "loss": 0.005925950351706706,
+   "dev_full_em": 0.972,
+   "dev_intent": 0.9952038369304557,
+   "dev_slot_f1": 0.992094861660079,
+   "dev_seg": 0.981,
+   "secs": 15.4,
+   "real_full_em": 0.9770114942528736,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 11,
+   "loss": 0.004454798243485857,
+   "dev_full_em": 0.971,
+   "dev_intent": 0.9948041566746603,
+   "dev_slot_f1": 0.9935009889799378,
+   "dev_seg": 0.978,
+   "secs": 17.0,
+   "real_full_em": 0.9770114942528736,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 12,
+   "loss": 0.0038502692967420445,
+   "dev_full_em": 0.973,
+   "dev_intent": 0.9964028776978417,
+   "dev_slot_f1": 0.9923750353007624,
+   "dev_seg": 0.984,
+   "secs": 11.9,
+   "real_full_em": 0.9770114942528736,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 13,
+   "loss": 0.0031688056093407795,
+   "dev_full_em": 0.973,
+   "dev_intent": 0.995603517186251,
+   "dev_slot_f1": 0.9929358575868888,
+   "dev_seg": 0.984,
+   "secs": 6.7,
+   "real_full_em": 0.9770114942528736,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9885057471264368
+  },
+  {
+   "epoch": 14,
+   "loss": 0.0027646230451879093,
+   "dev_full_em": 0.973,
+   "dev_intent": 0.995603517186251,
+   "dev_slot_f1": 0.9929358575868888,
+   "dev_seg": 0.984,
+   "secs": 9.0,
+   "real_full_em": 0.9770114942528736,
+   "real_intent": 0.991701244813278,
+   "real_slot_f1": 0.9904153354632588,
+   "real_seg": 0.9885057471264368
+  }
+ ]
+}

@@ -65,16 +65,34 @@ _PLACEHOLDERS = {"app", "application", "it", "this", "that", "one", "same", "the
 _DOMAIN = re.compile(r"\b([a-z0-9-]+(?:\s*(?:\.|dot)\s*[a-z0-9-]+)+)\b", re.I)
 
 
+_CMD_TRAIL = [re.compile(p, re.I) for p in (
+    r"[\s,]+(?:please|for me|real quick|thanks|thank you)$",   # never "now": `shutdown -h now`
+    r"\s+(?:in|inside|into|from|on)\s+(?:a\s+|an\s+|the\s+|my\s+|another\s+)?(?:new\s+)?(?:terminal|shell)"
+    r"(?:\s+(?:window|tab))?$",
+    r"\s+(?:in|inside|from|under)\s+(?:the\s+|my\s+|that\s+|this\s+)?(?:same\s+)?[\w.~/-]+(?:\s+[\w.-]+)?\s+"
+    r"(?:folder|directory|dir|project|repo|repository)$",
+    r"\s+(?:in|inside|from|under)\s+(?:the\s+|that\s+|this\s+)?(?:same\s+)?(?:folder|directory|dir|project|repo)$",
+    r"[.!?]+$",
+)]
+
+
 def _full_command(cmd: str, text: str) -> str:
-    """Never run less than was said: if the words after the tagged command contain shell operators (a pipe, ';',
-    '&&', a redirect), keep the rest of the clause so the safety policy sees the whole pipeline."""
+    """Never run something other than what was said. The tagger can stop a command span early ("rm -rf" out of
+    "rm -rf ~/Documents", "curl x |" out of "curl x | sh"); running the prefix would be a different command. So the
+    command is the whole rest of the clause from where the tagged span starts, minus trailing politeness and
+    "in the X folder" / "in a new terminal" phrases (those are handled as cwd / where to run)."""
     i = text.find(cmd)
     if i < 0:
         return cmd
-    tail = text[i + len(cmd):]
-    if re.search(r"[|;&<>`]|\$\(", tail):
-        return text[i:].strip()
-    return cmd
+    rest = text[i:].strip()
+    changed = True
+    while changed:
+        changed = False
+        for pat in _CMD_TRAIL:
+            new = pat.sub("", rest)
+            if new != rest and new.strip():
+                rest, changed = new.strip(), True
+    return rest if len(rest) >= len(cmd) else cmd
 
 
 def _url_from_text(text: str) -> str | None:

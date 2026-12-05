@@ -132,11 +132,77 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
     from voxos.learn.verify import Verifier
     from voxos.learn.watch import WatchMe
     skills_dir = os.environ.get("VOXOS_SKILLS", "~/.voxos/skills" if args.backend == "mac" else "logs/sim_skills")
+    if logger is not None and getattr(args, "command", "") in ("text", "listen") and not getattr(args, "no_retrain", False):
+        logger = _with_auto_retrain(logger, args)
     agent = Agent(router=make_router(), planners=planners, registry=registry, context=ctx, logger=logger,
                   mode=args.planner, max_steps=args.max_steps, confirm=confirm, ask=ask, on_event=on_event,
                   verifier=Verifier(backend), skills=SkillLibrary(skills_dir), replayer=Replayer(registry, backend),
                   watcher=WatchMe.for_mac() if args.backend == "mac" else WatchMe())
+    if hasattr(logger, "auto"):
+        def swap():
+            r = make_router()
+            if r is not None:
+                agent.router = r
+        logger.auto.on_promote = swap
     return agent, backend
+
+
+def _retrainer(args):
+    from pathlib import Path
+
+    from voxos.learn.retrain import Retrainer
+    from voxos.nlu.router import DEFAULT_MODEL_DIR
+    log_dir = Path(getattr(args, "log_dir", "logs/sessions")).resolve()
+    return Retrainer(DEFAULT_MODEL_DIR, str(log_dir / "*.jsonl"), min_new=getattr(args, "min_new", 50))
+
+
+def _with_auto_retrain(logger, args):
+    """After every turn, maybe retrain in the background (the gate decides whether the new model goes live)."""
+    from voxos.learn.retrain import AutoRetrain
+    auto = AutoRetrain(_retrainer(args), notify=lambda m: print(c(f"[retrain] {m}", "dim"), file=sys.stderr))
+
+    class Logged:
+        def __init__(self):
+            self.auto = auto
+
+        def __call__(self, tr):
+            out = logger(tr)
+            auto.after_turn()
+            return out
+
+        def flush(self):
+            return logger.flush()
+    return Logged()
+
+
+def cmd_retrain(args) -> int:
+    pr = Printer()
+    r = _retrainer(args)
+    if args.install_schedule:
+        from pathlib import Path
+
+        from voxos.learn.retrain import REPO, launch_agent_plist
+        dest = Path("~/Library/LaunchAgents/com.voxos.retrain.plist").expanduser()
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        (REPO / "logs").mkdir(exist_ok=True)
+        dest.write_text(launch_agent_plist(str(REPO / ".venv" / "bin" / "python"), REPO, args.hour))
+        pr.p(f"wrote {dest}; load it with: launchctl load {dest}")
+        return 0
+    if args.rollback:
+        got = r.rollback()
+        pr.p(f"restored the previous model into {got}" if got else "no previous version to roll back to")
+        return 0 if got else 1
+    if args.status:
+        st = r.state()
+        pr.p(json.dumps({"pending_examples": r.pending(), "min_new": r.min_new,
+                         "versions": [v.name for v in r.versions()], "history": st.get("history", [])[-5:]},
+                        indent=2))
+        return 0
+    rep = r.run(force=args.force)
+    pr.p(rep.reason)
+    if rep.trained:
+        pr.p(json.dumps({"live": rep.live, "candidate": rep.candidate, "seconds": round(rep.seconds, 1)}, indent=2))
+    return 0
 
 
 # -- printing -------------------------------------------------------------------------------------------------------
@@ -396,10 +462,21 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--no-write", action="store_true")
     b.add_argument("--json", default=None, help="write the full report as JSON")
     sub.add_parser("doctor", help="check the environment")
+    rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")
+    rt.add_argument("--force", action="store_true", help="train even with few new examples")
+    rt.add_argument("--rollback", action="store_true", help="restore the previous model")
+    rt.add_argument("--status", action="store_true")
+    rt.add_argument("--install-schedule", action="store_true", help="write a nightly LaunchAgent")
+    rt.add_argument("--hour", type=int, default=3)
+    rt.add_argument("--min-new", type=int, default=50)
+    rt.add_argument("--log-dir", default="logs/sessions")
+    for name in ("text", "listen"):
+        sub.choices[name].add_argument("--no-retrain", action="store_true", help="don't retrain in the background")
     return ap
 
 
-COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor}
+COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
+            "retrain": cmd_retrain}
 
 
 def main(argv: list[str] | None = None) -> int:
