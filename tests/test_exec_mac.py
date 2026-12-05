@@ -151,7 +151,7 @@ class FakeRun:
         self.volume = 40
         self.fail = None
 
-    def __call__(self, argv, capture_output=True, text=True, timeout=None, input=None, cwd=None):
+    def __call__(self, argv, capture_output=True, text=True, timeout=None, input=None, cwd=None, env=None):
         self.calls.append({"argv": argv, "timeout": timeout, "input": input, "cwd": cwd})
         assert timeout is not None and timeout > 0, "every subprocess needs a timeout"
         if self.fail == "timeout":
@@ -500,3 +500,31 @@ def test_real_osascript_escaping_roundtrip():
     m = MacBackend()
     for s in ['say "hi"', "back\\slash", "a\nb", "café 🎵", "tab\tx"]:
         assert m.run_applescript(f"return {applescript_quote(s)}") == s.replace("\r", "\n")
+
+
+def test_front_and_running_apps_come_from_lsappinfo():
+    """Live: NSWorkspace went stale in the voice loop (no AppKit run loop), so every open_app 'failed its check'."""
+    from voxos.executors.mac import MacBackend
+
+    class Run:
+        def __call__(self, argv, capture_output=True, text=True, timeout=None, input=None, cwd=None, env=None):
+            import subprocess
+            out = ""
+            if argv[:2] == ["lsappinfo", "front"]:
+                out = "ASN:0x0-0x7e78e71\n"
+            elif argv[:4] == ["lsappinfo", "info", "-only", "name"]:
+                out = '"LSDisplayName"="System Settings"\n'
+            elif argv[:2] == ["lsappinfo", "visibleProcessList"]:
+                out = 'ASN:0x0-0x7e78e71-"System_Settings": ASN:0x0-0x7df1dea-"Terminal": ASN:0x0-0x1-"Google_Chrome": '
+            assert env is not None and not any(k.startswith("MallocStackLogging") for k in env)
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+    class WS:
+        def frontmostApplication(self):
+            raise AssertionError("stale NSWorkspace must not be used when lsappinfo works")
+
+    m = MacBackend(run=Run(), workspace=WS(), ax=object())
+    m._installed = {"System Settings": "/System/Applications/System Settings.app",
+                    "Google Chrome": "/Applications/Google Chrome.app", "Terminal": "/x/Terminal.app"}
+    assert m.frontmost_app() == "System Settings"
+    assert m.running_apps() == ["System Settings", "Terminal", "Google Chrome"]

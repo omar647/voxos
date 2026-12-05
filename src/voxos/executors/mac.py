@@ -120,6 +120,9 @@ def note_script(title: str, body: str) -> str:
             "end tell")
 
 
+# Child processes inherit MallocStackLogging* from some terminals and print "can't turn off malloc stack logging"
+_CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("MallocStackLogging")}
+
 _HANDLE = re.compile(r"^\+?[\d\s().-]{7,}$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -249,7 +252,7 @@ class MacBackend:
     # ------------------------------------------------------------------ subprocess
     def _exec(self, argv: list[str], timeout: float = 15, input: str | None = None, check: bool = True) -> str:
         try:
-            p = self._run(argv, capture_output=True, text=True, timeout=timeout, input=input)
+            p = self._run(argv, capture_output=True, text=True, timeout=timeout, input=input, env=_CHILD_ENV)
         except subprocess.TimeoutExpired:
             raise BackendError(f"{argv[0]} timed out after {timeout:g}s") from None
         except FileNotFoundError:
@@ -268,6 +271,10 @@ class MacBackend:
         return [a for a in self.workspace.runningApplications() if a.activationPolicy() == 0 and a.localizedName()]
 
     def running_apps(self) -> list[str]:
+        raw = re.findall(r'ASN:[^"]*"([^"]+)"', self._lsappinfo("visibleProcessList") or "")
+        if raw:
+            known = {n.replace(" ", "_"): n for n in self._installed_names_safe()}
+            return list(dict.fromkeys(known.get(r, r.replace("_", " ")) for r in raw))
         seen: list[str] = []
         for a in self._regular_apps():
             n = str(a.localizedName())
@@ -275,7 +282,28 @@ class MacBackend:
                 seen.append(n)
         return seen
 
+    def _installed_names_safe(self) -> list[str]:
+        try:
+            return self.installed_apps()
+        except BackendError:
+            return []
+
+    # NSWorkspace's frontmostApplication / runningApplications only refresh when the calling thread runs an AppKit
+    # run loop. VoxOS's voice loop doesn't, so they went stale. Live: every open_app "failed its check" ("Terminal is
+    # in front, not System Settings"), each failure went to the slow local LLM, and focus_app said "not running".
+    # lsappinfo asks LaunchServices directly: fresh, about 60 ms. NSWorkspace stays as the fallback.
+    def _lsappinfo(self, *args: str) -> str | None:
+        try:
+            return self._exec(["lsappinfo", *args], timeout=5)
+        except BackendError:
+            return None
+
     def frontmost_app(self) -> str | None:
+        asn = (self._lsappinfo("front") or "").strip()
+        out = self._lsappinfo("info", "-only", "name", asn) if asn else None
+        m = re.search(r'"LSDisplayName"="([^"]*)"', out or "")
+        if m and m.group(1):
+            return m.group(1)
         a = self.workspace.frontmostApplication()
         return str(a.localizedName()) if a is not None and a.localizedName() else None
 
@@ -306,6 +334,13 @@ class MacBackend:
         return app
 
     def _running(self, app: str):
+        """The NSRunningApplication for app, looked up by pid from lsappinfo (fresh), else NSWorkspace."""
+        m = re.search(r'"pid"=(\d+)', self._lsappinfo("info", "-only", "pid", app) or "")
+        if m:
+            from AppKit import NSRunningApplication
+            ra = NSRunningApplication.runningApplicationWithProcessIdentifier_(int(m.group(1)))
+            if ra is not None:
+                return ra
         for a in self._regular_apps():
             if str(a.localizedName()) == app:
                 return a

@@ -183,7 +183,7 @@ class OllamaPlanner:
     name = "ollama"
 
     def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
-                 client: httpx.Client | None = None, timeout: float = 90.0, num_ctx: int = 8192,
+                 client: httpx.Client | None = None, timeout: float = 25.0, num_ctx: int = 8192,
                  keep_alive: str = "15m", max_actions: int = 15):
         self.model = model
         self.host = host.rstrip("/")

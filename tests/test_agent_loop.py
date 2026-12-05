@@ -429,3 +429,30 @@ def test_confident_non_request_does_not_reach_the_llm():
     agent, reg = make(R(), {"ollama": llm})
     res = agent.handle("I'm sorry.")
     assert reg.calls == [] and res.spoken_reply == "" and not llm.plan_calls
+
+
+def test_llm_plan_that_drives_the_ui_is_read_back_first():
+    """Live: unsure what was said, the local LLM planned System Settings + 4 clicks + typing the user's text into
+    Terminal. Such plans are now described and confirmed once."""
+    plan = [A("open_app", name="System Settings"), A("click", app="System Settings", path="0/0/1"),
+            A("click", app="System Settings", path="0/0/1/1"), A("open_app", name="Terminal"),
+            A("type_text", text="echo hi"), A("done", summary="ok")]
+    llm = ScriptedPlanner("ollama", plans=[plan])
+    agent, reg = make(None, {"ollama": llm})
+    asked = []
+    agent.ask = lambda q: asked.append(q) or "no"
+    res = agent.handle("to nickel high")
+    assert reg.calls == [] and len(asked) == 1 and not res.success
+    assert "click 2 things" in asked[0] and "type text 'echo hi'" in asked[0]
+    llm2 = ScriptedPlanner("ollama", plans=[plan])
+    agent2, reg2 = make(None, {"ollama": llm2})
+    agent2.ask = lambda q: "yes"
+    agent2.handle("to nickel high")
+    assert [c.tool for c in reg2.calls][-1] == "type_text"
+
+
+def test_simple_llm_plans_are_not_questioned():
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes"), A("done", summary="ok")]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.ask = lambda q: pytest.fail("should not ask")
+    assert agent.handle("open my notes thing").success

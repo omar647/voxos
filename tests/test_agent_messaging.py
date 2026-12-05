@@ -226,3 +226,29 @@ def test_spelled_names_are_joined():
     assert join_spelled("Open iMessages and text N-I-K-E-L.") == "Open iMessages and text Nikel"
     assert join_spelled("text A.R.S.L.A.N hi") == "text Arslan hi"
     assert join_spelled("open the U-S site") == "open the U-S site"       # two letters: left alone
+
+
+def test_space_spelled_names_are_joined():
+    from voxos.voice.stt import join_spelled
+    assert join_spelled("text N I K E L hi") == "text Nikel hi"
+    assert join_spelled("I am OK") == "I am OK"
+
+
+@pytest.mark.parametrize("said,want", [
+    ("tell Fawaz he's a dickhead", ("Fawaz", "You're a dickhead")),
+    ("text Fawaz that he's a dickhead", ("Fawaz", "You're a dickhead")),
+    ("text Fawaz he's a dickhead", ("Fawaz", "he's a dickhead")),          # plain "text X ...": sent as said
+    ("text mom he's here", ("mom", "he's here")),                           # "he" is someone else here
+    ("tell Sara she owes me 20 bucks", ("Sara", "You owe me 20 bucks")),
+    ("tell Nikhil his car is blocking mine", ("Nikhil", "Your car is blocking mine")),
+    ("send Fawaz a message that he left his keys here", ("Fawaz", "You left your keys here")),
+    ("tell Arsalan I'm running late", ("Arsalan", "I'm running late")),
+])
+def test_reported_speech_becomes_direct(said, want):
+    """'tell Fawaz he's a dickhead' should send "You're a dickhead", not "he's a dickhead"."""
+    assert parse_message(said) == want
+
+
+@pytest.mark.parametrize("said", ["tell me a joke", "tell me the time", "tell them I said hi", "tell everyone"])
+def test_tell_without_a_recipient_is_not_a_text(said):
+    assert parse_message(said) is None

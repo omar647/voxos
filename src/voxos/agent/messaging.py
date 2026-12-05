@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import re
 
-_VERB = r"(?:please\s+)?(?:can you\s+)?(?:text|message|imessage|send\s+(?:a\s+)?(?:text|message|imessage)\s+to)"
-_SEP = r"(?:\s*[,:]\s*|\s+(?:saying|that says|and say|to say|that)\s+)"
+_VERB = (r"(?:please\s+)?(?:can you\s+)?(?P<verb>text|message|imessage|tell|send\s+(?:a\s+)?(?:text|message|imessage)"
+         r"\s+to)")
+_SEP = r"(?:\s*[,:]\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
 _EXPLICIT = re.compile(rf"^{_VERB}\s+(?P<to>[^,:]+?){_SEP}(?P<body>.+)$", re.I)
 _SEND_X_A = re.compile(r"^(?:please\s+)?send\s+(?P<to>[\w' .-]+?)\s+an?\s+(?:text|message|imessage)"
-                       rf"(?:{_SEP}|\s+)(?P<body>.+)$", re.I)
+                       r"(?:\s*[,:]\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+|\s+)(?P<body>.+)$", re.I)
 _BARE = re.compile(rf"^{_VERB}\s+(?P<rest>.+)$", re.I)
 
 # a capitalised second word that starts the message, not a surname ("Text Arsalan Hi")
@@ -29,10 +30,53 @@ _MESSAGE_START = {
     "leaving", "here", "there", "omw", "lol", "congrats", "congratulations", "morning", "night", "goodnight",
     "will", "would", "should", "have", "has", "got", "the", "my", "don't", "dont", "that", "this", "almost", "meet",
 }
-_NOT_A_NAME = {"the", "a", "an", "it", "that", "this", "me", "editor", "edit", "field", "box", "message", "messages"}
+_NOT_A_NAME = {"the", "a", "an", "it", "that", "this", "me", "editor", "edit", "field", "box", "message", "messages",
+               "us", "them", "him", "her", "you", "everyone", "everybody", "siri", "vox", "voxos"}
 
 
 _GLUED_TAILS = {"hi", "hey", "hello", "yo", "sup", "ok", "okay", "thanks", "lol", "omw", "bro", "man", "dude"}
+
+
+# Reported speech about the recipient becomes direct speech to them: "tell Fawaz he's late" -> "You're late".
+_SUBJECT = [
+    (r"(?:he|she|they)'s", "you're"), (r"(?:he|she) is", "you are"), (r"they're", "you're"), (r"they are", "you are"),
+    (r"(?:he|she) was", "you were"), (r"they were", "you were"), (r"(?:he|she) isn't", "you aren't"),
+    (r"(?:he|she) wasn't", "you weren't"), (r"(?:he|she) has", "you have"), (r"(?:he|she) doesn't", "you don't"),
+    (r"(?:he|she) does", "you do"), (r"(?:he|she)'ll", "you'll"), (r"(?:he|she)'d", "you'd"),
+    (r"(?:he|she|they) (can|could|should|will|would|must|better|might|may|owe|need|want|have|do|did)", r"you \1"),
+    (r"(?:his|her)", "your"),                              # "his car is blocking mine" -> "Your car is ..."
+]
+
+
+def _base_verb(w: str) -> str:
+    """'needs' -> 'need', 'goes' -> 'go', 'tries' -> 'try', 'left' -> 'left' (past tense stays)."""
+    lw = w.lower()
+    if lw.endswith("ies") and len(lw) > 4:
+        return w[:-3] + "y"
+    if re.search(r"(oes|shes|ches|xes|sses|zes)$", lw):
+        return w[:-2]
+    if lw.endswith("s") and not lw.endswith("ss") and len(lw) > 2:
+        return w[:-1]
+    return w
+_OBJECT = [(r"\bhimself\b|\bherself\b", "yourself"), (r"\bhis\b", "your"), (r"\bhim\b", "you")]
+
+
+def to_second_person(body: str) -> str:
+    """'he's a dickhead' -> "You're a dickhead"; 'she owes me 20 bucks' -> 'You owe me 20 bucks'. Only when the
+    message starts by talking about the recipient; anything else is left as said."""
+    out = None
+    for pat, rep in _SUBJECT:
+        if re.match(rf"^{pat}\b", body, re.I):
+            out = re.sub(rf"^{pat}\b", rep, body, count=1, flags=re.I)
+            break
+    if out is None:
+        m = re.match(r"^(?:he|she)\s+(\w+)\b", body, re.I)     # "he left ...", "she needs ...", "he goes ..."
+        if not m:
+            return body
+        out = "you " + _base_verb(m.group(1)) + body[m.end():]
+    for opat, orep in _OBJECT:
+        out = re.sub(opat, orep, out, flags=re.I)
+    return out[:1].upper() + out[1:]
 
 
 def _clean(body: str) -> str:
@@ -90,8 +134,10 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
         m = pat.match(t)
         if m:
             to, body = m.group("to").strip(), _clean(m.group("body"))
+            reported = (m.groupdict().get("sep") or "").lower() == "that" or \
+                (m.groupdict().get("verb") or "").lower() == "tell"
             if to.lower() not in _NOT_A_NAME and body:
-                return to, body
+                return to, (to_second_person(body) if reported else body)
     m = _BARE.match(t)
     if not m:
         return None
@@ -110,4 +156,6 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
         n = 2           # "Text John Smith see you soon"
     to = " ".join(w.strip(",.") for w in words[:n])
     body = _clean(" ".join(words[n:]))
+    if m.group("verb").lower() == "tell":
+        body = to_second_person(body)
     return (to, body) if body else None

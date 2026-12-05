@@ -39,6 +39,29 @@ MODES = ("auto", "rules", "ollama", "claude")
 _DECLINE = re.compile(r"^\W*(?:no|nope|nah|never ?mind|cancel|stop|forget it|no thanks|nothing|none)\b", re.I)
 
 
+_DRIVES = {"click", "set_field", "type_text", "press_keys", "hold_keys", "start_claude", "new_terminal", "run_shell",
+           "applescript", "quit_app", "click_text", "click_at", "send_message"}
+_YESISH = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|do it|go ahead|please)\b", re.I)
+
+
+def _describe(actions: list) -> str:
+    """'open System Settings, click 4 things, then type "echo hi"'"""
+    parts: list[str] = []
+    clicks = 0
+    for a in actions:
+        if a.tool in ("click", "click_text", "click_at"):
+            clicks += 1
+            continue
+        if clicks:
+            parts.append(f"click {clicks} thing{'s' if clicks > 1 else ''}")
+            clicks = 0
+        arg = next((str(v) for v in (a.args or {}).values() if isinstance(v, (str, int, float))), "")
+        parts.append(f"{a.tool.replace('_', ' ')}" + (f" {arg[:40]!r}" if arg else ""))
+    if clicks:
+        parts.append(f"click {clicks} thing{'s' if clicks > 1 else ''}")
+    return ", ".join(parts[:-1]) + (", then " if len(parts) > 1 else "") + parts[-1] if parts else "do that"
+
+
 def _declines(answer) -> bool:
     return isinstance(answer, str) and bool(_DECLINE.match(answer.strip()))
 
@@ -224,6 +247,12 @@ class Agent:
 
         replans = 0
         while plan is not None:
+            if pname not in ("rules", "replay", "game") and not self._plan_ok(plan):
+                plans.append(plan)
+                done_summary, cancelled = "Okay, I won't.", False
+                steps.append(StepResult(Action("done", {"summary": "declined plan"}), False, skipped=True,
+                                        error="user declined the plan"))
+                break
             plans.append(plan)
             self._emit("plan", plan)
             need_replan = finished = False
@@ -384,6 +413,38 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    def _plan_ok(self, plan: Plan) -> bool:
+        """A plan from the LLM that clicks, types or runs things across several steps is read back and confirmed
+        once. Live: the local 7B, unsure what was said, proposed opening System Settings, clicking four controls,
+        and typing the user's text message into Terminal."""
+        acts = [a for a in plan.actions if a.tool not in ("done", "say", "wait")]
+        driving = [a for a in acts if a.tool in _DRIVES]
+        if len(acts) < 3 or not driving or self.ask is None:
+            return True
+        if self._grounded(plan.utterance or "", acts):
+            return True                 # it only touches what was asked for: no need to double-check
+        answer = self.ask(f"I'm not sure I got that. I'd {_describe(acts)}. Should I?")
+        return bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
+
+    def _grounded(self, text: str, acts: list) -> bool:
+        """Every app the plan touches was named, or is the one in use, and anything it types comes from the
+        user's words. Plans that pass are run without the read-back."""
+        said = set(re.findall(r"[a-z0-9]+", text.lower()))
+        known = {self.context.frontmost, self.context.last_app}
+        for a in acts:
+            args = a.args or {}
+            app = args.get("app") or (args.get("name") if a.tool in ("open_app", "focus_app", "quit_app") else None)
+            if app and app not in known and not (set(re.findall(r"[a-z0-9]+", str(app).lower())) & said):
+                return False
+            if a.tool in ("type_text", "set_field", "start_claude", "run_shell", "new_terminal", "send_message"):
+                payload = str(args.get("text") or args.get("value") or args.get("prompt") or args.get("command") or "")
+                words = set(re.findall(r"[a-z0-9]+", payload.lower()))
+                if words and len(words & said) / len(words) < 0.5:
+                    return False
+            if a.tool in ("open_app", "focus_app") and app:
+                known.add(app)          # later steps in that app are part of the same request
+        return True
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)

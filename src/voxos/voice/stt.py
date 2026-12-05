@@ -38,9 +38,13 @@ def split_joined(text: str, vocabulary: Iterable[str]) -> str:
 _SPELLED = re.compile(r"\b(?:[A-Za-z][-.]){2,}[A-Za-z]\b\.?")
 
 
+_SPACED = re.compile(r"\b(?:[A-Z] ){2,}[A-Z]\b")
+
+
 def join_spelled(text: str) -> str:
-    """'text N-I-K-E-L' -> 'text Nikel': a name spelled out letter by letter becomes one word."""
-    return _SPELLED.sub(lambda m: re.sub(r"[-.]", "", m.group(0)).capitalize(), text)
+    """'text N-I-K-E-L' or 'text N I K E L' -> 'text Nikel': a name spelled letter by letter becomes one word."""
+    text = _SPELLED.sub(lambda m: re.sub(r"[-.]", "", m.group(0)).capitalize(), text)
+    return _SPACED.sub(lambda m: m.group(0).replace(" ", "").capitalize(), text)
 
 
 def postprocess(text: str, vocabulary: Iterable[str]) -> str:
