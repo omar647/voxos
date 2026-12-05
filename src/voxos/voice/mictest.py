@@ -16,7 +16,8 @@ from typing import Callable, Iterable
 
 import numpy as np
 
-CANDIDATES = ("mlx-community/whisper-small.en-mlx", "mlx-community/whisper-large-v3-turbo")
+CANDIDATES = ("hybrid", "mlx-community/parakeet-tdt-0.6b-v2", "mlx-community/whisper-small.en-mlx",
+              "mlx-community/whisper-large-v3-turbo")
 CONFIG = Path.home() / ".voxos" / "config.json"
 OUT_DIR = Path.home() / ".voxos" / "mic_test"
 MAX_LATENCY_S = 1.2       # a slower model has to be clearly better to be worth the wait

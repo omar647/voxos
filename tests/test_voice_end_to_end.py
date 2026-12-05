@@ -84,3 +84,16 @@ def test_threaded_voice_session_uses_the_router(stt, tmp_path):
     assert not errors, errors
     assert sess.results and sess.results[-1].success and sess.results[-1].plans[0].source == "rules"
     assert "Safari" in b.snapshot()["running"]
+
+
+@pytest.mark.parametrize("spoken,want", [("open safari and search for b200 prices", {"safari", "b200", "prices"}),
+                                         ("make a note called groceries", {"note", "groceries"})])
+def test_hybrid_stt_on_real_audio(tmp_path, spoken, want):
+    """The default speech engine (Parakeet, Whisper turbo when unsure) on real audio, and silence stays silent."""
+    if shutil.which("say") is None:
+        pytest.skip("needs macOS say")
+    from voxos.voice.stt import HybridSTT
+    h = HybridSTT()
+    words = set(h.transcribe(speak_to_array(spoken, tmp_path / "h.wav")).text.lower().replace(",", "").replace(".", "").split())
+    assert want <= words, words
+    assert h.transcribe(np.zeros(32000, np.float32)).text.strip() == ""

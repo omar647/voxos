@@ -363,10 +363,11 @@ def cmd_listen(args) -> int:
         pr.p("Reading contact names (to match misheard names)...")
         names_fn()      # cached; a Whisper prompt can't hold hundreds of names, so names are matched afterwards
     from voxos.voice.mictest import configured_model
-    stt_model = args.stt_model or configured_model("mlx-community/whisper-large-v3-turbo")
-    pr.p(c(f"Speech model: {stt_model.split('/')[-1]}", "dim", pr.color))
-    stt = MlxWhisperSTT(model=stt_model,
-                        vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:15]])))
+    stt_model = args.stt_model or configured_model("hybrid")
+    pr.p(c(f"Speech model: {stt_model.split('/')[-1]}" + (" (Parakeet, Whisper turbo when unsure)"
+                                                            if stt_model == "hybrid" else ""), "dim", pr.color))
+    from voxos.voice.stt import make_stt
+    stt = make_stt(stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:15]])))
     pr.p("Loading speech model...")
     stt.warmup()
     vad = EnergyVAD()
@@ -504,7 +505,8 @@ def cmd_mic_test(args) -> int:
         return 1
     pr.p("\nComparing speech models on your recordings...")
     vocab = list(DEFAULT_VOCAB) + ([contact] if contact else [])
-    results = mictest.evaluate(clips, lambda m: MlxWhisperSTT(model=m, vocabulary=vocab), log=pr.p)
+    from voxos.voice.stt import make_stt
+    results = mictest.evaluate(clips, lambda m: make_stt(m, vocabulary=vocab), log=pr.p)
     keep = mictest.valid_clips(clips, results)
     dropped = [clips[i][0] for i in range(len(clips)) if i not in keep]
     results = mictest.restrict(clips, results, keep)
@@ -560,8 +562,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--snapshot", action="store_true", help="print the backend snapshot afterwards (sim)")
     li = sub.add_parser("listen", parents=[common], help="voice loop")
     li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
-    li.add_argument("--stt-model", default=None, help="Whisper model (default: the one `voxos mic-test` chose, "
-                    "else whisper-large-v3-turbo)")
+    li.add_argument("--stt-model", default=None, help="'hybrid' (Parakeet + Whisper turbo when unsure), a Parakeet "
+                    "or Whisper model id (default: what `voxos mic-test` chose, else hybrid)")
     li.add_argument("--no-wake", action="store_true",
                     help='act on everything heard (default: only requests starting with "Vox", for rooms with other '
                          'people talking)')

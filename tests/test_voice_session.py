@@ -458,3 +458,44 @@ def test_unclear_confirmation_is_asked_again():
     answers2 = iter(["mumble", "hmm"])
     sess.ask = lambda q: next(answers2)
     assert sess.confirm("send it") is False
+
+
+# -- speech models ----------------------------------------------------------------------------------------------------
+
+def test_hybrid_uses_the_second_pass_only_when_unsure():
+    from voxos.voice.stt import HybridSTT
+
+    class M:
+        def __init__(self, text, conf):
+            self.text, self.conf, self.calls = text, conf, 0
+
+        def transcribe(self, a, sr=16000):
+            self.calls += 1
+            return Transcript(self.text, confidence=self.conf)
+
+    a = np.zeros(16000, np.float32)
+    first, second = M("open safari", 0.95), M("open safari please", 0.8)
+    h = HybridSTT(first, second)
+    assert h.transcribe(a).text == "open safari" and second.calls == 0          # sure: one fast pass
+    first.conf = 0.6
+    assert h.transcribe(a).text == "open safari please" and second.calls == 1   # unsure: the second pass decides
+    first.text, first.conf = "", 0.0
+    assert h.transcribe(a).text == "" and second.calls == 1                     # noise: never escalated
+
+
+def test_auto_gain_only_raises_quiet_speech():
+    from voxos.voice.stt import auto_gain
+    t = np.arange(16000) / 16000
+    quiet = (0.003 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    loud = (0.5 * np.sin(2 * np.pi * 220 * t)).astype(np.float32)
+    assert auto_gain(quiet).max() > 10 * quiet.max()
+    assert auto_gain(quiet).max() <= quiet.max() * 10 ** (26 / 20) + 1e-6           # capped at +26 dB
+    assert np.array_equal(auto_gain(loud), loud)
+    assert np.array_equal(auto_gain(np.zeros(16000, np.float32)), np.zeros(16000, np.float32))
+
+
+def test_make_stt_picks_the_engine():
+    from voxos.voice.stt import HybridSTT, MlxWhisperSTT, ParakeetSTT, make_stt
+    assert isinstance(make_stt("hybrid"), HybridSTT)
+    assert isinstance(make_stt("mlx-community/parakeet-tdt-0.6b-v2"), ParakeetSTT)
+    assert isinstance(make_stt("mlx-community/whisper-small.en-mlx"), MlxWhisperSTT)

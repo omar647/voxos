@@ -26,7 +26,8 @@ $ ./voxos say "ok so open a terminal and start a new claude session in the openg
 ## How it works
 
 ```
-mic -> VAD (numpy) -> Whisper (mlx-whisper, on-device; vocabulary hints from your app and folder names)
+mic -> VAD (numpy) -> auto-gain -> Parakeet (on-device), Whisper large-v3-turbo second pass when unsure
+       (docs/STT_BAKEOFF.md: 12.3% word error over background chatter vs 14.2% Whisper alone, ~80 ms)
        game mode: + streaming Vosk limited to game words, fires moves mid-sentence
   -> Router: VoxOS's own Transformer (MLX, 1.6M params, trained from scratch on this Mac)
        one forward pass = split into clauses + intent per clause + BIO slot spans; calibrated confidence
