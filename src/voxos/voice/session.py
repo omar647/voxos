@@ -23,6 +23,7 @@ import numpy as np
 
 from voxos.agent.loop import is_cancel_phrase
 from voxos.core.types import Transcript
+from voxos.voice.stt import is_junk
 from voxos.voice.vad import EnergyVAD, Utterance
 
 _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|please do|correct|affirmative|send it)\b")
@@ -115,7 +116,7 @@ class VoiceSession:
                 return None
         tr = self.stt.transcribe(audio, sr)
         self._emit("transcript", tr)
-        if not tr.text.strip() or tr.confidence < self.min_confidence:
+        if not tr.text.strip() or tr.confidence < self.min_confidence or is_junk(tr.text):
             return None
         self.on_text(tr)
         return tr

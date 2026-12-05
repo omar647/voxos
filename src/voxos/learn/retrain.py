@@ -75,11 +75,25 @@ def _headline(metrics: dict) -> dict:
             "wrong_exec": g("real", "wrong_exec_rate")}
 
 
+_TRAIN_SNIPPET = """
+import sys
+from voxos.nlu.train import TrainConfig, train
+out, extra = sys.argv[1], sys.argv[2]
+train(TrainConfig(out_dir=out, extra=[extra] if extra else [], write_data=False, verbose=False))
+"""
+
+
 def default_trainer(out_dir: Path, extra_log: Path | None) -> dict:
-    from voxos.nlu.train import TrainConfig, train
-    cfg = TrainConfig(out_dir=str(out_dir), extra=[str(extra_log)] if extra_log else [], write_data=False,
-                      verbose=False)
-    train(cfg)
+    """Train in a child process. In-session retraining runs while you talk: inside the voice process, minutes of MLX
+    training would hold the GIL and make the voice loop stutter, and MLX streams are per thread."""
+    import os
+    import subprocess
+    import sys
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(REPO / "src"), os.environ.get("PYTHONPATH")])))
+    proc = subprocess.run([sys.executable, "-c", _TRAIN_SNIPPET, str(out_dir), str(extra_log or "")], env=env,
+                          capture_output=True, text=True, timeout=3600)
+    if proc.returncode != 0:
+        raise RuntimeError(f"training failed: {proc.stderr.strip()[-500:]}")
     return json.loads((out_dir / "metrics.json").read_text())
 
 

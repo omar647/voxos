@@ -88,6 +88,9 @@ class LocalRouter:
     def _init(self, model, tok, temperature, threshold, known_apps, device):
         self.model, self.tok = model, tok
         self.model.eval()
+        # Materialise the weights now. Loaded weights are lazy, and a lazy array belongs to the creating thread's
+        # stream, so the voice loop's worker thread failed with "There is no Stream(cpu, 1) in current thread".
+        mx.eval(self.model.parameters())
         self.temperature = float(temperature)
         self.threshold = float(threshold)
         self.norm = Normalizer(tuple(known_apps))

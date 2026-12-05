@@ -238,3 +238,22 @@ def test_baseline_handles_simple_cases():
     for c in b.parse("could you search for salt and pepper shrimp").clauses:
         for s in c.slots:
             assert c.text[s.start:s.end]
+
+
+def test_router_works_from_another_thread():
+    """The voice loop runs agent.handle on a worker thread. Lazily loaded MLX weights belong to the loading thread, so
+    the router failed there ('There is no Stream(cpu, 1) in current thread') and every request fell to the LLM."""
+    import threading
+    from voxos.nlu.router import LocalRouter
+    r = LocalRouter()
+    out = []
+
+    def work():
+        try:
+            out.append(r.parse("open safari").clauses[0].intent)
+        except Exception as e:      # pragma: no cover - the failure being tested
+            out.append(repr(e))
+    t = threading.Thread(target=work)
+    t.start()
+    t.join(30)
+    assert out == ["open_app"]

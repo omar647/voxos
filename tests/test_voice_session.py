@@ -273,3 +273,20 @@ def test_rapid_utterances_are_never_dropped():
     while len(agent.handled) < 5 and time.time() < deadline:
         time.sleep(0.001)
     assert agent.handled == [f"move {i}" for i in range(5)]
+
+
+@pytest.mark.parametrize("junk", ["!", "...", " ", "Thank you.", "you", "Thanks for watching!"])
+def test_whisper_junk_is_ignored(junk):
+    """Noise came back from Whisper as '!' and was sent to the planner, which asked 'could you clarify?'."""
+    agent = FakeAgent()
+    sess = VoiceSession(agent, FakeSTT([junk]), FakeTTS())
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.5), sil(0.6)]))
+    assert sess.wait_idle(2) and agent.handled == []
+
+
+def test_joined_words_are_split():
+    from voxos.voice.stt import split_joined, DEFAULT_VOCAB
+    assert split_joined("OpenSafari.", DEFAULT_VOCAB) == "Open Safari."
+    assert split_joined("QuitSpotify and OpenNotes", DEFAULT_VOCAB) == "Quit Spotify and Open Notes"
+    assert split_joined("VoxOS is open", DEFAULT_VOCAB) == "VoxOS is open"
+    assert split_joined("open the Terminal", DEFAULT_VOCAB) == "open the Terminal"

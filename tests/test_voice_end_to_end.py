@@ -53,3 +53,34 @@ def test_spoken_request_changes_the_desktop(stt, tmp_path, spoken, check):
     r = agent.handle(heard)
     assert r.success, (heard.text, r.spoken_reply)
     assert check(b.snapshot()), (heard.text, b.snapshot())
+
+
+def test_threaded_voice_session_uses_the_router(stt, tmp_path):
+    """The live loop: mic audio -> VoiceSession -> agent.handle on a worker thread. The first live run failed here:
+    the router raised on the worker thread, so every request fell through to the LLM."""
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner
+    from voxos.eval.benchmark import BENCH_FOLDERS, sim_setup
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    from voxos.executors.sim import SimBackend
+    from voxos.nlu.router import LocalRouter
+    from voxos.voice.audio import chunked
+    from voxos.voice.session import VoiceSession
+    from voxos.voice.tts import FakeTTS
+    from voxos.voice.vad import EnergyVAD
+
+    b = SimBackend(sim_setup(None))
+    agent = Agent(router=LocalRouter(), planners={"rules": RulePlanner(folders=list(BENCH_FOLDERS))},
+                  registry=ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda *a: True, sleep=lambda s: None),
+                  mode="rules")
+    sess = VoiceSession(agent, stt, FakeTTS(), vad=EnergyVAD())
+    silence = np.zeros(8000, np.float32)
+    audio = np.concatenate([silence, speak_to_array("open safari", tmp_path / "a.wav"), silence, silence])
+    for f in chunked(audio, 320):
+        sess.feed(f)
+    assert sess.wait_idle(10)
+    errors = [p for k, p in sess.events if k == "error"]
+    assert not errors, errors
+    assert sess.results and sess.results[-1].success and sess.results[-1].plans[0].source == "rules"
+    assert "Safari" in b.snapshot()["running"]

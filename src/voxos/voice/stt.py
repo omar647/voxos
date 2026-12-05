@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from typing import Callable, Iterable, Protocol
 
@@ -12,6 +13,26 @@ from voxos.core.types import Transcript
 
 DEFAULT_VOCAB = ("VoxOS", "Terminal", "Safari", "Chrome", "Notes", "Finder", "Spotify", "Slack", "VS Code", "Claude",
                  "Claude Code", "opengrid", "H100", "Messages", "Mail", "System Settings")
+
+
+# Whisper's stock output on noise, breath or a click when there are no words
+HALLUCINATIONS = {"you", "thank you", "thanks for watching", "thank you for watching", "bye", "uh", "um", "hmm", "so",
+                  "okay", "the end", "subtitles by the amara.org community"}
+
+
+def is_junk(text: str) -> bool:
+    """True for a transcript with no words ('!', '...') or a stock Whisper hallucination ('Thank you.')."""
+    t = re.sub(r"[^\w\s']", "", text).strip().lower()
+    return not re.search(r"[a-z0-9]", t) or t in HALLUCINATIONS
+
+
+def split_joined(text: str, vocabulary: Iterable[str]) -> str:
+    """'OpenSafari.' -> 'Open Safari.': Whisper sometimes glues a word onto a vocabulary hint it was primed with."""
+    names = sorted({v for v in vocabulary if v and v[0].isupper() and " " not in v}, key=len, reverse=True)
+    if not names:
+        return text
+    pat = re.compile(r"\b([A-Z][a-z]+)(" + "|".join(map(re.escape, names)) + r")\b")
+    return pat.sub(r"\1 \2", text)
 
 
 class STT(Protocol):
@@ -53,7 +74,7 @@ class MlxWhisperSTT:
         out = self._transcribe_fn()(x, path_or_hf_repo=self.model, language=self.language,
                                     initial_prompt=self.initial_prompt, temperature=0.0,
                                     condition_on_previous_text=False, verbose=None)
-        text = (out.get("text") or "").strip()
+        text = split_joined((out.get("text") or "").strip(), self.vocabulary)
         segs = out.get("segments") or []
         if segs:
             lp = float(np.mean([s.get("avg_logprob", 0.0) for s in segs]))
