@@ -47,6 +47,10 @@ def describe(a: Action) -> str | None:
         return f"pressed {g.get('keys')}"
     if t == "run_shell":
         return "ran the command"
+    if t == "close_tab":
+        return "closed the tab"
+    if t == "send_message":
+        return f"texted {g.get('to', 'them')}"
     if t == "screenshot":
         return "took a screenshot"
     if t == "find_files":
