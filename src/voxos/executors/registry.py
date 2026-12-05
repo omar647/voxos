@@ -33,6 +33,7 @@ Optional backend extensions used when present (both SimBackend and MacBackend im
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Callable
 from urllib.parse import quote_plus
@@ -51,6 +52,23 @@ MEDIA_SYNONYMS = {"play": "play", "resume": "play", "start": "play", "unpause": 
                   "next": "next", "skip": "next", "forward": "next", "next track": "next",
                   "previous": "previous", "prev": "previous", "back": "previous", "previous track": "previous",
                   "last": "previous"}
+def _closest_labels(target: str, labels: list[str], n: int = 3) -> list[str]:
+    """Distinct labels that share the target's distinctive words ("h100" in "h100 index"), shortest first."""
+    generic = {"the", "a", "tab", "page", "link", "button", "index", "section", "menu", "on", "in"}
+    words = [w for w in re.findall(r"[a-z0-9]+", target.lower()) if w not in generic] or \
+        re.findall(r"[a-z0-9]+", target.lower())
+    seen: list[str] = []
+    for lab in sorted({l.strip() for l in labels if l and l.strip()}, key=len):
+        low = lab.lower()
+        if all(w in low for w in words) and lab not in seen:
+            seen.append(lab if len(lab) <= 60 else lab[:57] + "...")
+    return seen[:n]
+
+
+# words that describe how something looks: only then may the vision model pick what to click
+_VISUAL = re.compile(r"\b(?:button|icon|coin|logo|image|picture|photo|arrow|star|heart|avatar|symbol|thumbnail|"
+                     r"red|green|blue|yellow|orange|purple|pink|black|white|gr[ae]y|gold|silver|big|small|large|tiny|"
+                     r"round|square|circle|triangle|shaped|character|player|enemy|thing|box|square)\b", re.I)
 PRESSABLE_ROLES = {"button", "link", "menu_item", "menu_bar_item", "tab", "checkbox", "radio", "popup", "menu_button",
                    "cell", "row", "disclosure", "combo_box", "layout_item"}
 
@@ -203,6 +221,7 @@ class ToolRegistry:
     def new_turn(self) -> None:
         self.policy.new_turn()
         self.injection_notes.clear()
+        self._turn_app = None
 
     def execute(self, action: Action) -> StepResult:
         spec = TOOLS.get(action.tool)
@@ -353,10 +372,12 @@ class ToolRegistry:
                 b.ui_tree(app, 1)               # resolves aliases ("chrome"); raises if not running / unknown
             except BackendError:
                 note, app = f"{app} isn't running, so I looked at the whole screen", None
-        app_name = app or b.frontmost_app()
+        # the app this request just switched to (switch_tab / focus_app / open_app), else the one in front. Live: the
+        # tab switch hadn't landed yet, the editor was in front, and the search ran on the editor.
+        app_name = app or getattr(self, "_turn_app", None) or b.frontmost_app()
         if app_name:
             try:
-                root = b.ui_tree(app_name)
+                root = b.ui_tree(app_name, 30)      # web pages nest deep: the default depth of 8 missed every link
             except BackendError:
                 root = None
             if root is not None:
@@ -367,10 +388,19 @@ class ToolRegistry:
                 if m.best is not None and not m.ambiguous:
                     node = nodes[int(m.best.box.x // 100)]
                     return {"kind": "ax", "app": app_name, "path": node.path, "label": node.label, "role": node.role}
-        loc = self.screen.locate(target, app)
+                near = _closest_labels(target, [n.label for n in nodes])
+        loc = self.screen.locate(target, app or app_name)
         if loc is None:
             return {"kind": "none", "label": None,
                     "error": f"couldn't find {target!r} on the screen" + (f" in {app}" if app else "")}
+        if loc.method == "vlm" and not _VISUAL.search(target):
+            # A named label ("markets", "h100 index") must be found as text, in the page's accessibility tree or by
+            # OCR. The vision model is for things described by how they look ("the red start button"). Live: no text
+            # matched, the vision model guessed, and VoxOS clicked the editor twice.
+            near = locals().get("near") or []
+            return {"kind": "none", "label": None,
+                    "error": f"couldn't find {target!r}" + (f" in {app_name}" if app_name else "") +
+                             (f". Closest on the page: {'; '.join(near)}" if near else "") + ". I didn't click"}
         return {"kind": "screen", "x": loc.x, "y": loc.y, "method": loc.method, "confidence": loc.confidence,
                 "label": loc.text or target, "note": "; ".join(x for x in (note, loc.note) if x)}
 
@@ -392,6 +422,7 @@ class ToolRegistry:
 
     def _t_focus_app(self, name: str) -> str:
         self.backend.focus_app(name)
+        self._turn_app = name
         return f"{name} is frontmost"
 
     def _t_list_apps(self) -> dict:
@@ -469,6 +500,11 @@ class ToolRegistry:
             return f"opened {url} in {browser}"
         self.backend.open_url(url)
         return f"opened {url}"
+
+    def _t_switch_tab(self, query: str) -> str:
+        out = self._need("switch_tab")(query)
+        self._turn_app = out.rsplit(" in ", 1)[-1] if " in " in out else None
+        return "switched to " + out
 
     def _t_close_tab(self, app: str | None = None) -> str:
         return "closed " + self._need("close_tab")(app)

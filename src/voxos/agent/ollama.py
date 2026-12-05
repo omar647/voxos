@@ -235,7 +235,22 @@ class OllamaPlanner:
             s = ""
         return "Context (what happened recently):\n" + (s or "none")
 
+    def _ensure_loaded(self) -> None:
+        """Load the model into memory first, with its own time allowance. Live: a cold 4.7 GB load plus planning
+        ran past the 25 s planning timeout ("ollama unreachable ... timed out")."""
+        try:
+            r = self.client.get(f"{self.host}/api/ps", timeout=3.0)
+            names = [m.get("name", "") for m in r.json().get("models", [])]
+            if any(n == self.model or n.split(":")[0] == self.model.split(":")[0] and n.startswith(self.model)
+                   for n in names):
+                return
+            self.client.post(f"{self.host}/api/generate", json={"model": self.model, "keep_alive": self.keep_alive},
+                             timeout=120.0)
+        except Exception:
+            pass
+
     def _chat(self, messages: list[dict]) -> str:
+        self._ensure_loaded()
         body = {"model": self.model, "messages": messages, "stream": False, "format": "json",
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):

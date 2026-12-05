@@ -434,7 +434,9 @@ class MacBackend:
             value = "" if value is None or role == "secure_text_field" else str(value)
             enabled = self._attr(el, "AXEnabled")
             node = UINode(role, label[:200], value[:500], path, True if enabled is None else bool(enabled))
-            if depth < max_depth:
+            # Don't walk into menus: browsers list every bookmark and history entry there (hundreds of items), which used
+            # up the node budget before the web page. Menu bar titles (File, Edit, ...) stay.
+            if depth < max_depth and ax_role != "AXMenu":
                 kids = self._attr(el, "AXChildren") or []
                 for i, k in enumerate(kids):
                     if count[0] >= MAX_AX_NODES:
@@ -457,8 +459,42 @@ class MacBackend:
             raise BackendError(f"no element at path {path!r} in {name}; call read_ui again")
         return el
 
+    def _actions(self, el) -> list[str]:
+        try:
+            err, names = self.ax.AXUIElementCopyActionNames(el, None)
+            return [str(n) for n in names] if err == 0 and names else []
+        except Exception:
+            return []
+
+    def _center(self, el) -> tuple[float, float] | None:
+        """Screen centre of an element in points, from AXPosition + AXSize."""
+        try:
+            from ApplicationServices import AXValueGetValue, kAXValueCGPointType, kAXValueCGSizeType
+            pos, size = self._attr(el, "AXPosition"), self._attr(el, "AXSize")
+            ok1, p = AXValueGetValue(pos, kAXValueCGPointType, None)
+            ok2, sz = AXValueGetValue(size, kAXValueCGSizeType, None)
+            if ok1 and ok2 and sz.width > 0 and sz.height > 0:
+                return p.x + sz.width / 2, p.y + sz.height / 2
+        except Exception:
+            pass
+        return None
+
     def press(self, app: str, path: str) -> None:
         el = self._element(app, path)
+        actions = self._actions(el)
+        if actions and "AXPress" not in actions:
+            # Chrome's web links offer only AXShowMenu / AXScrollToVisible, and "pressing" them anyway reports success
+            # while doing nothing (live: "Markets" was "pressed" and the page never changed). Scroll it into view and
+            # click its exact centre instead.
+            if "AXScrollToVisible" in actions:
+                self.ax.AXUIElementPerformAction(el, "AXScrollToVisible")
+                time.sleep(0.2)
+            c = self._center(el)
+            if c is None:
+                raise BackendError(f"could not press element {path!r}: it can't be pressed and has no position")
+            self.click_at(*c)
+            self._cache.pop(self._resolve(app), None)
+            return
         err = self.ax.AXUIElementPerformAction(el, "AXPress")
         if err != 0:
             # text fields and rows often don't support AXPress: focus / select them instead
@@ -541,14 +577,29 @@ class MacBackend:
             q.CGEventSetIntegerValueField(ev, q.kCGMouseEventClickState, clicks)
         q.CGEventPost(q.kCGHIDEventTap, ev)
 
+    def _on_a_display(self, x: float, y: float) -> bool:
+        """Whether a point (global coordinates, points) lies on any connected display. Live: Chrome was on a second
+        monitor and a link at x=1578 was refused as 'off the main display'."""
+        try:
+            q = self.quartz
+            err, ids, n = q.CGGetActiveDisplayList(16, None, None)
+            for d in (ids or [])[:n]:
+                r = q.CGDisplayBounds(d)
+                if r.origin.x <= x <= r.origin.x + r.size.width and r.origin.y <= y <= r.origin.y + r.size.height:
+                    return True
+            return False
+        except Exception:
+            w, h = self.screen_size()
+            return 0 <= x <= w and 0 <= y <= h
+
     def click_at(self, x: float, y: float, double: bool = False) -> None:
         """Left-click at screen points (top-left origin, main display): move there, then down/up (twice for a
         double-click, the second pair with click state 2 so apps see a real double-click)."""
         self._require_ax()
-        w, h = self.screen_size()
         x, y = float(x), float(y)
-        if not (0 <= x <= w and 0 <= y <= h):
-            raise BackendError(f"({x:g}, {y:g}) is off the main display ({w}x{h} points)")
+        if not self._on_a_display(x, y):
+            w, h = self.screen_size()
+            raise BackendError(f"({x:g}, {y:g}) is not on any display (main display {w}x{h} points)")
         q = self.quartz
         self._mouse(q.kCGEventMouseMoved, x, y)
         self._sleep(0.03)
@@ -612,6 +663,38 @@ class MacBackend:
                    'tell application "Safari" to close current tab of front window'),
     }
     _CHROMIUM = ("Google Chrome", "Arc", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
+
+    def switch_tab(self, query: str) -> str:
+        """Front the tab (in any open browser) whose URL or title contains every word of the query."""
+        words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
+        if not words:
+            raise BackendError("which tab?")
+        for browser in [a for a in self.running_apps() if a in (*self._TAB_SCRIPTS, *self._CHROMIUM)]:
+            safari = browser == "Safari"
+            # (inside a browser's tell block "tab" means a browser tab, so the separator is character id 9)
+            listing = (f'set sep to character id 9\ntell application "{browser}"\n set out to {{}}\n set wi to 0\n'
+                       f' repeat with w in windows\n  set wi to wi + 1\n  set ti to 0\n  repeat with t in tabs of w\n'
+                       f'   set ti to ti + 1\n'
+                       f'   set end of out to (wi as text) & sep & (ti as text) & sep & (URL of t) & sep & '
+                       f'({"name" if safari else "title"} of t)\n  end repeat\n end repeat\n'
+                       f" set AppleScript's text item delimiters to linefeed\n return out as text\nend tell")
+            try:
+                rows = [r.split("\t", 3) for r in self.run_applescript(listing).splitlines() if r.count("\t") >= 3]
+            except BackendError:
+                continue
+            for wi, ti, url, title in rows:
+                hay = (url + " " + title).lower().replace("-", " ").replace(".", " ").replace("/", " ")
+                if all(w in hay for w in words):
+                    pick = (f"set current tab of window {wi} to tab {ti} of window {wi}" if safari
+                            else f"set active tab index of window {wi} to {ti}")
+                    self.run_applescript(f'tell application "{browser}"\n {pick}\n set index of window {wi} to 1\n'
+                                         f" activate\nend tell")
+                    for _ in range(15):                  # wait until it is really in front before anything clicks
+                        if self.frontmost_app() == browser:
+                            break
+                        time.sleep(0.15)
+                    return f"{url} in {browser}"
+        raise BackendError(f"no open tab matches {query!r}")
 
     def close_tab(self, app: str | None = None) -> str:
         """Close only the active tab of the browser (named, else the one used most recently). Live bug: Cmd+W went

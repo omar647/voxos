@@ -377,9 +377,9 @@ def test_mac_double_click_uses_click_state_2():
 
 def test_mac_click_at_refuses_off_screen_and_without_accessibility():
     m, _ = mac()
-    with pytest.raises(BackendError, match="off the main display"):
+    with pytest.raises(BackendError, match="not on any display"):
         m.click_at(-5, 10)
-    with pytest.raises(BackendError, match="off the main display"):
+    with pytest.raises(BackendError, match="not on any display"):
         m.click_at(10, 2000)
     assert m.quartz.posted == []
     m2, _ = mac(trusted=False)

@@ -100,6 +100,16 @@ def case(fn):
 
 
 @case
+def t_switch_tab(r, b):
+    run(r, "open_url", url="https://opengrid-terminal.example/indices")
+    run(r, "open_url", url="https://example.org")
+    assert run(r, "switch_tab", query="opengrid terminal").ok
+    snap = b.snapshot()["browser"]
+    assert "opengrid-terminal" in snap["tabs"][snap["active"]]["url"]
+    assert not run(r, "switch_tab", query="nothing like this").ok
+
+
+@case
 def t_close_tab(r, b):
     assert not run(r, "close_tab").ok                         # no browser open
     run(r, "open_url", url="https://example.com")
@@ -550,3 +560,26 @@ def test_every_execute_is_audited(tmp_path):
     assert [e["decision"] for e in entries] == ["allow", "declined", "blocked", "invalid", "dry_run"]
     assert entries[0]["ok"] is True and entries[0]["risk"] == "SAFE" and entries[2]["risk"] == "BLOCKED"
     assert entries[3]["error"] and entries[0]["action"]["tool"] == "say"
+
+
+def test_low_confidence_vision_guess_is_not_clicked():
+    """Live: no text matched, the vision model guessed at 60%, and VoxOS clicked the editor twice."""
+    from types import SimpleNamespace
+    r, b = reg()
+    r._screen = SimpleNamespace(locate=lambda target, app: SimpleNamespace(
+        x=800.0, y=500.0, method="vlm", confidence=0.6, text=None, note="no text matching"))
+    clicks = []
+    b.click_at = lambda x, y, double=False: clicks.append((x, y))
+    res = run(r, "click_text", target="markets")
+    assert not res.ok and clicks == [] and "didn't click" in res.error
+    r._screen = SimpleNamespace(locate=lambda target, app: SimpleNamespace(
+        x=800.0, y=500.0, method="vlm", confidence=0.6, text=None, note=""))
+    assert run(r, "click_text", target="the red start button").ok and clicks == [(800.0, 500.0)]   # visual: allowed
+
+
+def test_click_text_searches_the_app_just_switched_to():
+    r, b = reg()
+    run(r, "open_url", url="https://opengrid-terminal.example/indices")
+    b.open_app("Notes")                       # something else is in front
+    assert run(r, "switch_tab", query="opengrid terminal").ok
+    assert r._turn_app == "Safari"

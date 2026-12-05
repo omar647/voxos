@@ -662,6 +662,18 @@ class SimBackend:
         self.active_tab = i
         self.address_buffer = None
 
+    def switch_tab(self, query: str) -> str:
+        words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
+        for i, t in enumerate(self.tabs):
+            hay = (t["url"] + " " + t.get("title", "")).lower().replace("-", " ").replace(".", " ").replace("/", " ")
+            if words and all(w in hay for w in words):
+                self.active_tab = i
+                browser = next((a for a in self.running if KIND.get(a) == "browser"), None)
+                if browser:
+                    self.focus_app(browser)
+                return f"{t['url']} in {browser or 'the browser'}"
+        raise BackendError(f"no open tab matches {query!r}")
+
     def close_tab(self, app: str | None = None) -> str:
         if not self.tabs:
             raise BackendError("no browser is open")

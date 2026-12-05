@@ -62,3 +62,55 @@ def literal_steps(text: str, installed: Iterable[str], sites: dict[str, str]) ->
     if verb in SUBMIT:
         steps.append(Action("press_keys", {"keys": "return"}, why="send it"))
     return steps
+
+
+# "open markets then h100 index tab on opengrid terminal site": click the things named, in order, where they are.
+_CHAIN = re.compile(
+    r"^(?:please\s+)?(?:can you\s+)?(?:open|click(?:\s+on)?|go to|tap|press|select|hit)\s+(?P<chain>.+?)"
+    r"(?:\s+(?P<prep>on|in|at)\s+(?:the\s+)?(?P<where>[\w .-]+?))?[.!?]*$", re.I)
+_THEN = re.compile(r"\s*(?:,\s*)?(?:\band then\b|\bthen\b|>|->|\band\b)\s*", re.I)
+_KIND = re.compile(r"\s+(?:tab|button|link|page|section|menu|option|item)$", re.I)
+_VAGUE = {"the", "a", "an", "it", "that", "this", "one", "them", "there", "here", "link", "button", "tab"}
+_COMMAND = re.compile(r"^(?:play|pause|search|look up|turn|set|text|message|send|tell|ask|type|write|make|take|quit|"
+                      r"close|mute|find|start|run|new|go back|scroll)\b", re.I)
+_WHERE_TAIL = re.compile(r"\s+(?:site|website|web site|page|app|tab|window)$", re.I)
+
+
+def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> list[Action] | None:
+    """Clicks on named things, in order, in a place: 'open markets then h100 index tab on opengrid terminal site'
+    -> switch to the matching browser tab, click "markets", click "h100 index". The place is an installed app or an
+    open browser tab (matched by its address or title). Used only when the request clearly names on-screen
+    things: two or more in order, a 'tab/button/link' word, or an 'on <place>'. Plain 'open notes' stays an app."""
+    m = _CHAIN.match(text.strip())
+    if not m:
+        return None
+    where = (m.group("where") or "").strip()
+    chain = m.group("chain").strip()
+    if where and re.search(r"(?:^|\s)(?:button|link|tab)$", where, re.I) and \
+            not re.search(r"\b(?:site|website|page|app|window)\b", where, re.I):
+        # "click the sign in button": "in button" isn't a place, it's the end of the thing's name
+        chain, where = f"{chain} {m.group('prep')} {where}", ""
+    targets = [t.strip() for t in _THEN.split(chain) if t and t.strip()]
+    has_kind = bool(_KIND.search(chain))
+    targets = [_KIND.sub("", t).strip() for t in targets]
+    targets = [re.sub(r"^(?:the|on)\s+", "", t, flags=re.I) for t in targets if t]
+    if not targets or not (where or has_kind):
+        return None
+    if any(t.lower() in _VAGUE or _COMMAND.match(t) for t in targets):
+        return None                 # "the link" / "play music": not a named thing to click
+    apps = {a.lower(): a for a in installed}
+    if any(t.lower() in apps or t.lower() in sites for t in targets):
+        return None                 # "open safari then notes": apps, not on-screen things
+    why = text.strip()
+    steps: list[Action] = []
+    if where:
+        place = _WHERE_TAIL.sub("", where).strip()
+        if place.lower() in apps:
+            steps.append(Action("focus_app", {"name": apps[place.lower()]}, why=why))
+        else:
+            steps.append(Action("switch_tab", {"query": place}, why=why))
+    for i, t in enumerate(targets):
+        if i:
+            steps.append(Action("wait", {"seconds": 1.5}, why="let the page update"))
+        steps.append(Action("click_text", {"target": t}, why=why))
+    return steps

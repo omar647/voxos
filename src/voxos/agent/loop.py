@@ -19,7 +19,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import split_message
-from voxos.agent.literal import literal_steps
+from voxos.agent.literal import click_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import strip_wake
 from voxos.agent.reply import make_reply
@@ -202,9 +202,6 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
-        literal = self._literal(text) if text else None
-        if literal is not None:
-            return literal(tr, t0, timings)
         found = split_message(join_spelled(text), self._contacts()) if text else None
         if found is not None:
             pre, msg = found
@@ -215,6 +212,9 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
+        literal = self._literal(text) if text else None
+        if literal is not None:
+            return literal(tr, t0, timings)
         router: RouterResult | None = None
         if self.router is not None and text:
             t = self.clock()
@@ -458,7 +458,7 @@ class Agent:
             installed = self.registry.backend.installed_apps()
         except Exception:
             installed = []
-        steps = literal_steps(text, installed, SITES)
+        steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES)
         if steps is None:
             return None
 

@@ -59,6 +59,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              Risk.MODERATE),
     ToolSpec("open_url", "Open a URL in the default browser, or in a named browser ('Google Chrome').",
              {"url": S, "browser": S}, ("url",), Risk.SAFE),
+    ToolSpec("switch_tab", "Bring forward the browser tab whose address or title matches the words (e.g. 'opengrid "
+             "terminal'), across all browser windows.", {"query": S}, ("query",), Risk.SAFE),
     ToolSpec("close_tab", "Close the current tab of a browser (default: the browser used most recently). Closes only "
              "the tab, never the window or app.", {"app": S}, (), Risk.MODERATE),
     ToolSpec("web_search", "Search the web in the default browser.", {"query": S}, ("query",), Risk.SAFE),
