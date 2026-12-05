@@ -1,0 +1,239 @@
+import threading
+import time
+
+import numpy as np
+import pytest
+
+from voxos.core.types import Transcript, TurnResult
+from voxos.voice.audio import chunked
+from voxos.voice.session import VoiceSession, parse_yes
+from voxos.voice.stt import FakeSTT, MlxWhisperSTT
+from voxos.voice.tts import FakeTTS, SayTTS
+
+SR = 16000
+
+
+def tone(s, amp=0.3):
+    t = np.arange(int(SR * s)) / SR
+    return (amp * np.sin(2 * np.pi * 200 * t)).astype(np.float32)
+
+
+def sil(s):
+    return np.zeros(int(SR * s), np.float32)
+
+
+class FakeAgent:
+    """handle() blocks until released or cancelled, like a long-running turn."""
+
+    def __init__(self, block=False):
+        self.block = block
+        self.handled: list[str] = []
+        self.cancelled = threading.Event()
+        self.release = threading.Event()
+        self.started = threading.Event()
+        self.busy = False
+
+    def handle(self, tr):
+        self.busy = True
+        self.handled.append(tr.text)
+        self.started.set()
+        try:
+            if self.block:
+                while not (self.cancelled.is_set() or self.release.is_set()):
+                    time.sleep(0.005)
+            reply = "Okay, stopped." if self.cancelled.is_set() else f"did {tr.text}"
+            return TurnResult(tr, None, [], [], reply, not self.cancelled.is_set())
+        finally:
+            self.busy = False
+
+    def cancel(self):
+        self.cancelled.set()
+        return True
+
+
+def feed_all(sess, audio, block=320):
+    for f in chunked(audio, block):
+        sess.feed(f)
+
+
+def test_utterance_to_agent_to_tts():
+    agent, tts = FakeAgent(), FakeTTS()
+    sess = VoiceSession(agent, FakeSTT(["open safari"]), tts)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.6)]))
+    assert sess.wait_idle(2)
+    assert agent.handled == ["open safari"] and tts.spoken == ["did open safari"]
+    kinds = [k for k, _ in sess.events]
+    assert kinds[:1] == ["transcript"] and "result" in kinds
+
+
+def test_barge_in_stop_cancels_agent_and_tts():
+    agent, tts = FakeAgent(block=True), FakeTTS(seconds_per_utterance=5)
+    stt = FakeSTT(["open safari and do a lot", "stop"])
+    sess = VoiceSession(agent, stt, tts)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.5), sil(0.5)]))
+    assert agent.started.wait(1) and sess.agent_busy
+    tts.speak("working on it")                      # VoxOS is talking
+    assert tts.speaking
+    stops_before = tts.stops
+    feed_all(sess, np.concatenate([sil(0.1), tone(0.3)]))
+    assert ("barge_in", None) in sess.events     # speech onset stopped playback immediately
+    assert tts.stops > stops_before and not tts.speaking
+    feed_all(sess, sil(0.5))                        # utterance completes -> "stop"
+    assert agent.cancelled.is_set()
+    assert sess.wait_idle(2)
+    assert agent.handled == ["open safari and do a lot"]   # "stop" was not sent as a new task
+    assert ("cancel", "stop") in sess.events
+
+
+def test_non_cancel_speech_while_busy_is_queued_then_handled():
+    agent = FakeAgent(block=True)
+    sess = VoiceSession(agent, FakeSTT(), FakeTTS())
+    sess.on_text(Transcript("first"))
+    assert agent.started.wait(1)
+    sess.on_text(Transcript("second"))
+    assert ("queued", "second") in sess.events
+    agent.release.set()
+    deadline = time.time() + 2
+    while len(agent.handled) < 2 and time.time() < deadline:
+        time.sleep(0.01)
+    assert sess.wait_idle(2) and agent.handled == ["first", "second"]
+
+
+def test_cancel_when_idle_just_stops_speech():
+    agent, tts = FakeAgent(), FakeTTS(seconds_per_utterance=5)
+    sess = VoiceSession(agent, FakeSTT(), tts)
+    tts.speak("long reply")
+    sess.on_text("never mind")
+    assert not tts.speaking and agent.handled == [] and not agent.cancelled.is_set()
+
+
+def test_empty_or_low_confidence_transcripts_ignored():
+    agent = FakeAgent()
+    sess = VoiceSession(agent, FakeSTT([""]), FakeTTS())
+    sess.on_utterance(tone(0.3))
+    sess2 = VoiceSession(agent, FakeSTT(["hi"]), FakeTTS(), min_confidence=2.0)
+    sess2.on_utterance(tone(0.3))
+    assert agent.handled == []
+
+
+def test_ask_and_confirm_take_next_utterance():
+    agent, tts = FakeAgent(), FakeTTS()
+    sess = VoiceSession(agent, FakeSTT(), tts, ask_timeout=2)
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("a", sess.confirm("send the email to bob")))
+    t.start()
+    time.sleep(0.05)
+    sess.on_text("yes please")
+    t.join(2)
+    assert out["a"] is True and "send the email to bob" in tts.spoken[-1]
+    assert agent.handled == []                     # the answer did not become a new task
+    t = threading.Thread(target=lambda: out.__setitem__("b", sess.ask("which folder?")))
+    t.start()
+    time.sleep(0.05)
+    sess.on_text("the voxos one")
+    t.join(2)
+    assert out["b"] == "the voxos one"
+
+
+def test_ask_timeout_returns_none():
+    sess = VoiceSession(FakeAgent(), FakeSTT(), FakeTTS(), ask_timeout=0.05)
+    assert sess.ask("anyone?") is None and sess.confirm("x") is False
+
+
+@pytest.mark.parametrize("t,yes", [("yes", True), ("yeah do it", True), ("sure", True), ("no", False),
+                                   ("don't", False), ("no, never mind", False), ("hmm", False), ("", False)])
+def test_parse_yes(t, yes):
+    assert parse_yes(t) is yes
+
+
+def test_push_to_talk_only_listens_while_held():
+    held = {"v": False}
+    agent = FakeAgent()
+    sess = VoiceSession(agent, FakeSTT(["open notes"]), FakeTTS(), push_to_talk=lambda: held["v"])
+    feed_all(sess, np.concatenate([sil(0.2), tone(0.5), sil(0.5)]))   # not held: ignored
+    assert agent.handled == []
+    held["v"] = True
+    feed_all(sess, np.concatenate([sil(0.1), tone(0.4)]))              # held, speaking
+    held["v"] = False
+    sess.feed(sil(0.02))                                                 # release closes the utterance
+    assert sess.wait_idle(2) and agent.handled == ["open notes"]
+
+
+def test_agent_exception_does_not_kill_loop():
+    class Bad(FakeAgent):
+        def handle(self, tr):
+            raise RuntimeError("boom")
+    sess = VoiceSession(Bad(), FakeSTT(), FakeTTS())
+    sess.on_text("x")
+    assert sess.wait_idle(2) and any(k == "error" for k, _ in sess.events)
+
+
+def test_run_flushes_at_end():
+    agent = FakeAgent()
+    sess = VoiceSession(agent, FakeSTT(["play music"]), FakeTTS())
+    sess.run(chunked(np.concatenate([sil(0.2), tone(0.5)])))
+    assert sess.wait_idle(2) and agent.handled == ["play music"]
+
+
+# -- STT / TTS ------------------------------------------------------------------------------------------------------
+def test_mlx_whisper_stt_with_injected_fn():
+    seen = {}
+
+    def fake_transcribe(audio, **kw):
+        seen.update(kw, n=len(audio))
+        return {"text": " Open Safari. ", "segments": [{"avg_logprob": -0.1, "no_speech_prob": 0.05}]}
+
+    stt = MlxWhisperSTT(vocabulary=["Safari", "opengrid"], transcribe_fn=fake_transcribe)
+    tr = stt.transcribe(tone(1.0))
+    assert tr.text == "Open Safari." and 0.8 < tr.confidence < 0.9
+    assert "opengrid" in seen["initial_prompt"] and seen["path_or_hf_repo"].startswith("mlx-community/whisper")
+    assert seen["temperature"] == 0.0 and seen["language"] == "en"
+    stt.transcribe(np.zeros(8000, np.float32), sample_rate=8000)
+    assert seen["n"] == 16000     # resampled to 16 kHz
+
+
+def test_mlx_whisper_is_lazy():
+    import subprocess
+    import sys
+    code = ("import sys; from voxos.voice.stt import MlxWhisperSTT; MlxWhisperSTT(); "
+            "assert 'mlx_whisper' not in sys.modules")
+    assert subprocess.run([sys.executable, "-c", code], env={"PYTHONPATH": "src"}).returncode == 0
+
+
+class FakeProc:
+    def __init__(self, cmd, **kw):
+        self.cmd, self.killed, self.done = cmd, False, False
+
+    def poll(self):
+        return 0 if (self.killed or self.done) else None
+
+    def kill(self):
+        self.killed = True
+
+    def wait(self, timeout=None):
+        self.done = True
+
+
+def test_say_tts_interruptible():
+    procs = []
+
+    def popen(cmd, **kw):
+        procs.append(FakeProc(cmd))
+        return procs[-1]
+    tts = SayTTS(voice="Samantha", rate=200, popen=popen)
+    tts.speak("hello there")
+    assert procs[0].cmd == ["say", "-v", "Samantha", "-r", "200", "--", "hello there"] and tts.speaking
+    tts.speak("second")                    # a new utterance kills the old one
+    assert procs[0].killed and len(procs) == 2
+    tts.stop()
+    assert procs[1].killed and not tts.speaking
+    tts.speak("")                          # nothing to say -> no process
+    assert len(procs) == 2
+
+
+def test_fake_tts():
+    t = FakeTTS(seconds_per_utterance=10)
+    t.speak("a")
+    assert t.speaking and t.spoken == ["a"]
+    t.stop()
+    assert not t.speaking and t.stops == 1

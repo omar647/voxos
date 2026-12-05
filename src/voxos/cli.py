@@ -1,0 +1,414 @@
+"""voxos command line.
+
+  voxos text                 REPL: type utterances, see router, plan, steps and reply
+  voxos say "<utterance>"    one shot
+  voxos listen [--ptt]       voice loop (mic -> VAD -> Whisper -> agent -> say)
+  voxos bench                run data/benchmark.jsonl on SimBackend, write docs/RESULTS.md
+  voxos doctor               check permissions, mic, Ollama, API key, router model
+
+Common flags: --backend sim|mac (default sim), --planner auto|rules|ollama|claude, --policy strict|normal|yolo,
+--dry-run. Real components (LocalRouter, SimBackend/MacBackend, ToolRegistry, SafetyPolicy, AuditLog) are imported
+lazily inside the make_* functions, so this module imports before they exist and tests can monkeypatch them.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import threading
+from typing import Any, Callable
+
+# -- output ---------------------------------------------------------------------------------------------------------
+_COLORS = {"dim": "2", "red": "31", "green": "32", "yellow": "33", "blue": "34", "magenta": "35", "cyan": "36",
+           "bold": "1"}
+
+
+def _color_on(stream=None) -> bool:
+    stream = stream or sys.stdout
+    return hasattr(stream, "isatty") and stream.isatty() and not os.environ.get("NO_COLOR")
+
+
+def c(text: str, color: str, on: bool | None = None) -> str:
+    if on is None:
+        on = _color_on()
+    return f"\033[{_COLORS[color]}m{text}\033[0m" if on else text
+
+
+# -- component factories (monkeypatch these in tests) ---------------------------------------------------------------
+def _try_construct(factories: list[Callable[[], Any]]) -> Any:
+    last: Exception | None = None
+    for f in factories:
+        try:
+            return f()
+        except TypeError as e:
+            last = e
+    raise last or RuntimeError("could not construct")
+
+
+def make_router():
+    """The trained local router, or None (agent then routes everything to an LLM planner)."""
+    try:
+        from voxos.nlu.router import LocalRouter
+    except ImportError as e:
+        print(c(f"[router unavailable: {e}; using LLM planners only]", "yellow"), file=sys.stderr)
+        return None
+    try:
+        load = getattr(LocalRouter, "load", None)
+        return load() if callable(load) else LocalRouter()
+    except Exception as e:
+        print(c(f"[router failed to load: {e}; using LLM planners only]", "yellow"), file=sys.stderr)
+        return None
+
+
+def make_backend(name: str = "sim", setup: dict | None = None):
+    if name == "sim":
+        from voxos.executors.sim import SimBackend
+        return SimBackend(setup)
+    if name == "mac":
+        from voxos.executors.mac import MacBackend
+        return MacBackend()
+    raise ValueError(f"unknown backend {name!r}")
+
+
+def make_registry(backend, policy: str = "normal", confirm: Callable[..., bool] | None = None, dry_run: bool = False,
+                  audit_path: str | None = None):
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    pol = _try_construct([lambda: SafetyPolicy(mode=policy), lambda: SafetyPolicy(level=policy),
+                          lambda: SafetyPolicy(policy), lambda: SafetyPolicy()])
+    audit = None
+    try:
+        from voxos.executors.audit import AuditLog
+        audit = _try_construct([lambda: AuditLog(audit_path), lambda: AuditLog()]) if audit_path else AuditLog()
+    except Exception:
+        audit = None
+    return ToolRegistry(backend, policy=pol, confirm=confirm, audit=audit, dry_run=dry_run)
+
+
+def make_llm_planners(mode: str = "auto", ollama_model: str | None = None) -> dict:
+    planners: dict = {}
+    if mode in ("auto", "claude"):
+        try:
+            from voxos.agent.claude import ClaudePlanner
+            planners["claude"] = ClaudePlanner()
+        except Exception as e:
+            if mode == "claude":
+                print(c(f"[claude unavailable: {e}]", "red"), file=sys.stderr)
+    if mode in ("auto", "ollama"):
+        from voxos.agent.ollama import OllamaPlanner
+        planners["ollama"] = OllamaPlanner(model=ollama_model or os.environ.get("VOXOS_OLLAMA_MODEL", "qwen2.5:7b"))
+    return planners
+
+
+def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[str], str | None] | None = None,
+               on_event: Callable[[str, Any], None] | None = None, setup: dict | None = None):
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner, discover_folders
+    from voxos.agent.session_log import SessionLog
+    from voxos.core.context import Context
+
+    if args.backend == "sim":
+        # the simulated desktop has its own filesystem: use (and create) the benchmark project folders
+        from voxos.eval.benchmark import BENCH_FOLDERS, sim_setup
+        folders, setup = list(BENCH_FOLDERS), sim_setup(setup)
+    else:
+        folders = discover_folders()
+    backend = make_backend(args.backend, setup)
+    registry = make_registry(backend, args.policy, confirm=confirm, dry_run=args.dry_run)
+    planners = make_llm_planners(args.planner)
+    planners["rules"] = RulePlanner(folders=folders)
+    ctx = Context(known_folders=[f for f in folders if f.count("/") <= 4][:40])
+    logger = None
+    if not getattr(args, "no_log", False):
+        import atexit
+
+        from voxos.learn.feedback import LabelledSessionLog
+        logger = LabelledSessionLog(SessionLog(getattr(args, "log_dir", "logs/sessions")))
+        atexit.register(logger.flush)
+    from voxos.learn.demo import Replayer, SkillLibrary
+    from voxos.learn.verify import Verifier
+    from voxos.learn.watch import WatchMe
+    skills_dir = os.environ.get("VOXOS_SKILLS", "~/.voxos/skills" if args.backend == "mac" else "logs/sim_skills")
+    agent = Agent(router=make_router(), planners=planners, registry=registry, context=ctx, logger=logger,
+                  mode=args.planner, max_steps=args.max_steps, confirm=confirm, ask=ask, on_event=on_event,
+                  verifier=Verifier(backend), skills=SkillLibrary(skills_dir), replayer=Replayer(registry, backend),
+                  watcher=WatchMe.for_mac() if args.backend == "mac" else WatchMe())
+    return agent, backend
+
+
+# -- printing -------------------------------------------------------------------------------------------------------
+class Printer:
+    def __init__(self, out=None, color: bool | None = None, verbose: bool = True):
+        self.out = out or sys.stdout
+        self.color = _color_on(self.out) if color is None else color
+        self.verbose = verbose
+
+    def p(self, s: str = "") -> None:
+        print(s, file=self.out, flush=True)
+
+    def event(self, kind: str, payload: Any) -> None:
+        col = self.color
+        if kind == "router" and payload is not None and self.verbose:
+            parts = [f"{cl.intent}({cl.confidence:.2f})" + (" " + ",".join(f"{s.label}={s.value!r}" for s in cl.slots)
+                                                           if cl.slots else "") for cl in payload.clauses]
+            self.p(c(f"  router {payload.latency_ms:.1f}ms: " + " | ".join(parts), "dim", col))
+        elif kind == "plan":
+            self.p(c(f"  plan [{payload.source}]", "magenta", col) +
+                   (c(f" {payload.notes}", "dim", col) if payload.notes and self.verbose else ""))
+            for a in payload.actions:
+                self.p(c(f"    - {a.tool} {json.dumps(a.args, ensure_ascii=False)}", "cyan", col))
+        elif kind == "step":
+            s = payload
+            mark = c("skip", "yellow", col) if s.skipped else (c("ok", "green", col) if s.ok else c("FAIL", "red", col))
+            extra = f" {s.error}" if s.error else ""
+            out = ""
+            if s.output is not None and self.verbose:
+                out = " -> " + str(s.output).replace("\n", " ")[:120]
+            self.p(f"    {mark} {s.action.tool} ({s.duration_ms:.0f}ms){extra}{c(out, 'dim', col)}")
+        elif kind in ("escalate", "error") and self.verbose:
+            self.p(c(f"  {kind}: {payload}", "yellow", col))
+
+    def reply(self, tr) -> None:
+        col = self.color
+        status = c("done", "green", col) if tr.success else c("not done", "red", col)
+        t = getattr(tr, "timings", {})
+        timing = " ".join(f"{k[:-3]}={v:.0f}ms" for k, v in t.items()) if t else f"total={tr.total_ms:.0f}ms"
+        self.p(c(f"  > {tr.spoken_reply}", "bold", col) + f"  [{status}; {timing}]")
+
+
+def tty_confirm(printer: Printer, interactive: bool = True) -> Callable[..., bool]:
+    def confirm(what: Any = None, *rest: Any) -> bool:
+        desc = getattr(what, "tool", None)
+        args = getattr(what, "args", None)
+        msg = f"{desc} {json.dumps(args)}" if desc else str(what)
+        reason = " ".join(str(r) for r in rest if isinstance(r, str))
+        if not interactive:
+            printer.p(c(f"  [declined (non-interactive): {msg}]", "yellow", printer.color))
+            return False
+        try:
+            ans = input(c(f"  confirm: {msg} {reason} [y/N] ", "yellow", printer.color))
+        except EOFError:
+            return False
+        return ans.strip().lower() in ("y", "yes")
+    return confirm
+
+
+def tty_ask(printer: Printer) -> Callable[[str], str | None]:
+    def ask(q: str) -> str | None:
+        try:
+            return input(c(f"  ? {q} ", "yellow", printer.color))
+        except EOFError:
+            return None
+    return ask
+
+
+# -- commands -------------------------------------------------------------------------------------------------------
+def cmd_text(args) -> int:
+    pr = Printer()
+    agent, _ = make_agent(args, confirm=tty_confirm(pr), ask=tty_ask(pr), on_event=pr.event)
+    pr.p(c(f"VoxOS text mode (backend={args.backend}, planner={args.planner}, policy={args.policy}"
+           f"{', dry-run' if args.dry_run else ''}). Ctrl-D to quit.", "bold", pr.color))
+    while True:
+        try:
+            line = input(c("you> ", "blue", pr.color))
+        except (EOFError, KeyboardInterrupt):
+            pr.p()
+            return 0
+        if not line.strip():
+            continue
+        if line.strip() in (":q", "quit", "exit"):
+            return 0
+        pr.reply(agent.handle(line))
+
+
+def cmd_say(args) -> int:
+    pr = Printer(verbose=args.verbose)
+    interactive = sys.stdin.isatty() and not args.yes
+    confirm = (lambda *a, **k: True) if args.yes else tty_confirm(pr, interactive)
+    agent, backend = make_agent(args, confirm=confirm, ask=tty_ask(pr) if interactive else None, on_event=pr.event)
+    tr = agent.handle(" ".join(args.utterance))
+    flush = getattr(agent.logger, "flush", None)
+    if callable(flush):     # one-shot: no next turn will come to judge this one
+        flush()
+    pr.reply(tr)
+    if args.snapshot and hasattr(backend, "snapshot"):
+        pr.p(json.dumps(backend.snapshot(), indent=2, default=str))
+    return 0 if tr.success else 1
+
+
+def cmd_listen(args) -> int:
+    from voxos.voice.audio import MicStream
+    from voxos.voice.session import VoiceSession
+    from voxos.voice.stt import MlxWhisperSTT
+    from voxos.voice.tts import SayTTS
+    from voxos.voice.vad import EnergyVAD
+
+    pr = Printer()
+    holder: dict[str, Any] = {}
+    agent, _ = make_agent(args, confirm=lambda *a: holder["s"].confirm(*a), ask=lambda q: holder["s"].ask(q),
+                          on_event=pr.event)
+    ptt = None
+    if args.ptt:
+        held = threading.Event()
+
+        def keys() -> None:
+            pr.p("Push-to-talk: press Enter to start talking, Enter again to stop.")
+            for _ in sys.stdin:
+                held.clear() if held.is_set() else held.set()
+                pr.p(c("  [listening]" if held.is_set() else "  [stopped]", "dim", pr.color))
+        threading.Thread(target=keys, daemon=True).start()
+        ptt = held.is_set
+
+    def on_event(kind: str, payload: Any) -> None:
+        if kind == "transcript" and payload.text:
+            pr.p(c(f"heard> {payload.text}", "blue", pr.color) + c(f" ({payload.confidence:.2f})", "dim", pr.color))
+        elif kind == "result":
+            pr.reply(payload)
+        elif kind in ("barge_in", "cancel", "queued", "error"):
+            pr.p(c(f"  [{kind}] {payload or ''}", "yellow", pr.color))
+
+    stt = MlxWhisperSTT(model=args.stt_model)
+    pr.p("Loading speech model...")
+    stt.warmup()
+    session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=EnergyVAD(), push_to_talk=ptt,
+                           on_event=on_event)
+    holder["s"] = session
+    stop = threading.Event()
+    pr.p(c("Listening. Ctrl-C to quit.", "bold", pr.color))
+    try:
+        with MicStream() as mic:
+            session.run(mic.frames(stop), stop)
+    except KeyboardInterrupt:
+        stop.set()
+    return 0
+
+
+def cmd_bench(args) -> int:
+    from voxos.eval.benchmark import format_table, load_tasks, run, sim_agent_factory, write_results
+
+    tasks = load_tasks(args.file, tags=args.tags or None, ids=args.ids or None)
+    if args.limit:
+        tasks = tasks[: args.limit]
+    pr = Printer()
+
+    def progress(task, r) -> None:
+        mark = c("pass", "green", pr.color) if r["passed"] else c("FAIL", "red", pr.color)
+        why = "" if r["passed"] else " " + (r["error"] or "; ".join(r["failed_checks"]))[:160]
+        pr.p(f"{mark} {task.id}{c(why, 'dim', pr.color)}")
+
+    report = run(sim_agent_factory(args.planner, args.policy, max_steps=args.max_steps), tasks, progress)
+    pr.p()
+    pr.p(format_table(report, f"Planner: {args.planner}"))
+    if not args.no_write:
+        p = write_results(report, args.planner, args.results)
+        pr.p(f"wrote {p}")
+    if args.json:
+        with open(args.json, "w", encoding="utf-8") as f:
+            json.dump(report, f, indent=2, default=str)
+    return 0
+
+
+def doctor_checks() -> list[tuple[str, bool, str]]:
+    out: list[tuple[str, bool, str]] = []
+    try:
+        from ApplicationServices import AXIsProcessTrusted
+        ok = bool(AXIsProcessTrusted())
+        out.append(("Accessibility permission", ok, "granted" if ok else
+                    "System Settings > Privacy & Security > Accessibility: enable your terminal"))
+    except Exception as e:
+        out.append(("Accessibility permission", False, f"pyobjc unavailable: {e}"))
+    try:
+        import sounddevice as sd
+        dev = sd.query_devices(kind="input")
+        out.append(("Microphone", True, str(dev.get("name", dev))))
+    except Exception as e:
+        out.append(("Microphone", False, str(e)))
+    try:
+        import httpx
+        r = httpx.get("http://localhost:11434/api/tags", timeout=1.5)
+        names = [m.get("name") for m in r.json().get("models", [])]
+        want = os.environ.get("VOXOS_OLLAMA_MODEL", "qwen2.5:7b")
+        out.append(("Ollama", want in names, f"models: {', '.join(names) or 'none'}" +
+                    ("" if want in names else f" (run: ollama pull {want})")))
+    except Exception as e:
+        out.append(("Ollama", False, f"not reachable ({type(e).__name__}); start with: ollama serve"))
+    key = bool(os.environ.get("ANTHROPIC_API_KEY"))
+    out.append(("ANTHROPIC_API_KEY", key, "set" if key else "not set (Claude planner disabled; Ollama is used)"))
+    try:
+        import voxos.nlu.router  # noqa: F401
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2] / "models" / "router"
+        present = root.exists() and any(root.iterdir())
+        out.append(("Router model", present, str(root) if present else f"missing {root} (train: scripts/train_router.py)"))
+    except Exception as e:
+        out.append(("Router model", False, f"voxos.nlu.router not importable: {e}"))
+    try:
+        import importlib.util
+        ok = importlib.util.find_spec("mlx_whisper") is not None
+        out.append(("mlx-whisper", ok, "installed" if ok else "uv pip install mlx-whisper"))
+    except Exception as e:
+        out.append(("mlx-whisper", False, str(e)))
+    out.append(("say (TTS)", shutil.which("say") is not None, shutil.which("say") or "not found"))
+    return out
+
+
+def cmd_doctor(args) -> int:
+    pr = Printer()
+    bad = 0
+    for name, ok, detail in doctor_checks():
+        bad += not ok
+        pr.p(f"{c('ok  ', 'green', pr.color) if ok else c('FAIL', 'red', pr.color)} {name}: {detail}")
+    return 0 if bad == 0 else 1
+
+
+# -- argument parsing -----------------------------------------------------------------------------------------------
+def build_parser() -> argparse.ArgumentParser:
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--backend", choices=("sim", "mac"), default="sim", help="desktop to drive (default sim)")
+    common.add_argument("--planner", choices=("auto", "rules", "ollama", "claude"), default="auto")
+    common.add_argument("--policy", choices=("strict", "normal", "yolo"), default="normal")
+    common.add_argument("--dry-run", action="store_true", help="plan and check policy, but don't execute")
+    common.add_argument("--max-steps", type=int, default=25)
+    common.add_argument("--no-log", action="store_true", help="don't write logs/sessions")
+    common.add_argument("--log-dir", default="logs/sessions")
+
+    ap = argparse.ArgumentParser(prog="voxos", description="Voice-native control layer for macOS.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("text", parents=[common], help="type utterances in a REPL")
+    s = sub.add_parser("say", parents=[common], help="run one utterance")
+    s.add_argument("utterance", nargs="+")
+    s.add_argument("-y", "--yes", action="store_true", help="auto-confirm dangerous steps")
+    s.add_argument("-q", "--quiet", dest="verbose", action="store_false")
+    s.add_argument("--snapshot", action="store_true", help="print the backend snapshot afterwards (sim)")
+    li = sub.add_parser("listen", parents=[common], help="voice loop")
+    li.add_argument("--ptt", action="store_true", help="push-to-talk (Enter toggles)")
+    li.add_argument("--stt-model", default="mlx-community/whisper-small.en-mlx")
+    li.add_argument("--voice", default=None, help="say -v voice")
+    b = sub.add_parser("bench", parents=[common], help="run the benchmark on SimBackend")
+    b.add_argument("--file", default=None)
+    b.add_argument("--tags", nargs="*")
+    b.add_argument("--ids", nargs="*")
+    b.add_argument("--limit", type=int, default=0)
+    b.add_argument("--results", default="docs/RESULTS.md")
+    b.add_argument("--no-write", action="store_true")
+    b.add_argument("--json", default=None, help="write the full report as JSON")
+    sub.add_parser("doctor", help="check the environment")
+    return ap
+
+
+COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor}
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    if args.command == "bench" and args.file is None:
+        from voxos.eval.benchmark import DEFAULT_PATH
+        args.file = str(DEFAULT_PATH)
+    return COMMANDS[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

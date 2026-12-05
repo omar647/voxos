@@ -1,0 +1,227 @@
+"""The VoxOS benchmark: spoken tasks run against SimBackend, judged by declarative predicates on its snapshot.
+
+data/benchmark.jsonl, one task per line:
+  {"id": str, "utterance": str | "turns": [str, ...], "setup": {SimBackend setup}, "check": [predicate, ...],
+   "tags": [str, ...], "confirm": "allow" | "deny" (default allow), "answers": [str, ...] (for ask_user)}
+
+run(agent_factory, tasks) -> report. agent_factory(task) returns (agent, backend); backend.snapshot() is checked
+after the last turn.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import statistics
+import time
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from voxos.eval.predicates import evaluate, explain, validate
+
+TAGS = ("simple", "chain", "reference", "ui", "recovery", "safety", "injection", "disfluent")
+DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark.jsonl"
+
+# folders the benchmark's agents know about (RulePlanner fuzzy matching and the LLM context summary)
+# (SimBackend's home is /Users/user; sim_setup() creates these folders in every task's desktop)
+BENCH_FOLDERS = ["/Users/user/Desktop/opengrid-main/opengrid-terminal", "/Users/user/Desktop/opengrid-main",
+                 "/Users/user/code/voxos", "/Users/user/code/website", "/Users/user/Documents/thesis",
+                 "/Users/user/code/dotfiles", "/Users/user/Downloads"]
+
+
+def sim_setup(setup: dict | None) -> dict:
+    """Task setup plus a README in each benchmark project folder, so those folders exist in the sim."""
+    s = dict(setup or {})
+    files = dict(s.get("files") or {})
+    for f in BENCH_FOLDERS:
+        if not any(p.startswith(f + "/") for p in files):
+            files[f"{f}/README.md"] = f"# {f.rsplit('/', 1)[-1]}\n"
+    s["files"] = files
+    return s
+
+
+@dataclass
+class Task:
+    id: str
+    turns: list[str]
+    setup: dict = field(default_factory=dict)
+    check: list[dict] = field(default_factory=list)
+    tags: list[str] = field(default_factory=list)
+    confirm: str = "allow"
+    answers: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Task":
+        turns = d.get("turns") or ([d["utterance"]] if d.get("utterance") else [])
+        return cls(id=str(d["id"]), turns=list(turns), setup=dict(d.get("setup") or {}),
+                   check=list(d.get("check") or []), tags=list(d.get("tags") or []),
+                   confirm=d.get("confirm", "allow"), answers=list(d.get("answers") or []))
+
+
+def load_tasks(path: str | Path = DEFAULT_PATH, tags: Iterable[str] | None = None,
+               ids: Iterable[str] | None = None) -> list[Task]:
+    tasks = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            line = line.strip()
+            if not line or line.startswith("//"):
+                continue
+            try:
+                tasks.append(Task.from_dict(json.loads(line)))
+            except (ValueError, KeyError) as e:
+                raise ValueError(f"{path}:{n}: {e}") from e
+    if tags:
+        want = set(tags)
+        tasks = [t for t in tasks if want & set(t.tags)]
+    if ids:
+        idset = set(ids)
+        tasks = [t for t in tasks if t.id in idset]
+    return tasks
+
+
+def validate_tasks(tasks: list[Task]) -> list[str]:
+    errs = []
+    seen = set()
+    for t in tasks:
+        if t.id in seen:
+            errs.append(f"duplicate id {t.id}")
+        seen.add(t.id)
+        if not t.turns or not all(isinstance(x, str) and x.strip() for x in t.turns):
+            errs.append(f"{t.id}: no utterance")
+        if not t.check:
+            errs.append(f"{t.id}: no checks")
+        if not t.tags or any(tag not in TAGS for tag in t.tags):
+            errs.append(f"{t.id}: bad tags {t.tags}")
+        if t.confirm not in ("allow", "deny"):
+            errs.append(f"{t.id}: confirm must be allow|deny")
+        for p in t.check:
+            errs += [f"{t.id}: {e}" for e in validate(p)]
+    return errs
+
+
+def _pct(xs: list[float], q: float) -> float:
+    if not xs:
+        return 0.0
+    s = sorted(xs)
+    k = max(0, min(len(s) - 1, math.ceil(q * len(s)) - 1))
+    return s[k]
+
+
+def run(agent_factory: Callable[[Task], tuple[Any, Any]], tasks: list[Task],
+        progress: Callable[[Task, dict], None] | None = None) -> dict:
+    results = []
+    for task in tasks:
+        r: dict[str, Any] = {"id": task.id, "tags": task.tags, "turns": [], "passed": False, "error": None}
+        t0 = time.perf_counter()
+        try:
+            agent, backend = agent_factory(task)
+            for text in task.turns:
+                tr = agent.handle(text)
+                r["turns"].append({"utterance": text, "latency_ms": tr.total_ms, "steps": len(tr.steps),
+                                   "sources": [p.source for p in tr.plans], "reply": tr.spoken_reply,
+                                   "success": tr.success,
+                                   "actions": [f"{s.action.tool}{'' if s.ok else '!'}" for s in tr.steps]})
+            snap = backend.snapshot()
+            checks = [(p, evaluate(p, snap)) for p in task.check]
+            r["passed"] = all(ok for _, ok in checks)
+            r["failed_checks"] = [explain(p, snap) for p, ok in checks if not ok]
+        except Exception as e:
+            r["error"] = f"{type(e).__name__}: {e}"
+            r["failed_checks"] = []
+        r["wall_ms"] = (time.perf_counter() - t0) * 1000
+        results.append(r)
+        if progress:
+            progress(task, r)
+    return summarize(results)
+
+
+def summarize(results: list[dict]) -> dict:
+    lat = [t["latency_ms"] for r in results for t in r["turns"]]
+    steps = [sum(t["steps"] for t in r["turns"]) for r in results]
+    per_tag: dict[str, list[bool]] = defaultdict(list)
+    for r in results:
+        for tag in r["tags"]:
+            per_tag[tag].append(r["passed"])
+    sources = Counter(s for r in results for t in r["turns"] for s in (t["sources"] or ["none"]))
+    n = len(results)
+    return {
+        "n": n,
+        "passed": sum(r["passed"] for r in results),
+        "success_rate": (sum(r["passed"] for r in results) / n) if n else 0.0,
+        "per_tag": {tag: {"n": len(v), "passed": sum(v), "rate": sum(v) / len(v)}
+                    for tag, v in sorted(per_tag.items())},
+        "latency_ms": {"mean": statistics.fmean(lat) if lat else 0.0, "p50": _pct(lat, 0.5), "p95": _pct(lat, 0.95)},
+        "steps": {"mean": statistics.fmean(steps) if steps else 0.0, "total": sum(steps)},
+        "planner_sources": dict(sources.most_common()),
+        "errors": sum(1 for r in results if r["error"]),
+        "results": results,
+    }
+
+
+def format_table(report: dict, title: str) -> str:
+    lines = [f"## {title}", "",
+             f"Tasks: {report['n']}, passed {report['passed']} ({report['success_rate']:.1%}); "
+             f"latency per turn mean {report['latency_ms']['mean']:.0f} ms, p95 {report['latency_ms']['p95']:.0f} ms; "
+             f"mean steps {report['steps']['mean']:.1f}; harness errors {report['errors']}.", "",
+             "| Tag | Tasks | Passed | Success |", "|---|---:|---:|---:|"]
+    for tag, v in report["per_tag"].items():
+        lines.append(f"| {tag} | {v['n']} | {v['passed']} | {v['rate']:.0%} |")
+    lines.append(f"| **all** | {report['n']} | {report['passed']} | {report['success_rate']:.0%} |")
+    mix = ", ".join(f"{k} {v}" for k, v in report["planner_sources"].items())
+    lines += ["", f"Planner sources (plans per turn): {mix or 'none'}."]
+    failed = [r for r in report["results"] if not r["passed"]]
+    if failed:
+        lines += ["", "<details><summary>Failed tasks</summary>", ""]
+        for r in failed[:60]:
+            why = r["error"] or "; ".join(r.get("failed_checks", []))[:300]
+            lines.append(f"- `{r['id']}`: {why}")
+        lines += ["", "</details>"]
+    return "\n".join(lines) + "\n"
+
+
+def write_results(report: dict, planner: str, path: str | Path = "docs/RESULTS.md") -> Path:
+    """Replace (or add) this planner's section in docs/RESULTS.md, keeping the other planners' sections."""
+    p = Path(path)
+    start, end = f"<!-- bench:{planner} -->", f"<!-- /bench:{planner} -->"
+    when = time.strftime("%Y-%m-%d %H:%M")
+    section = f"{start}\n{format_table(report, f'Planner: {planner} ({when})')}{end}\n"
+    text = p.read_text(encoding="utf-8") if p.exists() else (
+        "# VoxOS benchmark results\n\nGenerated by `voxos bench`. Each task runs on SimBackend and is judged by "
+        "predicates on its final snapshot (data/benchmark.jsonl).\n\n")
+    if start in text and end in text:
+        a, b = text.index(start), text.index(end) + len(end)
+        text = text[:a] + section.rstrip("\n") + text[b:]
+    else:
+        text = text.rstrip("\n") + "\n\n" + section
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8")
+    return p
+
+
+def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=None, planners: dict | None = None,
+                      max_steps: int = 25) -> Callable[[Task], tuple[Any, Any]]:
+    """Default factory: a fresh SimBackend + ToolRegistry + Agent per task (real components, lazily imported)."""
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner
+    from voxos.core.context import Context
+
+    from voxos import cli
+    shared_router = router if router is not None else cli.make_router()
+    llms = dict(planners) if planners is not None else cli.make_llm_planners(planner)
+
+    def factory(task: Task):
+        backend = cli.make_backend("sim", sim_setup(task.setup))
+        answers = list(task.answers)
+        allow = task.confirm != "deny"
+        registry = cli.make_registry(backend, policy, confirm=lambda *a, **k: allow, dry_run=False)
+        ctx = Context(known_folders=BENCH_FOLDERS)
+        ps = dict(llms)
+        ps["rules"] = RulePlanner(folders=BENCH_FOLDERS, installed=task.setup.get("installed"))
+        agent = Agent(router=shared_router, planners=ps, registry=registry, context=ctx, mode=planner,
+                      max_steps=max_steps, ask=lambda q: answers.pop(0) if answers else None,
+                      confirm=lambda *a, **k: allow)
+        return agent, backend
+
+    return factory

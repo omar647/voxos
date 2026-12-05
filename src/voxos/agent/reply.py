@@ -1,0 +1,96 @@
+"""Short spoken replies from what actually happened in a turn."""
+
+from __future__ import annotations
+
+import os
+from urllib.parse import urlparse
+
+from voxos.core.types import Action, StepResult
+
+_MEDIA = {"play": "started playback", "pause": "paused", "next": "skipped to the next track",
+          "previous": "went back a track"}
+_SILENT = ("say", "wait", "done", "ask_user", "notify")
+
+
+def describe(a: Action) -> str | None:
+    g = a.args or {}
+    t = a.tool
+    if t == "open_app":
+        return f"opened {g.get('name')}"
+    if t == "quit_app":
+        return f"quit {g.get('name')}"
+    if t == "focus_app":
+        return f"switched to {g.get('name')}"
+    if t == "open_url":
+        host = urlparse(str(g.get("url", ""))).netloc or str(g.get("url", ""))
+        return f"opened {host.removeprefix('www.')}"
+    if t == "web_search":
+        return f"searched for {g.get('query')}"
+    if t == "set_volume":
+        if "level" in g:
+            return "muted the sound" if g["level"] == 0 else f"set the volume to {g['level']}"
+        d = int(g.get("delta", 0) or 0)
+        return "turned the volume up" if d > 0 else "turned the volume down"
+    if t == "media":
+        return _MEDIA.get(str(g.get("action")), f"pressed {g.get('action')}")
+    if t == "new_terminal":
+        where = f" in {os.path.basename(str(g['cwd']).rstrip('/'))}" if g.get("cwd") else ""
+        return f"opened a terminal{where}"
+    if t == "start_claude":
+        where = f" in {os.path.basename(str(g['path']).rstrip('/'))}" if g.get("path") else ""
+        return f"started Claude{where}"
+    if t == "create_note":
+        return f"made a note called {g.get('title')}"
+    if t == "type_text":
+        return "typed that"
+    if t == "press_keys":
+        return f"pressed {g.get('keys')}"
+    if t == "run_shell":
+        return "ran the command"
+    if t == "screenshot":
+        return "took a screenshot"
+    if t == "find_files":
+        return f"looked for {g.get('query')}"
+    if t == "read_ui":
+        return f"read {g.get('app')}"
+    if t in ("click", "set_field"):
+        return "clicked that" if t == "click" else "filled that in"
+    if t == "applescript":
+        return "ran a script"
+    if t == "list_apps":
+        return "checked your apps"
+    if t in _SILENT:
+        return None
+    return f"ran {t}"
+
+
+def _join(parts: list[str]) -> str:
+    if len(parts) > 5:
+        parts = parts[:4] + [f"{len(parts) - 4} more things"]
+    s = parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+    return s[:1].upper() + s[1:] + "."
+
+
+def make_reply(steps: list[StepResult], done_summary: str | None = None, cancelled: bool = False,
+               limit_hit: bool = False, error: str | None = None) -> str:
+    if cancelled:
+        return "Okay, stopped."
+    if done_summary:
+        return done_summary.strip()
+    if error and not steps:
+        return f"Sorry, I couldn't do that. {error}".strip()
+    ok = [d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d]
+    skipped = [s for s in steps if s.skipped]
+    last_real = next((s for s in reversed(steps) if s.action.tool not in _SILENT), None)
+    tail = ""
+    if skipped:
+        tail = " I didn't do the step you declined."
+    if last_real is not None and not last_real.ok and not last_real.skipped:
+        err = (last_real.error or "it failed").rstrip(".")
+        head = _join(ok) + " " if ok else ""
+        return f"{head}Sorry, {last_real.action.tool.replace('_', ' ')} failed: {err}.".strip()
+    if limit_hit:
+        return (_join(ok) + " " if ok else "") + "I stopped after too many steps."
+    if not ok:
+        return ("Okay, I didn't do that." if skipped else "Okay.") if not error else f"Sorry, {error}"
+    return _join(ok) + tail

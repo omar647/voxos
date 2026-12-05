@@ -1,0 +1,450 @@
+"""The agent loop: route, plan, act, observe, replan, reply.
+
+    transcript -> router.parse -> choose planner chain
+        simple & confident        -> RulePlanner, then the LLM chain as fallback
+        complex / unknown / unsure -> LLM chain (auto: claude if available, then ollama)
+    execute actions one at a time through the registry (SafetyPolicy lives inside it)
+        failure                      -> replan (rules escalate to an LLM)
+        observing tool (LLM plans)   -> replan with the observation
+        "done"                       -> stop
+    bounded by max_steps / max_replans; a CancelToken stops between steps (barge-in "stop", "cancel")
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from typing import Any, Callable
+
+from voxos.agent.reply import make_reply
+from voxos.agent.rules import Escalate, RulePlanner
+from voxos.core.context import Context
+from voxos.core.tools import TOOLS
+from voxos.core.types import Action, Plan, RouterResult, StepResult, Transcript, TurnResult
+
+_CANCEL = re.compile(
+    r"^(?:(?:no|okay|ok|hey|oh|um|uh|wait)[\s,]+)*"
+    r"(?:stop(?: it| that| now)?|cancel(?: it| that)?|never ?mind|abort|forget it|forget about it|hold on|"
+    r"quit it|enough|that'?s enough|shut up|be quiet|quiet|don'?t do (?:it|that)|stop stop)"
+    r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
+
+LLM_ORDER = ("claude", "ollama")
+MODES = ("auto", "rules", "ollama", "claude")
+
+
+def _signature(a: Action) -> str:
+    return a.tool + json.dumps(a.args, sort_keys=True, default=str)
+
+
+def is_cancel_phrase(text: str | None) -> bool:
+    if not text:
+        return False
+    t = re.sub(r"[^\w\s',]", " ", text.lower()).strip()
+    t = re.sub(r"\s+", " ", t).strip(" ,")
+    return bool(_CANCEL.match(t))
+
+
+class CancelToken:
+    def __init__(self) -> None:
+        self._ev = threading.Event()
+
+    def cancel(self) -> None:
+        self._ev.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._ev.is_set()
+
+
+def _available(p: Any) -> bool:
+    f = getattr(p, "available", None)
+    if f is None:
+        return True
+    try:
+        return bool(f() if callable(f) else f)
+    except Exception:
+        return False
+
+
+class Agent:
+    def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
+                 logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
+                 max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
+                 ask: Callable[[str], str | None] | None = None, tools: list[dict] | None = None,
+                 on_event: Callable[[str, Any], None] | None = None, clock: Callable[[], float] = time.perf_counter,
+                 verifier=None, skills=None, replayer=None, watcher=None):
+        if mode not in MODES:
+            raise ValueError(f"mode must be one of {MODES}")
+        self.router = router
+        self.context = context if context is not None else Context()
+        self.planners: dict = dict(planners or {})
+        if "rules" not in self.planners:
+            self.planners["rules"] = RulePlanner(folders=self.context.known_folders or None)
+        self.registry = registry
+        self.logger = logger
+        self.mode = mode
+        self.max_steps = max_steps
+        self.max_replans = max_replans
+        self.threshold = threshold
+        self.confirm = confirm     # handed to the ToolRegistry by whoever builds it (cli.py); kept here for voice
+        self.ask = ask
+        self.tools = tools if tools is not None else self._tool_schemas(registry)
+        self.on_event = on_event
+        self.clock = clock
+        self.last_timings: dict[str, float] = {}
+        self.verifier = verifier      # learn/verify.Verifier: post-checks every step (a failed check = a failed step)
+        self.skills = skills          # learn/demo.SkillLibrary: tasks learned in watch-me mode
+        self.replayer = replayer      # learn/demo.Replayer bound to the same registry/backend
+        self.watcher = watcher        # learn/watch.WatchMe: starts/stops demonstrations
+        self._lock = threading.Lock()
+        self._token: CancelToken | None = None
+        self._busy = threading.Event()
+
+    # -- public -------------------------------------------------------------------------------------------------
+    @property
+    def busy(self) -> bool:
+        return self._busy.is_set()
+
+    def cancel(self) -> bool:
+        """Cancel the running turn (barge-in). Returns True if something was running."""
+        tok = self._token
+        if tok is not None and self.busy:
+            tok.cancel()
+            return True
+        return False
+
+    def handle(self, transcript: str | Transcript, cancel: CancelToken | None = None) -> TurnResult:
+        t0 = self.clock()
+        tr = transcript if isinstance(transcript, Transcript) else Transcript(str(transcript))
+        text = tr.text.strip()
+        if is_cancel_phrase(text):
+            was = self.cancel()
+            return TurnResult(tr, None, [], [], "Okay, stopped." if was else "Okay.", True, self._ms(t0))
+        with self._lock:
+            self._token = cancel or CancelToken()
+            self._busy.set()
+            try:
+                result = self._run(tr, text, t0, self._token)
+            finally:
+                self._busy.clear()
+        try:
+            self.context.update(result)
+        except Exception:
+            pass
+        if self.logger is not None and text:
+            try:
+                self.logger(result)
+            except Exception:
+                pass
+        self._emit("reply", result)
+        return result
+
+    # -- the loop -----------------------------------------------------------------------------------------------
+    def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
+        timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+        for obj in (*self.planners.values(), self.registry):
+            for hook in ("reset", "new_turn"):      # planners forget the last conversation; policy counters reset
+                f = getattr(obj, hook, None)
+                if callable(f):
+                    try:
+                        f()
+                    except Exception:
+                        pass
+        router: RouterResult | None = None
+        if self.router is not None and text:
+            t = self.clock()
+            try:
+                router = self.router.parse(text)
+            except Exception as e:
+                self._emit("error", f"router failed: {e}")
+            timings["router_ms"] = self._ms(t)
+            self._emit("router", router)
+        if router is not None and len(router.clauses) == 1 and router.clauses[0].intent == "cancel":
+            return self._finish(tr, router, [], [], "Okay.", True, t0, timings)
+        learned = self._learning(tr, text, router, t0, timings)
+        if learned is not None:
+            return learned
+
+        plans: list[Plan] = []
+        steps: list[StepResult] = []
+        errors: list[str] = []
+        done_summary: str | None = None
+        cancelled = limit_hit = stuck = False
+        failures: dict[str, int] = {}
+
+        t = self.clock()
+        if self.context.is_repeat(text) and self.context.last_actions:
+            plan, pname = Plan(self.context.replay_actions(), "replay", text), "replay"
+        else:
+            plan, pname = self._first_plan(self._chain(router), text, router, errors)
+        timings["plan_ms"] += self._ms(t)
+
+        replans = 0
+        while plan is not None:
+            plans.append(plan)
+            self._emit("plan", plan)
+            need_replan = finished = False
+            for action in plan.actions:
+                if token.cancelled:
+                    cancelled = True
+                    break
+                if len(steps) >= self.max_steps:
+                    limit_hit = True
+                    break
+                if action.tool == "done":
+                    done_summary = str((action.args or {}).get("summary") or "")
+                    finished = True
+                    break
+                sig = _signature(action)
+                if failures.get(sig, 0) >= 2:      # the planner keeps proposing a step that keeps failing
+                    stuck = True
+                    break
+                t = self.clock()
+                step = self._execute(action)
+                timings["exec_ms"] += self._ms(t)
+                steps.append(step)
+                self._emit("step", step)
+                if step.skipped:
+                    continue
+                if not step.ok:
+                    failures[sig] = failures.get(sig, 0) + 1
+                    need_replan = True
+                    break
+                spec = TOOLS.get(action.tool)
+                if spec is not None and spec.observes and pname not in ("rules", "replay"):
+                    need_replan = True
+                    break
+            if finished or cancelled or limit_hit or stuck or token.cancelled:
+                cancelled = cancelled or token.cancelled
+                break
+            if not need_replan and pname in ("rules", "replay"):
+                break
+            if replans >= self.max_replans:
+                limit_hit = True
+                break
+            replans += 1
+            t = self.clock()
+            plan, pname = self._replan(pname, text, steps, errors)
+            timings["plan_ms"] += self._ms(t)
+
+        if not plans and errors:
+            reply = make_reply([], error=errors[-1])
+            return self._finish(tr, router, plans, steps, reply, False, t0, timings)
+        success = self._success(plans, steps, cancelled, limit_hit, done_summary)
+        reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None)
+        if plans and plans[0].notes == "cancel" and not steps:
+            reply = "Okay."
+        return self._finish(tr, router, plans, steps, reply, success, t0, timings)
+
+    @staticmethod
+    def _success(plans, steps, cancelled, limit_hit, done_summary) -> bool:
+        if cancelled or limit_hit or not plans:
+            return False
+        if any(s.skipped for s in steps):
+            return False
+        real = [s for s in steps if s.action.tool not in ("say", "wait", "notify")]
+        if not real:
+            return done_summary is not None or any(p.notes in ("cancel", "confirm") for p in plans) or bool(steps)
+        return real[-1].ok
+
+    def _finish(self, tr, router, plans, steps, reply, success, t0, timings) -> TurnResult:
+        timings["total_ms"] = self._ms(t0)
+        self.last_timings = dict(timings)
+        res = TurnResult(transcript=tr, router=router, plans=plans, steps=steps, spoken_reply=reply,
+                         success=success, total_ms=timings["total_ms"])
+        res.timings = dict(timings)    # extra attribute (TurnResult is a plain dataclass)
+        return res
+
+    # -- routing ------------------------------------------------------------------------------------------------
+    def llm_chain(self) -> list[str]:
+        if self.mode in ("ollama", "claude"):
+            return [self.mode] if self.mode in self.planners else []
+        if self.mode == "rules":
+            return []
+        return [n for n in LLM_ORDER if n in self.planners and _available(self.planners[n])]
+
+    def _chain(self, router: RouterResult | None) -> list[str]:
+        if self.mode == "rules":
+            return ["rules"]
+        llms = self.llm_chain()
+        if self.mode != "auto":
+            return llms
+        confident = router is not None and router.is_simple and router.confidence >= self.threshold
+        if confident:
+            return ["rules"] + llms
+        return llms or ["rules"]
+
+    def _first_plan(self, chain: list[str], text: str, router, errors: list[str]) -> tuple[Plan | None, str]:
+        if not chain:
+            errors.append("no planner is available for that.")
+        for name in chain:
+            planner = self.planners.get(name)
+            if planner is None:
+                continue
+            try:
+                plan = planner.plan(text, router, self.context, self.tools)
+            except Escalate as e:
+                errors.append(f"rules: {e}")
+                self._emit("escalate", f"{name}: {e}")
+                continue
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+                self._emit("error", f"{name} failed: {e}")
+                continue
+            if plan is None:
+                continue
+            plan.source = plan.source or name
+            return plan, name
+        if chain == ["rules"] and errors and "rules" in self.planners:
+            errors.append("That needs an LLM planner (try --planner auto, ollama or claude).")
+        if not errors:
+            errors.append("no planner is available for that.")
+        return None, ""
+
+    def _replan(self, pname: str, text: str, steps: list[StepResult], errors: list[str]) -> tuple[Plan | None, str]:
+        llms = self.llm_chain()
+        if pname in llms:
+            order = llms[llms.index(pname):]
+        else:
+            order = llms   # rules/replay escalate to the LLM chain
+        for name in order:
+            planner = self.planners[name]
+            try:
+                plan = planner.replan(text, list(steps), self.context, self.tools)
+            except Exception as e:
+                errors.append(f"{name}: {e}")
+                self._emit("error", f"{name} replan failed: {e}")
+                continue
+            if plan is None or not plan.actions:
+                return None, name
+            plan.source = plan.source or name
+            return plan, name
+        return None, pname
+
+    # -- watch-me and learned skills -------------------------------------------------------------------------------
+    def _learning(self, tr, text, router, t0, timings) -> TurnResult | None:
+        """Watch-me commands, and replay of a learned skill when the utterance matches one."""
+        from voxos.learn import watch
+        w = self.watcher
+        if w is not None and w.active:
+            if watch.is_stop_phrase(text):
+                skill = w.stop()
+                if not skill.steps:
+                    return self._finish(tr, router, [], [], "I stopped watching, but I didn't see any steps.", False,
+                                        t0, timings)
+                if self.skills is not None:
+                    self.skills.save(skill)
+                n = len(skill.steps)
+                return self._finish(tr, router, [Plan([], "watch", text, notes="learned")], [],
+                                    f"Got it. I learned how to {skill.name} ({n} step{'s' * (n != 1)}).", True, t0,
+                                    timings)
+            return self._finish(tr, router, [], [], "I'm still watching. Say done when you're finished.", True, t0,
+                                timings)
+        task = watch.watch_request(text)
+        if task is not None:
+            if w is None:
+                return self._finish(tr, router, [], [], "Watch-me mode isn't available here.", False, t0, timings)
+            try:
+                w.start(task)
+            except Exception as e:
+                return self._finish(tr, router, [], [], f"I can't watch right now: {e}", False, t0, timings)
+            return self._finish(tr, router, [Plan([], "watch", text, notes="watching")], [],
+                                "Okay, I'm watching. Do it once, then say done.", True, t0, timings)
+        forget = watch.forget_request(text)
+        if forget is not None and self.skills is not None:
+            hit = self.skills.match(forget, threshold=0.6)
+            if hit and self.skills.delete(hit[0].name):
+                return self._finish(tr, router, [], [], f"Forgot how to {hit[0].name}.", True, t0, timings)
+            return self._finish(tr, router, [], [], "I don't know a task like that.", False, t0, timings)
+        if watch.list_request(text) and self.skills is not None:
+            names = [s.name for s in self.skills.all()]
+            reply = ("I've learned: " + "; ".join(names) + ".") if names else "I haven't learned any tasks yet."
+            return self._finish(tr, router, [], [], reply, True, t0, timings)
+        if self.skills is not None and self.replayer is not None:
+            hit = self.skills.match(text)
+            if hit is not None:
+                skill = hit[0]
+                t = self.clock()
+                rep = self.replayer.run(skill, watch.fill_params(skill, text))
+                timings["exec_ms"] += self._ms(t)
+                self.skills.save(skill)
+                plan = Plan([s.action for s in rep.steps], "skill", text, notes=skill.name)
+                for s in rep.steps:
+                    self._emit("step", s)
+                reply = (f"Done: {skill.name}." if rep.ok else
+                         f"I tried what you showed me for {skill.name}, but {rep.reason}. Show me again?")
+                return self._finish(tr, router, [plan], list(rep.steps), reply, rep.ok, t0, timings)
+        return None
+
+    # -- execution ----------------------------------------------------------------------------------------------
+    def _execute(self, action: Action) -> StepResult:
+        step = self._execute_raw(action)
+        if self.verifier is None or not step.ok or step.skipped or action.tool in ("ask_user", "done"):
+            return step
+        try:
+            check = self.verifier.after(action, getattr(self, "_pre", {}) or {})
+        except Exception:
+            return step
+        step.check = check
+        if check.ok is False:
+            step.ok = False
+            step.error = f"the step ran but its check failed: {check.reason}"
+        return step
+
+    def _execute_raw(self, action: Action) -> StepResult:
+        self._pre = {}
+        if self.verifier is not None and action.tool not in ("ask_user", "done"):
+            try:
+                self._pre = self.verifier.before(action)
+            except Exception:
+                self._pre = {}
+        t = self.clock()
+        if action.tool == "ask_user":
+            q = str((action.args or {}).get("question", ""))
+            if self.ask is None:
+                return StepResult(action, False, error="no way to ask the user here", duration_ms=self._ms(t))
+            try:
+                ans = self.ask(q)
+            except Exception as e:
+                return StepResult(action, False, error=f"ask failed: {e}", duration_ms=self._ms(t))
+            if ans is None:
+                return StepResult(action, False, error="no answer", duration_ms=self._ms(t))
+            return StepResult(action, True, output=ans, duration_ms=self._ms(t))
+        if action.tool not in TOOLS:
+            return StepResult(action, False, error=f"unknown tool {action.tool!r}", duration_ms=self._ms(t))
+        if self.registry is None:
+            return StepResult(action, False, error="no tool registry", duration_ms=self._ms(t))
+        try:
+            step = self.registry.execute(action)
+        except Exception as e:
+            return StepResult(action, False, error=f"{type(e).__name__}: {e}", duration_ms=self._ms(t))
+        if not isinstance(step, StepResult):
+            step = StepResult(action, True, output=step)
+        if not step.duration_ms:
+            step.duration_ms = self._ms(t)
+        return step
+
+    # -- misc ---------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _tool_schemas(registry) -> list[dict]:
+        for attr in ("schemas", "tool_schemas", "tools"):
+            f = getattr(registry, attr, None)
+            try:
+                v = f() if callable(f) else f
+            except Exception:
+                v = None
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                return v
+        return [t.schema() for t in TOOLS.values()]
+
+    def _emit(self, kind: str, payload: Any) -> None:
+        if self.on_event is not None:
+            try:
+                self.on_event(kind, payload)
+            except Exception:
+                pass
+
+    def _ms(self, t: float) -> float:
+        return (self.clock() - t) * 1000.0

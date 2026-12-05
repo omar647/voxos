@@ -1,0 +1,507 @@
+"""MacBackend: drives the real Mac.
+
+- apps: NSWorkspace (running / frontmost / launch / activate / terminate); installed apps by scanning
+  /Applications, /System/Applications (+ Utilities) and ~/Applications
+- UI: the Accessibility API (AXUIElement*) through pyobjc. ui_tree() caches the AX element for every path so
+  press(path) / set_value(path) hit exactly the element the planner saw.
+- keys: Quartz CGEvents (key_combo with the full keycode map, type_text via CGEventKeyboardSetUnicodeString)
+- system: osascript (volume, media, notifications, Notes, Terminal), `open`, `screencapture -x`, `mdfind`, `say`
+
+Every subprocess has a timeout. All AppleScript string literals go through applescript_quote(); all shell words
+through shlex.quote(). pyobjc is imported lazily and every OS dependency is injectable, so the command construction
+is unit-tested without touching the machine.
+
+Permissions: Accessibility (for AX and synthetic key events) and Automation (Apple Events to Terminal, Notes, Music,
+System Events) for whichever app runs VoxOS (your terminal, or the VoxOS app).
+"""
+
+from __future__ import annotations
+
+import html
+import os
+import shlex
+import subprocess
+import time
+from typing import Any, Callable
+
+from voxos.executors.apps import resolve_app
+from voxos.executors.base import BackendError, ShellResult, UINode
+from voxos.executors.keys import KeyComboError, flags_for, keycode, parse_combo
+
+ACCESSIBILITY_HELP = ("VoxOS needs Accessibility access to read and control apps: open System Settings > Privacy & "
+                      "Security > Accessibility and enable your terminal app (or VoxOS), then restart it.")
+
+APP_DIRS = ("/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities",
+            "~/Applications")
+
+AX_ROLES = {
+    "AXApplication": "application", "AXWindow": "window", "AXSheet": "sheet", "AXDialog": "dialog",
+    "AXButton": "button", "AXTextField": "text_field", "AXTextArea": "text_area", "AXStaticText": "static_text",
+    "AXSecureTextField": "secure_text_field", "AXSearchField": "text_field", "AXComboBox": "combo_box",
+    "AXLink": "link", "AXCheckBox": "checkbox", "AXRadioButton": "radio", "AXPopUpButton": "popup",
+    "AXMenuButton": "menu_button", "AXMenuBar": "menu_bar", "AXMenuBarItem": "menu_bar_item", "AXMenu": "menu",
+    "AXMenuItem": "menu_item", "AXTabGroup": "tab_group", "AXTab": "tab", "AXRadioGroup": "radio_group",
+    "AXToolbar": "toolbar", "AXGroup": "group", "AXScrollArea": "scroll_area", "AXScrollBar": "scroll_bar",
+    "AXWebArea": "web_area", "AXList": "list", "AXTable": "table", "AXOutline": "outline", "AXRow": "row",
+    "AXColumn": "column", "AXCell": "cell", "AXSlider": "slider", "AXImage": "image", "AXSplitGroup": "split_group",
+    "AXSplitter": "splitter", "AXHeading": "heading", "AXDisclosureTriangle": "disclosure",
+    "AXIncrementor": "stepper", "AXProgressIndicator": "progress", "AXValueIndicator": "value_indicator",
+    "AXBrowser": "browser", "AXLayoutArea": "layout_area", "AXLayoutItem": "layout_item", "AXUnknown": "unknown",
+}
+
+MEDIA_VERBS = {"play": "play", "pause": "pause", "next": "next track", "previous": "previous track"}
+PROJECT_ROOTS = ("", "Desktop", "Documents", "Projects", "projects", "code", "Code", "src", "dev", "Developer",
+                 "repos", "git", "work")
+MAX_AX_NODES = 1500
+
+
+# ---------------------------------------------------------------------------------------------- quoting helpers
+def applescript_quote(text: str) -> str:
+    """Return an AppleScript expression that evaluates to exactly `text`.
+
+    Inside AppleScript string literals only backslash and double quote need escaping; control characters are
+    emitted as the named constants (linefeed, return, tab) joined with &, so the script stays on one line and no
+    character can terminate the literal early. Any other Unicode is passed through unchanged.
+    """
+    text = str(text)
+    pieces: list[str] = []
+    buf: list[str] = []
+    names = {"\n": "linefeed", "\r": "return", "\t": "tab"}
+
+    def flush():
+        pieces.append('"' + "".join(buf).replace("\\", "\\\\").replace('"', '\\"') + '"')
+        buf.clear()
+
+    for ch in text:
+        if ch in names:
+            if buf:
+                flush()
+            pieces.append(names[ch])
+        elif ord(ch) < 32 or ord(ch) == 127:
+            if buf:
+                flush()
+            pieces.append(f"(character id {ord(ch)})")
+        else:
+            buf.append(ch)
+    if buf or not pieces:
+        flush()
+    return " & ".join(pieces)
+
+
+def claude_command(path: str | None, prompt: str | None) -> str:
+    """The shell line a new Terminal window runs to start Claude Code: cd <path> && claude <prompt>."""
+    parts = []
+    if path:
+        parts.append(f"cd {shlex.quote(path)}")
+    parts.append("claude" + (f" {shlex.quote(prompt)}" if prompt else ""))
+    return " && ".join(parts)
+
+
+def terminal_script(command: str | None) -> str:
+    """AppleScript that opens a new Terminal window, optionally running command in it."""
+    return ('tell application "Terminal"\n'
+            f"    do script {applescript_quote(command or '')}\n"
+            "    activate\n"
+            "end tell")
+
+
+def note_script(title: str, body: str) -> str:
+    html_body = "<div><h1>" + html.escape(title) + "</h1></div>" + "".join(
+        f"<div>{html.escape(line) or '<br>'}</div>" for line in (body or "").split("\n")) if body else \
+        "<div><h1>" + html.escape(title) + "</h1></div>"
+    return ('tell application "Notes"\n'
+            f"    make new note with properties {{name:{applescript_quote(title)}, body:{applescript_quote(html_body)}}}\n"
+            "end tell")
+
+
+def notification_script(title: str, body: str) -> str:
+    return f"display notification {applescript_quote(body or '')} with title {applescript_quote(title)}"
+
+
+# ---------------------------------------------------------------------------------------------- the backend
+class MacBackend:
+    name = "mac"
+
+    def __init__(self, run: Callable[..., Any] | None = None, workspace: Any = None, ax: Any = None,
+                 quartz: Any = None, home: str | None = None, sleep: Callable[[float], None] = time.sleep,
+                 app_dirs: tuple[str, ...] = APP_DIRS, listdir: Callable[[str], list[str]] | None = None,
+                 isdir: Callable[[str], bool] | None = None, exists: Callable[[str], bool] | None = None):
+        self._run = run or subprocess.run
+        self._workspace = workspace
+        self._ax = ax
+        self._quartz = quartz
+        self.home = home or os.path.expanduser("~")
+        self._sleep = sleep
+        self._app_dirs = app_dirs
+        self._listdir = listdir or os.listdir
+        self._isdir = isdir or os.path.isdir
+        self._exists = exists or os.path.exists
+        self._installed: list[str] | None = None
+        self._app_paths: dict[str, str] = {}
+        self._cache: dict[str, dict[str, Any]] = {}     # app -> {path: AXUIElement}
+
+    def _expand(self, p: str) -> str:
+        p = str(p)
+        if p == "~" or p.startswith("~/"):
+            return self.home + p[1:]
+        return p.replace("$HOME", self.home)
+
+    # ------------------------------------------------------------------ lazy OS bindings
+    @property
+    def workspace(self):
+        if self._workspace is None:
+            try:
+                from AppKit import NSWorkspace
+            except ImportError as e:   # pragma: no cover
+                raise BackendError(f"pyobjc Cocoa is not installed: {e}") from None
+            self._workspace = NSWorkspace.sharedWorkspace()
+        return self._workspace
+
+    @property
+    def ax(self):
+        if self._ax is None:
+            try:
+                import ApplicationServices
+            except ImportError as e:   # pragma: no cover
+                raise BackendError(f"pyobjc ApplicationServices is not installed: {e}") from None
+            self._ax = ApplicationServices
+        return self._ax
+
+    @property
+    def quartz(self):
+        if self._quartz is None:
+            try:
+                import Quartz
+            except ImportError as e:   # pragma: no cover
+                raise BackendError(f"pyobjc Quartz is not installed: {e}") from None
+            self._quartz = Quartz
+        return self._quartz
+
+    # ------------------------------------------------------------------ subprocess
+    def _exec(self, argv: list[str], timeout: float = 15, input: str | None = None, check: bool = True) -> str:
+        try:
+            p = self._run(argv, capture_output=True, text=True, timeout=timeout, input=input)
+        except subprocess.TimeoutExpired:
+            raise BackendError(f"{argv[0]} timed out after {timeout:g}s") from None
+        except FileNotFoundError:
+            raise BackendError(f"{argv[0]} not found") from None
+        if check and p.returncode != 0:
+            msg = (p.stderr or p.stdout or "").strip()
+            raise BackendError(f"{argv[0]} failed ({p.returncode}): {msg[:500]}")
+        return p.stdout or ""
+
+    def run_applescript(self, script: str, timeout: float = 20) -> str:
+        out = self._exec(["osascript", "-"], timeout=timeout, input=script)
+        return out.rstrip("\n")
+
+    # ------------------------------------------------------------------ apps
+    def _regular_apps(self) -> list:
+        return [a for a in self.workspace.runningApplications() if a.activationPolicy() == 0 and a.localizedName()]
+
+    def running_apps(self) -> list[str]:
+        seen: list[str] = []
+        for a in self._regular_apps():
+            n = str(a.localizedName())
+            if n not in seen:
+                seen.append(n)
+        return seen
+
+    def frontmost_app(self) -> str | None:
+        a = self.workspace.frontmostApplication()
+        return str(a.localizedName()) if a is not None and a.localizedName() else None
+
+    def installed_apps(self) -> list[str]:
+        if self._installed is None:
+            names: dict[str, str] = {}
+            for d in self._app_dirs:
+                d = self._expand(d)
+                try:
+                    entries = self._listdir(d)
+                except OSError:
+                    continue
+                for e in entries:
+                    if e.endswith(".app"):
+                        names.setdefault(e[:-4], os.path.join(d, e))
+            finder = "/System/Library/CoreServices/Finder.app"
+            if "Finder" not in names and self._exists(finder):
+                names["Finder"] = finder
+            self._app_paths = names
+            self._installed = sorted(names)
+        return list(self._installed)
+
+    def _resolve(self, name: str) -> str:
+        installed = self.installed_apps()
+        app = resolve_app(name, installed) or resolve_app(name, self.running_apps())
+        if app is None:
+            raise BackendError(f"no app named {name!r} is installed")
+        return app
+
+    def _running(self, app: str):
+        for a in self._regular_apps():
+            if str(a.localizedName()) == app:
+                return a
+        return None
+
+    def open_app(self, name: str) -> None:
+        app = self._resolve(name)
+        path = self._app_paths.get(app)
+        self._exec(["open", "-a", path or app], timeout=15)
+
+    def quit_app(self, name: str) -> None:
+        app = self._resolve(name)
+        ra = self._running(app)
+        if ra is None:
+            return
+        if not ra.terminate():
+            raise BackendError(f"{app} refused to quit")
+        self._cache.pop(app, None)
+
+    def focus_app(self, name: str) -> None:
+        app = self._resolve(name)
+        ra = self._running(app)
+        if ra is None:
+            raise BackendError(f"{app} is not running; open it first")
+        ra.activateWithOptions_(1 << 1)    # NSApplicationActivateIgnoringOtherApps
+
+    # ------------------------------------------------------------------ accessibility
+    def accessibility_trusted(self) -> bool:
+        return bool(self.ax.AXIsProcessTrusted())
+
+    def _require_ax(self) -> None:
+        if not self.accessibility_trusted():
+            raise BackendError(ACCESSIBILITY_HELP)
+
+    def _attr(self, el, name: str):
+        err, val = self.ax.AXUIElementCopyAttributeValue(el, name, None)
+        return val if err == 0 else None
+
+    def ui_tree(self, app: str, max_depth: int = 8) -> UINode:
+        self._require_ax()
+        name = self._resolve(app)
+        ra = self._running(name)
+        if ra is None:
+            raise BackendError(f"{name} is not running; open it first")
+        root_el = self.ax.AXUIElementCreateApplication(ra.processIdentifier())
+        mapping: dict[str, Any] = {}
+        count = [0]
+
+        def build(el, path: str, depth: int) -> UINode:
+            count[0] += 1
+            mapping[path] = el
+            ax_role = str(self._attr(el, "AXRole") or "AXUnknown")
+            subrole = str(self._attr(el, "AXSubrole") or "")
+            role = "secure_text_field" if subrole == "AXSecureTextField" else AX_ROLES.get(
+                ax_role, ax_role.removeprefix("AX").lower())
+            label = ""
+            for attr in ("AXTitle", "AXDescription", "AXPlaceholderValue", "AXHelp"):
+                v = self._attr(el, attr)
+                if v:
+                    label = str(v)
+                    break
+            value = self._attr(el, "AXValue")
+            value = "" if value is None or role == "secure_text_field" else str(value)
+            enabled = self._attr(el, "AXEnabled")
+            node = UINode(role, label[:200], value[:500], path, True if enabled is None else bool(enabled))
+            if depth < max_depth:
+                kids = self._attr(el, "AXChildren") or []
+                for i, k in enumerate(kids):
+                    if count[0] >= MAX_AX_NODES:
+                        break
+                    node.children.append(build(k, f"{path}/{i}" if path else str(i), depth + 1))
+            return node
+
+        tree = build(root_el, "", 0)
+        tree.label = tree.label or name
+        self._cache[name] = mapping
+        return tree
+
+    def _element(self, app: str, path: str):
+        self._require_ax()
+        name = self._resolve(app)
+        if name not in self._cache:
+            self.ui_tree(name)
+        el = self._cache[name].get(str(path))
+        if el is None:
+            raise BackendError(f"no element at path {path!r} in {name}; call read_ui again")
+        return el
+
+    def press(self, app: str, path: str) -> None:
+        el = self._element(app, path)
+        err = self.ax.AXUIElementPerformAction(el, "AXPress")
+        if err != 0:
+            # text fields and rows often don't support AXPress: focus / select them instead
+            if self.ax.AXUIElementSetAttributeValue(el, "AXFocused", True) != 0 and \
+                    self.ax.AXUIElementSetAttributeValue(el, "AXSelected", True) != 0:
+                raise BackendError(f"could not press element {path!r} (AX error {err})")
+        self._cache.pop(self._resolve(app), None)
+
+    def set_value(self, app: str, path: str, value: str) -> None:
+        el = self._element(app, path)
+        self.ax.AXUIElementSetAttributeValue(el, "AXFocused", True)
+        err = self.ax.AXUIElementSetAttributeValue(el, "AXValue", str(value))
+        if err != 0:
+            raise BackendError(f"could not set value of element {path!r} (AX error {err})")
+
+    def focused_element(self) -> UINode | None:
+        if not self.accessibility_trusted():
+            return None
+        sys_el = self.ax.AXUIElementCreateSystemWide()
+        el = self._attr(sys_el, "AXFocusedUIElement")
+        if el is None:
+            return None
+        ax_role = str(self._attr(el, "AXRole") or "")
+        subrole = str(self._attr(el, "AXSubrole") or "")
+        role = "secure_text_field" if "AXSecureTextField" in (ax_role, subrole) else AX_ROLES.get(ax_role, ax_role)
+        label = str(self._attr(el, "AXTitle") or self._attr(el, "AXDescription") or "")
+        return UINode(role, label)
+
+    # ------------------------------------------------------------------ keyboard
+    def _post(self, code: int, down: bool, flags: int, text: str | None = None) -> None:
+        q = self.quartz
+        ev = q.CGEventCreateKeyboardEvent(None, code, down)
+        if text is not None:
+            q.CGEventKeyboardSetUnicodeString(ev, len(text.encode("utf-16-le")) // 2, text)
+        q.CGEventSetFlags(ev, flags)
+        q.CGEventPost(q.kCGHIDEventTap, ev)
+
+    def key_combo(self, combo: str) -> None:
+        self._require_ax()
+        try:
+            mods, key = parse_combo(combo)
+        except KeyComboError as e:
+            raise BackendError(str(e)) from None
+        flags = flags_for(mods)
+        for m in mods:
+            self._post(keycode(m), True, flags)
+        self._post(keycode(key), True, flags)
+        self._post(keycode(key), False, flags)
+        for m in reversed(mods):
+            self._post(keycode(m), False, 0)
+
+    def type_text(self, text: str) -> None:
+        self._require_ax()
+        lines = str(text).split("\n")
+        for i, line in enumerate(lines):
+            for chunk in _utf16_chunks(line, 20):
+                self._post(0, True, 0, chunk)
+                self._post(0, False, 0, chunk)
+                self._sleep(0.005)
+            if i < len(lines) - 1:
+                self._post(keycode("return"), True, 0)
+                self._post(keycode("return"), False, 0)
+
+    # ------------------------------------------------------------------ system
+    def open_url(self, url: str) -> None:
+        if not isinstance(url, str) or not url.strip():
+            raise BackendError("empty URL")
+        url = url.strip()
+        if "://" not in url and not url.startswith(("mailto:", "tel:")):
+            url = "https://" + url
+        self._exec(["open", url], timeout=15)
+
+    def run_shell(self, command: str, cwd: str | None = None, timeout_s: float = 30) -> ShellResult:
+        wd = self._expand(cwd) if cwd else self.home
+        if not self._isdir(wd):
+            raise BackendError(f"no such directory: {cwd}")
+        try:
+            p = self._run(["/bin/zsh", "-c", command], capture_output=True, text=True, timeout=timeout_s, cwd=wd)
+        except subprocess.TimeoutExpired:
+            raise BackendError(f"command timed out after {timeout_s:g}s: {command}") from None
+        return ShellResult(command, p.returncode, p.stdout or "", p.stderr or "")
+
+    def set_volume(self, level: int) -> None:
+        level = max(0, min(100, int(level)))
+        self.run_applescript(f"set volume output volume {level}" + (" without output muted" if level else ""))
+
+    def get_volume(self) -> int:
+        out = self.run_applescript("output volume of (get volume settings)").strip()
+        try:
+            return int(out)
+        except ValueError:
+            raise BackendError(f"could not read the output volume (got {out!r}; is the output device digital?)") \
+                from None
+
+    def _player(self) -> str:
+        running = self.running_apps()
+        if "Spotify" in running and ("Music" not in running or self.frontmost_app() == "Spotify"):
+            return "Spotify"
+        return "Music"
+
+    def media(self, action: str) -> None:
+        verb = MEDIA_VERBS.get((action or "").strip().lower())
+        if verb is None:
+            raise BackendError(f"unknown media action {action!r} (play, pause, next, previous)")
+        self.run_applescript(f"tell application {applescript_quote(self._player())} to {verb}")
+
+    def screenshot(self, path: str | None = None) -> str:
+        if path:
+            p = self._expand(path)
+        else:
+            stamp = time.strftime("%Y-%m-%d at %H.%M.%S")
+            p = os.path.join(self.home, "Desktop", f"VoxOS Screenshot {stamp}.png")
+        if not self._isdir(os.path.dirname(p) or "."):
+            raise BackendError(f"folder does not exist: {os.path.dirname(p)}")
+        self._exec(["screencapture", "-x", p], timeout=20)
+        return p
+
+    def notify(self, title: str, body: str = "") -> None:
+        self.run_applescript(notification_script(title, body))
+
+    def speak(self, text: str) -> None:
+        self._exec(["say", "-f", "-"], timeout=120, input=str(text))
+
+    # ------------------------------------------------------------------ extensions used by the registry
+    def path_exists(self, path: str, cwd: str | None = None) -> bool:
+        p = self._expand(path)
+        if not os.path.isabs(p):
+            p = os.path.join(self._expand(cwd) if cwd else self.home, p)
+        return self._exists(p)
+
+    def resolve_dir(self, path: str | None) -> str:
+        if not path:
+            return self.home
+        p = self._expand(path)
+        if os.path.isabs(p):
+            if self._isdir(p):
+                return p
+        else:
+            for root in PROJECT_ROOTS:
+                c = os.path.normpath(os.path.join(self.home, root, p))
+                if self._isdir(c):
+                    return c
+        raise BackendError(f"no folder named {path!r} (looked in ~, ~/Desktop, ~/Documents, ~/Projects, ~/code, ...)")
+
+    def new_terminal(self, command: str | None = None, cwd: str | None = None) -> None:
+        line = command or ""
+        if cwd:
+            d = self.resolve_dir(cwd)
+            line = f"cd {shlex.quote(d)}" + (f" && {line}" if line else "")
+        self.run_applescript(terminal_script(line or None))
+
+    def start_claude(self, path: str | None = None, prompt: str | None = None) -> None:
+        folder = self.resolve_dir(path) if path else None
+        self.new_terminal(claude_command(folder, prompt))
+
+    def create_note(self, title: str, body: str = "") -> None:
+        self.run_applescript(note_script(str(title), str(body or "")))
+
+    def find_files(self, query: str, limit: int = 50) -> list[str]:
+        q = (query or "").strip()
+        if not q:
+            raise BackendError("empty search")
+        out = self._exec(["mdfind", "-name", q], timeout=15)
+        return [line for line in out.splitlines() if line][:limit]
+
+
+def _utf16_chunks(text: str, units: int):
+    """Split text into pieces of at most `units` UTF-16 code units without splitting surrogate pairs."""
+    chunk, n = [], 0
+    for ch in text:
+        w = 2 if ord(ch) > 0xFFFF else 1
+        if n + w > units and chunk:
+            yield "".join(chunk)
+            chunk, n = [], 0
+        chunk.append(ch)
+        n += w
+    if chunk:
+        yield "".join(chunk)

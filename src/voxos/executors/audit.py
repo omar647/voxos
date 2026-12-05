@@ -1,0 +1,90 @@
+"""AuditLog: an append-only JSONL record of every action the registry saw and what the policy decided.
+
+One file per local day: <directory>/YYYY-MM-DD.jsonl (default directory: logs/audit). Each line:
+    {"ts", "action": {"id", "tool", "args", "why"}, "risk", "reason", "decision", "ok", "error", "duration_ms"}
+decision is one of: allow, confirmed, declined, blocked, invalid, dry_run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from datetime import datetime
+from typing import Any, Callable, Iterator
+
+from voxos.core.types import Action, Risk
+
+DECISIONS = ("allow", "confirmed", "declined", "blocked", "invalid", "dry_run")
+
+
+class AuditLog:
+    def __init__(self, directory: str | os.PathLike = "logs/audit", clock: Callable[[], float] = time.time):
+        self.directory = os.fspath(directory)
+        self.clock = clock
+        self._lock = threading.Lock()
+
+    def path_for(self, ts: float | None = None) -> str:
+        day = datetime.fromtimestamp(self.clock() if ts is None else ts).strftime("%Y-%m-%d")
+        return os.path.join(self.directory, f"{day}.jsonl")
+
+    def record(self, action: Action, risk: Risk | int | None, reason: str, decision: str, ok: bool | None,
+               error: str | None = None, duration_ms: float = 0.0, redact: tuple[str, ...] = ()) -> dict:
+        ts = self.clock()
+        args = {k: ("[redacted]" if k in redact else _jsonable(v)) for k, v in (action.args or {}).items()}
+        entry = {
+            "ts": ts,
+            "action": {"id": action.id, "tool": action.tool, "args": args, "why": action.why},
+            "risk": None if risk is None else Risk(int(risk)).name,
+            "reason": reason,
+            "decision": decision,
+            "ok": ok,
+            "error": error,
+            "duration_ms": round(float(duration_ms), 3),
+        }
+        line = json.dumps(entry, ensure_ascii=False)
+        with self._lock:
+            os.makedirs(self.directory, exist_ok=True)
+            with open(self.path_for(ts), "a", encoding="utf-8") as f:
+                f.write(line + "\n")
+        return entry
+
+    # -- reader
+    def files(self) -> list[str]:
+        if not os.path.isdir(self.directory):
+            return []
+        return sorted(os.path.join(self.directory, f) for f in os.listdir(self.directory) if f.endswith(".jsonl"))
+
+    def iter_entries(self, day: str | None = None) -> Iterator[dict]:
+        paths = [os.path.join(self.directory, f"{day}.jsonl")] if day else self.files()
+        for p in paths:
+            if not os.path.exists(p):
+                continue
+            with open(p, encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        continue     # a torn last line never breaks the reader
+
+    def read(self, day: str | None = None) -> list[dict]:
+        return list(self.iter_entries(day))
+
+    def tail(self, n: int = 20) -> list[dict]:
+        return self.read()[-n:]
+
+
+def read_audit(directory: str | os.PathLike = "logs/audit", day: str | None = None) -> list[dict]:
+    return AuditLog(directory).read(day)
+
+
+def _jsonable(v: Any) -> Any:
+    try:
+        json.dumps(v)
+        return v
+    except (TypeError, ValueError):
+        return repr(v)

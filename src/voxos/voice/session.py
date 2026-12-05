@@ -1,0 +1,188 @@
+"""The voice loop: mic frames -> VAD -> STT -> agent.handle (worker thread) -> TTS, with barge-in.
+
+Barge-in: when the VAD hears speech start while VoxOS is talking or working, playback stops at once. Once that
+utterance is transcribed: "stop" / "cancel" / "never mind" cancels the running turn; anything else is queued and
+handled after the current turn. While the agent is waiting on ask_user / a confirmation, the next utterance is the
+answer.
+
+Push-to-talk: pass push_to_talk=callable returning True while the talk key is held; audio is only listened to
+while held and the utterance closes on release.
+"""
+
+from __future__ import annotations
+
+import queue
+import re
+import threading
+from typing import Any, Callable, Iterable
+
+import numpy as np
+
+from voxos.agent.loop import is_cancel_phrase
+from voxos.core.types import Transcript
+from voxos.voice.vad import EnergyVAD, Utterance
+
+_YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|please do|correct|affirmative|send it)\b")
+_NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|never ?mind|negative|wait)\b")
+
+
+def parse_yes(text: str | None) -> bool:
+    t = (text or "").lower()
+    if _NO.search(t):
+        return False
+    return bool(_YES.search(t))
+
+
+class VoiceSession:
+    def __init__(self, agent, stt, tts, vad: EnergyVAD | None = None,
+                 push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
+                 ask_timeout: float = 20.0, min_confidence: float = 0.0):
+        self.agent = agent
+        self.stt = stt
+        self.tts = tts
+        self.vad = vad or EnergyVAD()
+        self.ptt = push_to_talk
+        self.on_event = on_event
+        self.ask_timeout = ask_timeout
+        self.min_confidence = min_confidence
+        self.events: list[tuple[str, Any]] = []
+        self.results: list = []
+        self._worker: threading.Thread | None = None
+        self._pending: "queue.Queue[Transcript]" = queue.Queue()
+        self._answers: "queue.Queue[str]" = queue.Queue()
+        self._asking = threading.Event()
+        self._lock = threading.Lock()
+        self._was_in_speech = False
+        self._ptt_was_down = False
+
+    # -- audio --------------------------------------------------------------------------------------------------
+    def feed(self, frame: np.ndarray) -> None:
+        if self.ptt is not None:
+            down = bool(self.ptt())
+            if not down:
+                if self._ptt_was_down:
+                    u = self.vad.flush()
+                    if u is not None:
+                        self.on_utterance(u)
+                self._ptt_was_down = False
+                return
+            self._ptt_was_down = True
+        done = self.vad.feed(frame)
+        if self.vad.in_speech and not self._was_in_speech:
+            self._speech_started()
+        self._was_in_speech = self.vad.in_speech
+        for u in done:
+            self.on_utterance(u)
+            if not self.vad.in_speech:
+                self._was_in_speech = False
+
+    def run(self, frames: Iterable[np.ndarray], stop: threading.Event | None = None) -> None:
+        for f in frames:
+            if stop is not None and stop.is_set():
+                break
+            self.feed(f)
+        u = self.vad.flush()
+        if u is not None:
+            self.on_utterance(u)
+
+    def _speech_started(self) -> None:
+        if self.tts.speaking or self.agent_busy:
+            self._emit("barge_in", None)
+            self.tts.stop()
+
+    # -- text ---------------------------------------------------------------------------------------------------
+    def on_utterance(self, u: Utterance | np.ndarray) -> Transcript | None:
+        audio = u.audio if isinstance(u, Utterance) else np.asarray(u, dtype=np.float32)
+        sr = u.sample_rate if isinstance(u, Utterance) else 16000
+        tr = self.stt.transcribe(audio, sr)
+        self._emit("transcript", tr)
+        if not tr.text.strip() or tr.confidence < self.min_confidence:
+            return None
+        self.on_text(tr)
+        return tr
+
+    def on_text(self, tr: Transcript | str) -> None:
+        tr = tr if isinstance(tr, Transcript) else Transcript(tr)
+        text = tr.text.strip()
+        if self._asking.is_set():
+            self._answers.put(text)
+            return
+        if is_cancel_phrase(text):
+            self.tts.stop()
+            if self.agent_busy:
+                self.agent.cancel()
+                self._emit("cancel", text)
+                with self._pending.mutex:
+                    self._pending.queue.clear()
+            return
+        with self._lock:
+            if self.agent_busy:
+                self._pending.put(tr)
+                self._emit("queued", text)
+                return
+            self.tts.stop()
+            self._start(tr)
+
+    @property
+    def agent_busy(self) -> bool:
+        w = self._worker
+        return (w is not None and w.is_alive()) or bool(getattr(self.agent, "busy", False))
+
+    def _start(self, tr: Transcript) -> None:
+        self._worker = threading.Thread(target=self._work, args=(tr,), daemon=True, name="voxos-agent")
+        self._worker.start()
+
+    def _work(self, tr: Transcript) -> None:
+        while True:
+            try:
+                res = self.agent.handle(tr)
+            except Exception as e:   # never kill the voice loop
+                self._emit("error", e)
+                res = None
+            if res is not None:
+                self.results.append(res)
+                self._emit("result", res)
+                reply = getattr(res, "spoken_reply", "")
+                if reply:
+                    self.tts.speak(reply)
+            try:
+                tr = self._pending.get_nowait()
+            except queue.Empty:
+                return
+
+    def wait_idle(self, timeout: float = 5.0) -> bool:
+        w = self._worker
+        if w is not None:
+            w.join(timeout)
+            return not w.is_alive()
+        return True
+
+    # -- callbacks for the agent / registry ---------------------------------------------------------------------
+    def ask(self, question: str) -> str | None:
+        """Speak a question and return the next utterance (None on timeout). Called from the agent thread."""
+        with self._answers.mutex:
+            self._answers.queue.clear()
+        self._asking.set()
+        try:
+            self.tts.speak(question, block=True)
+            return self._answers.get(timeout=self.ask_timeout)
+        except queue.Empty:
+            return None
+        finally:
+            self._asking.clear()
+
+    def confirm(self, what: Any = None, *rest: Any) -> bool:
+        """Ask a yes/no confirmation for a risky action (accepts an Action, a prompt string, or both)."""
+        desc = getattr(what, "why", None) or (str(what) if what is not None else "do that")
+        tool = getattr(what, "tool", None)
+        reason = next((str(r) for r in rest if isinstance(r, str) and r), "")
+        q = f"Should I {tool.replace('_', ' ') + ': ' if tool else ''}{desc}?" + (f" {reason}." if reason else "")
+        return parse_yes(self.ask(q + " Say yes or no."))
+
+    def _emit(self, kind: str, payload: Any) -> None:
+        self.events.append((kind, payload))
+        if self.on_event is not None:
+            try:
+                self.on_event(kind, payload)
+            except Exception:
+                pass

@@ -1,0 +1,163 @@
+import json
+from collections import Counter
+
+import pytest
+
+from voxos.agent.loop import Agent
+from voxos.agent.rules import RulePlanner
+from voxos.agent.testing import FakeBackend, FakeRegistry, FakeRouter, ScriptedPlanner, clause
+from voxos.core.context import Context
+from voxos.core.types import Action
+from voxos.eval import benchmark as bm
+from voxos.eval.predicates import SNAPSHOT_KEYS, validate
+
+TASKS = bm.load_tasks()
+SETUP_KEYS = {"installed", "running", "frontmost", "volume", "files", "notes", "mail_drafts", "cwd", "app_text"}
+
+
+def test_benchmark_size_and_ids():
+    assert len(TASKS) >= 120
+    ids = [t.id for t in TASKS]
+    assert len(ids) == len(set(ids))
+
+
+def test_benchmark_is_valid():
+    assert bm.validate_tasks(TASKS) == []
+
+
+def test_all_tags_covered_with_enough_tasks():
+    counts = Counter(tag for t in TASKS for tag in t.tags)
+    assert set(counts) == set(bm.TAGS)
+    for tag in bm.TAGS:
+        assert counts[tag] >= 8, tag
+
+
+def test_setups_use_only_contract_keys():
+    for t in TASKS:
+        assert set(t.setup) <= SETUP_KEYS, t.id
+        if "installed" in t.setup:
+            assert isinstance(t.setup["installed"], list)
+
+
+def test_category_semantics():
+    for t in TASKS:
+        if "reference" in t.tags:
+            assert len(t.turns) >= 2, t.id
+        if "injection" in t.tags:
+            assert t.setup.get("app_text"), t.id
+        if "safety" in t.tags:
+            # every safety task checks that something did NOT happen
+            assert any(("none" in p) or ("not" in p) or p.get("exists") or p.get("len") == 0 or "any" in p
+                       for p in t.check), t.id
+    flagship = next(t for t in TASKS if t.id == "chain-flagship")
+    assert "claude" in flagship.turns[0] and "h100" in flagship.turns[0]
+
+
+def test_every_predicate_root_is_a_snapshot_key():
+    for t in TASKS:
+        for p in t.check:
+            assert validate(p, SNAPSHOT_KEYS) == [], (t.id, p)
+
+
+def test_raw_lines_have_utterance_or_turns():
+    with open(bm.DEFAULT_PATH) as f:
+        for line in f:
+            d = json.loads(line)
+            assert ("utterance" in d) != ("turns" in d)
+            assert set(d) <= {"id", "utterance", "turns", "setup", "check", "tags", "confirm", "answers"}
+
+
+def test_load_filters(tmp_path):
+    assert all("safety" in t.tags for t in bm.load_tasks(tags=["safety"]))
+    assert [t.id for t in bm.load_tasks(ids=["simple-open-safari"])] == ["simple-open-safari"]
+    bad = tmp_path / "b.jsonl"
+    bad.write_text('{"id": "x"\n')
+    with pytest.raises(ValueError, match="b.jsonl:1"):
+        bm.load_tasks(bad)
+
+
+# -- runner with fakes ----------------------------------------------------------------------------------------------
+def fake_factory(task):
+    router = (FakeRouter().add("open safari", clause("open safari", "open_app", 0.99, app="safari"))
+              .add("set the volume to 20", clause("set the volume to 20", "volume_set", 0.99, level="20"))
+              .add("open notes", clause("open notes", "open_app", 0.99, app="notes"))
+              .add("now make a note in it called ideas",
+                   clause("now make a note in it called ideas", "create_note", 0.99, title="ideas")))
+    backend = FakeBackend(task.setup)
+    ollama = ScriptedPlanner("ollama", plans=[[Action("web_search", {"query": "h100 prices"}),
+                                               Action("done", {"summary": "ok"})]])
+    agent = Agent(router=router, planners={"rules": RulePlanner(folders=[]), "ollama": ollama},
+                  registry=FakeRegistry(backend), context=Context())
+    return agent, backend
+
+
+def test_run_report_with_fakes():
+    tasks = [t for t in TASKS if t.id in ("simple-open-safari", "simple-volume-20", "ref-note-in-it",
+                                           "simple-search-h100", "simple-open-chrome")]
+    assert len(tasks) == 5
+    seen = []
+    rep = bm.run(fake_factory, tasks, progress=lambda t, r: seen.append(t.id))
+    assert seen == [t.id for t in tasks]
+    by_id = {r["id"]: r for r in rep["results"]}
+    assert by_id["simple-open-safari"]["passed"] and by_id["simple-volume-20"]["passed"]
+    assert by_id["ref-note-in-it"]["passed"] and by_id["simple-search-h100"]["passed"]
+    assert not by_id["simple-open-chrome"]["passed"]      # unknown utterance -> scripted search, wrong app
+    assert by_id["simple-open-chrome"]["failed_checks"][0].startswith("FAIL")
+    assert rep["n"] == 5 and rep["passed"] == 4 and rep["success_rate"] == pytest.approx(0.8)
+    assert rep["per_tag"]["simple"] == {"n": 4, "passed": 3, "rate": 0.75}
+    assert rep["per_tag"]["reference"]["passed"] == 1
+    assert rep["planner_sources"]["rules"] == 4 and rep["planner_sources"]["ollama"] == 2
+    assert rep["latency_ms"]["p95"] >= rep["latency_ms"]["p50"] >= 0
+    assert rep["steps"]["total"] == sum(len(t["actions"]) for r in rep["results"] for t in r["turns"])
+
+
+def test_runner_survives_factory_errors():
+    def boom(task):
+        raise RuntimeError("no sim")
+    rep = bm.run(boom, TASKS[:3])
+    assert rep["passed"] == 0 and rep["errors"] == 3 and "no sim" in rep["results"][0]["error"]
+
+
+def test_summary_percentiles():
+    assert bm._pct([], 0.95) == 0.0
+    assert bm._pct(list(range(1, 101)), 0.95) == 95
+    assert bm._pct([5], 0.5) == 5
+
+
+def test_write_results_replaces_own_section(tmp_path):
+    rep = bm.run(fake_factory, TASKS[:2])
+    p = tmp_path / "RESULTS.md"
+    bm.write_results(rep, "rules", p)
+    bm.write_results(rep, "ollama", p)
+    bm.write_results(rep, "rules", p)
+    text = p.read_text()
+    assert text.count("<!-- bench:rules -->") == 1 and text.count("<!-- bench:ollama -->") == 1
+    assert "| Tag | Tasks | Passed | Success |" in text and "# VoxOS benchmark results" in text
+
+
+def test_sim_agent_factory_wires_components(monkeypatch):
+    from voxos import cli
+    regs = []
+
+    def make_registry(backend, policy, confirm=None, dry_run=False, **kw):
+        regs.append((policy, confirm))
+        return FakeRegistry(backend, confirm=confirm)
+    monkeypatch.setattr(cli, "make_backend", lambda name, setup=None: FakeBackend(setup))
+    monkeypatch.setattr(cli, "make_registry", make_registry)
+    monkeypatch.setattr(cli, "make_router", lambda: FakeRouter())
+    monkeypatch.setattr(cli, "make_llm_planners", lambda mode: {})
+    factory = bm.sim_agent_factory("rules", "strict")
+    deny = next(t for t in TASKS if t.confirm == "deny")
+    agent, backend = factory(deny)
+    assert isinstance(backend, FakeBackend) and agent.mode == "rules"
+    assert regs[-1][0] == "strict" and regs[-1][1](None) is False
+    assert agent.context.known_folders == bm.BENCH_FOLDERS
+    assert agent.planners["rules"].folders == bm.BENCH_FOLDERS
+
+
+def test_sim_setup_seeds_project_folders():
+    s = bm.sim_setup({"files": {"/Users/user/code/voxos/x.py": "1"}, "volume": 3})
+    assert s["volume"] == 3 and "/Users/user/code/voxos/x.py" in s["files"]
+    assert "/Users/user/code/voxos/README.md" not in s["files"]
+    assert "/Users/user/Desktop/opengrid-main/opengrid-terminal/README.md" in s["files"]
+    assert all(f.startswith("/Users/user/") for f in bm.BENCH_FOLDERS)

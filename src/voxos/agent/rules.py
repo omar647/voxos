@@ -1,0 +1,435 @@
+"""RulePlanner: RouterResult -> Plan with no LLM (the millisecond fast path).
+
+Every router intent maps to tool Actions. Pronouns resolve through Context (a forked copy, so references inside one
+chain work: "open notes and make a note in it"). Anything the rules cannot do safely raises Escalate, and the agent
+hands the utterance to an LLM planner.
+"""
+
+from __future__ import annotations
+
+import difflib
+import os
+import re
+from pathlib import Path
+from typing import Callable, Iterable
+
+from voxos.core.context import Context, is_reference
+from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
+
+
+class Escalate(Exception):
+    """The rules cannot plan this; use an LLM planner."""
+
+
+DEFAULT_APPS = ("Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
+                "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude")
+BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+APP_ALIASES = {
+    "terminal": "Terminal", "the terminal": "Terminal", "a terminal": "Terminal", "term": "Terminal",
+    "iterm": "iTerm", "shell": "Terminal", "command line": "Terminal",
+    "safari": "Safari", "chrome": "Google Chrome", "google chrome": "Google Chrome", "firefox": "Firefox",
+    "notes": "Notes", "apple notes": "Notes", "the notes app": "Notes", "note app": "Notes",
+    "finder": "Finder", "files": "Finder", "file browser": "Finder",
+    "music": "Music", "apple music": "Music", "itunes": "Music", "spotify": "Spotify",
+    "mail": "Mail", "email": "Mail", "apple mail": "Mail", "messages": "Messages", "imessage": "Messages",
+    "texts": "Messages", "vs code": "Visual Studio Code", "vscode": "Visual Studio Code", "code": "Visual Studio Code",
+    "visual studio code": "Visual Studio Code", "slack": "Slack", "calendar": "Calendar", "ical": "Calendar",
+    "settings": "System Settings", "system settings": "System Settings", "system preferences": "System Settings",
+    "preferences": "System Settings", "claude": "Claude", "claude app": "Claude", "the claude app": "Claude",
+    "zoom": "zoom.us", "xcode": "Xcode", "photos": "Photos", "preview": "Preview", "calculator": "Calculator",
+}
+# things people "open" that are websites, not apps
+SITES = {
+    "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
+    "github": "https://github.com", "twitter": "https://x.com", "x": "https://x.com", "reddit": "https://www.reddit.com",
+    "hacker news": "https://news.ycombinator.com", "netflix": "https://www.netflix.com",
+    "google docs": "https://docs.google.com", "google drive": "https://drive.google.com",
+    "wikipedia": "https://www.wikipedia.org", "amazon": "https://www.amazon.com", "linkedin": "https://www.linkedin.com",
+}
+_NUMBER_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
+                 "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30,
+                 "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
+                 "hundred": 100, "a hundred": 100, "one hundred": 100, "max": 100, "maximum": 100, "full": 100,
+                 "half": 50, "halfway": 50, "quarter": 25, "a quarter": 25, "off": 0, "nothing": 0, "zero percent": 0}
+_KEY_WORDS = {"command": "cmd", "cmd": "cmd", "control": "ctrl", "ctrl": "ctrl", "option": "option", "alt": "option",
+              "shift": "shift", "enter": "return", "return": "return", "escape": "escape", "esc": "escape",
+              "tab": "tab", "space": "space", "spacebar": "space", "delete": "delete", "backspace": "delete",
+              "up": "up", "down": "down", "left": "left", "right": "right", "plus": "+", "fn": "fn"}
+_PATH_IN_TEXT = re.compile(r"\b(?:in|inside|into|at|from|on)\s+((?:my|the|our)\s+)?([\w .~/-]+?)\s*"
+                           r"(?:folder|directory|dir|project|repo|repository)\b", re.I)
+
+
+# words a slot tagger may keep from a reference phrase ("that app" -> "App", "the same folder" -> "same")
+_PLACEHOLDERS = {"app", "application", "it", "this", "that", "one", "same", "there", "here", "the same", "other"}
+_DOMAIN = re.compile(r"\b([a-z0-9-]+(?:\s*(?:\.|dot)\s*[a-z0-9-]+)+)\b", re.I)
+
+
+def _full_command(cmd: str, text: str) -> str:
+    """Never run less than was said: if the words after the tagged command contain shell operators (a pipe, ';',
+    '&&', a redirect), keep the rest of the clause so the safety policy sees the whole pipeline."""
+    i = text.find(cmd)
+    if i < 0:
+        return cmd
+    tail = text[i + len(cmd):]
+    if re.search(r"[|;&<>`]|\$\(", tail):
+        return text[i:].strip()
+    return cmd
+
+
+def _url_from_text(text: str) -> str | None:
+    t = text.lower().strip(" .!?")
+    lead = re.match(r"^(?:\w+\s+)*?(?:open|go to|visit|navigate to|pull up|show me|load|browse to)\s+(?:up\s+)?(.+)$", t)
+    if lead:
+        rest = re.sub(r"\s+(?:in|on)\s+(?:safari|chrome|the browser|firefox)$", "", lead.group(1)).strip()
+        if re.fullmatch(r"[a-z0-9 -]+(?:\s*(?:\.|dot)\s*[a-z0-9-]+)+(?:/\S*)?", rest):
+            return rest
+    m = _DOMAIN.search(t)
+    if m and ("." in m.group(1) or " dot " in m.group(1)):
+        return m.group(1)
+    for site in sorted(SITES, key=len, reverse=True):
+        if re.search(rf"\b{re.escape(site)}\b", t) and site not in ("x", "google"):
+            return site
+    return None
+
+
+def canonical_app(name: str | None, installed: Iterable[str] | None = None) -> str | None:
+    """Map a spoken app name to its real name ("chrome" -> "Google Chrome"); passes unknown names through."""
+    if not name:
+        return None
+    raw = re.sub(r"\s+", " ", name.strip().strip(".,!?")).strip()
+    n = raw.lower()
+    n = re.sub(r"^(?:the|my|a|an)\s+", "", n)
+    n = re.sub(r"\s+(?:app|application)$", "", n) if n not in APP_ALIASES else n
+    known = list(installed or []) + [a for a in DEFAULT_APPS if a not in (installed or [])]
+    if n in APP_ALIASES:
+        return APP_ALIASES[n]
+    for a in known:
+        if a.lower() == n:
+            return a
+    close = difflib.get_close_matches(n, [a.lower() for a in known] + list(APP_ALIASES), n=1, cutoff=0.8)
+    if close:
+        c = close[0]
+        return APP_ALIASES.get(c) or next(a for a in known if a.lower() == c)
+    # ASR splits names into words ("spotty fly", "v s code"): compare without spaces
+    sq = re.sub(r"[^a-z0-9]", "", n)
+    cands = {re.sub(r"[^a-z0-9]", "", k): k for k in [a.lower() for a in known] + list(APP_ALIASES)}
+    close = difflib.get_close_matches(sq, list(cands), n=1, cutoff=0.75)
+    if close and len(sq) >= 4:
+        c = cands[close[0]]
+        return APP_ALIASES.get(c) or next(a for a in known if a.lower() == c)
+    return raw[:1].upper() + raw[1:]
+
+
+def parse_level(text: str | None) -> int | None:
+    if text is None:
+        return None
+    t = str(text).lower().strip().replace("percent", "").replace("%", "").strip()
+    m = re.search(r"-?\d+", t)
+    if m:
+        return max(0, min(100, int(m.group())))
+    if t in _NUMBER_WORDS:
+        return _NUMBER_WORDS[t]
+    total, found = 0, False
+    for w in re.split(r"[\s-]+", t):
+        if w in _NUMBER_WORDS:
+            total += _NUMBER_WORDS[w]
+            found = True
+    return max(0, min(100, total)) if found else None
+
+
+def normalize_keys(keys: str) -> str:
+    """'command shift 4' -> 'cmd+shift+4', 'Enter' -> 'return'."""
+    k = keys.lower().strip()
+    if re.fullmatch(r"[a-z0-9]+(?:\+[a-z0-9]+)*", k) and "+" in k:
+        return k
+    parts = [p for p in re.split(r"[\s+\-]+", k) if p and p not in ("and", "then", "key", "the", "press", "hit")]
+    out = [_KEY_WORDS.get(p, p) for p in parts]
+    return "+".join(out)
+
+
+def normalize_url(url: str) -> str:
+    u = url.strip().strip(".,!?").replace(" dot ", ".").replace(" slash ", "/")
+    if " " in u and "." not in u:
+        u = u.replace(" ", "")
+    u = u.replace(" ", "")
+    low = u.lower()
+    if low in SITES:
+        return SITES[low]
+    if not re.match(r"^[a-z][a-z0-9+.-]*://", low):
+        if "." not in u:
+            u = u + ".com"
+        u = "https://" + u
+    return u
+
+
+def discover_folders(roots: Iterable[str] | None = None, depth: int = 2, limit: int = 400) -> list[str]:
+    """Project-ish folders under the usual roots (Desktop, code, Projects, ...). Used when no list is injected."""
+    home = Path.home()
+    roots = roots or [str(home / d) for d in ("Desktop", "Projects", "projects", "code", "Code", "dev", "src",
+                                              "Developer", "Documents", "repos", "work")]
+    found: list[str] = []
+    for r in roots:
+        base = Path(os.path.expanduser(r))
+        if not base.is_dir():
+            continue
+        frontier = [(base, 0)]
+        while frontier and len(found) < limit:
+            d, lvl = frontier.pop(0)
+            try:
+                kids = sorted(p for p in d.iterdir() if p.is_dir() and not p.name.startswith((".", "_")))
+            except OSError:
+                continue
+            for k in kids:
+                if k.name in ("node_modules", "venv", ".venv", "__pycache__", "Library", "build", "dist"):
+                    continue
+                found.append(str(k))
+                if lvl + 1 < depth:
+                    frontier.append((k, lvl + 1))
+    return found
+
+
+def _tok(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", s.lower())
+
+
+def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
+    """Fuzzy-match a spoken folder name ("my opengrid folder") against known folder paths."""
+    p = phrase.lower().strip()
+    p = re.sub(r"^(?:in|inside|into|at|to|on|from)\s+", "", p)
+    p = re.sub(r"^(?:my|the|our)\s+", "", p)
+    p = re.sub(r"\s+(?:folder|directory|dir|project|repo|repository)$", "", p).strip()
+    if not p:
+        return None
+    if p.startswith(("/", "~")):
+        return os.path.expanduser(p)
+    want = _tok(p)
+    if not want:
+        return None
+    best, best_score = None, 0.0
+    for f in folders:
+        base = os.path.basename(f.rstrip("/"))
+        b = _tok(base)
+        if not b:
+            continue
+        if b == want:
+            score = 3.0
+        elif b.startswith(want) or want.startswith(b):
+            score = 2.0 + min(len(want), len(b)) / max(len(want), len(b))
+        elif want in b:
+            score = 1.5 + len(want) / len(b)
+        else:
+            r = difflib.SequenceMatcher(None, want, b).ratio()
+            score = r if r >= 0.75 else 0.0
+        # prefer shallower paths on ties
+        score -= f.count("/") * 1e-3
+        if score > best_score:
+            best, best_score = f, score
+    return best
+
+
+class RulePlanner:
+    name = "rules"
+
+    def __init__(self, folders: Iterable[str] | Callable[[], Iterable[str]] | None = None,
+                 default_browser: str = "Safari", volume_step: int = 10, installed: Iterable[str] | None = None):
+        self._folders_src = folders
+        self._folders: list[str] | None = None
+        self.default_browser = default_browser
+        self.volume_step = volume_step
+        self.installed = list(installed) if installed else None
+
+    @property
+    def folders(self) -> list[str]:
+        if self._folders is None:
+            src = self._folders_src
+            if src is None:
+                self._folders = discover_folders()
+            elif callable(src):
+                self._folders = list(src())
+            else:
+                self._folders = list(src)
+        return self._folders
+
+    # -- Planner protocol ---------------------------------------------------------------------------------------
+    def plan(self, utterance: str, router: RouterResult | None, context: Context | None, tools=None) -> Plan:
+        if router is None or not router.clauses:
+            raise Escalate("no router result")
+        ctx = context.fork() if isinstance(context, Context) else Context()
+        actions: list[Action] = []
+        notes = ""
+        for clause in router.clauses:
+            if clause.intent in ("cancel", "confirm"):
+                notes = clause.intent
+                continue
+            for a in self.clause_actions(clause, ctx):
+                prev = actions[-1] if actions else None
+                if (a.tool in ("run_shell", "new_terminal") and a.args.get("command") and prev is not None
+                        and prev.tool == "new_terminal" and not prev.args.get("command")
+                        and a.args.get("cwd") in (None, prev.args.get("cwd"))):
+                    # "open a terminal in X and run Y" -> run Y in that terminal
+                    prev.args["command"] = a.args["command"]
+                    continue
+                actions.append(a)
+                ctx.observe(a)
+        if not actions and not notes:
+            raise Escalate("nothing to do")
+        return Plan(actions=actions, source=self.name, utterance=utterance, notes=notes)
+
+    def replan(self, utterance: str, history: list[StepResult], context, tools=None) -> Plan | None:
+        return None   # rules never react to observations; the agent escalates to an LLM on failure
+
+    # -- intent mapping -----------------------------------------------------------------------------------------
+    def clause_actions(self, c: Clause, ctx: Context) -> list[Action]:
+        i = c.intent
+        why = c.text
+        A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
+
+        if i in ("open_app", "switch_app"):
+            app_phrase = c.slot("app")
+            site = (app_phrase or "").lower().strip()
+            site = re.sub(r"^(?:the|my)\s+", "", site)
+            if site in SITES and site not in APP_ALIASES:
+                return [A("open_url", url=SITES[site])]
+            if site in ("browser", "web browser", "internet", "the internet", "a browser"):
+                return [A("open_app", name=self.default_browser)]
+            name = self._app(app_phrase, ctx, required=True)
+            return [A("open_app", name=name)]
+        if i == "quit_app":
+            return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
+        if i == "open_url":
+            url = c.slot("url")
+            if url and is_reference(url):
+                url = ctx.resolve(url, kind="url")
+            if not url:
+                url = _url_from_text(c.text)
+            if not url:
+                raise Escalate("open_url without a url")
+            return [A("open_url", url=normalize_url(url))]
+        if i == "web_search":
+            q = c.slot("query")
+            if q and is_reference(q):
+                q = ctx.resolve(q, kind="query")
+            if not q:
+                raise Escalate("search without a query")
+            return [A("web_search", query=q.strip())]
+        if i == "volume_set":
+            level = parse_level(c.slot("level"))
+            if level is None:
+                raise Escalate("volume level not understood")
+            return [A("set_volume", level=level)]
+        if i in ("volume_up", "volume_down"):
+            step = parse_level(c.slot("level"))
+            if step is None:
+                t = c.text.lower()
+                step = (self.volume_step * 2 if re.search(r"\b(a lot|way|much|lots)\b", t)
+                        else self.volume_step // 2 if re.search(r"\b(a (little )?bit|slightly|a little|tad)\b", t)
+                        else self.volume_step)
+            return [A("set_volume", delta=step if i == "volume_up" else -step)]
+        if i == "mute":
+            return [A("set_volume", level=0)]
+        if i.startswith("media_"):
+            return [A("media", action=i.split("_", 1)[1])]
+        if i == "new_tab":
+            front = ctx.frontmost or ctx.last_app
+            if front in BROWSERS or front in ("Terminal",):
+                return [A("press_keys", keys="cmd+t")]
+            return [A("open_app", name=self.default_browser), A("press_keys", keys="cmd+t")]
+        if i == "close_window":
+            return [A("press_keys", keys="cmd+w")]
+        if i == "screenshot":
+            return [A("screenshot")]
+        if i == "type_text":
+            text = c.slot("text")
+            if not text:
+                raise Escalate("nothing to type")
+            return [A("type_text", text=text)]
+        if i == "press_keys":
+            keys = c.slot("keys")
+            if not keys:
+                raise Escalate("no keys")
+            return [A("press_keys", keys=normalize_keys(keys))]
+        if i == "run_command":
+            cmd = c.slot("command")
+            if not cmd:
+                raise Escalate("no command")
+            cmd = _full_command(cmd, c.text)
+            cwd = self._path_from_text(c, ctx, required=False)
+            if re.search(r"\b(?:in|into|inside)\s+(?:a|an|the|another|my)?\s*(?:new\s+)?(?:terminal|shell)\b", c.text, re.I):
+                return [A("new_terminal", command=cmd, cwd=cwd)]
+            return [A("run_shell", command=cmd, cwd=cwd)]
+        if i == "new_terminal":
+            return [A("new_terminal", command=c.slot("command") or None,
+                      cwd=self._path_from_text(c, ctx, required=False))]
+        if i == "start_claude":
+            path = self._path(c.slot("path"), ctx) if c.slot("path") else self._path_from_text(c, ctx, False)
+            return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
+        if i == "create_note":
+            body = c.slot("text")
+            titles = [s.value for s in c.slots if s.label == "title"]
+            named = [t for t in titles if not is_reference(t) and t.lower().strip() not in _PLACEHOLDERS]
+            title = named[-1] if named else None
+            if title is None and titles and is_reference(titles[0]):
+                title = ctx.resolve(titles[0], kind="note")
+            if not title and body:
+                title = " ".join(body.split()[:6])
+            if not title:
+                raise Escalate("note without a title")
+            return [A("create_note", title=title.strip(), body=body)]
+        if i == "find_file":
+            q = c.slot("query")
+            if not q:
+                raise Escalate("find without a query")
+            return [A("find_files", query=q)]
+        if i == "read_screen":
+            app = self._app(c.slot("app"), ctx, required=False, default_last=True)
+            if not app:
+                raise Escalate("read_screen without a known app")
+            return [A("read_ui", app=app)]
+        if i == "click":
+            raise Escalate("click needs read_ui and an LLM to pick the element")
+        raise Escalate(f"intent {i!r} needs an LLM")
+
+    # -- helpers ------------------------------------------------------------------------------------------------
+    def _app(self, phrase: str | None, ctx: Context, required: bool, default_last: bool = False) -> str | None:
+        if phrase:
+            low = re.sub(r"^(?:the|my)\s+", "", phrase.lower().strip())
+            if low in APP_ALIASES or any(low == a.lower() for a in DEFAULT_APPS):
+                return canonical_app(phrase, self.installed)
+            if is_reference(phrase) or low in _PLACEHOLDERS:
+                v = ctx.resolve("that app" if low in _PLACEHOLDERS else phrase, kind="app")
+                if v:
+                    return v
+                raise Escalate(f"can't resolve {phrase!r}")
+            return canonical_app(phrase, self.installed)
+        if default_last and ctx.last_app:
+            return ctx.last_app
+        if required:
+            raise Escalate("no app named")
+        return None
+
+    def _path(self, phrase: str, ctx: Context) -> str:
+        if is_reference(phrase) or phrase.lower().strip() in _PLACEHOLDERS:
+            v = ctx.resolve(phrase, kind="folder") or ctx.resolve("the same folder")
+            if v:
+                return v
+            raise Escalate(f"can't resolve folder {phrase!r}")
+        m = match_folder(phrase, self.folders)
+        if m:
+            return m
+        raise Escalate(f"unknown folder {phrase!r}")
+
+    def _path_from_text(self, c: Clause, ctx: Context, required: bool) -> str | None:
+        if c.slot("path"):
+            return self._path(c.slot("path"), ctx)
+        t = c.text
+        if re.search(r"\b(?:in\s+)?(?:the\s+same\s+(?:folder|directory|place)|there)\b", t, re.I):
+            v = ctx.resolve("the same folder")
+            if v:
+                return v
+        m = _PATH_IN_TEXT.search(t)
+        if m:
+            return self._path(m.group(2), ctx)
+        if required:
+            raise Escalate("no folder")
+        return None

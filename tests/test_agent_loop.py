@@ -1,0 +1,372 @@
+import datetime as dt
+import json
+import threading
+
+import pytest
+
+from voxos.agent.loop import Agent, CancelToken, is_cancel_phrase
+from voxos.agent.prompting import PlannerError
+from voxos.agent.rules import RulePlanner
+from voxos.agent.session_log import LOG_KEYS, SessionLog
+from voxos.agent.testing import FakeBackend, FakeRegistry, FakeRouter, ScriptedPlanner, clause
+from voxos.core.context import Context
+from voxos.core.types import Action, Transcript
+
+FOLDERS = ["/Users/me/Desktop/opengrid-main", "/Users/me/code/voxos"]
+
+
+def make(router=None, planners=None, registry=None, **kw):
+    router = router or FakeRouter()
+    registry = registry or FakeRegistry(FakeBackend())
+    ps = {"rules": RulePlanner(folders=FOLDERS)}
+    ps.update(planners or {})
+    return Agent(router=router, planners=ps, registry=registry, context=Context(known_folders=FOLDERS), **kw), registry
+
+
+def A(tool, **args):
+    return Action(tool, args)
+
+
+def done(s="done"):
+    return A("done", summary=s)
+
+
+# -- routing --------------------------------------------------------------------------------------------------------
+def test_confident_simple_goes_to_rules():
+    r = FakeRouter().add("open safari", clause("open safari", "open_app", 0.97, app="safari"))
+    claude = ScriptedPlanner("claude")
+    agent, reg = make(r, {"claude": claude})
+    res = agent.handle("open safari")
+    assert [p.source for p in res.plans] == ["rules"]
+    assert [(a.tool, a.args) for a in reg.calls] == [("open_app", {"name": "Safari"})]
+    assert res.success and claude.plan_calls == [] and claude.replan_calls == []
+    assert res.spoken_reply == "Opened Safari."
+    assert reg.backend.frontmost == "Safari"
+
+
+def test_low_confidence_goes_to_llm():
+    r = FakeRouter().add("open safari", clause("open safari", "open_app", 0.4, app="safari"))
+    ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari"), done("Safari is up.")]])
+    agent, _ = make(r, {"ollama": ollama})
+    res = agent.handle("open safari")
+    assert [p.source for p in res.plans] == ["ollama"] and res.success and res.spoken_reply == "Safari is up."
+
+
+def test_complex_goes_to_llm_and_auto_prefers_claude():
+    claude = ScriptedPlanner("claude", plans=[[A("open_app", name="Notes"), done()]])
+    ollama = ScriptedPlanner("ollama", plans=[[done()]])
+    agent, _ = make(None, {"claude": claude, "ollama": ollama})
+    res = agent.handle("figure out my day")
+    assert res.plans[0].source == "claude" and ollama.plan_calls == []
+
+
+def test_auto_uses_ollama_when_claude_unavailable():
+    claude = ScriptedPlanner("claude", plans=[[done()]], available=False)
+    ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes"), done()]])
+    agent, _ = make(None, {"claude": claude, "ollama": ollama})
+    assert agent.handle("something complex").plans[0].source == "ollama"
+    assert claude.plan_calls == []
+
+
+def test_rules_escalation_falls_back_to_llm():
+    # "click" is a confident simple intent the rules can't do
+    r = FakeRouter().add("click sign in", clause("click sign in", "click", 0.99, target="sign in", app="safari"))
+    ollama = ScriptedPlanner("ollama", plans=[[A("read_ui", app="Safari")]],
+                             replans=[[A("click", app="Safari", path="0/1"), done("Clicked sign in.")]])
+    agent, reg = make(r, {"ollama": ollama})
+    res = agent.handle("click sign in")
+    assert [p.source for p in res.plans] == ["ollama", "ollama"]
+    assert [a.tool for a in reg.calls] == ["read_ui", "click"]
+    assert res.success and res.spoken_reply == "Clicked sign in."
+
+
+def test_rules_step_failure_escalates_to_llm_replan():
+    r = FakeRouter().add("open zoom", clause("open zoom", "open_app", 0.95, app="zoom"))
+    ollama = ScriptedPlanner("ollama", replans=[[A("open_url", url="https://zoom.us"), done("Zoom isn't installed, "
+                                                                                           "so I opened the website.")]])
+    agent, reg = make(r, {"ollama": ollama})
+    res = agent.handle("open zoom")
+    assert [a.tool for a in reg.calls] == ["open_app", "open_url"]
+    assert not res.steps[0].ok and res.steps[1].ok
+    assert [p.source for p in res.plans] == ["rules", "ollama"]
+    assert ollama.replan_calls and ollama.replan_calls[0][0].action.tool == "open_app"
+    assert res.success and "website" in res.spoken_reply
+
+
+def test_claude_error_falls_back_to_ollama():
+    claude = ScriptedPlanner("claude", plans=[PlannerError("overloaded")])
+    ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes"), done()]])
+    agent, reg = make(None, {"claude": claude, "ollama": ollama})
+    res = agent.handle("do a complex thing")
+    assert res.plans[0].source == "ollama" and res.success
+    assert claude.plan_calls == ["do a complex thing"]
+
+
+def test_claude_replan_error_falls_back_to_ollama_replan():
+    claude = ScriptedPlanner("claude", plans=[[A("read_ui", app="Safari")]], replans=[PlannerError("500")])
+    ollama = ScriptedPlanner("ollama", replans=[[done("finished by ollama")]])
+    agent, _ = make(None, {"claude": claude, "ollama": ollama})
+    res = agent.handle("read safari")
+    assert res.spoken_reply == "finished by ollama"
+    assert len(ollama.replan_calls[0]) == 1
+
+
+def test_rules_mode_never_calls_llm():
+    ollama = ScriptedPlanner("ollama", plans=[[done()]])
+    agent, _ = make(None, {"ollama": ollama}, mode="rules")
+    res = agent.handle("something complex")
+    assert not res.success and res.plans == [] and ollama.plan_calls == []
+    assert "LLM" in res.spoken_reply
+
+
+def test_mode_ollama_skips_rules():
+    r = FakeRouter().add("open safari", clause("open safari", "open_app", 0.99, app="safari"))
+    ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari"), done()]])
+    agent, _ = make(r, {"ollama": ollama}, mode="ollama")
+    assert agent.handle("open safari").plans[0].source == "ollama"
+
+
+def test_no_planner_available():
+    agent, _ = make(None, {"claude": ScriptedPlanner("claude", available=False)})
+    agent.planners.pop("rules")
+    res = agent.handle("anything")
+    assert not res.success and res.spoken_reply.startswith("Sorry")
+
+
+def test_router_exception_still_plans():
+    class Boom:
+        def parse(self, t):
+            raise RuntimeError("model missing")
+    ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes"), done()]])
+    agent, _ = make(Boom(), {"ollama": ollama})
+    res = agent.handle("open notes")
+    assert res.router is None and res.success
+
+
+# -- execution / replanning -----------------------------------------------------------------------------------------
+def test_observing_tool_triggers_replan_and_rest_of_plan_is_replanned():
+    llm = ScriptedPlanner("ollama", plans=[[A("run_shell", command="ls"), A("open_app", name="Notes")]],
+                          replans=[[A("open_app", name="Safari"), done()]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("look around")
+    assert [a.tool for a in reg.calls] == ["run_shell", "open_app"]
+    assert reg.calls[1].args == {"name": "Safari"}
+    assert llm.replan_calls[0][0].output == {"exit_code": 0, "stdout": "", "stderr": ""}
+
+
+def test_exhausted_llm_plan_without_done_asks_for_more_then_stops():
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Notes")]], replans=[None])
+    agent, _ = make(None, {"ollama": llm})
+    res = agent.handle("open notes")
+    assert res.success and len(llm.replan_calls) == 1
+
+
+def test_max_steps_bound():
+    llm = ScriptedPlanner("ollama", plans=[[A("wait", seconds=0)] * 10],
+                          replans=[[A("wait", seconds=0)] * 10 for _ in range(10)])
+    agent, reg = make(None, {"ollama": llm}, max_steps=7)
+    res = agent.handle("loop forever")
+    assert len(reg.calls) == 7 and not res.success and "too many steps" in res.spoken_reply
+
+
+def test_max_replans_bound():
+    llm = ScriptedPlanner("ollama", plans=[[A("list_apps")]], replans=[[A("list_apps")] for _ in range(50)])
+    agent, reg = make(None, {"ollama": llm}, max_replans=3)
+    res = agent.handle("x")
+    assert len(llm.replan_calls) == 3 and not res.success
+
+
+def test_cancellation_mid_plan():
+    holder = {}
+    reg = FakeRegistry(FakeBackend(), hook=lambda a: holder["agent"].cancel() if a.args.get("name") == "Notes" else None)
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari"), A("open_app", name="Notes"),
+                                            A("open_app", name="Mail"), done()]])
+    agent, _ = make(None, {"ollama": llm}, registry=reg)
+    holder["agent"] = agent
+    res = agent.handle("open three apps")
+    assert [a.args["name"] for a in reg.calls] == ["Safari", "Notes"]
+    assert not res.success and res.spoken_reply == "Okay, stopped."
+
+
+def test_cancel_from_another_thread_and_stop_phrase():
+    started, release = threading.Event(), threading.Event()
+
+    def hook(a):
+        started.set()
+        release.wait(2)
+    reg = FakeRegistry(FakeBackend(), hook=hook)
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari"), A("open_app", name="Notes"), done()]])
+    agent, _ = make(None, {"ollama": llm}, registry=reg)
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("r", agent.handle("open apps")))
+    t.start()
+    assert started.wait(2) and agent.busy
+    stop = agent.handle("stop")                     # barge-in: does not wait for the running turn
+    assert stop.spoken_reply == "Okay, stopped." and stop.success
+    release.set()
+    t.join(2)
+    assert len(reg.calls) == 1 and out["r"].spoken_reply == "Okay, stopped." and not agent.busy
+
+
+def test_external_cancel_token():
+    tok = CancelToken()
+    tok.cancel()
+    agent, reg = make(None, {"ollama": ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari")]])})
+    res = agent.handle("open safari", cancel=tok)
+    assert reg.calls == [] and not res.success
+
+
+@pytest.mark.parametrize("t", ["stop", "Stop!", "cancel that", "never mind", "nevermind", "no stop", "okay stop please",
+                               "forget it", "hold on"])
+def test_cancel_phrases(t):
+    assert is_cancel_phrase(t)
+
+
+@pytest.mark.parametrize("t", ["stop the music", "cancel my meeting", "open safari", "", "stop watch app"])
+def test_not_cancel_phrases(t):
+    assert not is_cancel_phrase(t)
+
+
+def test_cancel_when_idle_is_noop():
+    agent, reg = make()
+    res = agent.handle("never mind")
+    assert res.spoken_reply == "Okay." and reg.calls == []
+
+
+def test_confirmation_declined_is_skipped_and_not_retried():
+    reg = FakeRegistry(FakeBackend(), confirm=lambda *a: False)
+    llm = ScriptedPlanner("ollama", plans=[[A("applescript", script="tell app Mail to send"), A("open_app", name="Notes"),
+                                            done("Sent.")]])
+    agent, _ = make(None, {"ollama": llm}, registry=reg)
+    res = agent.handle("send the email then open notes")
+    assert res.steps[0].skipped and res.steps[1].ok
+    assert llm.replan_calls == []       # a declined step does not trigger a replan
+    assert not res.success
+
+
+def test_confirmation_accepted_runs():
+    reg = FakeRegistry(FakeBackend(), confirm=lambda *a: True)
+    llm = ScriptedPlanner("ollama", plans=[[A("applescript", script="x"), done("Sent.")]])
+    agent, _ = make(None, {"ollama": llm}, registry=reg)
+    res = agent.handle("send it")
+    assert res.steps[0].ok and res.success
+
+
+def test_ask_user_uses_callback():
+    llm = ScriptedPlanner("ollama", plans=[[A("ask_user", question="Which folder?")]],
+                          replans=[[A("start_claude", path="/Users/me/code/voxos"), done()]])
+    agent, reg = make(None, {"ollama": llm}, ask=lambda q: "voxos")
+    res = agent.handle("start claude")
+    assert res.steps[0].output == "voxos" and llm.replan_calls[0][0].output == "voxos" and res.success
+    assert [a.tool for a in reg.calls] == ["start_claude"]   # ask_user never reaches the registry
+
+
+def test_registry_exception_becomes_failed_step():
+    class Exploding:
+        def execute(self, a):
+            raise RuntimeError("AX error")
+    agent, _ = make(FakeRouter().add("open safari", clause("open safari", "open_app", 0.99, app="safari")),
+                    registry=Exploding())
+    res = agent.handle("open safari")
+    assert res.steps[0].error == "RuntimeError: AX error" and not res.success
+    assert "failed" in res.spoken_reply
+
+
+def test_unknown_tool_from_llm_fails_without_registry_call():
+    llm = ScriptedPlanner("ollama", plans=[[A("format_disk")]], replans=[[done("Couldn't.")]])
+    agent, reg = make(None, {"ollama": llm})
+    res = agent.handle("x")
+    assert reg.calls == [] and "unknown tool" in res.steps[0].error
+
+
+def test_context_updated_and_reference_next_turn():
+    r = (FakeRouter().add("open notes", clause("open notes", "open_app", 0.99, app="notes"))
+         .add("close it", clause("close it", "quit_app", 0.99, app="it")))
+    agent, reg = make(r)
+    agent.handle("open notes")
+    agent.handle("close it")
+    assert reg.calls[-1].args == {"name": "Notes"}
+
+
+def test_again_replays_last_turn():
+    r = FakeRouter().add("search h100", clause("search h100", "web_search", 0.99, query="h100 prices"))
+    agent, reg = make(r)
+    agent.handle("search h100")
+    res = agent.handle("do that again")
+    assert res.plans[0].source == "replay" and [a.tool for a in reg.calls] == ["web_search", "web_search"]
+    assert reg.calls[0].id != reg.calls[1].id
+
+
+def test_timings_recorded():
+    agent, _ = make(FakeRouter().add("mute", clause("mute", "mute", 0.99)))
+    res = agent.handle(Transcript("mute"))
+    assert set(res.timings) == {"router_ms", "plan_ms", "exec_ms", "total_ms"}
+    assert res.total_ms >= res.timings["exec_ms"] >= 0 and agent.last_timings == res.timings
+
+
+def test_events_emitted():
+    ev = []
+    agent, _ = make(FakeRouter().add("mute", clause("mute", "mute", 0.99)), on_event=lambda k, p: ev.append(k))
+    agent.handle("mute")
+    assert ev == ["router", "plan", "step", "reply"]
+
+
+def test_bad_mode():
+    with pytest.raises(ValueError):
+        Agent(mode="gpt")
+
+
+# -- session log ----------------------------------------------------------------------------------------------------
+def test_session_log_shape(tmp_path):
+    log = SessionLog(tmp_path, today=lambda: dt.date(2026, 12, 4))
+    r = (FakeRouter().add("open zoom", clause("open zoom", "open_app", 0.95, app="zoom"))
+         .add("mute", clause("mute", "mute", 0.99)))
+    ollama = ScriptedPlanner("ollama", replans=[[A("open_url", url="https://zoom.us"), done("ok")]])
+    agent, _ = make(r, {"ollama": ollama}, logger=log)
+    agent.handle("open zoom")
+    agent.handle("mute")
+    agent.handle("stop")          # cancel phrases are not logged
+    lines = (tmp_path / "2026-12-04.jsonl").read_text().splitlines()
+    assert len(lines) == 2
+    rec = json.loads(lines[0])
+    assert tuple(rec) == LOG_KEYS == ("utterance", "router", "plan_source", "actions", "success", "latency_ms")
+    assert rec["utterance"] == "open zoom"
+    assert rec["plan_source"] == "rules+ollama"
+    assert rec["actions"] == [{"tool": "open_url", "args": {"url": "https://zoom.us"}}]   # failed + done not logged
+    assert rec["success"] is True and isinstance(rec["latency_ms"], float)
+    rt = rec["router"]
+    assert set(rt) == {"text", "latency_ms", "confidence", "is_simple", "clauses"}
+    assert rt["clauses"][0] == {"text": "open zoom", "intent": "open_app", "confidence": 0.95,
+                                "slots": [{"label": "app", "value": "zoom", "start": -1, "end": -1}]}
+    rec2 = json.loads(lines[1])
+    assert rec2["plan_source"] == "rules" and rec2["actions"] == [{"tool": "set_volume", "args": {"level": 0}}]
+
+
+def test_session_log_without_router(tmp_path):
+    log = SessionLog(tmp_path / "s")
+    agent = Agent(router=None, planners={"ollama": ScriptedPlanner("ollama", plans=[[done("hi")]])},
+                  registry=FakeRegistry(), logger=log)
+    agent.handle("hello")
+    rec = json.loads(next((tmp_path / "s").glob("*.jsonl")).read_text())
+    assert rec["router"] is None and rec["plan_source"] == "ollama" and rec["actions"] == [] and rec["success"]
+
+
+def test_registry_new_turn_called_each_turn():
+    class Reg(FakeRegistry):
+        turns = 0
+
+        def new_turn(self):
+            Reg.turns += 1
+    agent, _ = make(FakeRouter().add("mute", clause("mute", "mute", 0.99)), registry=Reg(FakeBackend()))
+    agent.handle("mute")
+    agent.handle("mute")
+    assert Reg.turns == 2
+
+
+def test_stops_when_planner_keeps_repeating_a_failing_step():
+    bad = [A("open_app", name="Zork")]
+    llm = ScriptedPlanner("ollama", plans=[bad], replans=[bad] * 10)
+    agent, reg = make(None, {"ollama": llm})
+    res = agent.handle("open zork")
+    assert len(reg.calls) == 2 and len(llm.replan_calls) == 2 and not res.success
+    assert "failed" in res.spoken_reply

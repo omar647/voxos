@@ -1,0 +1,296 @@
+"""Conversation and world memory for the agent.
+
+Context remembers what the conversation has touched (apps, URLs, files, folders, terminals, notes, searches), the
+recent utterances and how they went, and the actions of the last successful turn. It resolves spoken references
+("it", "that app", "the other one", "the same folder", "there", "again") and renders a compact summary for planner
+prompts.
+
+Entities live on one stack (newest last). Each push of an existing (kind, value) moves it to the top, so "the other
+one" is always the second most recent *distinct* value of a kind.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import re
+from collections import deque
+from dataclasses import dataclass, field
+from typing import Any, Iterable
+
+from voxos.core.types import Action, StepResult, TurnResult
+
+KINDS = ("app", "url", "file", "folder", "terminal", "note", "query", "text")
+# kinds a bare "it"/"this"/"that" can mean (typed text and search queries are rarely what "it" points at)
+_REFERABLE = ("app", "url", "file", "folder", "terminal", "note")
+
+
+@dataclass
+class Entity:
+    kind: str
+    value: str
+    turn: int
+
+
+@dataclass
+class TurnRecord:
+    utterance: str
+    success: bool
+    tools: list[str] = field(default_factory=list)
+    reply: str = ""
+    source: str = ""
+
+
+_PREPOSITIONS = ("in", "into", "inside", "to", "on", "at", "from", "with", "for", "of", "onto", "within")
+_ARTICLES = ("the", "my", "our", "your")
+
+# normalized phrase -> (kind or None for "any", rank: 0 = most recent, 1 = the other one)
+_GENERIC = {"it": (None, 0), "this": (None, 0), "that": (None, 0), "them": (None, 0), "this one": (None, 0),
+            "that one": (None, 0), "the last one": (None, 0), "the same one": (None, 0), "same one": (None, 0),
+            "the other one": (None, 1), "other one": (None, 1), "the other": (None, 1), "the previous one": (None, 1),
+            "the one before": (None, 1)}
+
+_KIND_WORDS = {
+    "app": ("app", "application", "program"),
+    "folder": ("folder", "directory", "dir", "project", "repo", "repository", "place", "path"),
+    "file": ("file", "document", "doc"),
+    "url": ("link", "page", "site", "website", "url", "webpage", "tab"),
+    "note": ("note",),
+    "terminal": ("terminal", "terminal window", "shell", "window"),
+    "query": ("search", "query"),
+}
+_PLACE_WORDS = {"there": ("folder", 0), "here": ("folder", 0), "over there": ("folder", 0)}
+_AGAIN = re.compile(r"^(?:(?:please\s+)?(?:do|try|run)\s+(?:that|it|this)\s+again|again|one more time|"
+                    r"(?:do\s+)?the same(?: thing)?(?: again)?|repeat(?: that| it)?|once more)(?:\s+please)?$")
+
+
+def _norm(phrase: str) -> str:
+    p = re.sub(r"[^\w\s/~.-]", " ", phrase.lower()).strip()
+    p = re.sub(r"\s+", " ", p).strip(" .")
+    words = p.split()
+    while words and words[0] in _PREPOSITIONS:
+        words = words[1:]
+    return " ".join(words)
+
+
+def _reference(phrase: str) -> tuple[str | None, int] | None:
+    """Parse a reference phrase into (kind, rank). None when the phrase is not a reference."""
+    p = _norm(phrase)
+    if not p:
+        return None
+    if p in _GENERIC:
+        return _GENERIC[p]
+    if p in _PLACE_WORDS:
+        return _PLACE_WORDS[p]
+    words = p.split()
+    rank = 0
+    # strip leading determiners: "that", "this", "the", "same", "other", "previous", "last", "my"
+    mods: list[str] = []
+    while words and words[0] in ("that", "this", "the", "same", "other", "previous", "last", "my", "our",
+                                 "your", "those", "these", "first"):
+        mods.append(words.pop(0))
+    if not mods or not words:
+        return None
+    if "other" in mods or "previous" in mods:
+        rank = 1
+    rest = " ".join(words)
+    for kind, nouns in _KIND_WORDS.items():
+        if rest in nouns or (rest.endswith(" one") and rest[:-4] in nouns):
+            return kind, rank
+    if rest == "one":
+        return None, rank
+    return None
+
+
+def is_reference(phrase: str | None) -> bool:
+    """True if the phrase is a pronoun or anaphoric reference Context can try to resolve."""
+    if not phrase:
+        return False
+    return _reference(phrase) is not None or bool(_AGAIN.match(_norm(phrase)))
+
+
+class Context:
+    def __init__(self, known_folders: Iterable[str] | None = None, max_entities: int = 64, max_turns: int = 12,
+                 frontmost: str | None = None):
+        self.known_folders: list[str] = list(known_folders or [])
+        self.max_entities = max_entities
+        self.entities: list[Entity] = []
+        self.history: deque[TurnRecord] = deque(maxlen=max_turns)
+        self.last_actions: list[Action] = []   # actions of the last successful turn (for "again")
+        self.last_utterance: str | None = None
+        self.turn = 0
+        self.frontmost = frontmost
+
+    # -- memory -------------------------------------------------------------------------------------------------
+    def push(self, kind: str, value: Any) -> None:
+        if kind not in KINDS or value is None:
+            return
+        value = str(value).strip()
+        if not value:
+            return
+        self.entities = [e for e in self.entities if not (e.kind == kind and e.value == value)]
+        self.entities.append(Entity(kind, value, self.turn))
+        if len(self.entities) > self.max_entities:
+            del self.entities[: len(self.entities) - self.max_entities]
+        if kind == "app":
+            self.frontmost = value
+
+    def last(self, kind: str | None = None, n: int = 0) -> str | None:
+        """n-th most recent distinct value of a kind (any referable kind when kind is None)."""
+        seen = 0
+        for e in reversed(self.entities):
+            if (kind is None and e.kind in _REFERABLE) or e.kind == kind:
+                if seen == n:
+                    return e.value
+                seen += 1
+        return None
+
+    def recent(self, kind: str, k: int = 3) -> list[str]:
+        return [e.value for e in reversed(self.entities) if e.kind == kind][:k]
+
+    last_app = property(lambda self: self.last("app"))
+    last_url = property(lambda self: self.last("url"))
+    last_file = property(lambda self: self.last("file"))
+    last_folder = property(lambda self: self.last("folder"))
+    last_terminal = property(lambda self: self.last("terminal"))
+    last_note = property(lambda self: self.last("note"))
+    last_query = property(lambda self: self.last("query"))
+
+    def observe(self, action: Action, ok: bool = True, output: Any = None) -> None:
+        """Learn entities from one executed (or, in a forked context, planned) action."""
+        if not ok:
+            return
+        a, t = action.args or {}, action.tool
+        if t in ("open_app", "focus_app", "quit_app"):
+            self.push("app", a.get("name"))
+            if t == "quit_app" and self.frontmost == a.get("name"):
+                self.frontmost = None
+        elif t in ("read_ui", "click", "set_field"):
+            self.push("app", a.get("app"))
+        elif t == "open_url":
+            self.push("url", a.get("url"))
+        elif t == "web_search":
+            self.push("query", a.get("query"))
+        elif t in ("new_terminal", "start_claude"):
+            folder = a.get("cwd") or a.get("path")
+            self.push("app", "Terminal")
+            if folder:
+                self.push("folder", folder)
+            self.push("terminal", folder or "~")
+        elif t == "run_shell":
+            if a.get("cwd"):
+                self.push("folder", a.get("cwd"))
+        elif t == "create_note":
+            self.push("app", "Notes")
+            self.push("note", a.get("title"))
+        elif t == "type_text":
+            self.push("text", a.get("text"))
+        elif t in ("find_files", "screenshot"):
+            paths = _paths_from(output) or ([a["path"]] if t == "screenshot" and a.get("path") else [])
+            if paths:
+                folder = os.path.dirname(paths[0].rstrip("/"))
+                if folder:
+                    self.push("folder", folder)
+                self.push("file", paths[0])
+
+    def observe_step(self, step: StepResult) -> None:
+        if not step.skipped:
+            self.observe(step.action, step.ok, step.output)
+
+    def update(self, turn_result: TurnResult) -> None:
+        """Fold a finished turn into memory."""
+        self.turn += 1
+        for s in turn_result.steps:
+            self.observe_step(s)
+        text = turn_result.transcript.text if turn_result.transcript else ""
+        tools = [s.action.tool for s in turn_result.steps if s.ok and not s.skipped]
+        src = "+".join(dict.fromkeys(p.source for p in turn_result.plans)) if turn_result.plans else ""
+        self.history.append(TurnRecord(text, bool(turn_result.success), tools, turn_result.spoken_reply, src))
+        if not self.is_repeat(text):
+            self.last_utterance = text
+            if turn_result.success:
+                replay = [s.action for s in turn_result.steps
+                          if s.ok and not s.skipped and s.action.tool not in ("done", "ask_user", "say")]
+                if replay:
+                    self.last_actions = replay
+
+    # -- resolution ---------------------------------------------------------------------------------------------
+    def is_repeat(self, text: str | None) -> bool:
+        return bool(text) and bool(_AGAIN.match(_norm(text)))
+
+    def replay_actions(self) -> list[Action]:
+        """Fresh copies (new ids) of the last successful turn's actions."""
+        return [Action(a.tool, copy.deepcopy(a.args), why="repeat of the previous request") for a in self.last_actions]
+
+    def resolve(self, phrase: str, kind: str | None = None) -> str | None:
+        """Resolve a spoken reference to a concrete value, or None.
+
+        kind narrows a generic pronoun ("close it" -> kind="app"); an explicit noun in the phrase ("that folder")
+        wins over the hint. "again" resolves to the last non-repeat utterance.
+        """
+        if not phrase:
+            return None
+        if self.is_repeat(phrase):
+            return self.last_utterance
+        ref = _reference(phrase)
+        if ref is None:
+            return None
+        rkind, rank = ref
+        k = rkind or kind
+        if k is None and rank == 1:
+            top = next((e for e in reversed(self.entities) if e.kind in _REFERABLE), None)
+            k = top.kind if top else None
+        if k == "folder":
+            v = self.last("folder", rank)
+            if v is None and rank == 0:
+                term = self.last("terminal")
+                v = term if term and term != "~" else None
+            return v
+        return self.last(k, rank)
+
+    # -- prompts ------------------------------------------------------------------------------------------------
+    def summary(self, max_chars: int = 900) -> str:
+        lines: list[str] = []
+        if self.frontmost:
+            lines.append(f"Frontmost app (last known): {self.frontmost}")
+        for kind, label in (("app", "Recent apps"), ("url", "Recent URLs"), ("folder", "Recent folders"),
+                            ("file", "Recent files"), ("note", "Recent notes"), ("query", "Recent searches")):
+            vals = self.recent(kind, 3)
+            if vals:
+                lines.append(f"{label} (newest first): " + "; ".join(_clip(v, 80) for v in vals))
+        if self.history:
+            lines.append("Recent turns:")
+            for r in list(self.history)[-4:]:
+                tools = ",".join(r.tools[:6]) or "-"
+                lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]")
+        if self.known_folders:
+            lines.append("Known project folders: " + "; ".join(self.known_folders[:12]))
+        out = "\n".join(lines) or "No prior context."
+        return out if len(out) <= max_chars else out[: max_chars - 3] + "..."
+
+    def fork(self) -> "Context":
+        """A scratch copy (planners simulate their own actions on it to resolve intra-utterance references)."""
+        return copy.deepcopy(self)
+
+    def to_dict(self) -> dict:
+        return {"entities": [(e.kind, e.value) for e in self.entities], "frontmost": self.frontmost,
+                "history": [r.__dict__ for r in self.history], "last_utterance": self.last_utterance}
+
+
+def _clip(s: str, n: int) -> str:
+    s = " ".join(str(s).split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _paths_from(output: Any) -> list[str]:
+    if output is None:
+        return []
+    if isinstance(output, str):
+        cands = output.splitlines()
+    elif isinstance(output, (list, tuple)):
+        cands = [str(x) for x in output]
+    elif isinstance(output, dict):
+        cands = [str(x) for x in output.get("paths", output.get("files", []))]
+    else:
+        return []
+    return [c.strip() for c in cands if c.strip().startswith(("/", "~"))]
