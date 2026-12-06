@@ -10,24 +10,23 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 
 ## Queue (top first)
 
-1. **click_text near-misses.** "h100 index" found no label; the page had "H100 80GB SXM5 NEOCLOUD ... index".
-   Rank labels by shared words (all target words present -> strong candidate), not just by string ratio. Still
-   never click a guess for a named text target; offer the closest labels instead.
-2. **Rules benchmark failures** (docs/RESULTS_rules.md): analyze each failure group (recovery, ui, reference,
-   chain) and fix general causes.
-3. **Auto benchmark (qwen2.5:7b, 51/61):** chain tasks are the weakest (19/26). Analyze the transcripts; improve
+1. **Rules benchmark, what's left (139/150):** 9 recovery tasks (an app that isn't installed -> its website or
+   another app; the LLM planner does these, 10/10 in auto; doing it in rules would substitute what was said, so it
+   needs the user's call), `ref-website-npm` ("open the same folder in a new terminal and run npm install", router
+   says complex), `ui-mail-compose-to` (complex).
+2. **Auto benchmark (qwen2.5:7b, 51/61):** chain tasks are the weakest (19/26). Analyze the transcripts; improve
    prompting, plan validation and recovery in general ways.
-4. **Messaging phrasing corpus.** Build a broad test set: "ask X if he's coming" -> "Are you coming?",
+3. **Messaging phrasing corpus.** Build a broad test set: "ask X if he's coming" -> "Are you coming?",
    "tell X I said hi", "let X know I'm late", "text X and Y ...", quoted vs reported speech, names that are
    also words. Fix what fails.
-5. **Literal-steps coverage.** "open youtube and search for X", "go to X and click Y", "in notes type X",
+4. **Literal-steps coverage.** "open youtube and search for X", "go to X and click Y", "in notes type X",
    "open X then Y then Z". Test set, then general fixes.
-6. **Dictation quality.** Bias toward contact names and app names, number words, spelled names, punctuation
+5. **Dictation quality.** Bias toward contact names and app names, number words, spelled names, punctuation
    for dictated text. Measure with the harness's WER.
-7. **Robustness.** The wake word under chatter: Parakeet hears "Vox" as Box/Fox/Boss/Bobs/Voffs/Vosk (harness with
-   "Vox, ..." commands: 27/67 chatter vs 48/67 without the wake word). Wake-word false triggers from the room.
-   Commands split by a pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-8. **Safety regression suite.** Every DANGEROUS path is confirmed; injection text in pages/messages never
+6. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
+   word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
+   pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
+7. **Safety regression suite.** Every DANGEROUS path is confirmed; injection text in pages/messages never
     becomes an action.
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
@@ -41,3 +40,11 @@ When the queue runs low, refill it from what the harness and the benchmarks show
 - Latency: transcribe at the pause, keep-warm every 1 s, hold after an unfinished sentence (end of speech ->
   transcript median clean 846 -> 330 ms, chatter 1913 -> 667 ms, quiet 448 -> 247 ms). The adaptive early end
   was measured and dropped (no faster, cut chains at commas).
+- click_text near-misses: labels ranked by shared words; exactly one label with every word is clicked, several ->
+  the top three offered, the vision model never picks a named target.
+- Rules benchmark 125 -> 139/150: references ("close it", "the other app", "go back to the other one"), spoken
+  corrections ("I mean", "never mind, ..."), run-on clauses, spelled app names, whole spoken domains and folder
+  names, greetings in chains, "play ... at volume N", "in mail, click ...", the address bar.
+- Wake word under chatter: sound-alikes (learned across voices + a near-"Vox" neighbourhood) only before a request,
+  a second listen when the trim cut "Vox" off ("Vox, ..." chatter 29/72 -> 38/72, clean 58 -> 62, quiet 57 -> 60;
+  room false wakes 6/24 -> 1/24). See docs/VOICE_E2E.md.

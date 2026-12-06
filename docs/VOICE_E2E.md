@@ -220,6 +220,46 @@ so it was dropped.
 - *Second Parakeet pass on the whole utterance to veto short trimmed results* (instead of the filler list): fixed the
   noise clips but lost 3 real chatter commands (Parakeet returns nothing for some full chatter utterances).
 
+## Wake word under chatter (2026-12-06)
+
+`scripts/voice_e2e.py --wake` says "Vox," before each command and runs the session with wake words on (as `voxos
+listen` does); the `room` condition is 24 sentences said near the mic to someone else, over the same chatter, with
+no wake word (requests to other people, sentences starting with "Box", "Fox", "Boss", "Docs", "Max, could you...").
+Anything accepted from a room clip is a false wake. Same clips and agent for every row (`--fast`, 72 tasks, test
+voices Samantha, Daniel, Karen, Moira):
+
+| Wake gate | clean | chatter | quiet | room: false wakes |
+|---|---:|---:|---:|---:|
+| no wake word said, wake words off (reference) | 65/72 | 52/72 | 60/72 | - |
+| before: "vox" plus box/fox anywhere at the start | 58/72 | 29/72 | 57/72 | 6/24 |
+| learned sound-alikes, only before a request | 62/72 | 35/72 | 60/72 | 4/24 |
+| + near-"Vox" words (v/b/f onset, one vowel, s/x end), second listen (kept) | 62/72 | 38/72 | 60/72 | 1/24 |
+
+**Kept:**
+
+1. **Sound-alikes only before a request** (`voice/wake.py`). "Vox" itself wakes as before. A sound-alike counts
+   only at the start and only when the rest starts like a request (`nlu.normalize.looks_like_request`: an
+   imperative verb, question word or command noun after fillers and "can you"). "Box it up and send it back" and
+   "Fox News had it on" no longer wake (they did before: box/fox were plain aliases). A sound-alike alone ("Vogs."
+   when the comma pause split it off) opens a quiet 8 s window for a request; no "Yes?".
+2. **Learned sound-alikes** (`scripts/learn_wake_aliases.py` -> `voice/wake_aliases.json`): "Vox, <command>" in
+   16 train voices x 36 training commands, clean and with chatter (train voices, commands and background voices all
+   disjoint from the harness's), trimmed and transcribed like the session. First words heard in place of "Vox" in
+   at least 3 voices that also sound like it: box, facts, flags, flocks, flox, flux, fox, fucks, locks, lux, marks,
+   max, mox, rox, vax, vlogs, voice, votes. "right", "what's", "the", "but" also came back first (the wake word was
+   dropped) and are filtered out by `sounds_like_vox`. The wake word was not heard at all in 94/1152 train clips.
+3. **Near-"Vox" words** (`_NEAR_VOX`): the test voices also gave Vogs, Voffs, Bobs, Vars, Voss, too varied to
+   learn one by one; a lips-onset consonant, one vowel sound and an s/x ending covers them (not "boxes").
+4. **Second listen**: a request with no wake word, with the speaker trim on, is transcribed again with 0.8 s more of
+   the start kept; if that starts with the wake word it counts (+3 chatter clips: the trim had cut a softer "Vox,").
+   Costs one extra Parakeet call only for wake-less requests. 2.0 s instead of 0.8 s: the same 38/72.
+
+The one remaining false wake is "Fox, open season starts next week" (a sound-alike name, then a sentence that
+starts like a request). What's left in chatter: the wake word not heard at all (11 clips: "Open Spotify.", "Type
+hello world.", the trim and the second listen both lose it), sound-alikes outside the neighbourhood ("Rocks",
+"Spox", "Docs", "Thoughts", "Shocks", "False"; accepting those would also accept "Thanks, ..." and "Docs are..."),
+and the same misrecognitions as without the wake word ("open versus coke").
+
 ## Latency: end of speech -> transcript (2026-12-06)
 
 Real-time harness, all runs in one session on the same clips (speech models wired). "before" is commit 8a2590b,

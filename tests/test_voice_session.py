@@ -381,6 +381,9 @@ def test_short_answer_accepted_at_low_confidence_while_asking():
     ("Vox OS turn it down", "turn it down"), ("Box, text Arsalan hi", "text Arsalan hi"), ("Vox.", ""), ("vox", ""),
     ("Alexis, and she's pregnant.", None), ("I love the cute room.", None), ("Voxel art is cool", None),
     ("open safari", None),
+    # sound-alikes count only before a request
+    ("Fox, can you open notes", "can you open notes"), ("Box it up and send it back tomorrow.", None),
+    ("Fox News had it on all night.", None), ("Box, the one on the left.", None), ("Box.", None),
 ])
 def test_strip_wake_word(said, want):
     from voxos.voice.session import strip_wake_word
@@ -604,3 +607,54 @@ def test_keep_warm_runs_a_tiny_inference_when_nothing_ran():
     off = FakeSTT(lambda a: "")
     feed_all(VoiceSession(FakeAgent(), off, FakeTTS()), sil(0.2))
     assert off.calls == []
+
+
+def test_sounds_like_vox():
+    from voxos.voice.wake import sounds_like_vox
+    assert all(sounds_like_vox(w) for w in ["box", "fox", "voice", "boss", "vosk", "marks", "votes", "Bobs"])
+    assert not any(sounds_like_vox(w) for w in ["right", "what's", "this", "yes", "the", "open", "volume"])
+
+
+def test_sound_alike_wakes_only_for_a_request():
+    """Parakeet hears "Vox" as "Box"/"Fox" with people talking; the same words start ordinary talk too."""
+    agent, clock = FakeAgent(), Clock()
+    stt = FakeSTT(["Box it up and send it back tomorrow.", "Fox News had it on all night.", "Fox, open Safari."])
+    sess = VoiceSession(agent, stt, FakeTTS(), wake_words=True, clock=clock, echo_tail_s=0.0)
+    for _ in range(3):
+        say_into(sess, 1)
+        clock.t += 30
+    assert agent.handled == ["open Safari."]
+
+
+def test_sound_alike_alone_listens_quietly_for_a_request():
+    agent, clock, tts = FakeAgent(), Clock(), FakeTTS()
+    stt = FakeSTT(["Box.", "open safari", "Box.", "the game last night was great", "Box.", "open notes"])
+    sess = VoiceSession(agent, stt, tts, wake_words=True, follow_up_s=8, clock=clock, echo_tail_s=0.0)
+    say_into(sess, 2)                  # maybe-wake, then a request: runs, no "Yes?"
+    clock.t += 30
+    say_into(sess, 2)                  # maybe-wake, then talk: ignored
+    clock.t += 30
+    say_into(sess, 1)
+    clock.t += 20                      # too late
+    say_into(sess, 1)
+    assert agent.handled == ["open safari"] and "Yes?" not in tts.spoken
+
+
+def test_request_without_wake_word_is_heard_again_with_more_of_the_start():
+    """With people talking, the trim to the loudest speech can cut a softer "Vox," off the front."""
+    agent, clock = FakeAgent(), Clock()
+    stt = FakeSTT(["open safari", "Vox, open safari", "open notes", "open notes"])
+    sess = VoiceSession(agent, stt, FakeTTS(), wake_words=True, clock=clock, echo_tail_s=0.0,
+                        transcribe_at_pause=False)
+    feed_all(sess, np.concatenate([sil(0.3), tone(1.5), sil(0.6)]))
+    sess.wait_idle(2)
+    clock.t += 30
+    feed_all(sess, np.concatenate([sil(0.3), tone(1.5), sil(0.6)]))   # heard again, still no wake word
+    sess.wait_idle(2)
+    assert agent.handled == ["open safari"] and sum(k == "wake_retry" for k, _ in sess.events) == 1
+
+
+def test_near_vox_neighbourhood():
+    from voxos.voice.wake import is_sound_alike
+    assert all(is_sound_alike(w) for w in ["Vogs", "Voffs", "Bobs", "Vars", "Voss", "fox", "max"])
+    assert not any(is_sound_alike(w) for w in ["boxes", "thanks", "docs", "right", "the", "focus", "was"])

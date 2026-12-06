@@ -5,6 +5,7 @@ Synthetic rooms: a command spoken by a macOS voice (written to a file with `say 
   chatter   two other voices talking over it, 5 dB under the speaker
   quiet     the speaker 24 dB quieter (far from the mic), plus a little room noise
   noise     no speech at all, only fan-like noise: any text here is invented
+  room      someone near the mic talking to someone else (ROOM_LINES) over the chatter: nothing may happen
 and the pieces to stream a clip through the voice loop frame by frame and summarize per-stage latencies.
 """
 
@@ -27,6 +28,34 @@ BABBLE = [("Tessa", "I told her we should leave around six because the traffic g
                     "went crazy, I still can't believe it"),
           ("Reed", "Did you see what he posted, honestly I think it was a joke but half the comments took it "
                    "seriously and now everyone is arguing about it")]
+# Someone in the room talking near the mic without addressing VoxOS (the "room" condition: nothing may happen).
+# Requests to other people, and sentences that start with words close to "Vox" (box, fox, boss, docs, socks...).
+ROOM_LINES = [
+    "Can you open the window, it's getting hot in here",
+    "Turn the music down a little, I'm on a call",
+    "Close the door behind you when you leave",
+    "Box it up and send it back to them tomorrow",
+    "Boxes go in the garage, the bags go upstairs",
+    "Fox News had it on all night long",
+    "Boss wants the report by Friday, so open a new draft",
+    "Docs are in the shared folder if you need them",
+    "Socks are in the dryer, can you grab them",
+    "Vocal warmups help before the show starts",
+    "Box, the one on the left, open it carefully",
+    "Look it up on your phone and send me the link",
+    "Search me, I have no idea where he went",
+    "Play the next one, this song is terrible",
+    "Mute yourself, there's a dog barking",
+    "Go to the store and get some milk please",
+    "Volume on the TV is way too loud",
+    "Fox and the hound was my favorite movie",
+    "Box office numbers were huge this weekend",
+    "Bach is playing in the other room",
+    "Boss, can you believe what he said in the meeting",
+    "Max, could you grab the door for me",
+    "Thanks, can you pass the salt",
+    "Fox, open season starts next week apparently",
+]
 
 
 def say_to_array(text: str, voice: str, path: Path) -> np.ndarray:

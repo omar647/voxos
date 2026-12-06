@@ -46,7 +46,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from voxos import cli  # noqa: E402
 from voxos.eval.benchmark import BENCH_FOLDERS, load_tasks  # noqa: E402
 from voxos.eval.predicates import evaluate, explain  # noqa: E402
-from voxos.eval.voice import (BABBLE, SR, fan_noise, make_conditions, pct, say_to_array, speech_span,  # noqa: E402
+from voxos.eval.voice import (BABBLE, ROOM_LINES, SR, fan_noise, make_conditions, pct, say_to_array, speech_span,  # noqa: E402
                               stage_table, stream, voice_tasks, with_pauses)
 from voxos.voice.mictest import wer  # noqa: E402
 from voxos.voice.session import VoiceSession  # noqa: E402
@@ -111,8 +111,10 @@ def text_passes(task, planner: str) -> bool:
     return all(evaluate(p, snap) for p in task.check)
 
 
-def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dict:
+def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline, room_id: str | None = None) -> dict:
     tl.reset()
+    if room_id:
+        tl.info["room_id"] = room_id
 
     def agent_event(kind, payload):
         if kind == "plan":
@@ -135,9 +137,10 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
     agent, backend = cli.make_agent(agent_args(a.planner), confirm=lambda *x, **k: True, ask=lambda q: None,
                                     on_event=agent_event, setup=task.setup if task else {})
     session = VoiceSession(agent, stt, FakeTTS(), vad=EnergyVAD(end_drop_db=a.vad_end_drop), on_event=session_event,
-                           wake_words=False, trim_speaker=a.trim, unfinished=agent.unfinished_command if a.hold else None,
+                           wake_words=a.wake, trim_speaker=a.trim, unfinished=agent.unfinished_command if a.hold else None,
                            keep_warm_s=a.keep_warm, transcribe_at_pause=a.at_pause)
     session.attach_backend(backend)
+    session.wake_pad_s = a.wake_pad
     before = backend.snapshot()
     pos = {"frame": -1, "start": 0.0}
     fs = a.frame_ms / 1000
@@ -148,6 +151,13 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
         tl.info.setdefault("vad_audio_s", (pos["frame"] + 1) * fs - eos_s)
         return orig_utt(u)
     session.on_utterance = on_utterance
+    orig_tr = session._transcribe
+
+    def transcribe(*args, **kw):
+        tr = orig_tr(*args, **kw)
+        tl.info.setdefault("raw", tr.text)     # what the recogniser heard, before the wake word gate
+        return tr
+    session._transcribe = transcribe
     passes0 = getattr(stt, "second_passes", 0)
 
     def on_frame(i):
@@ -176,7 +186,7 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
 
     def d(x, y):
         return (m[y] - x) if (x is not None and y in m) else None
-    row = {"id": task.id if task else "noise", "ref": task.turns[0] if task else "", "hyp": tl.info.get("hyp", ""),
+    row = {"id": task.id if task else tl.info.get("room_id", "noise"), "ref": task.turns[0] if task else "", "hyp": tl.info.get("hyp", ""), "raw": tl.info.get("raw", ""),
            "conf": tl.info.get("conf"), "second_pass": getattr(stt, "second_passes", 0) > passes0,
            "flushed": tl.info.get("flushed", False), "ignored": tl.info.get("ignored"), "held": tl.info.get("held", False),
            "errors": tl.info.get("errors", []), "first_s": tl.info.get("first_s"),
@@ -251,21 +261,28 @@ def build_clips(tasks, a, tmp: Path) -> list[tuple]:
     clips = []
     for i, task in enumerate(tasks):
         voice = a.voices[i % len(a.voices)]
-        speech = say_to_array(with_pauses(task.turns[0], a.pauses), voice, tmp / "s.wav")
+        said = (a.wake_phrase + " " if a.wake else "") + task.turns[0]
+        speech = say_to_array(with_pauses(said, a.pauses), voice, tmp / "s.wav")
         _, end = speech_span(speech)
         x = np.concatenate([lead, speech, tail])
         eos_s = lead.size / SR + end
         for cond, audio in make_conditions(x, babble, rng, offset=i).items():
             if cond in a.conditions:
-                clips.append((task, cond, voice, audio, eos_s))
+                clips.append((task, cond, voice, audio, eos_s, None))
     if "noise" in a.conditions:
         for k in range(a.noise_clips):
             clips.append((None, "noise", "-", fan_noise(SR * 3, rng, 0.004 * (k + 1)), 3.0))
+    if "room" in a.conditions:          # someone talking to someone else near the mic, chatter behind: no action
+        for k, line in enumerate(ROOM_LINES):
+            voice = a.voices[k % len(a.voices)]
+            x = np.concatenate([lead, say_to_array(line, voice, tmp / "r.wav"), tail])
+            clips.append((None, "room", voice, make_conditions(x, babble, rng, offset=k)["chatter"],
+                          x.size / SR, f"room-{k}"))
     return clips
 
 
 def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
-    speech = [r for r in rows if r["cond"] != "noise"]
+    speech = [r for r in rows if r["cond"] not in ("noise", "room")]
     lines = ["# Voice end-to-end (offline harness)", "",
              "Synthetic commands (macOS voices, written to files with `say -o`, never played) streamed in "
              f"{a.frame_ms} ms frames at {'real-time pace' if not a.fast else 'full speed (audio clock for the VAD)'} "
@@ -277,7 +294,7 @@ def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
              f"because they fail in text mode too); voices {', '.join(a.voices)}; {meta['wall_s']:.0f} s wall. "
              f"Load: {meta['load']}.", "", "## Latency per stage (speech clips, all conditions)", ""]
     lines += stage_table(speech, STAGES)
-    for cond in [c for c in a.conditions if c != "noise"]:
+    for cond in [c for c in a.conditions if c not in ("noise", "room")]:
         rs = [r for r in speech if r["cond"] == cond]
         if rs:
             lines += ["", f"### {cond}", ""] + stage_table(rs, STAGES)
@@ -290,7 +307,7 @@ def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
             continue
         ws = [r["wer"] for r in rs if r["wer"] is not None]
         lines.append(f"| {cond} | {len(rs)} | {sum(r['passed'] for r in rs)}/{len(rs)}"
-                     f"{' (nothing invented)' if cond == 'noise' else ''} | "
+                     f"{' (nothing invented)' if cond == 'noise' else ' (no action)' if cond == 'room' else ''} | "
                      f"{f'{np.mean(ws):.1%}' if ws else '-'} | {sum(r['second_pass'] for r in rs)} | "
                      f"{sum(r['flushed'] for r in rs)} | {sum(r['held'] for r in rs)} | "
                      f"{sum(bool(r['ignored']) for r in rs)} |")
@@ -313,6 +330,11 @@ def main(argv=None) -> int:
     p.add_argument("--limit", type=int, default=0, help="first N tasks only")
     p.add_argument("--ids", nargs="*", help="only these task ids")
     p.add_argument("--noise-clips", type=int, default=6)
+    p.add_argument("--wake", action="store_true", help="say the wake word before each command and run the session "
+                   "with wake words on (as `voxos listen` does by default); add the 'room' condition to count false wakes")
+    p.add_argument("--wake-phrase", default="Vox,", help="what --wake says before each command")
+    p.add_argument("--wake-pad", type=float, default=0.8, help="VoiceSession wake_pad_s: start padding of the second "
+                   "listen for a wake word the speaker trim cut off")
     p.add_argument("--planner", default="rules", choices=["rules", "ollama"])
     p.add_argument("--frame-ms", type=int, default=30)
     p.add_argument("--lead", type=float, default=0.6, help="silence before each command (s)")
@@ -378,13 +400,13 @@ def main(argv=None) -> int:
         time.sleep(3)                           # let the model start generating
     rows = []
     try:
-        for n, (task, cond, voice, audio, eos_s) in enumerate(clips):
+        for n, (task, cond, voice, audio, eos_s, room_id) in enumerate(clips):
             if a.idle and n:
                 time.sleep(a.idle)
             if a.idle_silence:
                 audio = np.concatenate([np.zeros(int(SR * a.idle_silence), np.float32), audio])
                 eos_s += a.idle_silence
-            r = run_clip(stt, task, audio, eos_s, a, tl)
+            r = run_clip(stt, task, audio, eos_s, a, tl, room_id)
             r.update(cond=cond, voice=voice)
             rows.append(r)
             ms = lambda k: f"{r[k] * 1000:.0f}" if r.get(k) is not None else "-"    # noqa: E731
@@ -405,7 +427,7 @@ def main(argv=None) -> int:
                                      (f"{a.pauses:g} s pauses inside commands", a.pauses),
                                      ("relative end-of-speech off", a.vad_end_drop is None),
                                      ("speech models wired", a.wired)] if on) or "none"
-    speech = [r for r in rows if r["cond"] != "noise"]
+    speech = [r for r in rows if r["cond"] not in ("noise", "room")]
     for k, label in STAGES:
         xs = [r[k] for r in speech if r.get(k) is not None]
         print(f"{label:30s} median {pct(xs, .5) * 1000:6.0f} ms  p95 {pct(xs, .95) * 1000:6.0f} ms  max "

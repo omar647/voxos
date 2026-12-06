@@ -220,7 +220,7 @@ maximize spin fire boot load visit head navigate translate explain compare summa
 delete remove save lock restart shut begin continue keep use draft compose call dictate record mark fill sign log
 zoom full split rename duplicate install update download upload share print plus minus louder quieter softer
 """.split())
-_POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|just|please|hey|yo|"
+_POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|just|please|hey|yo|maybe|like|kindly|"
                      r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\b[\s,.]*)+", re.I)
 
 

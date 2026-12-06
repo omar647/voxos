@@ -21,7 +21,7 @@ from typing import Any, Callable
 from voxos.agent.messaging import split_message
 from voxos.agent.literal import click_steps, literal_steps
 from voxos.voice.stt import join_spelled
-from voxos.voice.wake import strip_wake
+from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
@@ -226,7 +226,8 @@ class Agent:
         """True when what was said so far stops mid-sentence: it ends on a connective, article, preposition or a
         verb still waiting for its object ("Open.", "set the volume to", "open Safari and"), or is only the wake
         word. The voice session then keeps listening through a longer pause (VoiceSession unfinished)."""
-        t = strip_wake(text or "").strip().rstrip(".!?,;: ")
+        w = find_wake(text or "")
+        t = (w.rest if w is not None else (text or "")).strip().rstrip(".!?,;: ")
         return not t or bool(_DANGLING.search(t))
 
     def _split_run_on(self, router: RouterResult | None) -> RouterResult | None:

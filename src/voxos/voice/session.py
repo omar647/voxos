@@ -25,7 +25,7 @@ import numpy as np
 from voxos.agent.loop import is_cancel_phrase
 from voxos.core.types import Transcript
 from voxos.voice.stt import is_junk
-from voxos.voice.wake import strip_wake_word  # noqa: F401  (re-exported)
+from voxos.voice.wake import find_wake, looks_like_request, strip_wake_word  # noqa: F401  (re-exported)
 from voxos.voice.vad import EnergyVAD, Utterance, main_speaker
 
 _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|please do|correct|affirmative|send it)\b")
@@ -79,6 +79,8 @@ class VoiceSession:
         self.follow_up_s = follow_up_s
         self._clock = clock or time.monotonic
         self._awake_until = 0.0
+        self.wake_pad_s = 0.8           # second listen for a wake word cut off by the speaker trim
+        self._maybe_awake_until = 0.0   # after a sound-alike alone ("Box."): only a request counts, no "Yes?"
         self.full_duplex = full_duplex
         self.echo_tail_s = echo_tail_s
         self._mute_left = 0.0
@@ -234,16 +236,31 @@ class VoiceSession:
             self._emit("ignored", (tr, f"unclear ({tr.confidence:.2f})"))
             return None
         if self.wake_words and not self._asking.is_set() and not self._game_active():
-            rest = strip_wake_word(tr.text)
-            if rest is None and self._clock() > self._awake_until:
-                self._emit("ignored", (tr, 'no wake word (start with "Vox")'))
-                return None
-            if rest is not None:
-                if not rest:
-                    self._awake_until = self._clock() + self.follow_up_s
-                    self.tts.speak("Yes?")
+            w, now = find_wake(tr.text), self._clock()
+            if (w is None and self.trim_speaker and now > self._awake_until and looks_like_request(tr.text)
+                    and audio.size > sr):
+                # A request without the wake word, with other people talking: the trim to the loudest speech may
+                # have cut a softer "Vox," off the front. Listen again with more of the start kept.
+                tr2 = self.stt.transcribe(main_speaker(audio, sr, pad_start_s=self.wake_pad_s), sr)
+                w2 = find_wake(tr2.text)
+                if w2 is not None and w2.rest and tr2.confidence >= floor:
+                    self._emit("wake_retry", (tr, tr2))
+                    tr, w = tr2, w2
+            if w is None:
+                if now > self._awake_until and not (now <= self._maybe_awake_until and looks_like_request(tr.text)):
+                    self._emit("ignored", (tr, 'no wake word (start with "Vox")'))
                     return None
-                tr = Transcript(rest, confidence=tr.confidence, started_at=tr.started_at, duration_s=tr.duration_s)
+            elif not w.rest:
+                if w.sure:          # "Vox." alone: answer and listen
+                    self._awake_until = now + self.follow_up_s
+                    self.tts.speak("Yes?")
+                else:               # maybe "Vox" misheard ("Box."): a request may follow, but say nothing
+                    self._maybe_awake_until = now + self.follow_up_s
+                    self._emit("ignored", (tr, "wake word unsure; listening for a request"))
+                return None
+            else:
+                tr = Transcript(w.rest, confidence=tr.confidence, started_at=tr.started_at, duration_s=tr.duration_s)
+            self._maybe_awake_until = 0.0
             self._awake_until = self._clock() + self.follow_up_s
         self._emit("transcript", tr)
         self.on_text(tr)

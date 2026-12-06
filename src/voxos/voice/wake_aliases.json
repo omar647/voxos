@@ -1,0 +1,507 @@
+{
+ "voices": [
+  "Albert",
+  "Aman (English (India))",
+  "Eddy (English (US))",
+  "Eddy (English (UK))",
+  "Flo (English (US))",
+  "Flo (English (UK))",
+  "Grandma (English (US))",
+  "Grandpa (English (UK))",
+  "Junior",
+  "Kathy",
+  "Ralph",
+  "Rocko (English (US))",
+  "Sandy (English (UK))",
+  "Shelley (English (US))",
+  "Tara (English (India))",
+  "Fred"
+ ],
+ "min_voices": 3,
+ "utterances": 1152,
+ "wake_word_not_heard": 94,
+ "aliases": [
+  "box",
+  "facts",
+  "flags",
+  "flocks",
+  "flox",
+  "flux",
+  "fox",
+  "fucks",
+  "locks",
+  "lux",
+  "marks",
+  "max",
+  "mox",
+  "rox",
+  "vax",
+  "vlogs",
+  "voice",
+  "votes"
+ ],
+ "counts": {
+  "box": [
+   23,
+   4
+  ],
+  "facts": [
+   3,
+   3
+  ],
+  "flags": [
+   5,
+   3
+  ],
+  "flocks": [
+   4,
+   3
+  ],
+  "flox": [
+   3,
+   3
+  ],
+  "flux": [
+   7,
+   5
+  ],
+  "fox": [
+   61,
+   12
+  ],
+  "fucks": [
+   6,
+   5
+  ],
+  "locks": [
+   5,
+   4
+  ],
+  "lux": [
+   11,
+   4
+  ],
+  "marks": [
+   38,
+   6
+  ],
+  "max": [
+   72,
+   6
+  ],
+  "mox": [
+   9,
+   4
+  ],
+  "rox": [
+   7,
+   4
+  ],
+  "vax": [
+   17,
+   6
+  ],
+  "vlogs": [
+   19,
+   8
+  ],
+  "voice": [
+   116,
+   9
+  ],
+  "votes": [
+   12,
+   5
+  ]
+ },
+ "rejected": {
+  "vox": [
+   415,
+   16
+  ],
+  "right": [
+   51,
+   5
+  ],
+  "what's": [
+   12,
+   5
+  ],
+  "the": [
+   11,
+   8
+  ],
+  "fuck": [
+   9,
+   7
+  ],
+  "vikes": [
+   8,
+   2
+  ],
+  "what": [
+   7,
+   3
+  ],
+  "but": [
+   6,
+   3
+  ],
+  "let's": [
+   4,
+   3
+  ],
+  "flogs": [
+   4,
+   2
+  ],
+  "relax": [
+   4,
+   2
+  ],
+  "wow": [
+   3,
+   1
+  ],
+  "lox": [
+   3,
+   1
+  ],
+  "clocks": [
+   3,
+   2
+  ],
+  "very": [
+   3,
+   2
+  ],
+  "logs": [
+   3,
+   2
+  ],
+  "you": [
+   2,
+   2
+  ],
+  "here": [
+   2,
+   2
+  ],
+  "looks": [
+   2,
+   2
+  ],
+  "lots": [
+   2,
+   2
+  ],
+  "blocks": [
+   2,
+   2
+  ],
+  "vaughns": [
+   2,
+   2
+  ],
+  "verx": [
+   2,
+   1
+  ],
+  "mark's": [
+   2,
+   2
+  ],
+  "mugs": [
+   2,
+   1
+  ],
+  "like": [
+   2,
+   1
+  ],
+  "mark": [
+   2,
+   2
+  ],
+  "in": [
+   2,
+   1
+  ],
+  "dow": [
+   2,
+   1
+  ],
+  "so": [
+   1,
+   1
+  ],
+  "oh": [
+   1,
+   1
+  ],
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
+   1,
+   1
+  ],
+  "fax": [
+   1,
+   1
+  ],
+  "pier": [
+   1,
+   1
+  ],
+  "it": [
+   1,
+   1
+  ],
+  "downloads": [
+   1,
+   1
+  ],
+  "voxed": [
+   1,
+   1
+  ],
+  "frogs": [
+   1,
+   1
+  ],
+  "rods": [
+   1,
+   1
+  ],
+  "rog": [
+   1,
+   1
+  ],
+  "slugs": [
+   1,
+   1
+  ],
+  "rob's": [
+   1,
+   1
+  ],
+  "slots": [
+   1,
+   1
+  ],
+  "rooks": [
+   1,
+   1
+  ],
+  "yes": [
+   1,
+   1
+  ],
+  "voix": [
+   1,
+   1
+  ],
+  "watch": [
+   1,
+   1
+  ],
+  "it's": [
+   1,
+   1
+  ],
+  "royce": [
+   1,
+   1
+  ],
+  "to": [
+   1,
+   1
+  ],
+  "mm": [
+   1,
+   1
+  ],
+  "rebox": [
+   1,
+   1
+  ],
+  "look": [
+   1,
+   1
+  ],
+  "i'll": [
+   1,
+   1
+  ],
+  "lock": [
+   1,
+   1
+  ],
+  "does": [
+   1,
+   1
+  ],
+  "vites": [
+   1,
+   1
+  ],
+  "viks": [
+   1,
+   1
+  ],
+  "rugs": [
+   1,
+   1
+  ],
+  "uh": [
+   1,
+   1
+  ],
+  "frugs": [
+   1,
+   1
+  ],
+  "flights": [
+   1,
+   1
+  ],
+  "likes": [
+   1,
+   1
+  ],
+  "reluctance": [
+   1,
+   1
+  ],
+  "clarks": [
+   1,
+   1
+  ],
+  "weird": [
+   1,
+   1
+  ],
+  "thank": [
+   1,
+   1
+  ],
+  "works": [
+   1,
+   1
+  ],
+  "vergs": [
+   1,
+   1
+  ],
+  "red": [
+   1,
+   1
+  ],
+  "combox": [
+   1,
+   1
+  ],
+  "bucks": [
+   1,
+   1
+  ],
+  "i": [
+   1,
+   1
+  ],
+  "backs": [
+   1,
+   1
+  ],
+  "muggs": [
+   1,
+   1
+  ],
+  "moggs": [
+   1,
+   1
+  ],
+  "advocacy": [
+   1,
+   1
+  ],
+  "device": [
+   1,
+   1
+  ],
+  "join": [
+   1,
+   1
+  ],
+  "rights": [
+   1,
+   1
+  ],
+  "rock": [
+   1,
+   1
+  ],
+  "reich": [
+   1,
+   1
+  ],
+  "labs": [
+   1,
+   1
+  ],
+  "rax": [
+   1,
+   1
+  ],
+  "that's": [
+   1,
+   1
+  ],
+  "flops": [
+   1,
+   1
+  ],
+  "teer": [
+   1,
+   1
+  ],
+  "theoclo": [
+   1,
+   1
+  ],
+  "theocle": [
+   1,
+   1
+  ],
+  "we'll": [
+   1,
+   1
+  ],
+  "tia": [
+   1,
+   1
+  ],
+  "remarks": [
+   1,
+   1
+  ],
+  "why": [
+   1,
+   1
+  ],
+  "market": [
+   1,
+   1
+  ],
+  "laughs": [
+   1,
+   1
+  ],
+  "bugs": [
+   1,
+   1
+  ],
+  "margo": [
+   1,
+   1
+  ]
+ }
+}
