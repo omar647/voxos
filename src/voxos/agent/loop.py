@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import split_message
+from voxos.agent.messaging import recipients, split_message
 from voxos.agent.literal import click_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -568,22 +568,28 @@ class Agent:
             if not answer or _declines(answer):
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
-        action = Action("send_message", {"to": to, "text": body}, why=f'"{body}" to {to}')
-        plan = Plan([action], "rules", text, notes="messaging")
+        names = [to] if to in self._contacts() else recipients(to) or [to]
+        # several people ("text mom and dad ..."): one message each, each confirmed on its own
+        actions = [Action("send_message", {"to": n, "text": body}, why=f'"{body}" to {n}') for n in names]
+        plan = Plan(actions, "rules", text, notes="messaging")
         self._emit("plan", plan)
         t = self.clock()
-        step = self._execute(action)
-        self._emit("step", step)
-        timings["exec_ms"] += self._ms(t)
-        if step.ok:
-            out = str(step.output or "")
-            if out.startswith("[dry run]"):
-                reply = f'Would send "{body}" to {to} (dry run).'
+        steps, replies = [], []
+        for action in actions:
+            step = self._execute(action)
+            self._emit("step", step)
+            steps.append(step)
+            if step.ok:
+                out = str(step.output or "")
+                if out.startswith("[dry run]"):
+                    replies.append(f'Would send "{body}" to {action.args["to"]} (dry run).')
+                else:
+                    replies.append(f"Sent to {out.split(' to ', 1)[-1]}." if out else "Sent.")
             else:
-                reply = f"Sent to {out.split(' to ', 1)[-1]}." if out else "Sent."
-        else:
-            reply = make_reply([step])
-        return self._finish(tr, None, [plan], [step], reply, step.ok, t0, timings)
+                replies.append(make_reply([step]))
+        timings["exec_ms"] += self._ms(t)
+        ok = all(s.ok for s in steps)
+        return self._finish(tr, None, [plan], steps, " ".join(replies), ok, t0, timings)
 
     # -- game mode ----------------------------------------------------------------------------------------------
     def _play(self, tr, text, t0, timings) -> TurnResult | None:

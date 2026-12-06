@@ -1,25 +1,29 @@
 """'Text Arsalan hi' -> send_message(to='Arsalan', text='hi'), deterministically, before the router.
 
 The router has no messaging intent: it confidently read "Text Arsalan Hi." as type_text('Arsalan'). Texting has a
-small, fixed shape, so a pattern handles it, and the backend resolves the name against Contacts. send_message is
-DANGEROUS, so the user always hears the message and the recipient and says yes before it is sent.
+small, fixed shape, so a pattern handles it, and the backend resolves the name against Contacts (or a named group
+chat). send_message is DANGEROUS, so the user always hears the message and the recipient and says yes before it is
+sent.
 
-  text Arsalan hi                       message mom I'm on my way
-  text Arsalan saying running late      send a text to John Smith: see you at 8
-  send Sara a message that dinner is ready
+The message is what a person would actually send, not the words of the request:
+
+  text Arsalan hi                       -> Arsalan: "hi"
+  text Arsalan saying running late      -> Arsalan: "running late"          (quoted: word for word)
+  tell Fawaz he's late                  -> Fawaz: "You're late"             (reported: about the recipient)
+  ask Will if he's coming               -> Will: "Are you coming?"
+  tell Mark I said hi                   -> Mark: "Hi"
+  let mom know I'm running late         -> mom: "I'm running late"
+  remind dad to take his pills          -> dad: "Don't forget to take your pills"
+  tell John to call me                  -> John: "Can you call me?"
+  text the family group chat I'm home   -> family (a group chat): "I'm home"
+  text mom and dad I'm home             -> mom, dad: one message each, each confirmed
+  text mom he's here                    -> mom: "he's here"                 (mom + "he": someone else)
 """
 
 from __future__ import annotations
 
+import difflib
 import re
-
-_VERB = (r"(?:please\s+)?(?:can you\s+)?(?P<verb>text|message|imessage|tell|send\s+(?:a\s+)?(?:text|message|imessage)"
-         r"\s+to)")
-_SEP = r"(?:\s*(?P<punct>[,:])\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
-_EXPLICIT = re.compile(rf"^{_VERB}\s+(?P<to>[^,:]+?){_SEP}(?P<body>.+)$", re.I)
-_SEND_X_A = re.compile(r"^(?:please\s+)?send\s+(?P<to>[\w' .-]+?)\s+an?\s+(?:text|message|imessage)"
-                       r"(?:\s*[,:]\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+|\s+)(?P<body>.+)$", re.I)
-_BARE = re.compile(rf"^{_VERB}\s+(?P<rest>.+)$", re.I)
 
 # a capitalised second word that starts the message, not a surname ("Text Arsalan Hi")
 _MESSAGE_START = {
@@ -29,23 +33,73 @@ _MESSAGE_START = {
     "please", "we", "we're", "you", "your", "you're", "want", "is", "it's", "its", "dinner", "lunch", "come", "coming",
     "leaving", "here", "there", "omw", "lol", "congrats", "congratulations", "morning", "night", "goodnight",
     "will", "would", "should", "have", "has", "got", "the", "my", "don't", "dont", "that", "this", "almost", "meet",
+    "if", "whether", "to", "about", "a", "an", "he", "she", "he's", "she's", "they", "they're", "and", "but", "so",
+    "saying", "said", "say",
 }
+# never a person to text: pronouns, assistants and apps that take requests ("ask claude to ...", "tell siri ...")
 _NOT_A_NAME = {"the", "a", "an", "it", "that", "this", "me", "editor", "edit", "field", "box", "message", "messages",
-               "us", "them", "him", "her", "you", "everyone", "everybody", "siri", "vox", "voxos"}
-
+               "us", "them", "him", "her", "you", "everyone", "everybody", "someone", "somebody", "people", "all",
+               "siri", "vox", "voxos", "claude", "google", "alexa", "chatgpt", "gpt", "gemini", "copilot", "cortana",
+               "perplexity", "safari", "chrome", "myself", "yourself", "what", "how", "when", "where", "why", "who"}
 
 _GLUED_TAILS = {"hi", "hey", "hello", "yo", "sup", "ok", "okay", "thanks", "lol", "omw", "bro", "man", "dude"}
 
+_FEMALE_ROLE = {"mom", "mum", "mother", "mama", "sister", "sis", "wife", "aunt", "auntie", "grandma", "granny",
+                "girlfriend", "daughter", "niece"}
+_MALE_ROLE = {"dad", "father", "papa", "brother", "bro", "husband", "uncle", "grandpa", "boyfriend", "son", "nephew"}
+_ROLES = _FEMALE_ROLE | _MALE_ROLE | {"boss", "roommate", "babe", "honey", "grandparents", "parents", "family"}
 
+_GREETING = (r"(?:hi|hello|hey|yo|sup|good\s+(?:morning|afternoon|evening|night|luck)|goodnight|good-night|"
+             r"happy\s+\w+(?:\s+\w+)?|merry\s+christmas|congrats|congratulations|thanks|thank\s+you|bye|goodbye|"
+             r"love|hugs)")
+
+# ------------------------------------------------------------------------------------------------ pronouns
 # Reported speech about the recipient becomes direct speech to them: "tell Fawaz he's late" -> "You're late".
 _SUBJECT = [
-    (r"(?:he|she|they)'s", "you're"), (r"(?:he|she) is", "you are"), (r"they're", "you're"), (r"they are", "you are"),
+    (r"(?:he|she|they)'?s", "you're"), (r"(?:he|she) is", "you are"), (r"they're", "you're"), (r"they are", "you are"),
     (r"(?:he|she) was", "you were"), (r"they were", "you were"), (r"(?:he|she) isn't", "you aren't"),
     (r"(?:he|she) wasn't", "you weren't"), (r"(?:he|she) has", "you have"), (r"(?:he|she) doesn't", "you don't"),
     (r"(?:he|she) does", "you do"), (r"(?:he|she)'ll", "you'll"), (r"(?:he|she)'d", "you'd"),
     (r"(?:he|she|they) (can|could|should|will|would|must|better|might|may|owe|need|want|have|do|did)", r"you \1"),
     (r"(?:his|her)", "your"),                              # "his car is blocking mine" -> "Your car is ..."
 ]
+
+# words after an object "her" ("pick her up", "love her"): anything else makes it possessive ("her keys")
+_AFTER_OBJECT = {"up", "back", "down", "out", "off", "in", "on", "at", "to", "for", "with", "about", "from", "later",
+                 "tomorrow", "today", "tonight", "soon", "now", "again", "too", "so", "and", "or", "but", "when", "if",
+                 "that", "a", "an", "the", "some", "very", "much", "more", "already", "yet", "there", "here", "know",
+                 "home", "around", "over", "this", "next", "every", "all"}
+
+_IRREGULAR_PAST = {
+    "left": "leave", "went": "go", "ate": "eat", "got": "get", "saw": "see", "came": "come", "made": "make",
+    "took": "take", "bought": "buy", "found": "find", "sent": "send", "heard": "hear", "told": "tell", "said": "say",
+    "did": "do", "paid": "pay", "forgot": "forget", "brought": "bring", "drove": "drive", "gave": "give",
+    "lost": "lose", "met": "meet", "ran": "run", "slept": "sleep", "spent": "spend", "thought": "think",
+    "understood": "understand", "woke": "wake", "wrote": "write", "read": "read", "put": "put", "kept": "keep",
+    "felt": "feel", "won": "win", "caught": "catch", "sold": "sell", "fell": "fall", "flew": "fly", "knew": "know",
+    "took off": "take off", "began": "begin", "chose": "choose", "drank": "drink", "rode": "ride", "sat": "sit",
+    "stood": "stand", "taught": "teach", "threw": "throw", "wore": "wear", "built": "build", "broke": "break",
+    "set": "set", "hung": "hang", "picked": "pick",
+}
+_PARTICIPLE = {"been", "done", "gone", "seen", "eaten", "taken", "given", "gotten", "got", "made", "left", "sent",
+               "bought", "found", "heard", "told", "said", "paid", "forgotten", "brought", "written", "read", "lost",
+               "finished", "started", "called", "had", "met", "kept", "won"}
+
+# subject contractions -> (subject, auxiliary)
+_CONTRACTED = {}
+for _s in ("he", "she", "it", "i", "we", "they", "you", "that", "there"):
+    for _suf, _aux in (("'s", "is"), ("'re", "are"), ("'m", "am"), ("'ll", "will"), ("'d", "would"), ("'ve", "have")):
+        _CONTRACTED[_s + _suf] = (_s, _aux)
+_CONTRACTED.update({"hes": ("he", "is"), "shes": ("she", "is"), "theyre": ("they", "are"), "im": ("i", "am"),
+                    "youre": ("you", "are")})        # recognizers drop the apostrophe
+_SUBJECTS = {"he", "she", "it", "i", "we", "they", "you"}
+_AUX = {"is", "are", "am", "was", "were", "can", "could", "will", "would", "should", "shall", "may", "might", "must",
+        "do", "does", "did", "has", "have", "had"}
+_NEG = {"isn't": "is", "aren't": "are", "wasn't": "was", "weren't": "were", "can't": "can", "couldn't": "could",
+        "won't": "will", "wouldn't": "would", "shouldn't": "should", "doesn't": "does", "don't": "do",
+        "didn't": "did", "hasn't": "has", "haven't": "have", "hadn't": "had", "mustn't": "must"}
+_DETERMINERS = {"the", "a", "an", "my", "your", "his", "her", "our", "their", "this", "that", "these", "those", "its"}
+_WH = {"what", "where", "when", "why", "how", "who", "which", "whose", "whom"}
 
 
 def _base_verb(w: str) -> str:
@@ -58,12 +112,11 @@ def _base_verb(w: str) -> str:
     if lw.endswith("s") and not lw.endswith("ss") and len(lw) > 2:
         return w[:-1]
     return w
-_OBJECT = [(r"\bhimself\b|\bherself\b", "yourself"), (r"\bhis\b", "your"), (r"\bhim\b", "you")]
 
 
-_FEMALE_ROLE = {"mom", "mum", "mother", "mama", "sister", "sis", "wife", "aunt", "auntie", "grandma", "granny",
-                "girlfriend", "daughter", "niece"}
-_MALE_ROLE = {"dad", "father", "papa", "brother", "bro", "husband", "uncle", "grandpa", "boyfriend", "son", "nephew"}
+def _role_gender(to: str) -> str | None:
+    role = to.lower().split()[-1] if to.split() else ""
+    return "f" if role in _FEMALE_ROLE else "m" if role in _MALE_ROLE else None
 
 
 def about_recipient(to: str, body: str) -> bool:
@@ -71,21 +124,48 @@ def about_recipient(to: str, body: str) -> bool:
     ("text Fawaz he's a dickhead" -> "You're a dickhead"). No when the recipient is a family-role word of the other
     gender ("text mom he's here": "he" is someone else), or for "they" (usually other people). Gender is never
     guessed from a person's name, only from role words like mom and dad."""
-    first = (re.match(r"^\s*(\w+)", body) or [None, ""])[1].lower()
+    first = (re.match(r"^\s*([\w']+)", body) or [None, ""])[1].lower()
     if first.startswith("they"):
         return False
-    role = to.lower().split()[-1] if to.split() else ""
-    if first in ("he", "he's", "his", "him") and role in _FEMALE_ROLE:
+    g = _role_gender(to)
+    if first in ("he", "he's", "his", "him", "he'll", "he'd") and g == "f":
         return False
-    if first in ("she", "she's", "her") and role in _MALE_ROLE:
+    if first in ("she", "she's", "her", "she'll", "she'd") and g == "m":
         return False
     return True
 
 
-def to_second_person(body: str) -> str:
+def _object_genders(to: str, subject: str | None = None) -> set[str]:
+    """Which of him/her can mean the recipient. A subject pronoun already taken to mean them fixes the gender ("tell
+    John he should call her": "her" is someone else); otherwise a role word does; otherwise both."""
+    if subject in ("he", "she"):
+        return {"m" if subject == "he" else "f"}
+    g = _role_gender(to)
+    return {g} if g else {"m", "f"}
+
+
+def objects_to_you(text: str, genders: set[str]) -> str:
+    """'I'll call him later' -> "I'll call you later"; 'I have her keys' -> 'I have your keys'."""
+    if "m" in genders:
+        text = re.sub(r"\bhimself\b", "yourself", text, flags=re.I)
+        text = re.sub(r"\bhis\b", "your", text, flags=re.I)
+        text = re.sub(r"\bhim\b", "you", text, flags=re.I)
+    if "f" in genders:
+        text = re.sub(r"\bherself\b", "yourself", text, flags=re.I)
+        text = re.sub(r"\bhers\b", "yours", text, flags=re.I)
+
+        def her(m: re.Match) -> str:
+            nxt = (m.group(1) or "").lower()
+            return "you" + m.group(0)[3:] if not nxt or nxt in _AFTER_OBJECT else "your" + m.group(0)[3:]
+        text = re.sub(r"\bher\b(?=(?:\s+([\w']+))?)", her, text, flags=re.I)
+    return text
+
+
+def to_second_person(body: str, to: str = "") -> str:
     """'he's a dickhead' -> "You're a dickhead"; 'she owes me 20 bucks' -> 'You owe me 20 bucks'. Only when the
     message starts by talking about the recipient; anything else is left as said."""
     out = None
+    first = (re.match(r"^\s*([\w']+)", body) or [None, ""])[1].lower()
     for pat, rep in _SUBJECT:
         if re.match(rf"^{pat}\b", body, re.I):
             out = re.sub(rf"^{pat}\b", rep, body, count=1, flags=re.I)
@@ -95,22 +175,297 @@ def to_second_person(body: str) -> str:
         if not m:
             return body
         out = "you " + _base_verb(m.group(1)) + body[m.end():]
-    for opat, orep in _OBJECT:
-        out = re.sub(opat, orep, out, flags=re.I)
-    return out[:1].upper() + out[1:]
+    subj = "he" if first.startswith(("he", "his")) and not first.startswith("her") else \
+        "she" if first.startswith(("she", "her")) else None
+    out = objects_to_you(out, _object_genders(to, subj) if subj else {"m"})
+    return _cap(out)
+
+
+def _cap(s: str) -> str:
+    return s[:1].upper() + s[1:]
 
 
 def _clean(body: str) -> str:
     body = body.strip().strip('"').strip()
     if body.endswith(".") and body.count(".") == 1:
         body = body[:-1]
+    return body.strip()
+
+
+# ------------------------------------------------------------------------------------------------ questions
+def _agree(aux: str, subj: str) -> str:
+    a = aux.lower()
+    neg = a.endswith("n't")
+    base = _NEG.get(a, a)
+    s = subj.lower()
+    third = s in ("he", "she", "it") or s not in _SUBJECTS
+    if base in ("is", "are", "am"):
+        base = "am" if s == "i" else "is" if third else "are"
+    elif base in ("was", "were"):
+        base = "was" if s == "i" or third else "were"
+    elif base in ("do", "does"):
+        base = "does" if third else "do"
+    elif base in ("has", "have"):
+        base = "has" if third else "have"
+    if not neg:
+        return base
+    if base == "am":
+        return "am I not"   # rare; kept grammatical below
+    return {"can": "can't", "will": "won't"}.get(base, base + "n't")
+
+
+def _invert(clause: str, to: str) -> str | None:
+    """A statement made into a yes/no question, with the recipient as "you": "he's coming" -> "are you coming",
+    "she wants pizza" -> "do you want pizza", "the meeting is still on" -> "is the meeting still on"."""
+    toks = clause.split()
+    if not toks:
+        return None
+    first = toks[0].lower()
+    subj = aux = None
+    rest: list[str] = []
+    if first in _CONTRACTED:
+        subj, aux = _CONTRACTED[first]
+        rest = toks[1:]
+    elif first in _SUBJECTS and len(toks) > 1:
+        subj, v = first, toks[1]
+        lv = v.lower()
+        if lv in _NEG or (lv in _AUX and not (lv in ("has", "have", "had") and
+                                               (len(toks) < 3 or toks[2].lower() not in _PARTICIPLE
+                                                and not toks[2].lower().endswith("ed")))):
+            aux, rest = lv, toks[2:]
+        elif lv in ("has", "have", "had"):                     # "has my charger": the main verb
+            aux, rest = ("did" if lv == "had" else "do"), ["have"] + toks[2:]
+        elif lv in _IRREGULAR_PAST:
+            aux, rest = "did", [_IRREGULAR_PAST[lv]] + toks[2:]
+        elif lv.endswith("ed"):
+            aux, rest = "have", toks[1:]                       # "he finished it" -> "have you finished it"
+        elif lv.endswith("s") and first in ("he", "she", "it"):
+            aux, rest = "do", [_base_verb(v)] + toks[2:]
+        else:
+            aux, rest = "do", toks[1:]
+    else:
+        for i in range(1, min(len(toks), 6)):
+            w = toks[i].lower()
+            if w in ("is", "are", "was", "were", "can", "could", "will", "would", "should", "has", "have") or w in _NEG:
+                subj, aux, rest = " ".join(toks[:i]), w, toks[i + 1:]
+                break
+            if w in _IRREGULAR_PAST and toks[0].lower() in _DETERMINERS:
+                subj, aux, rest = " ".join(toks[:i]), "did", [_IRREGULAR_PAST[w]] + toks[i + 1:]
+                break
+        else:
+            if len(toks) >= 3 and first in _DETERMINERS and toks[2].lower().endswith("s"):
+                subj, aux, rest = " ".join(toks[:2]), "does", [_base_verb(toks[2])] + toks[3:]
+            else:
+                return None
+    mapped = None
+    if subj in ("he", "she") and about_recipient(to, clause):
+        mapped, subj = subj, "you"
+    elif subj == "i":
+        subj = "I"
+    if subj.lower() in _SUBJECTS:          # "the keys are" keeps its own agreement
+        aux = _agree(aux, subj)
+    tail = objects_to_you(" ".join(rest), _object_genders(to, mapped))
+    return " ".join(x for x in (aux, subj, tail) if x)
+
+
+def _question(body: str, to: str) -> str:
+    """The question to send for 'ask X ...': 'if he's coming' -> 'Are you coming?', 'where she is' -> 'Where are
+    you?', 'to call me' -> 'Can you call me?', 'is he coming' -> 'Are you coming?'."""
+    toks = body.split()
+    lead = toks[0].lower() if toks else ""
+    out = None
+    if lead in ("if", "whether") and len(toks) > 1:
+        clause = re.sub(r"\s+or not$", "", " ".join(toks[1:]), flags=re.I)
+        out = _invert(clause, to)
+    elif lead == "to" and len(toks) > 1:
+        return _request(" ".join(toks[1:]), to)
+    elif lead == "about" and len(toks) > 1:            # "ask John about dinner" -> "What about dinner?"
+        out = "what about " + objects_to_you(" ".join(toks[1:]), _object_genders(to))
+    elif lead in _WH:
+        for i in range(1, min(len(toks), 4)):
+            w = toks[i].lower()
+            if w in _SUBJECTS or w in _CONTRACTED or w in _DETERMINERS:
+                inv = _invert(" ".join(toks[i:]), to)
+                if inv:
+                    out = " ".join(toks[:i]) + " " + inv
+                break
+    elif (lead in _AUX or lead in _NEG) and len(toks) > 1 and toks[1].lower() in ("he", "she") \
+            and about_recipient(to, " ".join(toks[1:])):
+        tail = objects_to_you(" ".join(toks[2:]), _object_genders(to, toks[1].lower()))
+        out = " ".join(x for x in (_agree(lead, "you"), "you", tail) if x)
+    if out is None:
+        out = objects_to_you(body, _object_genders(to))
+    return _cap(out.rstrip("?. ")) + "?"
+
+
+def _request(vp: str, to: str) -> str:
+    """'tell John to call me' -> 'Can you call me?'."""
+    return "Can you " + objects_to_you(vp, _object_genders(to)).rstrip("?. ") + "?"
+
+
+def _reported(body: str, to: str) -> str:
+    """What to send for 'tell X ...' / 'let X know ...': direct speech to X."""
+    body = re.sub(r"\s+(?:from|for)\s+me$", "", body, flags=re.I)
+    m = re.match(r"^i\s+(?:said|say|says)\s+(?:that\s+)?(.+)$", body, re.I)
+    if m:
+        return _reported(m.group(1), to)
+    m = re.match(r"^to\s+(\w.*)$", body, re.I)
+    if m:
+        return _request(m.group(1), to)
+    if about_recipient(to, body):
+        out = to_second_person(body, to)
+        if out != body:
+            return out
+    return _cap(objects_to_you(body, _object_genders(to)))
+
+
+def _reminder(body: str, to: str, sep: str) -> str:
+    m = re.match(r"^to\s+(.+)$", body, re.I)
+    if m and sep != "that":
+        return "Don't forget to " + objects_to_you(m.group(1), _object_genders(to))
+    m = re.match(r"^about\s+(.+)$", body, re.I)
+    if m:
+        return "Don't forget about " + objects_to_you(m.group(1), _object_genders(to))
+    body = re.sub(r"^that\s+", "", body, flags=re.I)
+    said = to_second_person(body, to) if about_recipient(to, body) else body
+    if said != body:
+        said = said[:1].lower() + said[1:]
+    else:
+        said = objects_to_you(body, _object_genders(to))
+    return "Reminder: " + said
+
+
+# ------------------------------------------------------------------------------------------------ recipients
+def recipients(to: str) -> list[str]:
+    """'mom and dad' -> ['mom', 'dad']; 'John, Sara and Mark' -> ['John', 'Sara', 'Mark']."""
+    return [p for p in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", to.strip()) if p]
+
+
+def _known_first(word: str, contacts: list[str] | None) -> bool:
+    if not contacts:
+        return False
+    w = word.lower()
+    names = {p.lower() for n in contacts for p in n.split()}
+    return w in names or bool(difflib.get_close_matches(w, list(names), n=1, cutoff=0.8))
+
+
+def _extra_name_ok(word: str, contacts: list[str] | None) -> bool:
+    """A second or later recipient in 'text mom and dad ...': a capitalised name, a role word, or a contact."""
+    lw = word.lower()
+    if lw in _NOT_A_NAME or lw in _MESSAGE_START:
+        return False
+    return word[:1].isupper() or lw in _ROLES or _known_first(word, contacts)
+
+
+def _plausible(to: str, contacts: list[str] | None, strict: bool) -> bool:
+    """Is this a person (or people) to text? For verbs that are often meant for an assistant or an app ("ask google
+    ...", "remind me ..."), strict also wants a role word or a contact's name when the contacts are known."""
+    names = recipients(to)
+    if not names:
+        return False
+    for i, n in enumerate(names):
+        words = n.split()
+        if not words or len(words) > 3 or words[0].lower() in _NOT_A_NAME:
+            return False
+        if any(w.lower() in _MESSAGE_START or w.lower() in _NOT_A_NAME for w in words[1:]):
+            return False
+        if i > 0 and not _extra_name_ok(words[0], contacts):
+            return False
+        if strict and contacts and not (words[-1].lower() in _ROLES or any(_known_first(w, contacts) for w in words)):
+            return False
+    return True
+
+
+_SEP = r"(?:\s*(?P<punct>[,:])\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
+_GROUP = re.compile(r"^(?:the|my|our)\s+(?P<name>[\w' -]+?)\s+(?:group\s+chat|group\s+text|group|chat)\b(?P<rest>.*)$",
+                    re.I)
+_LIST = re.compile(r"^(?P<to>[\w'-]+(?:\s*,\s*[\w'-]+)*\s*,?\s+and\s+[\w'-]+)\b(?P<rest>.*)$", re.I)
+_SEP_START = re.compile(rf"^{_SEP}?\s*(?P<body>.+)$", re.I | re.S)
+_EXPLICIT = re.compile(rf"^(?P<to>[^,:]+?){_SEP}(?P<body>.+)$", re.I)
+
+
+def _after_recipient(rest: str) -> tuple[str, str, str]:
+    """(sep, punct, body) for what follows a recipient: ': see you', ' saying hi', ' hi'."""
+    m = _SEP_START.match(rest)
+    if not m:
+        return "", "", rest.strip()
+    return (m.group("sep") or "").lower(), m.group("punct") or "", m.group("body")
+
+
+def _split_recipient(rest: str, contacts: list[str] | None, strict: bool) -> tuple[str, str, str, str] | None:
+    """(to, sep, punct, body) from the words after the verb."""
+    rest = re.sub(r"^(?:my|our)\s+(?!.*\b(?:group|chat)\b)", "", rest.strip(), flags=re.I)  # "text my mom ..."
+    m = _GROUP.match(rest)
+    if m and m.group("name").lower() not in _NOT_A_NAME:
+        return (m.group("name").strip(), *_after_recipient(m.group("rest")))
+    m = _LIST.match(rest)
+    if m and m.group("rest").strip() and _plausible(m.group("to"), contacts, strict):
+        return (m.group("to").strip(), *_after_recipient(m.group("rest")))
+    m = _EXPLICIT.match(rest)
+    if m and _plausible(m.group("to").strip(), contacts, strict):
+        return (m.group("to").strip(), (m.group("sep") or "").lower(), m.group("punct") or "", m.group("body"))
+    words = rest.split()
+    if not words or words[0].lower().strip(",.") in _NOT_A_NAME:
+        return None
+    n = 1
+    second = words[1].strip(",.") if len(words) > 1 else ""
+    if len(words) > 2 and second[:1].isupper() and second.lower() not in _MESSAGE_START:
+        n = 2           # "Text John Smith see you soon"
+    to = " ".join(w.strip(",.") for w in words[:n])
+    if not _plausible(to, contacts, strict):
+        return None
+    return to, "", "", " ".join(words[n:])
+
+
+# ------------------------------------------------------------------------------------------------ requests
+_LEAD = re.compile(r"^(?:(?:please|hey|ok|okay|can you|could you|would you|will you|go ahead and)\s*,?\s+)+", re.I)
+_TEXT_VERB = r"(?:text|txt|message|imessage)"
+_AND_ASK = re.compile(rf"^{_TEXT_VERB}\s+(?P<to>.+?)\s+and\s+(?:(?P<v>ask|tell|remind)\s+(?:him|her|them)|"
+                      r"let\s+(?:him|her|them)\s+know)\b\s*(?P<rest>.*)$", re.I)
+_LET_KNOW = re.compile(r"^let\s+(?P<to>.+?)\s+know\b\s*(?:that\s+)?(?P<body>.*)$", re.I)
+_SAY_TO = re.compile(rf"^say\s+(?P<g>{_GREETING}(?:\s+\w+)?)\s+to\s+(?P<to>.+?)(?:\s+for\s+me)?$", re.I)
+_SEND_X_A = re.compile(r"^(?:send|shoot|drop)\s+(?P<to>[\w' ,.-]+?)\s+an?\s+(?:quick\s+)?(?:text|message|imessage|line)"
+                       rf"(?:{_SEP}|\s+)(?P<body>.+)$", re.I)
+_VERBS = [
+    (re.compile(r"^send\s+(?:an?\s+)?(?:quick\s+)?(?:text|message|imessage)\s+to\s+(?P<rest>.+)$", re.I), "text"),
+    (re.compile(rf"^{_TEXT_VERB}\s+(?P<rest>.+)$", re.I), "text"),
+    (re.compile(r"^(?:reply|respond|write)\s+(?:back\s+)?to\s+(?P<rest>.+)$", re.I), "reply"),
+    (re.compile(r"^tell\s+(?P<rest>.+)$", re.I), "tell"),
+    (re.compile(r"^ask\s+(?P<rest>.+)$", re.I), "ask"),
+    (re.compile(r"^remind\s+(?P<rest>.+)$", re.I), "remind"),
+    (re.compile(r"^wish\s+(?P<rest>.+)$", re.I), "wish"),
+]
+_STRICT = {"ask", "remind", "wish", "reply", "say", "let"}
+
+
+def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
+    """The message itself, from how it was asked for."""
+    body = _clean(body)
+    if not body:
+        return ""
+    quoted = punct == ":" or sep in ("saying", "that says", "and say", "to say")
+    if mode == "ask":
+        return _cap(body.rstrip("?")) + "?" if quoted and punct == ":" else \
+            body if quoted else _question(body, to)
+    if quoted:
+        return body
+    if mode == "remind":
+        return _reminder(body, to, sep)
+    if mode == "wish":
+        return _cap(re.sub(r"^(?:a|an)\s+", "", body, flags=re.I))
+    if mode == "tell":
+        return _reported(body, to)
+    m = re.match(r"^to\s+(\w.*)$", body, re.I)          # "text Will to call me back"
+    if m:
+        return _request(m.group(1), to)
+    if sep == "that" or about_recipient(to, body):
+        return to_second_person(body, to)
     return body
 
 
 def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
     """'Arsalanhi' -> ('Arsalan', 'hi'): Whisper sometimes glues the name and the message together. Splits where the
     front sounds most like a contact's first name."""
-    import difflib
     firsts = {n.split()[0].lower() for n in contacts if n.split()}
     w = word.strip(",.").lower()
     best = (0.0, 0)
@@ -127,9 +482,56 @@ def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
     return None
 
 
+def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, str] | None:
+    """(recipient, message) if the utterance is a request to text someone, else None. The recipient can name
+    several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks)."""
+    t = _LEAD.sub("", text.strip().rstrip("!?.").strip())
+    m = _AND_ASK.match(t)
+    if m:                                       # "text John and ask him if he's coming" -> "ask John if ..."
+        t = f"{m.group('v') or 'let'} {m.group('to')} " + ("know " if not m.group("v") else "") + m.group("rest")
+    m = _LET_KNOW.match(t)
+    if m:
+        to = m.group("to").strip()
+        to = re.sub(r"^(?:my|our)\s+", "", to, flags=re.I)
+        if not _plausible(to, contacts, True) or not m.group("body").strip():
+            return None
+        return to, _compose("tell", to, "", "", m.group("body"))
+    m = _SAY_TO.match(t)
+    if m:
+        to = re.sub(r"^(?:my|our)\s+", "", m.group("to").strip(), flags=re.I)
+        return (to, _cap(m.group("g"))) if _plausible(to, contacts, True) else None
+    m = _SEND_X_A.match(t)
+    if m and _plausible(m.group("to").strip(), contacts, False):
+        to = m.group("to").strip()
+        return to, _compose("text", to, (m.group("sep") or "").lower(), m.group("punct") or "", m.group("body"))
+    for pat, mode in _VERBS:
+        m = pat.match(t)
+        if not m:
+            continue
+        rest = m.group("rest")
+        words = rest.split()
+        if mode == "text" and len(words) == 1:
+            if contacts:
+                glued = _unglue(words[0], contacts)
+                if glued and glued[1]:
+                    return glued[0], _clean(glued[1])
+            w = words[0].strip(",.")
+            if w.lower() not in _NOT_A_NAME and len(w) > 1:
+                return w, ""          # "text Nikhil": a recipient, no message yet (the agent asks)
+            return None
+        found = _split_recipient(rest, contacts, mode in _STRICT)
+        if not found:
+            return None
+        to, sep, punct, body = found
+        msg = _compose("text" if mode == "reply" else mode, to, sep, punct, body)
+        return (to, msg) if msg else None
+    return None
+
+
 _OPEN_MESSAGES = re.compile(r"^(?:please\s+)?(?:open|launch|go to|pull up)\s+(?:the\s+)?(?:i\s?messages?|messages?)"
                             r"(?:\s+app)?$", re.I)
-_CLAUSE_SPLIT = re.compile(r"\s*,?\s+(?:and then|and|then)\s+(?=(?:please\s+)?(?:text|message|imessage|send)\b)", re.I)
+_CLAUSE_SPLIT = re.compile(r"\s*,?\s+(?:and then|and|then)\s+(?=(?:please\s+)?(?:text|message|imessage|send|tell|ask|"
+                           r"remind|let|wish|say)\b)", re.I)
 
 
 def split_message(text: str, contacts: list[str] | None = None) -> tuple[str, tuple[str, str]] | None:
@@ -139,48 +541,10 @@ def split_message(text: str, contacts: list[str] | None = None) -> tuple[str, tu
     whole = parse_message(text, contacts)
     if whole:
         return "", whole
-    parts = _CLAUSE_SPLIT.split(text.strip(), maxsplit=1)
-    if len(parts) == 2:
-        msg = parse_message(parts[1], contacts)
+    for part in _CLAUSE_SPLIT.finditer(text.strip()):
+        pre, tail = text.strip()[:part.start()], text.strip()[part.end():]
+        msg = parse_message(tail, contacts)
         if msg:
-            pre = parts[0].strip().rstrip(",.")
+            pre = pre.strip().rstrip(",.")
             return ("" if _OPEN_MESSAGES.match(pre) else pre), msg
     return None
-
-
-def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, str] | None:
-    """(recipient, message) if the utterance is a request to text someone, else None."""
-    t = text.strip().rstrip("!?").strip()
-    for pat in (_EXPLICIT, _SEND_X_A):
-        m = pat.match(t)
-        if m:
-            to, body = m.group("to").strip(), _clean(m.group("body"))
-            sep = (m.groupdict().get("sep") or "").lower()
-            punct = m.groupdict().get("punct") or ""
-            quoted = punct == ":" or sep in ("saying", "that says", "and say", "to say")
-            reported = not quoted and (sep == "that" or (m.groupdict().get("verb") or "").lower() == "tell"
-                                       or about_recipient(to, _clean(m.group("body"))))
-            # "saying ..." or "X: ..." quotes the message word for word; "that ..." / "tell X ..." reports it
-            if to.lower() not in _NOT_A_NAME and body:
-                return to, (to_second_person(body) if reported else body)
-    m = _BARE.match(t)
-    if not m:
-        return None
-    words = m.group("rest").split()
-    if len(words) == 1 and contacts:
-        glued = _unglue(words[0], contacts)
-        if glued and glued[1]:
-            return glued[0], _clean(glued[1])
-    if len(words) == 1 and words[0].lower().strip(",.") not in _NOT_A_NAME and len(words[0].strip(",.")) > 1:
-        return words[0].strip(",."), ""          # "text Nikhil": a recipient, no message yet (the agent asks)
-    if len(words) < 2 or words[0].lower().strip(",.") in _NOT_A_NAME:
-        return None
-    n = 1
-    second = words[1].strip(",.")
-    if (len(words) > 2 and second[:1].isupper() and second.lower() not in _MESSAGE_START):
-        n = 2           # "Text John Smith see you soon"
-    to = " ".join(w.strip(",.") for w in words[:n])
-    body = _clean(" ".join(words[n:]))
-    if m.group("verb").lower() == "tell" or about_recipient(to, body):
-        body = to_second_person(body)
-    return (to, body) if body else None
