@@ -1,0 +1,46 @@
+"""LLM chain plans: a dropped or merged part of a chained request is caught (router clauses) and sent back once;
+'open a terminal and run X' runs X in that terminal."""
+
+from voxos.agent.ollama import fixup
+from voxos.agent.prompting import uncovered_clauses
+from voxos.core.types import Action
+from voxos.nlu.router import LocalRouter
+
+R = LocalRouter()
+
+
+def A(tool, **args):
+    return Action(tool, args)
+
+
+def test_run_after_opening_a_terminal_runs_in_it():
+    out = fixup([A("new_terminal", cwd="/u/web"), A("run_shell", command="npm run dev")])
+    assert [(a.tool, a.args) for a in out] == [("new_terminal", {"command": "npm run dev", "cwd": "/u/web"})]
+    out = fixup([A("open_app", name="Terminal"), A("run_shell", command="git status"), A("open_app", name="Safari")])
+    assert [(a.tool, a.args) for a in out] == [("new_terminal", {"command": "git status"}),
+                                                ("open_app", {"name": "Safari"})]
+    out = fixup([A("run_shell", command="ls")])                       # no terminal opened: stays hidden
+    assert out[0].tool == "run_shell"
+
+
+def test_dropped_clause_is_found():
+    r = R.parse("open chrome and go to youtube")
+    assert uncovered_clauses(r, [A("open_app", name="Google Chrome")])
+    assert not uncovered_clauses(r, [A("open_app", name="Google Chrome"), A("open_url", url="https://youtube.com")])
+
+
+def test_merged_terminals_are_found():
+    r = R.parse("open a new terminal and run python3 --version, then open another terminal and run git log")
+    one = [A("new_terminal", command="python3 --version"), A("run_shell", command="git log")]
+    two = [A("new_terminal", command="python3 --version"), A("new_terminal", command="git log")]
+    assert uncovered_clauses(r, one) and not uncovered_clauses(r, two)
+
+
+def test_recovery_counts_as_covering():
+    r = R.parse("open spotify and play music")
+    assert uncovered_clauses(r, [A("open_url", url="https://open.spotify.com")]) == ["and play music"]
+    assert not uncovered_clauses(r, [A("open_url", url="https://open.spotify.com"), A("media", action="play")])
+
+
+def test_single_clause_is_never_checked():
+    assert uncovered_clauses(R.parse("open safari"), []) == []

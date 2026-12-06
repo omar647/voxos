@@ -156,3 +156,65 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
     if missing:
         return None, f"{tool}: missing required argument(s) {missing}"
     return Action(tool, clean, why=str(why or "")[:200]), None
+
+
+# ------------------------------------------------------------------------------------------------ plan coverage
+# Which actions carry out a clause of each intent. A small model planning a chain often drops a part ("open chrome
+# and go to youtube" -> only open chrome) or merges two ("open a terminal ... then open another terminal ..." -> one
+# terminal). The local router splits the request into clauses; a plan that leaves a confident clause uncovered is
+# sent back once with the clauses it missed.
+_COVER_TOOLS: dict[str, tuple[str, ...]] = {
+    "open_app": ("open_app", "focus_app", "open_url", "web_search", "new_terminal", "start_claude"),
+    "switch_app": ("focus_app", "open_app"),
+    "quit_app": ("quit_app",),
+    "open_url": ("open_url", "web_search"),
+    "web_search": ("web_search", "open_url"),
+    "volume_set": ("set_volume",), "volume_up": ("set_volume",), "volume_down": ("set_volume",),
+    "mute": ("set_volume", "press_keys", "applescript"),
+    "media_play": ("media", "click", "click_text"), "media_pause": ("media", "click", "click_text"),
+    "media_next": ("media", "click", "click_text"), "media_previous": ("media", "click", "click_text"),
+    "screenshot": ("screenshot",),
+    "type_text": ("type_text", "set_field"),
+    "run_command": ("run_shell", "new_terminal", "type_text"),
+    "new_terminal": ("new_terminal", "start_claude"),
+    "start_claude": ("start_claude",),
+    "create_note": ("create_note",),
+    "find_file": ("find_files",),
+}
+_SLOT_FOR = {"open_app": "app", "switch_app": "app", "quit_app": "app", "open_url": "url", "web_search": "query",
+             "run_command": "command", "type_text": "text"}
+_STOP = {"the", "a", "an", "for", "to", "of", "in", "on", "and", "my", "some", "app", "com", "www", "http", "https"}
+
+
+def _words(s: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", s.lower()) if w not in _STOP}
+
+
+def _action_text(a: Action) -> str:
+    return " ".join([a.tool.replace("_", " ")] + [str(v) for v in (a.args or {}).values()])
+
+
+def uncovered_clauses(router: RouterResult | None, actions: list[Action], min_conf: float = 0.9) -> list[str]:
+    """Texts of the router's confident clauses that no action carries out. A clause with a slot (an app, a url, a
+    query, a command) needs an action of a fitting tool that mentions one of its words; a slotless one ("open a
+    terminal", "turn it up") needs its own action: three "new terminal" clauses need three terminals."""
+    if router is None or len(router.clauses) < 2:
+        return []
+    acts = [a for a in actions if a.tool != "done"]
+    missing: list[str] = []
+    need: dict[tuple, int] = {}
+    for c in router.clauses:
+        tools = _COVER_TOOLS.get(c.intent)
+        if not tools or c.confidence < min_conf:
+            continue
+        slot = c.slot(_SLOT_FOR.get(c.intent, "")) if c.intent in _SLOT_FOR else None
+        fitting = [a for a in acts if a.tool in tools]
+        if slot:
+            want = _words(slot)
+            if want and not any(want & _words(_action_text(a)) for a in fitting):
+                missing.append(c.text)
+            continue
+        need[tools] = need.get(tools, 0) + 1
+        if len(fitting) < need[tools]:
+            missing.append(c.text)
+    return missing

@@ -16,7 +16,8 @@ from typing import Any
 import httpx
 
 from voxos.agent.prompting import (SAFETY_RULES, PlannerError, describe_tools, format_history, router_hint,
-                                   validate_action)
+                                   uncovered_clauses, validate_action)
+from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
 OUTPUT_FORMAT = """\
@@ -42,7 +43,15 @@ Notes:
   pass "prompt" only when the user says what Claude should work on.
 - Folder names the user says ("my opengrid folder") refer to the full paths under "Known project folders" in the
   context; use the closest match.
-- "turn the music down" / "turn it up" mean set_volume with a delta of -10 / +10."""
+- "turn the music down" / "turn it up" mean set_volume with a delta of -10 / +10.
+- Do every part of the request, in the order said, one action per part: "open chrome and go to youtube" is open_app
+  then open_url; "open X, then Y, then Z" is three open_app actions.
+- "open a terminal (in folder F) and run C" is ONE new_terminal with "command": C (and "cwd": F); "open another
+  terminal and run D" is a second new_terminal. The user wants to see it run. Use run_shell only when you need
+  the command's output yourself.
+- "close Safari" / "close it" (right after opening an app) means quit_app on that app; close_tab only when the
+  user says "tab".
+- If an app isn't installed and you use its website instead, still do the rest of the request (e.g. media play)."""
 
 
 def system_prompt(tools: list[dict] | None) -> str:
@@ -167,14 +176,27 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
     return actions, done, errors
 
 
+def _opens_terminal(a: Action) -> bool:
+    return (a.tool == "new_terminal" and not a.args.get("command")) or \
+        (a.tool in ("open_app", "focus_app") and str(a.args.get("name", "")).strip().lower() in ("terminal", "iterm",
+                                                                                               "iterm2"))
+
+
 def fixup(actions: list[Action]) -> list[Action]:
-    """Deterministic repairs of common small-model slips: a start_claude right after new_terminal(cwd) without its
-    own path inherits that folder."""
+    """Deterministic repairs of common small-model slips:
+    - a start_claude right after new_terminal(cwd) without its own path inherits that folder;
+    - "open a terminal (in X) and run Y": a run_shell right after opening a terminal runs Y in that terminal
+      (new_terminal(command=Y, cwd=X)), where the user can see it, as they asked. run_shell runs hidden."""
     out: list[Action] = []
     for a in actions:
         if a.tool == "start_claude" and not a.args.get("path") and out and out[-1].tool == "new_terminal" \
                 and out[-1].args.get("cwd"):
             a = Action(a.tool, {**a.args, "path": out[-1].args["cwd"]}, why=a.why, id=a.id)
+        if a.tool == "run_shell" and out and _opens_terminal(out[-1]):
+            prev = out.pop()
+            cwd = a.args.get("cwd") or (prev.args.get("cwd") if prev.tool == "new_terminal" else None)
+            a = Action("new_terminal", {"command": a.args["command"], **({"cwd": cwd} if cwd else {})},
+                       why=a.why or prev.why, id=a.id)
         out.append(a)
     return out
 
@@ -215,7 +237,8 @@ class OllamaPlanner:
         hint = router_hint(router)
         if hint:
             user += "\n\n" + hint
-        return self._run(utterance, tools, user)
+        self._router = router
+        return self._run(utterance, tools, user, router=router)
 
     def replan(self, utterance: str, history: list[StepResult], context, tools: list[dict] | None) -> Plan | None:
         user = (self._context_block(context) + f"\n\nRequest: \"{utterance}\"\n\n"
@@ -223,8 +246,20 @@ class OllamaPlanner:
                 f"{format_history(history)}\n\n"
                 "Return the remaining actions to finish the request. If a step failed, recover or explain with done. "
                 'If everything is finished, answer {"actions": [], "done": true}.')
-        plan = self._run(utterance, tools, user)
+        router = getattr(self, "_router", None)
+        router = router if router is not None and router.text == utterance else None
+        plan = self._run(utterance, tools, user, router=router, history=history)
         return plan if plan.actions else None
+
+    @staticmethod
+    def _missing(router, actions: list[Action], history: list[StepResult] | None) -> list[str]:
+        """Clauses of the request neither run already nor in this plan. Only for a plan meant to finish the request
+        (it doesn't end by observing something: the rest comes after the observation)."""
+        real = [a for a in actions if a.tool != "done"]
+        if router is None or (real and TOOLS.get(real[-1].tool) is not None and TOOLS[real[-1].tool].observes):
+            return []
+        ran = [s.action for s in (history or []) if s.ok and not s.skipped]
+        return uncovered_clauses(router, ran + real)
 
     # -- internals ----------------------------------------------------------------------------------------------
     @staticmethod
@@ -283,7 +318,8 @@ class OllamaPlanner:
         self.last_raw = content
         return content
 
-    def _run(self, utterance: str, tools: list[dict] | None, user: str) -> Plan:
+    def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
+             history: list[StepResult] | None = None) -> Plan:
         messages = [{"role": "system", "content": system_prompt(tools)}, {"role": "user", "content": user}]
         content = self._chat(messages)
         try:
@@ -305,7 +341,22 @@ class OllamaPlanner:
             except PlannerError:
                 if not parsed:
                     raise
-        actions = fixup(actions)[: self.max_actions]
+        actions = fixup(actions)
+        missing = self._missing(router, actions, history)
+        if missing:
+            # a dropped or merged part of a chained request: ask once more, with the parts it missed
+            messages += [{"role": "assistant", "content": content},
+                         {"role": "user", "content": "Your plan leaves out part of the request. Not done yet:\n- " +
+                          "\n- ".join(f'"{m}"' for m in missing[:6]) + "\nReply with the complete JSON object: every "
+                          "remaining step of the request, in the order said, one action per part."}]
+            try:
+                actions2, done2, errors2 = parse_plan(self._chat(messages))
+                actions2 = fixup(actions2)
+                if len(self._missing(router, actions2, history)) < len(missing) and not errors2:
+                    actions, done, errors = actions2, done2, errors2
+            except PlannerError:
+                pass
+        actions = actions[: self.max_actions]
         if done and not any(a.tool == "done" for a in actions):
             actions.append(Action("done", {"summary": ""}, why="model marked the plan done"))
         return Plan(actions=actions, source=self.name, utterance=utterance,

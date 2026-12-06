@@ -122,7 +122,12 @@ def run(agent_factory: Callable[[Task], tuple[Any, Any]], tasks: list[Task],
                 r["turns"].append({"utterance": text, "latency_ms": tr.total_ms, "steps": len(tr.steps),
                                    "sources": [p.source for p in tr.plans], "reply": tr.spoken_reply,
                                    "success": tr.success,
-                                   "actions": [f"{s.action.tool}{'' if s.ok else '!'}" for s in tr.steps]})
+                                   "actions": [f"{s.action.tool}{'' if s.ok else '!'}" for s in tr.steps],
+                                   # the transcript, for reading why a task failed (bench --json)
+                                   "calls": [{"tool": s.action.tool, "args": s.action.args, "ok": s.ok,
+                                              "skipped": s.skipped, "error": s.error} for s in tr.steps],
+                                   "plans": [{"source": p.source, "notes": p.notes,
+                                              "actions": [[a.tool, a.args] for a in p.actions]} for p in tr.plans]})
             snap = backend.snapshot()
             checks = [(p, evaluate(p, snap)) for p in task.check]
             r["passed"] = all(ok for _, ok in checks)
