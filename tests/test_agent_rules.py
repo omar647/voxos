@@ -373,3 +373,29 @@ def test_close_it_or_quit_it_after_an_app_quits_that_app(rp):
 def test_spoken_corrections(said, meant):
     from voxos.agent.loop import apply_correction
     assert apply_correction(said) == meant
+
+
+def test_open_and_an_app_name_opens_it_whatever_the_router_said(rp):
+    assert calls(plan1(rp, "press_keys", "open v s code", keys="v")) == [("open_app", {"name": "Visual Studio Code"})]
+    assert calls(plan1(rp, "press_keys", "press v", keys="v")) == [("press_keys", {"keys": "v"})]
+
+
+def test_spoken_domain_beats_a_slot_that_caught_its_end(rp):
+    assert calls(plan1(rp, "open_url", "go to git hub dot com", url="hub.com")) == [("open_url", {"url": "https://github.com"})]
+    assert calls(plan1(rp, "open_url", "go to hub dot com", url="hub.com")) == [("open_url", {"url": "https://hub.com"})]
+
+
+def test_open_terminal_then_run_runs_in_that_terminal(rp):
+    text = "open terminal, run git status"
+    p = rp.plan(text, rr(text, clause("open terminal", "open_app", app="terminal"),
+                         clause("run git status", "run_command", command="git status")), Context(), None)
+    assert calls(p) == [("new_terminal", {"command": "git status"})]
+
+
+def test_in_app_clause_and_address_bar(rp):
+    text = "in mail, click new message"
+    p = rp.plan(text, rr(text, clause("in mail", "click", app="mail"),
+                         clause("click new message", "click", target="new message")), Context(), None)
+    assert calls(p) == [("focus_app", {"name": "Mail"}), ("click_text", {"target": "new message"})]
+    assert calls(plan1(rp, "click", "click the address bar in safari", target="address bar", app="safari")) == [
+        ("focus_app", {"name": "Safari"}), ("press_keys", {"keys": "cmd+l"})]

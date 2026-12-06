@@ -26,7 +26,8 @@ from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
-from voxos.core.types import Action, Plan, RouterResult, StepResult, Transcript, TurnResult
+from voxos.nlu.normalize import looks_like_request
+from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
     r"^(?:(?:no|okay|ok|hey|oh|um|uh|wait)[\s,]+)*"
@@ -46,7 +47,6 @@ def apply_correction(text: str) -> str:
     correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
     (a new request replaces the old one), "never mind, close it" -> "close it". Unchanged without a correction, or
     when nothing follows it (that's a cancel)."""
-    from voxos.nlu.normalize import looks_like_request
     ms = list(_CORRECTION.finditer(text or ""))
     if not ms:
         return text
@@ -229,6 +229,29 @@ class Agent:
         t = strip_wake(text or "").strip().rstrip(".!?,;: ")
         return not t or bool(_DANGLING.search(t))
 
+    def _split_run_on(self, router: RouterResult | None) -> RouterResult | None:
+        """"open spotify play music and turn it up": the router kept "play music" inside the open_app clause. When
+        an app clause has words after its app that start a request of their own, those are parsed as their own
+        clauses, in order."""
+        if router is None or not router.clauses:
+            return router
+        out: list = []
+        changed = False
+        for c in router.clauses:
+            span = next((s for s in c.slots if s.label == "app" and s.end > 0), None)
+            rest = c.text[span.end:].strip(" ,.") if span is not None and c.intent in ("open_app", "switch_app",
+                                                                                         "quit_app") else ""
+            if rest and len(rest.split()) >= 2 and looks_like_request(rest):
+                more = self.router.parse(rest)
+                if more.clauses and all(m.intent not in ("unknown", "complex") for m in more.clauses):
+                    head = c.text[:span.end]
+                    out.append(Clause(head, c.intent, c.confidence, tuple(s for s in c.slots if s.end <= span.end)))
+                    out.extend(more.clauses)
+                    changed = True
+                    continue
+            out.append(c)
+        return RouterResult(router.text, tuple(out), router.latency_ms) if changed else router
+
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
@@ -268,7 +291,7 @@ class Agent:
         if self.router is not None and text:
             t = self.clock()
             try:
-                router = self.router.parse(text)
+                router = self._split_run_on(self.router.parse(text))
             except Exception as e:
                 self._emit("error", f"router failed: {e}")
             timings["router_ms"] = self._ms(t)

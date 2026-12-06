@@ -468,3 +468,25 @@ def test_unfinished_command(text, unfinished):
     agent, reg = make()
     assert agent.unfinished_command(text) is unfinished
     assert reg.calls == []
+
+
+def test_words_after_the_app_that_start_a_request_are_their_own_step():
+    """"open spotify play music and turn it up": the router left "play music" inside the open_app clause."""
+    from voxos.core.types import Clause, Span
+    text = "open spotify play music and turn it up"
+    r = FakeRouter().add(text, Clause("open spotify play music", "open_app", 0.99, (Span("app", "Spotify", 5, 12),)),
+                         clause("and turn it up", "volume_up", 0.99))
+    r.add("play music", clause("play music", "media_play", 0.99))
+    agent, reg = make(r)
+    agent.handle(text)
+    assert [(a.tool, a.args) for a in reg.calls] == [("open_app", {"name": "Spotify"}), ("media", {"action": "play"}),
+                                                     ("set_volume", {"delta": 10})]
+
+
+def test_words_after_the_app_that_are_not_a_request_stay():
+    from voxos.core.types import Clause, Span
+    text = "open notes for the meeting"
+    r = FakeRouter().add(text, Clause(text, "open_app", 0.99, (Span("app", "Notes", 5, 10),)))
+    agent, reg = make(r)
+    agent.handle(text)
+    assert [(a.tool, a.args) for a in reg.calls] == [("open_app", {"name": "Notes"})] and r.calls == [text]

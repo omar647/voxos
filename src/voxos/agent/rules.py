@@ -27,6 +27,7 @@ class Escalate(Exception):
 DEFAULT_APPS = ("Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
                 "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude")
 MUSIC_APPS = ("Music", "Spotify")
+_OPEN_APP_TEXT = re.compile(r"^(?:please\s+)?(?:open|launch|start|switch to|bring up|pull up)\s+(.+?)[.!?]*$", re.I)
 BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
 
 APP_ALIASES = {
@@ -320,6 +321,14 @@ class RulePlanner:
                     # "open a terminal in X and run Y" -> run Y in that terminal
                     prev.args["command"] = a.args["command"]
                     continue
+                if (a.tool == "run_shell" and a.args.get("command") and prev is not None and prev.tool == "open_app"
+                        and prev.args.get("name") == "Terminal"):
+                    # "open terminal, run git status": run it in the Terminal that was just asked for, not unseen
+                    actions[-1] = Action("new_terminal", {k: v for k, v in (("command", a.args["command"]),
+                                                                              ("cwd", a.args.get("cwd"))) if v},
+                                         why=f"{prev.why}; {a.why}")
+                    ctx.observe(actions[-1])
+                    continue
                 actions.append(a)
                 ctx.observe(a)
         if not actions and not notes:
@@ -335,6 +344,13 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
+        named = _OPEN_APP_TEXT.match(c.text.strip())
+        if i not in ("open_app", "switch_app") and named:
+            # "open v s code" came back as press_keys "v": the words are exactly "open" and an app's name (letters
+            # said one by one count as the word: "v s code" = "vs code")
+            said = re.sub(r"\b([a-z])\s+(?=[a-z]\b)", r"\1", re.sub(r"^(?:the|my)\s+", "", named.group(1).lower()))
+            if said in APP_ALIASES or any(said == a.lower() for a in DEFAULT_APPS):
+                return [A("open_app", name=canonical_app(said, self.installed))]
         if i in ("open_app", "switch_app"):
             app_phrase = c.slot("app")
             site = (app_phrase or "").lower().strip()
@@ -351,8 +367,14 @@ class RulePlanner:
             url = c.slot("url")
             if url and is_reference(url):
                 url = ctx.resolve(url, kind="url")
+            spoken = _url_from_text(c.text)
             if not url:
-                url = _url_from_text(c.text)
+                url = spoken
+            elif spoken and not is_reference(url):
+                # "go to git hub dot com": the slot caught "hub.com", the words say github.com
+                whole, part = normalize_url(spoken), normalize_url(url)
+                if whole != part and whole.endswith(part.split("://", 1)[-1]) and len(whole) > len(part):
+                    url = spoken
             if not url:
                 raise Escalate("open_url without a url")
             return [A("open_url", url=normalize_url(url))]
@@ -464,9 +486,18 @@ class RulePlanner:
             # then OCR, then the vision model (executors/registry.py). A miss fails the step and the agent replans.
             slot = " ".join(s.value for s in c.slots if s.label == "target").strip()
             target = _click_target(c.text, slot or None) or slot
+            app = self._app(c.slot("app"), ctx, required=False) if c.slot("app") else None
+            if not target and app and re.fullmatch(r"\W*(?:in|inside|on|over in)\s+(?:the\s+)?\w+(?:\s+app)?\W*", c.text, re.I):
+                # "in mail, click new message": the router cut "in mail" off as its own clause; it names the app
+                # the next step happens in
+                return [A("focus_app", name=app)]
+            if target and re.fullmatch(r"(?:the\s+)?(?:address|url|location|search)\s+(?:bar|field|box)", target, re.I):
+                browser = app or (ctx.frontmost if ctx.frontmost in BROWSERS else None)
+                if browser in BROWSERS:
+                    # the browser's address bar is a text field (not something to press): Cmd+L puts the cursor there
+                    return [A("focus_app", name=browser), A("press_keys", keys="cmd+l")]
             if not target or is_reference(target) or target.lower() in _PLACEHOLDERS:
                 raise Escalate("click without a target I can name")
-            app = self._app(c.slot("app"), ctx, required=False) if c.slot("app") else None
             return [A("click_text", target=target, app=app)]
         raise Escalate(f"intent {i!r} needs an LLM")
 
