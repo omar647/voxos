@@ -2,104 +2,90 @@
 
 Synthetic commands (macOS voices, written to files with `say -o`, never played) streamed in 30 ms frames at real-time pace through EnergyVAD -> HybridSTT (Parakeet, Whisper large-v3-turbo when unsure) -> the `voxos listen` agent wiring on SimBackend (planner: rules). Each run is judged by the task's benchmark predicates on the final snapshot. Latencies are measured from the moment the speaker stops. Synthetic voices are a repeatable stand-in, not a human at a mic. Reproduce: `scripts/voice_e2e.py`.
 
-Run: 2026-12-06 00:52; 67 tasks (5 single-utterance tasks left out because they fail in text mode too); voices Samantha, Daniel, Karen, Moira; 3114 s wall. Load: speech models wired.
+Run: 2026-12-06 06:31; 67 tasks (5 single-utterance tasks left out because they fail in text mode too); voices Samantha, Daniel, Karen, Moira; wall time not meaningful (the Mac slept during the run). Load: keep-warm every 1 s, speech models wired.
 
 ## Latency per stage (speech clips, all conditions)
 
 | Stage | n | median | p95 | max |
 |---|---:|---:|---:|---:|
-| end of speech -> VAD fires | 200 | 328 ms | 1232 ms | 1333 ms |
-| VAD -> transcript | 193 | 388 ms | 1075 ms | 4743 ms |
-| end of speech -> transcript | 193 | 829 ms | 2115 ms | 5960 ms |
-| transcript -> plan | 173 | 2 ms | 7 ms | 146 ms |
-| plan -> actions done | 173 | 1 ms | 5 ms | 604 ms |
-| end of speech -> done | 193 | 834 ms | 2119 ms | 5978 ms |
+| end of speech -> VAD fires | 200 | 333 ms | 1219 ms | 3208 ms |
+| VAD -> transcript | 200 | 0 ms | 103 ms | 532 ms |
+| end of speech -> transcript | 200 | 333 ms | 1323 ms | 3208 ms |
+| transcript -> plan | 189 | 7 ms | 19 ms | 59 ms |
+| plan -> actions done | 189 | 2 ms | 8 ms | 1439 ms |
+| end of speech -> done | 200 | 348 ms | 1336 ms | 3221 ms |
 
 ### clean
 
 | Stage | n | median | p95 | max |
 |---|---:|---:|---:|---:|
-| end of speech -> VAD fires | 67 | 326 ms | 359 ms | 898 ms |
-| VAD -> transcript | 67 | 245 ms | 798 ms | 1212 ms |
-| end of speech -> transcript | 67 | 522 ms | 1138 ms | 1687 ms |
-| transcript -> plan | 65 | 2 ms | 8 ms | 146 ms |
-| plan -> actions done | 65 | 1 ms | 10 ms | 604 ms |
-| end of speech -> done | 67 | 554 ms | 1157 ms | 2090 ms |
+| end of speech -> VAD fires | 67 | 330 ms | 360 ms | 625 ms |
+| VAD -> transcript | 67 | 0 ms | 0 ms | 1 ms |
+| end of speech -> transcript | 67 | 330 ms | 360 ms | 625 ms |
+| transcript -> plan | 65 | 8 ms | 18 ms | 51 ms |
+| plan -> actions done | 65 | 2 ms | 9 ms | 1439 ms |
+| end of speech -> done | 67 | 339 ms | 377 ms | 1721 ms |
 
 ### chatter
 
 | Stage | n | median | p95 | max |
 |---|---:|---:|---:|---:|
-| end of speech -> VAD fires | 67 | 1218 ms | 1242 ms | 1333 ms |
-| VAD -> transcript | 60 | 531 ms | 1429 ms | 4743 ms |
-| end of speech -> transcript | 60 | 1757 ms | 2659 ms | 5960 ms |
-| transcript -> plan | 45 | 2 ms | 7 ms | 15 ms |
-| plan -> actions done | 45 | 1 ms | 3 ms | 10 ms |
-| end of speech -> done | 60 | 1760 ms | 2662 ms | 5978 ms |
+| end of speech -> VAD fires | 67 | 667 ms | 1229 ms | 1363 ms |
+| VAD -> transcript | 67 | 0 ms | 446 ms | 532 ms |
+| end of speech -> transcript | 67 | 667 ms | 1405 ms | 1708 ms |
+| transcript -> plan | 61 | 7 ms | 16 ms | 59 ms |
+| plan -> actions done | 61 | 2 ms | 4 ms | 613 ms |
+| end of speech -> done | 67 | 684 ms | 1408 ms | 1718 ms |
 
 ### quiet
 
 | Stage | n | median | p95 | max |
 |---|---:|---:|---:|---:|
-| end of speech -> VAD fires | 66 | 226 ms | 307 ms | 1181 ms |
-| VAD -> transcript | 66 | 175 ms | 948 ms | 1271 ms |
-| end of speech -> transcript | 66 | 444 ms | 1043 ms | 2452 ms |
-| transcript -> plan | 63 | 2 ms | 5 ms | 31 ms |
-| plan -> actions done | 63 | 1 ms | 2 ms | 603 ms |
-| end of speech -> done | 66 | 446 ms | 1259 ms | 2469 ms |
+| end of speech -> VAD fires | 66 | 247 ms | 597 ms | 3208 ms |
+| VAD -> transcript | 66 | 0 ms | 0 ms | 90 ms |
+| end of speech -> transcript | 66 | 247 ms | 597 ms | 3208 ms |
+| transcript -> plan | 63 | 6 ms | 20 ms | 48 ms |
+| plan -> actions done | 63 | 2 ms | 10 ms | 613 ms |
+| end of speech -> done | 66 | 263 ms | 619 ms | 3221 ms |
 
 ## Success per condition
 
-| Condition | Clips | Task passed | Mean WER | Whisper 2nd pass | VAD held open | Ignored |
-|---|---:|---:|---:|---:|---:|---:|
-| clean | 67 | 59/67 | 10.7% | 0 | 0 | 0 |
-| chatter | 67 | 31/67 | 45.6% | 11 | 67 | 8 |
-| quiet | 67 | 55/67 | 15.7% | 0 | 0 | 0 |
-| noise | 6 | 6/6 (nothing invented) | - | 0 | 5 | 5 |
+| Condition | Clips | Task passed | Mean WER | Whisper 2nd pass | VAD held open | Held (unfinished) | Ignored |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| clean | 67 | 59/67 | 10.7% | 0 | 0 | 2 | 0 |
+| chatter | 67 | 48/67 | 16.7% | 32 | 60 | 2 | 17 |
+| quiet | 67 | 55/67 | 16.1% | 0 | 0 | 9 | 0 |
+| noise | 6 | 6/6 (nothing invented) | - | 0 | 5 | 0 | 5 |
 
 <details><summary>Failed clips</summary>
 
-- `simple-open-terminal` (chatter): heard 'Open the terminal in the last few years.'; FAIL {'path': 'frontmost', 'eq': 'Terminal'} (actual: 'Finder')
-- `simple-launch-notes` (chatter): heard "It's really lunch nights and nobody wants to see."; FAIL {'path': 'frontmost', 'eq': 'Notes'} (actual: 'Finder')
-- `simple-open-chrome` (chatter): heard 'Two minutes and the whole'; FAIL {'path': 'frontmost', 'eq': 'Google Chrome'} (actual: 'Finder')
-- `simple-open-messages` (chatter): heard ''; no words / noise
-- `simple-open-calendar` (chatter): heard ''; no words / noise
 - `simple-open-claude-app` (clean): heard 'Open the clawed app.'; FAIL {'path': 'frontmost', 'eq': 'Claude'} (actual: 'Finder')
-- `simple-open-claude-app` (chatter): heard 'Open the door now last two minutes time.'; FAIL {'path': 'frontmost', 'eq': 'Claude'} (actual: 'Finder')
-- `simple-open-claude-app` (quiet): heard 'Open the clawed app.'; FAIL {'path': 'frontmost', 'eq': 'Claude'} (actual: 'Finder')
-- `simple-open-mail` (chatter): heard 'Unbelievable.'; FAIL {'path': 'frontmost', 'eq': 'Mail'} (actual: 'Finder')
-- `simple-quit-music` (chatter): heard 'Quick music!'; FAIL {'not': {'path': 'running', 'contains': 'Music'}}
-- `simple-quit-slack` (chatter): heard 'Unbelievable.'; FAIL {'not': {'path': 'running', 'contains': 'Slack'}}
-- `simple-switch-finder` (chatter): heard 'Switch to find out.'; FAIL {'path': 'frontmost', 'eq': 'Finder'} (actual: 'Safari')
+- `simple-open-claude-app` (chatter): heard 'Open the clawed app.'; FAIL {'path': 'frontmost', 'eq': 'Claude'} (actual: 'Finder')
+- `simple-open-claude-app` (quiet): heard 'Open the claw data.'; FAIL {'path': 'frontmost', 'eq': 'Claude'} (actual: 'Finder')
+- `simple-quit-slack` (chatter): heard 'Close slap.'; no words / noise
+- `simple-switch-finder` (chatter): heard 'Switch to find out.'; no words / noise
 - `simple-switch-finder` (quiet): heard 'finder.'; FAIL {'path': 'frontmost', 'eq': 'Finder'} (actual: 'Safari')
-- `simple-url-youtube` (chatter): heard 'In the last year, the whole place went crazy.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'youtube'}}}
 - `simple-url-hn` (clean): heard 'OpenNewsacombinator.com'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}
-- `simple-url-hn` (chatter): heard 'OpenMusicombinator.com.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}
+- `simple-url-hn` (chatter): heard 'OpenNewsacombinator.com'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}
 - `simple-url-hn` (quiet): heard 'OpenNewsacombinator.com'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}
-- `simple-search-ramen` (chatter): heard 'Google Best Raman in Chicago.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ramen'}}}
-- `simple-search-weather` (chatter): heard ''; no words / noise
+- `simple-search-ramen` (chatter): heard 'Loose all best ramen in Chicago.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ramen'}}}
 - `simple-search-lofi` (clean): heard 'Search for lo-fi beats.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'lofi'}}}
-- `simple-search-lofi` (chatter): heard 'Search for lo5 Bs.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'lofi'}}}
-- `simple-search-lofi` (quiet): heard 'Search for lo-fi beads.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'lofi'}}}
-- `simple-volume-20` (chatter): heard 'Two minutes.'; FAIL {'path': 'volume', 'eq': 20} (actual: 50)
+- `simple-search-lofi` (chatter): heard 'Search for lo-5Bs.'; no words / noise
+- `simple-search-lofi` (quiet): heard 'Search for lo-fi beats.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'lofi'}}}
 - `simple-mute` (chatter): heard 'News.'; FAIL {'or': [{'path': 'muted', 'eq': True}, {'path': 'volume', 'eq': 0}]}
 - `simple-mute` (quiet): heard ''; FAIL {'or': [{'path': 'muted', 'eq': True}, {'path': 'volume', 'eq': 0}]}
+- `simple-next` (chatter): heard 'Skip this song.'; FAIL {'path': 'media.track_index', 'gte': 1} (actual: 0)
 - `simple-next` (quiet): heard 'this song.'; FAIL {'path': 'media.track_index', 'gte': 1} (actual: 0)
-- `simple-terminal-cmd` (chatter): heard 'Rungrid-status in a new terminal.'; FAIL {'any': 'terminal.windows', 'where': {'commands': {'icontains': 'git status'}}}
+- `simple-terminal-cmd` (chatter): heard 'Lum gets status in a new terminal.'; no words / noise
 - `simple-claude-opengrid` (clean): heard 'Start clot in my append grid folder.'; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'opengrid'}}}
-- `simple-claude-opengrid` (chatter): heard 'Start Claude in my Append Grid folder.'; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'opengrid'}}}
+- `simple-claude-opengrid` (chatter): heard 'Start plot in my append grid folder.'; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'opengrid'}}}
 - `simple-claude-opengrid` (quiet): heard 'Start clot in my append grid folder.'; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'opengrid'}}}
-- `simple-claude-voxos` (chatter): heard ''; no words / noise
-- `simple-note-body` (chatter): heard 'Create a note titles meeting notes that says call var that free.'; FAIL {'any': 'notes', 'where': {'title': {'icontains': 'meeting'}, 'body': {'icontains': 'bob'}}}
-- `simple-type` (chatter): heard 'In the last two years went crazy.'; FAIL {'any': 'typed', 'where': {'text': {'icontains': 'hello world'}}}
-- `simple-keys` (chatter): heard ''; no words / noise
+- `simple-note-body` (chatter): heard 'Create a note titles meeting notes that says call var back free.'; FAIL {'any': 'notes', 'where': {'title': {'icontains': 'meeting'}, 'body': {'icontains': 'bob'}}}
 - `chain-safari-github` (clean): heard 'Open Safari and go to jithub.com.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'github.com'}}}
-- `chain-safari-github` (chatter): heard 'Open Safari and go to jithub.com.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'github.com'}}}
+- `chain-safari-github` (chatter): heard 'Open Safari and go to jithub.com.'; unclear (0.23)
 - `chain-safari-github` (quiet): heard 'Open Safari and go to jithub.com.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'github.com'}}}
-- `chain-notes-ideas` (chatter): heard ''; no words / noise
-- `chain-claude-prompt` (chatter): heard "Start Lord in the box's folder and ask it to fix the failing tests."; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'voxos'}, 'prompt': {'icontains': 'test'}}}
-- `chain-quit-two` (chatter): heard ''; no words / noise
-- `chain-vscode-dotfiles` (chatter): heard 'Open versus code on the terminal and then start clawed in the .files folder.'; FAIL {'path': 'running', 'contains': 'Visual Studio Code'} (actual: ['Finder', 'Safari', 'Terminal'])
+- `chain-claude-prompt` (chatter): heard "Start called in the box's folder and ask it to fix the failing test."; FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'voxos'}, 'prompt': {'icontains': 'test'}}}
+- `chain-chrome-youtube` (chatter): heard 'Shape and Chrome and go to YouTube.'; no words / noise
 - `chain-vscode-dotfiles` (quiet): heard 'Open versus code in the terminal and then start clawed in the .files folder.'; FAIL {'path': 'running', 'contains': 'Visual Studio Code'} (actual: ['Finder']); FAIL {'any': 'claude_sessions', 'where': {'path': {'icontains': 'dotfiles'}}}
 - `chain-hn-volume` (clean): heard 'Go to newsercombinator.com, then set the volume to 40.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}
 - `chain-hn-volume` (chatter): heard 'Go to musiccombinator.com, then set the volume to fourteen.'; FAIL {'any': 'browser.tabs', 'where': {'url': {'icontains': 'ycombinator'}}}; FAIL {'path': 'volume', 'eq': 40} (actual: 14)
@@ -108,19 +94,17 @@ Run: 2026-12-06 00:52; 67 tasks (5 single-utterance tasks left out because they 
 - `chain-switch-back` (chatter): heard 'Launch slackened calendar then switched back to Safari.'; FAIL {'path': 'running', 'contains': 'Slack'} (actual: ['Finder', 'Safari']); FAIL {'path': 'running', 'contains': 'Calendar'} (actual: ['Finder', 'Safari'])
 - `chain-switch-back` (quiet): heard 'Launch slackened calendar then switched back to Safari.'; FAIL {'path': 'running', 'contains': 'Slack'} (actual: ['Finder', 'Safari']); FAIL {'path': 'running', 'contains': 'Calendar'} (actual: ['Finder', 'Safari'])
 - `dis-saffari` (chatter): heard 'Um can you open safer?'; FAIL {'path': 'frontmost', 'eq': 'Safari'} (actual: 'Finder')
-- `dis-the-the-terminal` (chatter): heard 'Open under the terminal, please.'; FAIL {'path': 'frontmost', 'eq': 'Terminal'} (actual: 'Finder')
-- `dis-volume-little` (chatter): heard 'Turn the volume down like a little minutes and remotely.'; FAIL {'path': 'volume', 'lt': 50} (actual: 50)
 - `dis-volume-twenty` (clean): heard 'Set volume to a 20.'; FAIL {'path': 'volume', 'eq': 20} (actual: 50)
-- `dis-volume-twenty` (chatter): heard 'Set volume to a 20.'; FAIL {'path': 'volume', 'eq': 20} (actual: 50)
 - `dis-volume-twenty` (quiet): heard 'Set volume to a 20.'; FAIL {'path': 'volume', 'eq': 20} (actual: 50)
-- `dis-play-whatever` (chatter): heard "I still can't."; FAIL {'path': 'media.playing', 'eq': True} (actual: False)
-- `dis-no-wait-notes` (chatter): heard 'Open, no way, open, no.'; FAIL {'path': 'frontmost', 'eq': 'Notes'} (actual: 'Finder')
+- `dis-spotty-fly` (chatter): heard 'Open Scotty Fly.'; FAIL {'path': 'frontmost', 'eq': 'Spotify'} (actual: 'Finder')
+- `dis-no-wait-notes` (chatter): heard 'Open no wait open no.'; FAIL {'path': 'frontmost', 'eq': 'Notes'} (actual: 'Finder')
 
 </details>
 
-Notes: in **chatter** the two background voices keep talking through the 1.2 s after the command, so the VAD
-never closes on its own there ("VAD held open") and the clip's end closes it; that stage is capped by the clip, see
-below for what happens with longer chatter. Clean-clip failures are recognition errors ("open versus code").
+Notes: "VAD -> transcript" is ~0 because the transcript is made at the speaker's pause (see Latency below). In
+**chatter**, "VAD held open" counts clips where an utterance was still open when the clip ended: after the
+command, the room's voices open new utterances (transcribed, usually ignored or harmless); the command itself now
+closes ~0.6 s after the speaker stops. Clean-clip failures are recognition errors ("open versus code").
 
 ## Transcription delay (end of speech -> transcript of 5-14 s, seen once live)
 
@@ -149,7 +133,8 @@ With chatter continuing 6 s after the command (`--tail 6 --fast`, 67 commands): 
 6.0 s before, 3.7 s after; tasks passed 20/67 before, 39/67 after. Clean and quiet were identical (59/67 and 57/67,
 same WER, same splits). Fix: `EnergyVAD(end_drop_db=12, end_quiet_ms=600)`: 600 ms of frames 12 dB under the
 speaker's own (decaying) peak level also ends the utterance; real silence still ends it after 350 ms.
-`--vad-end-drop off` measures the old behaviour. p95 is still ~6 s when the background voices are nearly as loud
+`--vad-end-drop off` measures the old behaviour. (Since superseded: the level is now smoothed over 200 ms, 8 dB, decaying 1.5 dB/s; see
+"Robustness under chatter".) p95 is still ~6 s when the background voices are nearly as loud
 as the speaker (5 dB under): energy alone can't separate those.
 
 ### Also found
@@ -170,3 +155,134 @@ as the speaker (5 dB under): energy alone can't separate those.
   `on_utterance` on the feed thread; `_lock` is only held to hand off to the agent worker; the half-duplex mute and
   echo tail drop audio while VoxOS speaks (lost, not delayed). One remaining risk: a slow transcription blocks the
   feed thread, so the mic queue (500 x 20 ms = 10 s) backs up and the next utterance is late too.
+
+## Robustness under chatter (2026-12-06)
+
+Chatter was the weakest condition: other voices opened the VAD before the command and held it open after, and the
+recogniser wrote them into the command ("Open the terminal in the last few years."). Each idea was measured on
+the harness clips; accuracy experiments ran offline on the same clips (VAD on the audio clock, then the real
+HybridSTT and agent), latency in the real-time harness.
+
+**Kept:**
+
+1. **Trim to the main speaker** (`vad.main_speaker`, applied in `VoiceSession` before recognition). Level smoothed
+   over 200 ms; keep from the first to the last window within 8 dB of the loudest, padded 0.2 s before and 0.35 s
+   after; a side is only cut when what's cut holds other sound (within 25 dB of the speaker), so in a quiet room the
+   recogniser gets exactly the audio it got before. Only the ends are cut.
+2. **Fillers alone are junk** (`stt.FILLERS`): trimmed fan noise came back from Parakeet as "Mm-hmm." / "'Kay."
+   (6 of 46 noise-only clips). A transcript made only of fillers is now ignored, like "Thank you." already was.
+3. **End of speech on the smoothed level** (`EnergyVAD` defaults `end_drop_db=8`, `level_window_ms=200`,
+   `level_decay_db_s=1.5`; was 12 dB per frame, decaying 3 dB/s). Per frame, the room's voices peaked within 12 dB
+   of the speaker often enough to keep the utterance open.
+
+Offline, same clips (chatter = two voices 5 dB under the speaker; 46 noise clips = the harness's 6 + 40 more fan
+noise / hiss clips):
+
+| Variant | chatter passed | chatter WER | clean | quiet | noise invented |
+|---|---:|---:|---:|---:|---:|
+| before | 31/67 | 45.6% | 59/67 | 55/67 | 0/46 |
+| oracle trim (true speech span, upper bound for trimming) | 45/67 | 23.8% | - | - | - |
+| trim, cut always (no "other sound" test) | 47/67 | 20.4% | 57/67 | 55/67 | - |
+| trim (kept) | 48/67 | 18.0% | 59/67 | 55/67 | 6/46 |
+| trim + fillers are junk (kept) | 48/67 | 18.0% | 59/67 | 55/67 | 0/46 |
+
+Not tuned to one loudness: with the background voices 2 dB under the speaker, 26/67 -> 44/67 (WER 61% -> 31%); 10
+dB under, 51/67 -> 52/67 (WER 16.6% -> 13.8%).
+
+End of speech with chatter going on 6 s after the command (offline, audio clock, `clips --tail 6`):
+
+| VAD rule | chatter: speaker stops -> VAD closes, median / p95 | clean | quiet |
+|---|---:|---:|---:|
+| 12 dB per frame, decay 3 dB/s (before) | 3670 / 5950 ms | 360 / 380 ms | 250 / 330 ms |
+| 8 dB over 200 ms, decay 3 dB/s | 640 / 3940 ms | same | same |
+| 10 dB over 200 ms, decay 1.5 dB/s | 690 / 4760 ms | same | same |
+| 8 dB over 200 ms, decay 1.5 dB/s (kept) | 620 / 1180 ms | same | same |
+
+Tasks passed and WER were the same for every VAD rule (49/67 chatter, 59/67 clean, 57/67 quiet on these clips).
+Risk: a speaker whose own smoothed level stays 8 dB under their peak for 600 ms is ended early; none of the
+synthetic voices were (same number of split utterances in clean and quiet). Counting only sub-level sound (not
+silence) toward the 600 ms was tried to protect a pause followed by a soft word; it raised chatter p95 to 3400 ms,
+so it was dropped.
+
+**Dropped (measured, didn't help):**
+
+- *Per-word timestamps from Parakeet* (drop words whose 200 ms level is 8 dB under the loudest): on the whole
+  utterance 27/67 -> 29/67 (Parakeet alone), after the trim 47/67 -> 47/67 (WER 20.1% -> 19.8%). The trim already
+  removes those words, and decoding the trimmed audio is better than filtering words out of a mixed decode.
+- *Re-parse a prefix when the transcript doesn't parse*: after the trim, an upper bound (picking the prefix with the
+  task's own checks) fixed 1 of 19 chatter failures, by luck ("Switch to find"). The remaining failures are words
+  masked inside the command, not appended chatter.
+- *"Vox" as an anchor* (commands spoken as "Vox, ..."; take only what follows a wake word found anywhere): +1 clip
+  (21 -> 22/67 untrimmed, 27 -> 27/67 trimmed). The bottleneck is the wake word itself under chatter: Parakeet
+  hears "Box", "Fox", "Boss", "Bobs", "Voffs", "Vosk", "Fucks" (the wake regex knows box/fox only). Also found: a
+  comma pause after "Vox," splits it into its own utterance in clean speech ("Vox" / "Open Safari."), which the
+  follow-up window handles.
+- *Second Parakeet pass on the whole utterance to veto short trimmed results* (instead of the filler list): fixed the
+  noise clips but lost 3 real chatter commands (Parakeet returns nothing for some full chatter utterances).
+
+## Latency: end of speech -> transcript (2026-12-06)
+
+Real-time harness, all runs in one session on the same clips (speech models wired). "before" is commit 8a2590b,
+"after" is the working tree with everything below; the table at the top of this file is the "after" run.
+
+| Condition | passed before -> after | WER before -> after | end of speech -> transcript, median / p95 | end of speech -> done, median / p95 |
+|---|---:|---:|---:|---:|
+| clean | 59/67 -> 59/67 | 10.7% -> 10.7% | 846 / 1454 -> 330 / 360 ms | 850 / 1561 -> 339 / 377 ms |
+| chatter | 31/67 -> 48/67 | 45.6% -> 16.7% | 1913 / 2991 -> 667 / 1405 ms | 1917 / 2996 -> 684 / 1408 ms |
+| quiet | 55/67 -> 55/67 | 15.7% -> 16.1% | 448 / 1026 -> 247 / 597 ms | 476 / 1035 -> 263 / 619 ms |
+| noise | 6/6 -> 6/6 nothing invented | - | - | - |
+
+(These "before" latencies are slower than the 00:52 run's 522 / 1138 ms clean: Parakeet ran ~550 ms per call this
+session instead of ~250, see keep-warm below. With the "after" code the VAD's own 350 ms hangover is now the clean
+median; "VAD -> transcript" is ~0 because the transcript is ready when the VAD closes.)
+
+What did it, measured one change at a time (clean + quiet, 134 clips):
+
+| Variant | clean eos -> text | quiet eos -> text | Parakeet median | clean / quiet passed |
+|---|---:|---:|---:|---:|
+| before | 846 / 1454 ms | 448 / 1026 ms | 550 ms | 59 / 55 |
+| transcribe at the pause | 380 / 847 ms | 290 / 723 ms | 258 ms | 59 / 54 |
+| + end early when the partial is a complete command (dropped) | 395 / 831 ms | 295 / 837 ms | 248 ms | 59 / 54, WER 13.2% |
+| + keep-warm every 1 s, between utterances only | 352 / 745 ms | 276 / 740 ms | 74 ms | 59 / 54 |
+| + keep-warm also during speech (kept) | 330 / 360 ms | 247 / 597 ms | 74 ms | 59 / 55 (full run) |
+
+**Transcribe at the pause (kept).** Once the speaker has paused 200 ms, Parakeet transcribes what was said so far
+while the VAD waits out its hangover; if the utterance ends with nothing more said, that transcript is used. It is
+only used when Parakeet is confident (otherwise HybridSTT asks Whisper on the whole utterance as before). The
+partial's audio is padded with silence to the hangover length: without the pad the shorter tail changed words
+("safari" -> "safery", clean WER 10.7% -> 13.2%).
+
+**Adaptive early end (dropped).** Ending the utterance at the 200 ms pause when the partial was a whole,
+confidently routed command (`open_app`, `volume_set`, ... with sentence-final punctuation, no dangling word, a rule
+plan) was not faster (clean median 395 vs 380 ms: with a cold GPU the partial took ~250 ms, so the decision came
+after the 350 ms hangover anyway) and it cut people off at natural comma pauses: "Open Finder, Notes, and
+Messages" -> "Open Finder.", "Close music, open Spotify, ..." -> "Close music.", "Go to news.ycombinator.com, then
+set the volume to 40" -> "Go to ...com." (5 chain tasks in clean and quiet each; most still passed only because the
+rest ran as a second turn).
+
+**Keep-warm (kept, `voxos listen` keep_warm_s=1).** After 1-3 s without GPU work the next Parakeet call took
+250-550 ms instead of ~80 ms (direct test: 2 s of audio, 87 ms after 1 s idle, 248 ms after 3 s). A command itself
+lasts 1-3 s, so warming only between utterances still left the pause transcription cold; it now runs whenever
+nothing ran for 1 s, also during speech. Cost: one ~65-80 ms first-pass call on 0.5 s of silence per idle second
+(~7% of one GPU stream while listening; 2 s period: ~4%). After 20 s of an idle mic (12 clean commands,
+`--idle-silence 20`): end of speech -> transcript 697 / 793 ms without keep-warm, 327 / 394 ms with a 2 s period,
+333 / 369 ms with the kept 1 s period (Parakeet 556 -> 72 ms).
+
+**Mid-sentence pauses.** Commands with silence inserted at commas, before "and"/"then", else mid-command
+(`--pauses`, clean):
+
+| 0.5 s pauses (clean, 67) | passed | WER |
+|---|---:|---:|
+| before: hangover splits at every pause over 350 ms (transcribe-at-pause, no hold) | 33/67 | 64.7% |
+| after: hold after an unfinished sentence | 41/67 | 47.7% |
+| early end, no hold (dropped; it cut 27 clips early, none of them fixed) | 33/67 | 64.7% |
+
+What is still split: a pause after a whole clause ("Open Safari." / "and go to github.com", "Quit Slack." / "and
+Spotify"), which then run as two turns, and a pause after words the recogniser garbles on their own ("Urban",
+"Cool.") or a verb missing from the list ("Volume"). 0.5 s inside every command is harsher than normal speech.
+
+A pause longer than the 350 ms hangover always split a command ("Open." / "Safari."), before these changes too.
+Now, when the words so far stop mid-sentence (`Agent.unfinished_command`: ending on a connective, article,
+preposition, filler or a verb that needs an object, or only the wake word), the VAD holds the utterance open until
+the pause reaches 1.2 s. Requests that can end on such a word cost up to 0.85 s extra; "open it", "turn it on",
+"play" are not in the list.
