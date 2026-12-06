@@ -399,3 +399,26 @@ def test_in_app_clause_and_address_bar(rp):
     assert calls(p) == [("focus_app", {"name": "Mail"}), ("click_text", {"target": "new message"})]
     assert calls(plan1(rp, "click", "click the address bar in safari", target="address bar", app="safari")) == [
         ("focus_app", {"name": "Safari"}), ("press_keys", {"keys": "cmd+l"})]
+
+
+def test_folder_named_by_all_the_words_beats_a_slot_that_caught_the_first(rp):
+    text = "start claude in the opengrid terminal folder"
+    p = plan1(rp, "start_claude", text, path="opengrid")
+    assert p.actions[0].args["path"].endswith("opengrid-terminal")
+    assert plan1(rp, "start_claude", "start claude in my opengrid folder", path="opengrid").actions[0].args["path"] \
+        .endswith("opengrid-main")
+
+
+def test_something_that_isnt_an_app_in_a_browser_is_looked_up_there(rp):
+    assert calls(plan1(rp, "open_app", "pull up the anthropic docs in safari", app="anthropic docs")) == [
+        ("open_app", {"name": "Safari"}), ("web_search", {"query": "anthropic docs"})]
+    assert calls(plan1(rp, "open_app", "open notes in safari", app="notes")) == [("open_app", {"name": "Notes"})]
+
+
+def test_greeting_in_a_chain_is_skipped_and_play_at_volume_sets_both(rp):
+    text = "good morning, open mail, play some music at volume 25"
+    p = rp.plan(text, rr(text, clause("good morning", "open_app"), clause("open mail", "open_app", app="mail"),
+                         clause("play some music at volume 25", "media_play")), Context(), None)
+    assert calls(p) == [("open_app", {"name": "Mail"}), ("media", {"action": "play"}), ("set_volume", {"level": 25})]
+    with pytest.raises(Escalate):
+        plan1(rp, "open_app", "good morning")

@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from voxos.core.context import _REFERABLE, Context, is_reference
+from voxos.nlu.normalize import looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
 
 
@@ -313,7 +314,13 @@ class RulePlanner:
             if clause.intent in ("cancel", "confirm"):
                 notes = clause.intent
                 continue
-            for a in self.clause_actions(clause, ctx):
+            try:
+                acts = self.clause_actions(clause, ctx)
+            except Escalate:
+                if len(router.clauses) > 1 and not clause.slots and not looks_like_request(clause.text):
+                    continue        # "good morning, open mail and ...": a greeting in the chain, not a step
+                raise
+            for a in acts:
                 prev = actions[-1] if actions else None
                 if (a.tool in ("run_shell", "new_terminal") and a.args.get("command") and prev is not None
                         and prev.tool == "new_terminal" and not prev.args.get("command")
@@ -360,6 +367,14 @@ class RulePlanner:
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):
                 return [A("open_app", name=self.default_browser)]
             name = self._app(app_phrase, ctx, required=True)
+            where = re.search(r"\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(safari|google chrome|chrome|firefox|browser)\b",
+                              c.text, re.I)
+            known = name in (self.installed or DEFAULT_APPS) or site in APP_ALIASES
+            if where and not known and name not in BROWSERS:
+                # "pull up the anthropic docs in safari": not an app, something to look up in that browser
+                b = where.group(1).lower()
+                browser = self.default_browser if b == "browser" else canonical_app(b, self.installed)
+                return [A("open_app", name=browser), A("web_search", query=app_phrase.strip())]
             return [A("open_app", name=name)]
         if i == "quit_app":
             return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
@@ -410,7 +425,11 @@ class RulePlanner:
             if re.search(r"\b(?:click|tap|double[- ]click)\b", c.text, re.I) and ctx.frontmost not in MUSIC_APPS:
                 # "click play" is a button on screen (a game's PLAY), not the music player
                 return [A("click_text", target=_click_target(c.text, None) or verb)]
-            return [A("media", action=verb)]
+            at = re.search(r"\bat\s+(?:(?:a\s+)?volume(?:\s+of)?\s+(.+?)|(.+?)\s*(?:percent|%)(?:\s+volume)?)\s*[.!?]*$",
+                           c.text, re.I)
+            level = parse_level(at.group(1) or at.group(2)) if at else None
+            # "play some music at volume 25": both were said
+            return [A("media", action=verb)] + ([A("set_volume", level=level)] if level is not None else [])
         if i == "new_tab":
             front = ctx.frontmost or ctx.last_app
             if front in BROWSERS or front in ("Terminal",):
@@ -455,7 +474,7 @@ class RulePlanner:
             return [A("new_terminal", command=c.slot("command") or None,
                       cwd=self._path_from_text(c, ctx, required=False))]
         if i == "start_claude":
-            path = self._path(c.slot("path"), ctx) if c.slot("path") else self._path_from_text(c, ctx, False)
+            path = self._path_from_text(c, ctx, False)
             return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
         if i == "create_note":
             body = c.slot("text")
@@ -545,7 +564,16 @@ class RulePlanner:
 
     def _path_from_text(self, c: Clause, ctx: Context, required: bool) -> str | None:
         if c.slot("path"):
-            return self._path(c.slot("path"), ctx)
+            slot = c.slot("path")
+            longer = re.search(rf"\b{re.escape(slot)}((?:[\s-]+[\w-]+){{1,3}}?)\s+(?:folder|directory|dir|project|repo)\b",
+                               c.text, re.I)
+            if longer and not is_reference(slot):
+                # "the opengrid terminal folder": the slot caught "opengrid"; a folder named by all the words wins
+                whole = slot + longer.group(1)
+                m = match_folder(whole, self.folders)
+                if m and _tok(os.path.basename(m.rstrip("/"))) == _tok(whole):
+                    return m
+            return self._path(slot, ctx)
         t = c.text
         if re.search(r"\b(?:in\s+)?(?:the\s+same\s+(?:folder|directory|place)|there)\b", t, re.I):
             v = ctx.resolve("the same folder")
