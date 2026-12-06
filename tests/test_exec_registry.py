@@ -583,3 +583,49 @@ def test_click_text_searches_the_app_just_switched_to():
     b.open_app("Notes")                       # something else is in front
     assert run(r, "switch_tab", query="opengrid terminal").ok
     assert r._turn_app == "Safari"
+
+
+def _page(r, b, labels):
+    """Safari showing a page whose pressable elements carry these labels; presses are recorded; the screen has no matching text and
+    the vision model guesses (which must never be clicked for a named target)."""
+    from types import SimpleNamespace
+    b.open_app("Safari")
+    kids = [UINode("link", lab, "", f"0/{i}") for i, lab in enumerate(labels)]
+    b.ui_tree = lambda app, depth=8: UINode("application", "Safari", "", "", True,
+                                            [UINode("web_area", "OpenGrid", "", "0", True, kids)])
+    pressed, located = [], []
+    b.press = lambda app, path: pressed.append(path)
+    r._screen = SimpleNamespace(locate=lambda target, app: located.append(target) or SimpleNamespace(
+        x=1.0, y=1.0, method="vlm", confidence=0.9, text=None, note=""))
+    return pressed, located
+
+
+def test_click_text_clicks_the_one_label_holding_every_word_however_long():
+    """Live: "h100 index tab" found no label; the page had a card "H100 80GB SXM5 NEOCLOUD ... index"."""
+    r, b = reg()
+    pressed, located = _page(r, b, ["Markets", "Indices", "H100 80GB SXM5 NEOCLOUD $2.41/hr index",
+                                    "B200 192GB index", "H100 news"])
+    res = run(r, "click_text", target="h100 index tab")
+    assert res.ok and pressed == ["0/2"] and "NEOCLOUD" in res.output
+
+
+def test_click_text_with_several_labels_holding_every_word_asks_instead_of_guessing():
+    r, b = reg()
+    pressed, located = _page(r, b, ["Markets", "H100 SXM5 index", "H100 PCIe index", "B200 index"])
+    res = run(r, "click_text", target="h100 index")
+    assert not res.ok and pressed == [] and "didn't click" in res.error
+    assert "H100 SXM5 index" in res.error and "H100 PCIe index" in res.error and "B200" not in res.error
+
+
+def test_click_text_named_target_never_lets_the_vision_model_guess():
+    r, b = reg()
+    pressed, located = _page(r, b, ["Markets", "H100 news", "Indices"])
+    res = run(r, "click_text", target="h100 index")
+    assert not res.ok and pressed == [] and "didn't click" in res.error and "Closest on the page: H100 news" in res.error
+
+
+def test_closest_labels_rank_by_shared_words():
+    from voxos.executors.registry import _closest_labels
+    labels = ["H100 news", "B200 index", "H100 80GB SXM5 NEOCLOUD on-demand index", "Pricing"]
+    assert _closest_labels("h100 index tab", labels) == ["H100 80GB SXM5 NEOCLOUD on-demand index", "H100 news",
+                                                          "B200 index"]

@@ -407,3 +407,10 @@ def test_mac_capture_runs_screencapture_for_the_region():
     full = m.capture()
     assert run_.last("screencapture")["argv"][4] == "-R0,0,1512,982"
     os.remove(full.path)
+
+
+def test_click_text_prefers_screen_text_with_every_word_over_a_longer_label():
+    """"start": the page shows "Start Game"; the browser's own "Start Page" tab also holds the word."""
+    b = sim(screen=[{"text": "Start Game", "x": 640, "y": 420, "w": 160, "h": 44, "on_click": "play"}])
+    res = run(reg(b), "click_text", target="start")
+    assert res.ok and "[ocr" in res.output and b.clicks[-1]["target"] == "Start Game"

@@ -52,17 +52,60 @@ MEDIA_SYNONYMS = {"play": "play", "resume": "play", "start": "play", "unpause": 
                   "next": "next", "skip": "next", "forward": "next", "next track": "next",
                   "previous": "previous", "prev": "previous", "back": "previous", "previous track": "previous",
                   "last": "previous"}
+# words that name the kind of element, not its text ("the h100 index tab", "the markets link")
+_ROLE_WORDS = {"the", "a", "an", "tab", "page", "link", "button", "section", "menu", "card", "item", "option", "on",
+               "in", "of", "to", "entry", "row", "tile"}
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", (text or "").lower())
+
+
+def _target_words(target: str) -> list[str]:
+    """The words a label has to contain to be what was named: the target minus words for the element's kind."""
+    ws = _words(target)
+    return [w for w in ws if w not in _ROLE_WORDS] or ws
+
+
+def _has_word(word: str, label_words: list[str]) -> bool:
+    """`word` is one of the label's words, or its plural / singular ("tab" ~ "tabs", "box" ~ "boxes")."""
+    return any(lw == word or lw == word + "s" or word == lw + "s" or lw == word + "es" for lw in label_words)
+
+
+def _shared_words(target_words: list[str], label: str) -> int:
+    lw = _words(label)
+    return sum(1 for w in target_words if _has_word(w, lw))
+
+
+def _containing_labels(target: str, labels: list[str]) -> list[str]:
+    """Distinct labels that contain every word of the target (in any order, however long the label is), fewest
+    extra words first: "h100 index" -> "H100 80GB SXM5 NEOCLOUD ... index"."""
+    tw = _target_words(target)
+    out: dict[str, str] = {}
+    for lab in labels:
+        if lab and lab.strip() and _shared_words(tw, lab) == len(tw):
+            out.setdefault(" ".join(_words(lab)), lab.strip())
+    return sorted(out.values(), key=lambda l: (len(_words(l)), len(l)))
+
+
+def _short(label: str, n: int = 60) -> str:
+    return label if len(label) <= n else label[: n - 3] + "..."
+
+
 def _closest_labels(target: str, labels: list[str], n: int = 3) -> list[str]:
-    """Distinct labels that share the target's distinctive words ("h100" in "h100 index"), shortest first."""
-    generic = {"the", "a", "tab", "page", "link", "button", "index", "section", "menu", "on", "in"}
-    words = [w for w in re.findall(r"[a-z0-9]+", target.lower()) if w not in generic] or \
-        re.findall(r"[a-z0-9]+", target.lower())
-    seen: list[str] = []
-    for lab in sorted({l.strip() for l in labels if l and l.strip()}, key=len):
-        low = lab.lower()
-        if all(w in low for w in words) and lab not in seen:
-            seen.append(lab if len(lab) <= 60 else lab[:57] + "...")
-    return seen[:n]
+    """Up to n distinct labels ranked by how many of the target's words they contain (all of them first, however
+    long the label), then by fewest extra words. Labels sharing no word with the target aren't offered."""
+    tw = _target_words(target)
+    scored: dict[str, tuple[int, int, int, str]] = {}
+    for lab in labels:
+        if not lab or not lab.strip():
+            continue
+        k = _shared_words(tw, lab)
+        if k == 0 or 2 * k < len(tw):
+            continue
+        key = " ".join(_words(lab))
+        scored.setdefault(key, (-k, len(_words(lab)), len(lab), lab.strip()))
+    return [_short(v[3]) for v in sorted(scored.values())[:n]]
 
 
 # words that describe how something looks: only then may the vision model pick what to click
@@ -369,7 +412,7 @@ class ToolRegistry:
         from voxos.vision.match import best_match
         from voxos.vision.ocr import TextBox
         b = self.backend
-        note = ""
+        note, near, having = "", [], []
         if app and app not in (b.running_apps() or []):
             try:
                 b.ui_tree(app, 1)               # resolves aliases ("chrome"); raises if not running / unknown
@@ -391,16 +434,31 @@ class ToolRegistry:
                 if m.best is not None and not m.ambiguous:
                     node = nodes[int(m.best.box.x // 100)]
                     return {"kind": "ax", "app": app_name, "path": node.path, "label": node.label, "role": node.role}
-                near = _closest_labels(target, [n.label for n in nodes])
+                labels = [n.label for n in nodes]
+                near = _closest_labels(target, labels)
+                if m.best is None:
+                    having = [(lab, next(n for n in nodes if " ".join(_words(n.label)) == " ".join(_words(lab))))
+                              for lab in _containing_labels(target, labels)]
         loc = self.screen.locate(target, app or app_name)
+        tw = _target_words(target)
+        if having and not (loc is not None and loc.method == "ocr" and _shared_words(tw, loc.text or "") == len(tw)):
+            # No label matches the words closely, and the screen shows no text with all of them. A label that contains
+            # every word that was said is what a person would click ("h100 index" -> the "H100 80GB SXM5 NEOCLOUD ...
+            # index" card), but only when exactly one does; with several, say which and let the user pick.
+            if len(having) == 1:
+                node = having[0][1]
+                return {"kind": "ax", "app": app_name, "path": node.path, "label": node.label, "role": node.role}
+            return {"kind": "none", "label": None,
+                    "error": f"{len(having)} things on the page match {target!r}: "
+                             f"{'; '.join(_short(h) for h, _ in having[:3])}. Which one? I didn't click"}
         if loc is None:
             return {"kind": "none", "label": None,
-                    "error": f"couldn't find {target!r} on the screen" + (f" in {app}" if app else "")}
+                    "error": f"couldn't find {target!r} on the screen" + (f" in {app}" if app else "") +
+                             (f". Closest on the page: {'; '.join(near)}" if near else "")}
         if loc.method == "vlm" and not _VISUAL.search(f"{target} {getattr(self, '_why', '')}"):
             # A named label ("markets", "h100 index") must be found as text, in the page's accessibility tree or by
             # OCR. The vision model is for things described by how they look ("the red start button"). Live: no text
             # matched, the vision model guessed, and VoxOS clicked the editor twice.
-            near = locals().get("near") or []
             return {"kind": "none", "label": None,
                     "error": f"couldn't find {target!r}" + (f" in {app_name}" if app_name else "") +
                              (f". Closest on the page: {'; '.join(near)}" if near else "") + ". I didn't click"}
