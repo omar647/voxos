@@ -26,7 +26,7 @@ from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
-from voxos.nlu.normalize import looks_like_request
+from voxos.nlu.normalize import folder_in_terminal, looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -289,6 +289,7 @@ class Agent:
         if literal is not None:
             return literal(tr, t0, timings)
         router: RouterResult | None = None
+        text = folder_in_terminal(text) if text else text
         if self.router is not None and text:
             t = self.clock()
             try:

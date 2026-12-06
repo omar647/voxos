@@ -229,3 +229,15 @@ def looks_like_request(text: str) -> bool:
     t = _POLITE.sub("", (text or "").strip()).strip()
     w = re.match(r"[a-z']+", t.lower())
     return bool(w) and w.group(0) in REQUEST_STARTS
+
+
+_FOLDER_IN_TERMINAL = re.compile(
+    r"\b(?:open|launch|pull up)\s+(?P<f>(?:the\s+|my\s+|that\s+|this\s+)?(?:same\s+)?(?:[\w.-]+\s+){0,2}?"
+    r"(?:folder|directory|repo|project)|(?:the\s+)?same\s+(?:folder|directory|one))\s+in\s+(?:a\s+|the\s+)?"
+    r"(?:new\s+)?(?:terminal|iterm)(?:\s+window)?\b", re.I)
+
+
+def folder_in_terminal(text: str) -> str:
+    """'open the voxos folder in a terminal' -> 'open a new terminal in the voxos folder': the order the intent model
+    knows. (It read the first as start_claude, and 'open the same folder in a new terminal' as complex.)"""
+    return _FOLDER_IN_TERMINAL.sub(lambda m: f"open a new terminal in {m.group('f')}", text or "")
