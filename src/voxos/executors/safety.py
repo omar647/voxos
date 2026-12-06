@@ -671,6 +671,10 @@ def label_risk(label: str, role: str = "") -> tuple[Risk, str] | None:
 
 
 # ------------------------------------------------------------------------------------------------ the policy
+# apps where Return sends what was typed
+_CHAT_APPS = ("Messages", "Slack", "Discord", "WhatsApp", "Telegram", "Signal", "Microsoft Teams", "Messenger")
+
+
 class SafetyPolicy:
     def __init__(self, mode: str = "normal", max_actions_per_turn: int = 40, home: str | None = None,
                  path_exists: Callable[[str], bool] | None = None):
@@ -765,6 +769,9 @@ class SafetyPolicy:
             if front in ("Terminal", "iTerm", "iTerm2", "Warp", "Ghostty", "kitty", "Alacritty"):
                 sh = self.classify_shell(str(a.get("text", "")).strip(), hint)
                 return _mx(base, (sh[0], f"typing into {front}: {sh[1]}"))
+            if front in _CHAT_APPS and re.search(r"[\r\n]", str(a.get("text", ""))):
+                # a typed line break is Return: it sends, exactly like press_keys('return') below
+                return Risk.DANGEROUS, f"typing a line break sends the message in {front}"
             return base
         if t in ("press_keys", "hold_keys"):
             keys = str(a.get("keys", "")).lower().replace(" ", "")
@@ -773,7 +780,7 @@ class SafetyPolicy:
                 return Risk.DANGEROUS, f"{keys} deletes (or empties the Trash) in {front or 'the front app'}"
             if front == "Mail" and re.fullmatch(r"(cmd|command)\+shift\+d|shift\+cmd\+d", keys):
                 return Risk.DANGEROUS, "sends the email"
-            if front in ("Messages", "Slack", "Discord", "WhatsApp", "Telegram", "Signal") and \
+            if front in _CHAT_APPS and \
                     keys in ("return", "enter", "cmd+return", "cmd+enter"):
                 return Risk.DANGEROUS, f"sends the message in {front}"
             if front in ("Terminal", "iTerm", "iTerm2") and keys in ("return", "enter"):
