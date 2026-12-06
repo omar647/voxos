@@ -10,6 +10,7 @@ and the pieces to stream a clip through the voice loop frame by frame and summar
 
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 import wave
@@ -33,6 +34,23 @@ def say_to_array(text: str, voice: str, path: Path) -> np.ndarray:
     subprocess.run(["say", "-v", voice, "-o", str(path), "--data-format=LEI16@16000", text], check=True, timeout=60)
     with wave.open(str(path)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), np.int16).astype(np.float32) / 32768
+
+
+def with_pauses(text: str, seconds: float) -> str:
+    """`text` with a silence of `seconds` (macOS `say` [[slnc]] command, mid-sentence prosody kept) at each comma and
+    before each "and" / "then"; a command with none of those gets one in the middle. Used to check that a person
+    who pauses mid-sentence isn't cut off by the early end of speech."""
+    if seconds <= 0:
+        return text
+    gap = f" [[slnc {int(seconds * 1000)}]] "
+    out = re.sub(r",\s*", "," + gap, text)
+    out = re.sub(r"(?<!\]\])\s+(?=(?:and|then)\b)", gap, out)
+    if out == text:
+        w = text.split()
+        if len(w) < 2:
+            return text
+        out = " ".join(w[: len(w) // 2]) + gap + " ".join(w[len(w) // 2:])
+    return re.sub(r"\s+", " ", out).strip()
 
 
 def rms(x: np.ndarray) -> float:

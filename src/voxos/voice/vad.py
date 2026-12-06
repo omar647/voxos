@@ -121,6 +121,7 @@ class EnergyVAD:
         self._quiet = 0
         self._level_db = -100.0
         self._pow: deque[float] = deque(maxlen=self.level_frames)
+        self._hold_until = -1
 
     def abort(self) -> None:
         """Drop any utterance in progress (and the pre-roll) but keep the learned noise floor."""
@@ -200,10 +201,37 @@ class EnergyVAD:
             self._quiet = max(0, self._quiet - 3)
         else:
             self._quiet += 1
-        if (self._silence >= self.hangover_frames or self._quiet >= self.quiet_frames
-                or (idx - self._start_frame) >= self.max_frames):
+        if (idx - self._start_frame) >= self.max_frames:
+            return self._close()
+        if (self._silence >= self.hangover_frames or self._quiet >= self.quiet_frames) and idx >= self._hold_until:
             return self._close()
         return None
+
+    @property
+    def pause_ms(self) -> float:
+        """How long the speaker has been quiet in the open utterance (0 when none is open)."""
+        if not self._in_speech:
+            return 0.0
+        return (self._t - 1 - self._last_speech_frame) * self.frame_s * 1000
+
+    @property
+    def speech_frame(self) -> int:
+        """Index of the speaker's last loud frame: changes when they talk again after a pause."""
+        return self._last_speech_frame
+
+    def pending(self) -> np.ndarray:
+        """The audio of the open utterance so far."""
+        return np.concatenate(self._frames) if self._frames else np.zeros(0, np.float32)
+
+    def hold(self, pause_ms: float) -> None:
+        """Keep the open utterance open until the current pause has lasted pause_ms (the session heard an
+        unfinished sentence: "Open..."). Talking again ends the hold; max_utterance_s still applies."""
+        if self._in_speech:
+            self._hold_until = self._last_speech_frame + round(pause_ms / (self.frame_s * 1000))
+
+    def close(self) -> Utterance | None:
+        """End the open utterance now (the session decided it is complete)."""
+        return self._close() if self._in_speech else None
 
     def _close(self) -> Utterance:
         audio = np.concatenate(self._frames) if self._frames else np.zeros(0, np.float32)
@@ -211,6 +239,7 @@ class EnergyVAD:
         self._in_speech = False
         self._frames = []
         self._silence = 0
+        self._hold_until = -1
         return u
 
     def flush(self) -> Utterance | None:

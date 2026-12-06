@@ -17,6 +17,9 @@ Stages, all measured from the moment the speaker stops (end of speech in the cle
 Stress options for latency hunts (docs/VOICE_E2E.md, "transcription delay"): --ollama-load keeps qwen2.5:7b
 generating on the local Ollama server, --router-load runs the MLX router in another thread, --idle waits between
 utterances, --feed-thread feeds the session from a non-main thread, --force-second always runs the Whisper pass.
+Voice-loop switches (all on by default, as `voxos listen` runs): --no-trim, --no-pause-transcribe, --no-hold,
+--keep-warm 0. --pauses S puts S seconds of silence inside each command; --idle-silence S feeds S seconds of
+silence before each one (an idle mic).
 
     PYTHONPATH=src .venv/bin/python scripts/voice_e2e.py                 # writes docs/VOICE_E2E.md
     PYTHONPATH=src .venv/bin/python scripts/voice_e2e.py --limit 6 --conditions clean --no-write
@@ -44,7 +47,7 @@ from voxos import cli  # noqa: E402
 from voxos.eval.benchmark import BENCH_FOLDERS, load_tasks  # noqa: E402
 from voxos.eval.predicates import evaluate, explain  # noqa: E402
 from voxos.eval.voice import (BABBLE, SR, fan_noise, make_conditions, pct, say_to_array, speech_span,  # noqa: E402
-                              stage_table, stream, voice_tasks)
+                              stage_table, stream, voice_tasks, with_pauses)
 from voxos.voice.mictest import wer  # noqa: E402
 from voxos.voice.session import VoiceSession  # noqa: E402
 from voxos.voice.stt import DEFAULT_VOCAB, keep_resident, make_stt  # noqa: E402
@@ -124,13 +127,16 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
             tl.mark("done")
         elif kind == "ignored":
             tl.info["ignored"] = payload[1]
+        elif kind == "hold":
+            tl.info["held"] = True
         elif kind == "error":
             tl.info.setdefault("errors", []).append(str(payload))
 
     agent, backend = cli.make_agent(agent_args(a.planner), confirm=lambda *x, **k: True, ask=lambda q: None,
                                     on_event=agent_event, setup=task.setup if task else {})
     session = VoiceSession(agent, stt, FakeTTS(), vad=EnergyVAD(end_drop_db=a.vad_end_drop), on_event=session_event,
-                           wake_words=False, trim_speaker=a.trim)
+                           wake_words=False, trim_speaker=a.trim, unfinished=agent.unfinished_command if a.hold else None,
+                           keep_warm_s=a.keep_warm, transcribe_at_pause=a.at_pause)
     session.attach_backend(backend)
     before = backend.snapshot()
     pos = {"frame": -1, "start": 0.0}
@@ -172,7 +178,7 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
         return (m[y] - x) if (x is not None and y in m) else None
     row = {"id": task.id if task else "noise", "ref": task.turns[0] if task else "", "hyp": tl.info.get("hyp", ""),
            "conf": tl.info.get("conf"), "second_pass": getattr(stt, "second_passes", 0) > passes0,
-           "flushed": tl.info.get("flushed", False), "ignored": tl.info.get("ignored"),
+           "flushed": tl.info.get("flushed", False), "ignored": tl.info.get("ignored"), "held": tl.info.get("held", False),
            "errors": tl.info.get("errors", []), "first_s": tl.info.get("first_s"),
            "second_s": tl.info.get("second_s"), "majflt": tl.info.get("majflt", 0),
            "minflt": tl.info.get("minflt", 0)}
@@ -245,7 +251,7 @@ def build_clips(tasks, a, tmp: Path) -> list[tuple]:
     clips = []
     for i, task in enumerate(tasks):
         voice = a.voices[i % len(a.voices)]
-        speech = say_to_array(task.turns[0], voice, tmp / "s.wav")
+        speech = say_to_array(with_pauses(task.turns[0], a.pauses), voice, tmp / "s.wav")
         _, end = speech_span(speech)
         x = np.concatenate([lead, speech, tail])
         eos_s = lead.size / SR + end
@@ -276,8 +282,8 @@ def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
         if rs:
             lines += ["", f"### {cond}", ""] + stage_table(rs, STAGES)
     lines += ["", "## Success per condition", "",
-              "| Condition | Clips | Task passed | Mean WER | Whisper 2nd pass | VAD held open | Ignored |",
-              "|---|---:|---:|---:|---:|---:|---:|"]
+              "| Condition | Clips | Task passed | Mean WER | Whisper 2nd pass | VAD held open | Held (unfinished) | Ignored |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|"]
     for cond in a.conditions:
         rs = [r for r in rows if r["cond"] == cond]
         if not rs:
@@ -286,7 +292,8 @@ def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
         lines.append(f"| {cond} | {len(rs)} | {sum(r['passed'] for r in rs)}/{len(rs)}"
                      f"{' (nothing invented)' if cond == 'noise' else ''} | "
                      f"{f'{np.mean(ws):.1%}' if ws else '-'} | {sum(r['second_pass'] for r in rs)} | "
-                     f"{sum(r['flushed'] for r in rs)} | {sum(bool(r['ignored']) for r in rs)} |")
+                     f"{sum(r['flushed'] for r in rs)} | {sum(r['held'] for r in rs)} | "
+                     f"{sum(bool(r['ignored']) for r in rs)} |")
     fails = [r for r in rows if not r["passed"]]
     if fails:
         lines += ["", "<details><summary>Failed clips</summary>", ""]
@@ -312,6 +319,10 @@ def main(argv=None) -> int:
     p.add_argument("--tail", type=float, default=1.2, help="room audio after each command (s)")
     p.add_argument("--fast", action="store_true", help="feed at full speed (VAD latency on the audio clock)")
     p.add_argument("--idle", type=float, default=0.0, help="seconds of idle between utterances")
+    p.add_argument("--idle-silence", type=float, default=0.0, help="seconds of silence fed to the session before "
+                   "each command (an idle mic, unlike --idle, which stops feeding)")
+    p.add_argument("--keep-warm", type=float, default=1.0, help="VoiceSession keep_warm_s: a tiny inference this "
+                   "often while idle (0 = off)")
     p.add_argument("--feed-thread", action="store_true", help="feed the session from a non-main thread")
     p.add_argument("--ollama-load", action="store_true", help="keep qwen2.5:7b generating meanwhile")
     p.add_argument("--ollama-cold", action="store_true", help="with --ollama-load: unload the model first, so it "
@@ -323,6 +334,12 @@ def main(argv=None) -> int:
                    help="EnergyVAD end_drop_db (dB under the speaker that counts as the speaker gone), or 'off'")
     p.add_argument("--no-trim", dest="trim", action="store_false", help="don't cut other voices off the utterance's "
                    "ends (VoiceSession trim_speaker)")
+    p.add_argument("--no-hold", dest="hold", action="store_false", help="don't keep listening through a longer "
+                   "pause after an unfinished sentence (VoiceSession unfinished off)")
+    p.add_argument("--no-pause-transcribe", dest="at_pause", action="store_false", help="don't transcribe at the "
+                   "pause; recognition starts when the VAD closes (VoiceSession transcribe_at_pause off)")
+    p.add_argument("--pauses", type=float, default=0.0, help="insert this much silence (s) between the phrases of "
+                   "each command (at commas, before 'and'/'then', else mid-command), to test that people aren't cut off mid-sentence")
     p.add_argument("--json", help="write per-clip rows here")
     p.add_argument("--out", default=str(ROOT / "docs" / "VOICE_E2E.md"))
     p.add_argument("--no-write", action="store_true")
@@ -364,6 +381,9 @@ def main(argv=None) -> int:
         for n, (task, cond, voice, audio, eos_s) in enumerate(clips):
             if a.idle and n:
                 time.sleep(a.idle)
+            if a.idle_silence:
+                audio = np.concatenate([np.zeros(int(SR * a.idle_silence), np.float32), audio])
+                eos_s += a.idle_silence
             r = run_clip(stt, task, audio, eos_s, a, tl)
             r.update(cond=cond, voice=voice)
             rows.append(r)
@@ -371,13 +391,18 @@ def main(argv=None) -> int:
             print(f"{'pass' if r['passed'] else 'FAIL'} {cond:7s} {r['id']:32s} vad {ms('vad_s')} stt {ms('stt_s')} "
                   f"plan {ms('plan_s')} act {ms('act_s')} total {ms('total_s')} ms"
                   f" (parakeet {ms('first_s')}{' whisper ' + ms('second_s') if r['second_pass'] else ''}, "
-                  f"faults {r['majflt']}/{r['minflt']}){' held' if r['flushed'] else ''} heard {r['hyp']!r}", flush=True)
+                  f"faults {r['majflt']}/{r['minflt']}){' held' if r['flushed'] else ''}{' unfinished' if r['held'] else ''} heard {r['hyp']!r}", flush=True)
     finally:
         for th in loads:
             th.stop.set()
     load = ", ".join(n for n, on in [("Ollama qwen2.5:7b " + ("loading cold, then generating" if a.ollama_cold else "generating"), a.ollama_load), ("MLX router thread", a.router_load),
                                      (f"{a.idle:.0f} s idle between clips", a.idle), ("non-main feed thread", a.feed_thread),
-                                     ("Whisper pass forced", a.force_second), ("no speaker trim", not a.trim),
+                                     ("Whisper pass forced", a.force_second),
+                                     (f"{a.idle_silence:.0f} s of silence before each command", a.idle_silence),
+                                     (f"keep-warm every {a.keep_warm:g} s", a.keep_warm),
+                                     ("no speaker trim", not a.trim), ("no hold after unfinished sentences", not a.hold),
+                                     ("no transcribe-at-pause", not a.at_pause),
+                                     (f"{a.pauses:g} s pauses inside commands", a.pauses),
                                      ("relative end-of-speech off", a.vad_end_drop is None),
                                      ("speech models wired", a.wired)] if on) or "none"
     speech = [r for r in rows if r["cond"] != "noise"]

@@ -199,3 +199,12 @@ def test_level_window_ends_on_room_voices():
     held = EnergyVAD(end_drop_db=12, level_window_ms=0, level_decay_db_s=3).segments(audio)    # the old rule
     quick = EnergyVAD().segments(audio)
     assert held[0][1] > 4.0 and len(quick) >= 1 and quick[0][1] < 1.5
+
+
+def test_pause_and_close_api():
+    vad = EnergyVAD()
+    vad.feed(cat(silence(0.3), tone(0.5), silence(0.2)))
+    assert vad.in_speech and 150 <= vad.pause_ms <= 220
+    assert vad.pending().size > 0.5 * SR
+    u = vad.close()
+    assert u is not None and not vad.in_speech and vad.close() is None

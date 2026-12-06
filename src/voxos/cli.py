@@ -394,7 +394,8 @@ def cmd_listen(args) -> int:
     if getattr(agent, "game", None) is not None and not args.no_vosk:
         listener = make_game_listener(agent.game, log=pr.p)
     session = VoiceSession(agent, stt, SayTTS(voice=args.voice), vad=vad, push_to_talk=ptt, on_event=on_event,
-                           game_listener=listener, full_duplex=args.barge_in, wake_words=not args.no_wake)
+                           game_listener=listener, full_duplex=args.barge_in, wake_words=not args.no_wake,
+                           unfinished=agent.unfinished_command, keep_warm_s=1.0)
     if getattr(agent, "game", None) is not None:
         # in game mode, end an utterance after a short pause so "left" fires fast
         normal, quick = vad.hangover_frames, max(1, round(150 / (vad.frame_s * 1000)))

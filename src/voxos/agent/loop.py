@@ -102,6 +102,13 @@ def _available(p: Any) -> bool:
         return False
 
 
+# A pause after one of these is the middle of a sentence: connectives, articles, prepositions, fillers, and verbs
+# that need an object ("open ..."). Words that can end a request ("open it", "turn it on", "play") are left out.
+_DANGLING = re.compile(r"\b(?:and|then|to|the|a|an|for|in|at|of|with|my|your|is|but|or|so|um|uh|like|also|plus|"
+                       r"after|before|from|into|its|no|wait|open|close|quit|launch|switch|set|turn|go|search|"
+                       r"type|text|tell|ask|called|titled|says)\W*$", re.I)
+
+
 class Agent:
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
@@ -184,6 +191,13 @@ class Agent:
                 pass
         self._emit("reply", result)
         return result
+
+    def unfinished_command(self, text: str) -> bool:
+        """True when what was said so far stops mid-sentence: it ends on a connective, article, preposition or a
+        verb still waiting for its object ("Open.", "set the volume to", "open Safari and"), or is only the wake
+        word. The voice session then keeps listening through a longer pause (VoiceSession unfinished)."""
+        t = strip_wake(text or "").strip().rstrip(".!?,;: ")
+        return not t or bool(_DANGLING.search(t))
 
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:

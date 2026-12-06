@@ -45,8 +45,28 @@ class VoiceSession:
                  ask_timeout: float = 20.0, min_confidence: float = 0.3, game_listener=None,
                  full_duplex: bool = False, echo_tail_s: float = 0.4,
                  wake_words: bool = False, follow_up_s: float = 8.0, clock: Callable[[], float] | None = None,
-                 trim_speaker: bool = True):
+                 trim_speaker: bool = True, unfinished: Callable[[str], bool] | None = None,
+                 pause_ms: int = 200, hold_ms: int = 1200, keep_warm_s: float = 0.0,
+                 transcribe_at_pause: bool = True):
         self.agent = agent
+        # A tiny first-pass inference whenever nothing ran for keep_warm_s keeps the GPU from idling down: after 1-3 s
+        # without work, the next transcription took ~250-550 ms instead of ~80 ms, and a command itself lasts that
+        # long, so this also runs while someone talks (on the feed thread; frames wait ~65 ms and catch up).
+        self.keep_warm_s = keep_warm_s
+        # Transcribe at the pause: once the speaker has paused pause_ms, the first-pass recogniser transcribes what
+        # was said so far (while the VAD waits out its hangover); if the utterance then ends with nothing more
+        # said, that transcript is used, so recognition no longer starts after the VAD closes. If it isn't confident
+        # (HybridSTT would ask Whisper) it is not used.
+        # Unfinished sentences: if unfinished(text) says the words so far stop mid-sentence ("Open." / "set the
+        # volume to"; cli passes Agent.unfinished_command), the VAD keeps the utterance open until the pause lasts
+        # hold_ms, so "Open ... Safari" with a half-second pause is one request, not "Open." and "Safari.".
+        self.transcribe_at_pause = transcribe_at_pause
+        self.unfinished = unfinished
+        self.pause_ms = pause_ms
+        self.hold_ms = hold_ms
+        self._pause_checked = -1
+        self._partial: tuple[float, Transcript] | None = None
+        self._last_infer = time.monotonic()
         # Before recognition, cut other voices off the ends of the utterance (vad.main_speaker)
         self.trim_speaker = trim_speaker
         self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
@@ -105,6 +125,55 @@ class VoiceSession:
             self.on_utterance(u)
             if not self.vad.in_speech:
                 self._was_in_speech = False
+        if not done and (self.transcribe_at_pause or self.unfinished is not None) and self.vad.in_speech \
+                and self.ptt is None:
+            self._at_pause()
+        if self.keep_warm_s and time.monotonic() - self._last_infer >= self.keep_warm_s:
+            self._warm()
+
+    def _warm(self) -> None:
+        self._last_infer = time.monotonic()
+        quick = getattr(self.stt, "first", self.stt)
+        try:
+            quick.transcribe(np.zeros(8000, dtype=np.float32), 16000)
+        except Exception as e:
+            self._emit("error", f"keep warm: {e}")
+            self.keep_warm_s = 0.0
+
+    def _at_pause(self) -> None:
+        v = self.vad
+        if v.pause_ms < self.pause_ms or v.speech_frame == self._pause_checked:
+            return
+        gl = self.game_listener
+        if (gl is not None and gl.active) or self._game_active():
+            return
+        self._pause_checked = v.speech_frame
+        audio = v.pending()
+        # the tail the VAD would close with (hangover), so the recogniser hears the same ending either way (a
+        # shorter tail changed words: "safari" -> "safery")
+        tail = v.hangover_frames * v.frame_len - int(round(v.pause_ms * v.sr / 1000))
+        if tail > 0:
+            audio = np.concatenate([audio, np.zeros(tail, np.float32)])
+        main = main_speaker(audio, v.sr) if self.trim_speaker else audio
+        quick = getattr(self.stt, "first", self.stt)        # HybridSTT: Parakeet alone
+        self._last_infer = time.monotonic()
+        try:
+            tr = quick.transcribe(main, v.sr)
+        except Exception as e:
+            self._emit("error", f"transcribe at pause: {e}")
+            return
+        self._partial = None
+        if self.unfinished is not None and tr.text.strip() and not is_junk(tr.text) and not self._asking.is_set():
+            try:
+                if self.unfinished(tr.text):
+                    v.hold(self.hold_ms)
+                    self._emit("hold", tr.text)
+                    return
+            except Exception as e:
+                self._emit("error", f"unfinished: {e}")
+        if tr.text.strip() and tr.confidence >= getattr(self.stt, "threshold", 0.0):
+            self._partial = ((v.speech_frame + 1) * v.frame_s, tr)
+        # unsure: HybridSTT would ask Whisper, so the whole utterance is transcribed when it ends
 
     def attach_backend(self, backend) -> None:
         """Route the backend's speech (the agent's `say` tool) through this session's TTS. Live bug: `say` played
@@ -155,7 +224,7 @@ class VoiceSession:
                 self._game_text(text)
             if handled:
                 return None
-        tr = self.stt.transcribe(main_speaker(audio, sr) if self.trim_speaker else audio, sr)
+        tr = self._transcribe(audio, sr, u.end_s if isinstance(u, Utterance) else None)
         if not tr.text.strip() or is_junk(tr.text):
             self._emit("ignored", (tr, "no words / noise"))
             return None
@@ -179,6 +248,13 @@ class VoiceSession:
         self._emit("transcript", tr)
         self.on_text(tr)
         return tr
+
+    def _transcribe(self, audio: np.ndarray, sr: int, end_s: float | None = None) -> Transcript:
+        partial, self._partial = self._partial, None
+        if partial is not None and end_s is not None and abs(partial[0] - end_s) < 1e-6:
+            return partial[1]   # transcribed at the pause and nothing was said since: the same words
+        self._last_infer = time.monotonic()
+        return self.stt.transcribe(main_speaker(audio, sr) if self.trim_speaker else audio, sr)
 
     def _game_active(self) -> bool:
         return bool(getattr(getattr(self.agent, "game", None), "active", False))

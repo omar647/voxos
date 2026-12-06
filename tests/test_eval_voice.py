@@ -78,3 +78,11 @@ def test_keep_resident_wires_the_loaded_model_memory(monkeypatch):
         raise ValueError("over the system limit")
     fake.set_wired_limit = refuse
     assert keep_resident() == 0
+
+
+def test_with_pauses():
+    from voxos.eval.voice import with_pauses
+    assert with_pauses("open safari and go to github.com", 0.5) == "open safari [[slnc 500]] and go to github.com"
+    assert with_pauses("go to x.com, then mute", 0.4) == "go to x.com, [[slnc 400]] then mute"
+    assert with_pauses("set the volume to 20", 0.5) == "set the [[slnc 500]] volume to 20"
+    assert with_pauses("mute", 0.5) == "mute" and with_pauses("open safari", 0) == "open safari"

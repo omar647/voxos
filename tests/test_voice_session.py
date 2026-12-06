@@ -516,6 +516,67 @@ def test_backend_speech_mutes_the_mic():
     assert tts.spoken == ["I can read text from the screen"] and stt.calls == [] and agent.handled == []
 
 
+def test_unfinished_sentence_keeps_listening_through_a_longer_pause():
+    agent, tts = FakeAgent(), FakeTTS()
+    stt = FakeSTT(["Open.", "Open Safari."])
+    sess = VoiceSession(agent, stt, tts, unfinished=lambda t: t == "Open.")
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6)]))   # past the 350 ms hangover
+    assert agent.handled == [] and sess.vad.in_speech                   # "Open." is not the end
+    assert any(k == "hold" for k, _ in sess.events)
+    feed_all(sess, np.concatenate([tone(0.4), sil(0.8)]))
+    assert sess.wait_idle(2) and agent.handled == ["Open Safari."]
+
+
+def test_unfinished_hold_runs_out():
+    agent, tts = FakeAgent(), FakeTTS()
+    sess = VoiceSession(agent, FakeSTT(["Open the", "Open the"]), tts, unfinished=lambda t: True, hold_ms=800)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6)]))
+    assert sess.vad.in_speech
+    feed_all(sess, sil(0.4))
+    assert sess.wait_idle(2) and agent.handled == ["Open the"]
+
+
+def test_without_unfinished_the_hangover_ends_it():
+    agent = FakeAgent()
+    sess = VoiceSession(agent, FakeSTT(["Open.", "Safari."]), FakeTTS())
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.4), sil(0.6), tone(0.4), sil(0.8)]))
+    assert sess.wait_idle(2) and agent.handled == ["Open.", "Safari."]
+
+
+def test_partial_reused_when_utterance_ends_without_more_speech():
+    agent, tts = FakeAgent(), FakeTTS()
+    stt = FakeSTT(["Search for prices."])
+    sess = VoiceSession(agent, stt, tts)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.8)]))
+    assert sess.wait_idle(2)
+    assert agent.handled == ["Search for prices."] and len(stt.calls) == 1
+
+
+def test_partial_not_used_when_they_go_on():
+    agent = FakeAgent()
+    stt = FakeSTT(["Open the", "Open the notes."])
+    sess = VoiceSession(agent, stt, FakeTTS())
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.25), tone(0.5), sil(0.8)]))
+    assert sess.wait_idle(2) and agent.handled == ["Open the notes."]
+
+
+def test_unsure_partial_is_not_used():
+    class Hybrid:
+        threshold = 0.85
+
+        def __init__(self):
+            self.first = self
+            self.calls = 0
+
+        def transcribe(self, audio, sr=16000):
+            self.calls += 1
+            return Transcript("Open Safari.", confidence=0.5)
+    agent, stt = FakeAgent(), Hybrid()
+    sess = VoiceSession(agent, stt, FakeTTS(), min_confidence=0.0)
+    feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.8)]))
+    assert sess.wait_idle(2) and agent.handled == ["Open Safari."] and stt.calls == 2
+
+
 def test_trim_speaker_cuts_quieter_voices_off_the_ends():
     seen = []
     agent = FakeAgent()
@@ -530,3 +591,16 @@ def test_trim_speaker_cuts_quieter_voices_off_the_ends():
 def test_fillers_inside_a_request_are_not_junk():
     from voxos.voice.stt import is_junk
     assert not is_junk("Um, open Safari.") and not is_junk("Okay, mute.") and is_junk("Um, uh.")
+
+
+def test_keep_warm_runs_a_tiny_inference_when_nothing_ran():
+    stt = FakeSTT(lambda a: "")
+    sess = VoiceSession(FakeAgent(), stt, FakeTTS(), keep_warm_s=0.05)
+    sess._last_infer -= 1
+    feed_all(sess, sil(0.1))
+    assert stt.calls == [8000]
+    feed_all(sess, sil(0.1))
+    assert stt.calls == [8000]              # not again within keep_warm_s
+    off = FakeSTT(lambda a: "")
+    feed_all(VoiceSession(FakeAgent(), off, FakeTTS()), sil(0.2))
+    assert off.calls == []

@@ -456,3 +456,15 @@ def test_simple_llm_plans_are_not_questioned():
     agent, reg = make(None, {"ollama": llm})
     agent.ask = lambda q: pytest.fail("should not ask")
     assert agent.handle("open my notes thing").success
+
+
+# -- unfinished_command (keep listening through a pause) --------------------------------------------------------------
+@pytest.mark.parametrize("text,unfinished", [
+    ("Open.", True), ("Set the volume to", True), ("Open Safari and", True), ("Open the", True), ("Vox.", True),
+    ("Search for", True), ("Open no wait,", True),
+    ("Open Safari.", False), ("Set the volume to 20.", False), ("Vox, open Safari.", False), ("Mute.", False),
+    ("Search for H100 prices.", False), ("Take a screenshot.", False)])
+def test_unfinished_command(text, unfinished):
+    agent, reg = make()
+    assert agent.unfinished_command(text) is unfinished
+    assert reg.calls == []
