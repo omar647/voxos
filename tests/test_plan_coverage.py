@@ -44,3 +44,13 @@ def test_recovery_counts_as_covering():
 
 def test_single_clause_is_never_checked():
     assert uncovered_clauses(R.parse("open safari"), []) == []
+
+
+def test_context_summary_resolves_references_for_the_llm():
+    from voxos.core.context import Context
+    c = Context()
+    c.observe(A("open_app", name="Safari"))
+    c.observe(A("open_app", name="Notes"))
+    s = c.summary()
+    assert '"it" / "that app" = Notes' in s and '"the other one" = Safari' in s
+    assert "References" not in Context().summary()

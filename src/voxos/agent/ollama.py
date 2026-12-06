@@ -49,8 +49,9 @@ Notes:
 - "open a terminal (in folder F) and run C" is ONE new_terminal with "command": C (and "cwd": F); "open another
   terminal and run D" is a second new_terminal. The user wants to see it run. Use run_shell only when you need
   the command's output yourself.
-- "close Safari" / "close it" (right after opening an app) means quit_app on that app; close_tab only when the
-  user says "tab".
+- "close Safari" / "close it" (an app) means quit_app on that app; close_tab only when the user says "tab".
+  "it", "that app" and "the other one" are the apps on the "References" line of the context; "go back to the
+  other one" / "switch back to X" is focus_app on that app (switch_tab is for browser tabs).
 - If an app isn't installed and you use its website instead, still do the rest of the request (e.g. media play)."""
 
 
@@ -205,7 +206,7 @@ class OllamaPlanner:
     name = "ollama"
 
     def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
-                 client: httpx.Client | None = None, timeout: float = 25.0, num_ctx: int = 8192,
+                 client: httpx.Client | None = None, timeout: float = 45.0, num_ctx: int = 8192,
                  keep_alive: str = "15m", max_actions: int = 15):
         self.model = model
         self.host = host.rstrip("/")

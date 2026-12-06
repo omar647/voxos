@@ -263,6 +263,14 @@ class Context:
             for r in list(self.history)[-4:]:
                 tools = ",".join(r.tools[:6]) or "-"
                 lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]")
+        refs = []
+        for said, kind in (('"it" / "that app"', "app"), ('"the other app" / "the other one"', "app"),
+                           ('"that folder" / "there"', "folder"), ('"that page"', "url")):
+            v = self.resolve("the other app" if "other" in said else "that " + kind, kind=kind)
+            if v:
+                refs.append(f"{said} = {_clip(v, 60)}")
+        if refs:     # resolved the way the rules do, so the LLM doesn't guess (it closed a tab for "close it")
+            lines.append("References: " + "; ".join(refs))
         if self.known_folders:
             lines.append("Known project folders: " + "; ".join(self.known_folders[:12]))
         out = "\n".join(lines) or "No prior context."
