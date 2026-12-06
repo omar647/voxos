@@ -171,5 +171,31 @@ def test_quieter_voices_after_the_speaker_stops_end_the_utterance():
 
 def test_relative_end_keeps_a_quiet_room_and_pauses_as_before():
     audio = cat(silence(0.5), tone(0.6), silence(0.25), tone(0.3, amp=0.1), silence(1.0))
-    segs = EnergyVAD().segments(audio)
-    assert len(segs) == 1 == len(EnergyVAD(end_drop_db=None).segments(audio)) and segs[0][1] > 1.5   # soft word kept
+    us = EnergyVAD().feed(audio)
+    assert len(us) == 1 == len(EnergyVAD(end_drop_db=None).segments(audio))
+    assert us[0].start_s - 0.2 + us[0].audio.size / SR > 1.65                  # the soft word is in the audio
+
+
+def test_main_speaker_keeps_speaker_cuts_room():
+    from voxos.voice.vad import main_speaker
+    room = 0.3 * 10 ** (-12 / 20)
+    x = cat(tone(1.0, amp=room), tone(0.8), tone(1.5, amp=room))
+    y = main_speaker(x)
+    assert 0.8 * SR <= y.size <= (0.8 + 0.2 + 0.35 + 0.25) * SR
+
+
+def test_main_speaker_leaves_silence_and_quiet_tails_alone():
+    from voxos.voice.vad import main_speaker
+    x = cat(silence(0.5), tone(0.8), silence(0.8))
+    assert main_speaker(x).size == x.size        # nothing but silence around the speaker: unchanged
+    soft = cat(silence(0.2), tone(0.8), tone(0.3, amp=0.3 * 10 ** (-14 / 20)), silence(0.4))
+    assert main_speaker(soft).size == soft.size  # the speaker trailing off inside the end pad is kept
+    assert main_speaker(tone(0.1)).size == int(0.1 * SR)
+
+
+def test_level_window_ends_on_room_voices():
+    room = 0.3 * 10 ** (-10 / 20)                # other voices 10 dB under the speaker: pass the 12 dB frame test
+    audio = cat(silence(0.3), tone(1.0), tone(3.0, f=170, amp=room), silence(0.5))
+    held = EnergyVAD(end_drop_db=12, level_window_ms=0, level_decay_db_s=3).segments(audio)    # the old rule
+    quick = EnergyVAD().segments(audio)
+    assert held[0][1] > 4.0 and len(quick) >= 1 and quick[0][1] < 1.5

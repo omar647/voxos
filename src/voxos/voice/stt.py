@@ -18,12 +18,17 @@ DEFAULT_VOCAB = ("Vox", "VoxOS", "Terminal", "Safari", "Chrome", "Notes", "Finde
 # Whisper's stock output on noise, breath or a click when there are no words
 HALLUCINATIONS = {"you", "thank you", "thanks for watching", "thank you for watching", "bye", "uh", "um", "hmm", "so",
                   "okay", "the end", "subtitles by the amara.org community"}
+# Fillers alone are not a request. Parakeet says "Mm-hmm." / "'Kay." on a short burst of fan noise (harness: once
+# utterances are trimmed to the main speaker, 6 of 46 noise-only clips).
+FILLERS = {"uh", "um", "umm", "hmm", "hm", "mm", "mmm", "mhm", "mmhmm", "kay", "okay", "ah", "oh"}
 
 
 def is_junk(text: str) -> bool:
     """True for a transcript with no words ('!', '...') or a stock Whisper hallucination ('Thank you.')."""
     t = re.sub(r"[^\w\s']", "", text).strip().lower()
-    return not re.search(r"[a-z0-9]", t) or t in HALLUCINATIONS
+    if not re.search(r"[a-z0-9]", t) or t in HALLUCINATIONS:
+        return True
+    return all(w.strip("'") in FILLERS for w in t.split())
 
 
 def split_joined(text: str, vocabulary: Iterable[str]) -> str:

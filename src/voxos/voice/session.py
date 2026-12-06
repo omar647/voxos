@@ -26,7 +26,7 @@ from voxos.agent.loop import is_cancel_phrase
 from voxos.core.types import Transcript
 from voxos.voice.stt import is_junk
 from voxos.voice.wake import strip_wake_word  # noqa: F401  (re-exported)
-from voxos.voice.vad import EnergyVAD, Utterance
+from voxos.voice.vad import EnergyVAD, Utterance, main_speaker
 
 _YES = re.compile(r"\b(yes|yeah|yep|yup|sure|ok|okay|do it|go ahead|confirm|please do|correct|affirmative|send it)\b")
 _NO = re.compile(r"\b(no|nope|don'?t|cancel|stop|never ?mind|negative|wait)\b")
@@ -44,8 +44,11 @@ class VoiceSession:
                  push_to_talk: Callable[[], bool] | None = None, on_event: Callable[[str, Any], None] | None = None,
                  ask_timeout: float = 20.0, min_confidence: float = 0.3, game_listener=None,
                  full_duplex: bool = False, echo_tail_s: float = 0.4,
-                 wake_words: bool = False, follow_up_s: float = 8.0, clock: Callable[[], float] | None = None):
+                 wake_words: bool = False, follow_up_s: float = 8.0, clock: Callable[[], float] | None = None,
+                 trim_speaker: bool = True):
         self.agent = agent
+        # Before recognition, cut other voices off the ends of the utterance (vad.main_speaker)
+        self.trim_speaker = trim_speaker
         self.game_listener = game_listener   # voice/game_listener.py: streams moves in game mode (Vosk)
         # Half duplex by default: on laptop speakers the mic hears VoxOS's own voice ("Should I...?" came back as the
         # answer to its own question). So the mic is ignored while it speaks and for echo_tail_s after. full_duplex
@@ -152,7 +155,7 @@ class VoiceSession:
                 self._game_text(text)
             if handled:
                 return None
-        tr = self.stt.transcribe(audio, sr)
+        tr = self.stt.transcribe(main_speaker(audio, sr) if self.trim_speaker else audio, sr)
         if not tr.text.strip() or is_junk(tr.text):
             self._emit("ignored", (tr, "no words / noise"))
             return None

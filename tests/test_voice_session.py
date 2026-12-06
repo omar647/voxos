@@ -275,7 +275,8 @@ def test_rapid_utterances_are_never_dropped():
     assert agent.handled == [f"move {i}" for i in range(5)]
 
 
-@pytest.mark.parametrize("junk", ["!", "...", " ", "Thank you.", "you", "Thanks for watching!"])
+@pytest.mark.parametrize("junk", ["!", "...", " ", "Thank you.", "you", "Thanks for watching!", "Mm-hmm.", "'Kay.",
+                                  "Hmm. Mm."])
 def test_whisper_junk_is_ignored(junk):
     """Noise came back from Whisper as '!' and was sent to the planner, which asked 'could you clarify?'."""
     agent = FakeAgent()
@@ -513,3 +514,19 @@ def test_backend_speech_mutes_the_mic():
     time.sleep(0.05)
     feed_all(sess, np.concatenate([sil(0.3), tone(0.6), sil(0.6)]))
     assert tts.spoken == ["I can read text from the screen"] and stt.calls == [] and agent.handled == []
+
+
+def test_trim_speaker_cuts_quieter_voices_off_the_ends():
+    seen = []
+    agent = FakeAgent()
+    stt = FakeSTT(lambda a: seen.append(a.size) or "Open Safari.")
+    room = 0.3 * 10 ** (-12 / 20)
+    audio = np.concatenate([tone(1.0, room), tone(0.8), tone(1.0, room), sil(0.6)])
+    VoiceSession(agent, stt, FakeTTS(), trim_speaker=False).run(chunked(audio, 320))
+    VoiceSession(agent, stt, FakeTTS()).run(chunked(audio, 320))
+    assert seen[1] < seen[0] - SR                # about a second of the other voices is gone
+
+
+def test_fillers_inside_a_request_are_not_junk():
+    from voxos.voice.stt import is_junk
+    assert not is_junk("Um, open Safari.") and not is_junk("Okay, mute.") and is_junk("Um, uh.")

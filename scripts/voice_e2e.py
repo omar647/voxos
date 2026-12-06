@@ -130,7 +130,7 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline) -> dic
     agent, backend = cli.make_agent(agent_args(a.planner), confirm=lambda *x, **k: True, ask=lambda q: None,
                                     on_event=agent_event, setup=task.setup if task else {})
     session = VoiceSession(agent, stt, FakeTTS(), vad=EnergyVAD(end_drop_db=a.vad_end_drop), on_event=session_event,
-                           wake_words=False)
+                           wake_words=False, trim_speaker=a.trim)
     session.attach_backend(backend)
     before = backend.snapshot()
     pos = {"frame": -1, "start": 0.0}
@@ -321,6 +321,8 @@ def main(argv=None) -> int:
     p.add_argument("--force-second", action="store_true", help="always run the Whisper second pass")
     p.add_argument("--vad-end-drop", type=lambda v: None if v == "off" else float(v), default=EnergyVAD().end_drop_db,
                    help="EnergyVAD end_drop_db (dB under the speaker that counts as the speaker gone), or 'off'")
+    p.add_argument("--no-trim", dest="trim", action="store_false", help="don't cut other voices off the utterance's "
+                   "ends (VoiceSession trim_speaker)")
     p.add_argument("--json", help="write per-clip rows here")
     p.add_argument("--out", default=str(ROOT / "docs" / "VOICE_E2E.md"))
     p.add_argument("--no-write", action="store_true")
@@ -375,7 +377,7 @@ def main(argv=None) -> int:
             th.stop.set()
     load = ", ".join(n for n, on in [("Ollama qwen2.5:7b " + ("loading cold, then generating" if a.ollama_cold else "generating"), a.ollama_load), ("MLX router thread", a.router_load),
                                      (f"{a.idle:.0f} s idle between clips", a.idle), ("non-main feed thread", a.feed_thread),
-                                     ("Whisper pass forced", a.force_second),
+                                     ("Whisper pass forced", a.force_second), ("no speaker trim", not a.trim),
                                      ("relative end-of-speech off", a.vad_end_drop is None),
                                      ("speech models wired", a.wired)] if on) or "none"
     speech = [r for r in rows if r["cond"] != "noise"]
