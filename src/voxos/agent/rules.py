@@ -55,6 +55,26 @@ SITES = {
     "chatgpt": "https://chatgpt.com", "chat gpt": "https://chatgpt.com", "perplexity": "https://www.perplexity.ai",
     "gemini": "https://gemini.google.com", "claude": "https://claude.ai", "claude.ai": "https://claude.ai",
 }
+# a site's own search, for "open youtube and search for X" / "search amazon for X" (said literally: on that site)
+SITE_SEARCH = {
+    "youtube.com": "https://www.youtube.com/results?search_query={q}", "amazon.com": "https://www.amazon.com/s?k={q}",
+    "wikipedia.org": "https://en.wikipedia.org/w/index.php?search={q}",
+    "reddit.com": "https://www.reddit.com/search/?q={q}", "github.com": "https://github.com/search?q={q}",
+    "x.com": "https://x.com/search?q={q}", "netflix.com": "https://www.netflix.com/search?q={q}",
+    "linkedin.com": "https://www.linkedin.com/search/results/all/?keywords={q}",
+    "news.ycombinator.com": "https://hn.algolia.com/?q={q}", "google.com": "https://www.google.com/search?q={q}",
+}
+
+
+def site_search_url(site_url: str, query: str) -> str | None:
+    """The search page of the site at site_url for query, if it has a known one."""
+    from urllib.parse import quote_plus, urlparse
+    host = (urlparse(site_url if "//" in site_url else "https://" + site_url).hostname or "").lower()
+    host = host[4:] if host.startswith("www.") else host
+    tpl = SITE_SEARCH.get(host)
+    return tpl.format(q=quote_plus(query)) if tpl else None
+
+
 _NUMBER_WORDS = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8,
                  "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "thirty": 30,
                  "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
@@ -322,6 +342,13 @@ class RulePlanner:
                 raise
             for a in acts:
                 prev = actions[-1] if actions else None
+                if a.tool == "web_search" and prev is not None and prev.tool == "open_url" \
+                        and not prev.args.get("browser"):
+                    url = site_search_url(str(prev.args.get("url", "")), a.args["query"])
+                    if url:     # "open youtube and search for X": search on YouTube, as said
+                        actions[-1] = Action("open_url", {"url": url}, why=f"{prev.why}; {a.why}")
+                        ctx.observe(actions[-1])
+                        continue
                 if (a.tool in ("run_shell", "new_terminal") and a.args.get("command") and prev is not None
                         and prev.tool == "new_terminal" and not prev.args.get("command")
                         and a.args.get("cwd") in (None, prev.args.get("cwd"))):
@@ -340,7 +367,31 @@ class RulePlanner:
                 ctx.observe(a)
         if not actions and not notes:
             raise Escalate("nothing to do")
-        return Plan(actions=actions, source=self.name, utterance=utterance, notes=notes)
+        return Plan(actions=self._in_app(utterance, actions), source=self.name, utterance=utterance, notes=notes)
+
+    def _in_app(self, utterance: str, actions: list[Action]) -> list[Action]:
+        """'in notes, type buy milk': the leading 'in <app>' says where the rest happens. The router often drops it
+        (it read "in notes" as a confirm), and typing then went to whatever was in front. Focus the app first; in a
+        browser, open the pages there."""
+        m = re.match(r"^\s*(?:in|inside|over in)\s+(?:the\s+)?(\w+(?:\s\w+){0,2}?)(?:\s+app)?\s*(?:,|\s(?=\w))",
+                     utterance, re.I)
+        if not m or not actions:
+            return actions
+        low = m.group(1).lower()
+        if low not in APP_ALIASES and not any(low == a.lower() for a in DEFAULT_APPS):
+            return actions
+        app = canonical_app(m.group(1), self.installed)
+        first = actions[0]
+        if app == "Terminal" or (first.tool in ("open_app", "focus_app") and first.args.get("name") == app):
+            return actions
+        if app in BROWSERS:
+            return [Action(a.tool, {**a.args, "browser": app}, why=a.why, id=a.id)
+                    if a.tool == "open_url" and not a.args.get("browser") else a for a in actions]
+        if not any(a.tool in ("type_text", "press_keys", "click_text", "click", "set_field", "hold_keys")
+                   for a in actions):
+            return actions
+        return [Action("open_app", {"name": app}, why=f"in {app}"),     # launches it or brings it forward
+                Action("wait", {"seconds": 1.0}, why="let it come forward")] + actions
 
     def replan(self, utterance: str, history: list[StepResult], context, tools=None) -> Plan | None:
         return None   # rules never react to observations; the agent escalates to an LLM on failure
@@ -399,6 +450,14 @@ class RulePlanner:
                 q = ctx.resolve(q, kind="query")
             if not q:
                 raise Escalate("search without a query")
+            m = re.search(r"^(?:search|look up|find)\s+(?P<a>[\w.]+(?:\s[\w.]+)?)\s+for\b|"
+                          r"\b(?:on|in)\s+(?P<b>[\w.]+(?:\s[\w.]+)?)$", c.text.strip(" .?!"), re.I)
+            site = (m.group("a") or m.group("b")).lower() if m else ""
+            if site in SITES and m.group("b"):
+                q = re.sub(rf"\s+(?:on|in)\s+{re.escape(site)}$", "", q.strip(), flags=re.I)
+            url = site_search_url(SITES[site], q.strip()) if site in SITES else None
+            if url:             # "search youtube for X", "look up X on amazon": that site's search
+                return [A("open_url", url=url)]
             return [A("web_search", query=q.strip())]
         if i == "volume_set":
             level = parse_level(c.slot("level"))
@@ -508,8 +567,8 @@ class RulePlanner:
             app = self._app(c.slot("app"), ctx, required=False) if c.slot("app") else None
             if not target and app and re.fullmatch(r"\W*(?:in|inside|on|over in)\s+(?:the\s+)?\w+(?:\s+app)?\W*", c.text, re.I):
                 # "in mail, click new message": the router cut "in mail" off as its own clause; it names the app
-                # the next step happens in
-                return [A("focus_app", name=app)]
+                # the next step happens in (open_app: brings it forward, or launches it if it isn't running)
+                return [A("open_app", name=app)]
             if target and re.fullmatch(r"(?:the\s+)?(?:address|url|location|search)\s+(?:bar|field|box)", target, re.I):
                 browser = app or (ctx.frontmost if ctx.frontmost in BROWSERS else None)
                 if browser in BROWSERS:

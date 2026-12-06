@@ -396,7 +396,7 @@ def test_in_app_clause_and_address_bar(rp):
     text = "in mail, click new message"
     p = rp.plan(text, rr(text, clause("in mail", "click", app="mail"),
                          clause("click new message", "click", target="new message")), Context(), None)
-    assert calls(p) == [("focus_app", {"name": "Mail"}), ("click_text", {"target": "new message"})]
+    assert calls(p) == [("open_app", {"name": "Mail"}), ("click_text", {"target": "new message"})]
     assert calls(plan1(rp, "click", "click the address bar in safari", target="address bar", app="safari")) == [
         ("focus_app", {"name": "Safari"}), ("press_keys", {"keys": "cmd+l"})]
 

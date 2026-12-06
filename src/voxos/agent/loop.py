@@ -64,6 +64,9 @@ def apply_correction(text: str) -> str:
     return " ".join(bw[: len(bw) - len(aw)] + aw)
 
 
+_OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.*?)\s*,?\s+(?:and then|and|then)\s+"
+                       r"(?P<tail>\w.*)$", re.I)
+
 LLM_ORDER = ("claude", "ollama")
 MODES = ("auto", "rules", "ollama", "claude")
 
@@ -242,6 +245,15 @@ class Agent:
             span = next((s for s in c.slots if s.label == "app" and s.end > 0), None)
             rest = c.text[span.end:].strip(" ,.") if span is not None and c.intent in ("open_app", "switch_app",
                                                                                          "quit_app") else ""
+            m = _OPEN_AND.match(c.text) if not rest else None
+            if m and c.intent not in ("open_app", "open_url", "switch_app") and looks_like_request(m.group("tail")):
+                # "go to github and click explore" came back as one click clause: the opening is its own step
+                parts = [self.router.parse(m.group("head")), self.router.parse(m.group("tail"))]
+                if all(p.clauses and all(x.intent not in ("unknown", "complex") and x.confidence >= 0.8
+                                         for x in p.clauses) for p in parts):
+                    out.extend(x for p in parts for x in p.clauses)
+                    changed = True
+                    continue
             if rest and len(rest.split()) >= 2 and looks_like_request(rest):
                 more = self.router.parse(rest)
                 if more.clauses and all(m.intent not in ("unknown", "complex") for m in more.clauses):

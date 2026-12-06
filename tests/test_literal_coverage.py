@@ -1,0 +1,42 @@
+"""Literal steps: what was said, in order, where it was said ("open youtube and search for X" searches YouTube)."""
+
+import pytest
+
+from voxos import cli
+from voxos.agent.loop import Agent
+from voxos.agent.rules import RulePlanner
+from voxos.eval.benchmark import BENCH_FOLDERS, sim_setup
+
+ROUTER = cli.make_router()
+
+
+def plan(said):
+    b = cli.make_backend("sim", sim_setup({}))
+    reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: True)
+    r = Agent(router=ROUTER, planners={"rules": RulePlanner(folders=BENCH_FOLDERS)}, registry=reg,
+              mode="rules").handle(said)
+    return [(s.action.tool, s.action.args) for s in r.steps if s.action.tool != "wait"]
+
+
+@pytest.mark.parametrize("said,want", [
+    ("open youtube and search for lofi beats",
+     [("open_url", {"url": "https://www.youtube.com/results?search_query=lofi+beats"})]),
+    ("search youtube for lofi beats", [("open_url", {"url": "https://www.youtube.com/results?search_query=lofi+beats"})]),
+    ("look up usb c cables on amazon", [("open_url", {"url": "https://www.amazon.com/s?k=usb+c+cables"})]),
+    ("go to reddit and search for mechanical keyboards",
+     [("open_url", {"url": "https://www.reddit.com/search/?q=mechanical+keyboards"})]),
+    ("search for things to do in paris", [("web_search", {"query": "things to do in paris"})]),
+    ("open chrome and search for rust docs", [("open_app", {"name": "Google Chrome"}),
+                                              ("web_search", {"query": "rust docs"})]),
+    ("open safari, go to github and click sign in", [("open_app", {"name": "Safari"}),
+                                                     ("open_url", {"url": "https://github.com"}),
+                                                     ("click_text", {"target": "sign in"})]),
+    ("in notes type buy milk", [("open_app", {"name": "Notes"}), ("type_text", {"text": "buy milk"})]),
+    ("in notes, press cmd n", [("open_app", {"name": "Notes"}), ("press_keys", {"keys": "cmd+n"})]),
+    ("in safari open github.com", [("open_url", {"url": "https://github.com", "browser": "Safari"})]),
+    ("open notes then safari then mail", [("open_app", {"name": "Notes"}), ("open_app", {"name": "Safari"}),
+                                          ("open_app", {"name": "Mail"})]),
+    ("open notes and type hello world", [("open_app", {"name": "Notes"}), ("type_text", {"text": "hello world"})]),
+])
+def test_literal(said, want):
+    assert plan(said) == want
