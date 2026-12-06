@@ -203,3 +203,25 @@ def test_fixup_start_claude_inherits_terminal_cwd():
 def test_ui_path_normalized(raw, clean):
     a, err = validate_action("click", {"app": "Music", "path": raw})
     assert err is None and a.args["path"] == clean
+
+
+def _ps_planner(loaded, record):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps":
+            return httpx.Response(200, json={"models": loaded})
+        record.append((request.url.path, json.loads(request.content or b"{}")))
+        return httpx.Response(200, json={"done": True})
+    return OllamaPlanner(client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+
+def test_ensure_loaded_loads_with_the_chat_context_size():
+    """Loading bare (Ollama's default context) made the chat at num_ctx load the model a second time."""
+    rec = []
+    _ps_planner([], rec)._ensure_loaded()
+    assert rec == [("/api/generate", {"model": "qwen2.5:7b", "keep_alive": "15m", "options": {"num_ctx": 8192}})]
+    rec = []
+    _ps_planner([{"name": "qwen2.5:7b", "context_length": 4096}], rec)._ensure_loaded()
+    assert rec and rec[0][1]["options"] == {"num_ctx": 8192}          # loaded with another context: reload now
+    rec = []
+    _ps_planner([{"name": "qwen2.5:7b", "context_length": 8192}], rec)._ensure_loaded()
+    assert rec == []

@@ -44,7 +44,8 @@ class EnergyVAD:
     def __init__(self, sample_rate: int = 16000, frame_ms: int = 20, margin_db: float = 12.0,
                  min_energy_db: float = -45.0, zcr_max: float = 0.30, min_speech_ms: int = 100,
                  hangover_ms: int = 350, preroll_ms: int = 200, max_utterance_s: float = 20.0,
-                 floor_rise: float = 0.02):
+                 floor_rise: float = 0.02, end_drop_db: float | None = 12.0, end_quiet_ms: int = 600,
+                 level_decay_db_s: float = 3.0):
         self.sr = sample_rate
         self.frame_len = int(sample_rate * frame_ms / 1000)
         self.frame_s = self.frame_len / sample_rate
@@ -56,6 +57,15 @@ class EnergyVAD:
         self.preroll_frames = max(0, round(preroll_ms / frame_ms))
         self.max_frames = int(max_utterance_s / self.frame_s)
         self.floor_rise = floor_rise
+        # End of speech relative to the speaker: once an utterance is open, end_quiet_ms of frames all more than
+        # end_drop_db under the utterance's own (slowly decaying) peak level also end it. Other people talking
+        # further from the mic are quieter than the speaker but loud enough to pass the absolute test, so without
+        # this the utterance stayed open until the room went quiet (up to max_utterance_s) and the transcript came
+        # seconds late (harness: 6-7 s with chatter continuing). Real silence still ends it after hangover_ms, so
+        # a quiet room behaves as before. end_drop_db=None turns this off.
+        self.end_drop_db = end_drop_db
+        self.quiet_frames = max(1, round(end_quiet_ms / frame_ms))
+        self.level_decay = level_decay_db_s * self.frame_s
         self.reset()
 
     def reset(self) -> None:
@@ -69,6 +79,8 @@ class EnergyVAD:
         self._start_frame = 0
         self._last_speech_frame = 0
         self._silence = 0
+        self._quiet = 0
+        self._level_db = -100.0
 
     def abort(self) -> None:
         """Drop any utterance in progress (and the pre-roll) but keep the learned noise floor."""
@@ -110,6 +122,13 @@ class EnergyVAD:
     def _step(self, frame: np.ndarray) -> Utterance | None:
         speech = self.is_speech(frame)
         self._track_floor(frame, speech)
+        loud = speech
+        if self.end_drop_db is not None and speech:
+            db = frame_features(frame)[0]
+            self._level_db = max(self._level_db - self.level_decay, db)
+            loud = db >= self._level_db - self.end_drop_db
+        elif not self._in_speech:
+            self._level_db = -100.0
         idx = self._t
         self._t += 1
         if not self._in_speech:
@@ -122,15 +141,23 @@ class EnergyVAD:
                 self._frames = list(self._pre)       # pre-roll + the onset frames
                 self._pre.clear()
                 self._silence = 0
+                self._quiet = 0
                 self._cand = 0
             return None
         self._frames.append(frame)
         if speech:
-            self._last_speech_frame = idx
             self._silence = 0
         else:
             self._silence += 1
-        if self._silence >= self.hangover_frames or (idx - self._start_frame) >= self.max_frames:
+        if loud:
+            self._last_speech_frame = idx
+            # a stray loud frame from the room only takes back a little; the speaker's own speech (dense loud
+            # frames) brings the count back to zero within a few frames
+            self._quiet = max(0, self._quiet - 3)
+        else:
+            self._quiet += 1
+        if (self._silence >= self.hangover_frames or self._quiet >= self.quiet_frames
+                or (idx - self._start_frame) >= self.max_frames):
             return self._close()
         return None
 

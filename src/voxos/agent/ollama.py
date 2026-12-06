@@ -237,17 +237,32 @@ class OllamaPlanner:
 
     def _ensure_loaded(self) -> None:
         """Load the model into memory first, with its own time allowance. Live: a cold 4.7 GB load plus planning
-        ran past the 25 s planning timeout ("ollama unreachable ... timed out")."""
+        ran past the 25 s planning timeout ("ollama unreachable ... timed out").
+
+        Load it with the same num_ctx the chat uses: Ollama reloads a model whose context size differs, so loading
+        it bare (default 4096) made the chat at 8192 load it a second time. A model load also stalls GPU work in
+        other processes for its whole duration: speech recognition took 8-30 s instead of 0.1 s while one ran
+        (docs/VOICE_E2E.md), so every avoidable load matters."""
         try:
             r = self.client.get(f"{self.host}/api/ps", timeout=3.0)
-            names = [m.get("name", "") for m in r.json().get("models", [])]
-            if any(n == self.model or n.split(":")[0] == self.model.split(":")[0] and n.startswith(self.model)
-                   for n in names):
-                return
-            self.client.post(f"{self.host}/api/generate", json={"model": self.model, "keep_alive": self.keep_alive},
+            for m in r.json().get("models", []):
+                n = m.get("name", "")
+                if n == self.model or n.split(":")[0] == self.model.split(":")[0] and n.startswith(self.model):
+                    ctx = m.get("context_length")
+                    if not ctx or int(ctx) == self.num_ctx:
+                        return
+            self.client.post(f"{self.host}/api/generate", json={"model": self.model, "keep_alive": self.keep_alive,
+                                                                "options": {"num_ctx": self.num_ctx}},
                              timeout=120.0)
         except Exception:
             pass
+
+    def warm(self) -> bool:
+        """Load the model now (before listening), so the load doesn't land in the middle of a conversation."""
+        if not self.available():
+            return False
+        self._ensure_loaded()
+        return True
 
     def _chat(self, messages: list[dict]) -> str:
         self._ensure_loaded()

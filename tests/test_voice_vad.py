@@ -153,3 +153,23 @@ def test_frame_sizes(frame_ms):
     audio = cat(silence(0.5), tone(0.7), silence(0.7))
     segs = EnergyVAD(frame_ms=frame_ms).segments(audio)
     assert len(segs) == 1 and close(segs[0][0], 0.5) and close(segs[0][1], 1.2)
+
+
+def test_quieter_voices_after_the_speaker_stops_end_the_utterance():
+    """Other people talking further from the mic kept the utterance open until the room went quiet, so the
+    transcript came seconds after the speaker stopped. Voices 18 dB under the speaker now end it."""
+    room = tone(4.0, f=150.0, amp=0.3 * 10 ** (-18 / 20))
+    audio = cat(silence(0.5), tone(1.0, amp=0.3) + room[:SR], room[SR:], silence(0.5))
+    old = EnergyVAD(end_drop_db=None)
+    assert len(old.feed(audio)) == 1 and old.segments(audio)[0][1] > 3.9      # held open by the room
+    v, fired = EnergyVAD(), []
+    for i, f in enumerate(chunked(audio, 320)):
+        if v.feed(f):
+            fired.append((i + 1) * 320 / SR)
+    assert fired and 1.5 < fired[0] < 2.3                                     # ~0.6 s after the speaker stopped
+
+
+def test_relative_end_keeps_a_quiet_room_and_pauses_as_before():
+    audio = cat(silence(0.5), tone(0.6), silence(0.25), tone(0.3, amp=0.1), silence(1.0))
+    segs = EnergyVAD().segments(audio)
+    assert len(segs) == 1 == len(EnergyVAD(end_drop_db=None).segments(audio)) and segs[0][1] > 1.5   # soft word kept

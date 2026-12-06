@@ -130,8 +130,14 @@ class ParakeetSTT:
 
     def _load(self):
         if self._m is None:
+            import mlx.core as mx
             from parakeet_mlx import from_pretrained   # lazy: optional dependency
-            self._m = from_pretrained(self.model)
+            m = from_pretrained(self.model)
+            # Materialise the weights now. Loaded weights are lazy and tied to the loading thread's stream, so a
+            # model loaded (or warmed up) on one thread failed on another with "There is no Stream(cpu, 1) in
+            # current thread" (VoiceSession transcribes on whichever thread feeds it audio).
+            mx.eval(m.parameters())
+            self._m = m
         return self._m
 
     def warmup(self) -> None:
@@ -182,6 +188,18 @@ class HybridSTT:
             return tr
         self.second_passes += 1
         return self.second.transcribe(audio, sample_rate)
+
+
+def keep_resident(margin: float = 1.1) -> int:
+    """Ask macOS to keep the loaded MLX models' memory resident (wired) so it isn't paged out or compressed while
+    the mic waits; returns the wired limit in bytes (0 if unsupported). Call after the models are warmed up."""
+    try:
+        import mlx.core as mx
+        n = int(mx.get_active_memory() * margin)
+        mx.set_wired_limit(n)
+        return n
+    except Exception:
+        return 0
 
 
 def make_stt(model: str, vocabulary: Iterable[str] = DEFAULT_VOCAB):

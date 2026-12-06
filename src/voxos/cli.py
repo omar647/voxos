@@ -379,6 +379,16 @@ def cmd_listen(args) -> int:
     stt = make_stt(stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:15]])))
     pr.p("Loading speech model...")
     stt.warmup()
+    ollama = getattr(agent, "planners", {}).get("ollama")
+    if ollama is not None and hasattr(ollama, "warm"):
+        # load the LLM now: a model load stalls speech recognition for its whole duration (8-30 s measured), so it
+        # must not happen while someone is talking (docs/VOICE_E2E.md)
+        pr.p(f"Loading {getattr(ollama, 'model', 'the Ollama model')}...")
+        ollama.warm()
+    # Keep the speech models resident: on a busy 16 GB Mac, macOS compressed/paged their memory between utterances
+    # and a transcription then took 3-36 s instead of 0.4 s (harness: 16/193 clips over 5 s before, 0 after).
+    from voxos.voice.stt import keep_resident
+    keep_resident()
     vad = EnergyVAD()
     listener = None
     if getattr(agent, "game", None) is not None and not args.no_vosk:
