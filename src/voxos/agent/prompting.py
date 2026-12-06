@@ -150,6 +150,9 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
         except (TypeError, ValueError):
             return None, f"{tool}: argument {k!r} should be {t}"
         clean[k] = v
+    if isinstance(clean.get("browser"), str) and clean["browser"].strip().lower() in (
+            "", "default", "default browser", "the default browser", "none", "any", "browser", "system default"):
+        del clean["browser"]            # "browser": "default" means the default browser: leave it out
     if tool in ("click", "set_field") and isinstance(clean.get("path"), str):
         clean["path"] = normalize_ui_path(clean["path"])
     missing = [r for r in spec.required if r not in clean or clean[r] in ("", None)]

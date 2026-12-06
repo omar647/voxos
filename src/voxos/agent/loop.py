@@ -375,7 +375,8 @@ class Agent:
                         break           # live: the same "Could you provide more details?" six times in a row
                     asked[q] = 1
                 t = self.clock()
-                step = self._execute(action)
+                guess = self._guessed_path(action, steps) if pname not in ("rules", "replay", "game") else None
+                step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
                 self._emit("step", step)
@@ -419,6 +420,25 @@ class Agent:
         if plans and plans[0].notes == "cancel" and not steps:
             reply = "Okay."
         return self._finish(tr, router, plans, steps, reply, success, t0, timings)
+
+    @staticmethod
+    def _guessed_path(action: Action, steps: list[StepResult]) -> str | None:
+        """An LLM's click/set_field on a path id it never read this turn is a guess (the local model clicked '0/1/1'
+        in Music without reading it, and pressed something else). It fails with a hint instead, so the replan
+        reads the app first. A label as path is fine (the registry finds the element)."""
+        if action.tool not in ("click", "set_field"):
+            return None
+        app, path = str(action.args.get("app", "")).lower(), str(action.args.get("path", "")).strip()
+        if not re.fullmatch(r"\d+(?:/\d+)*", path):
+            return None
+        for s in reversed(steps):
+            if s.action.tool in ("click", "set_field") and s.ok and str(s.action.args.get("app", "")).lower() == app \
+                    and s.action.tool == "click":
+                break                    # a press may change the tree: paths read before it are stale
+            if s.action.tool == "read_ui" and s.ok and str(s.action.args.get("app", "")).lower() == app:
+                return None
+        return (f"{action.tool}: {action.args.get('app')} wasn't read this turn, so path {path!r} is a guess; "
+                f"call read_ui on it first, or pass the element's label as path")
 
     @staticmethod
     def _success(plans, steps, cancelled, limit_hit, done_summary) -> bool:

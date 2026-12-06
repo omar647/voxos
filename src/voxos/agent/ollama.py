@@ -52,6 +52,8 @@ Notes:
 - "close Safari" / "close it" (an app) means quit_app on that app; close_tab only when the user says "tab".
   "it", "that app" and "the other one" are the apps on the "References" line of the context; "go back to the
   other one" / "switch back to X" is focus_app on that app (switch_tab is for browser tabs).
+- A search or address field does nothing until Return: after set_field / type_text into one to search or go
+  somewhere, press_keys "return".
 - If an app isn't installed and you use its website instead, still do the rest of the request (e.g. media play)."""
 
 

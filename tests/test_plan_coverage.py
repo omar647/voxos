@@ -54,3 +54,11 @@ def test_context_summary_resolves_references_for_the_llm():
     s = c.summary()
     assert '"it" / "that app" = Notes' in s and '"the other one" = Safari' in s
     assert "References" not in Context().summary()
+
+
+def test_default_browser_argument_is_dropped():
+    from voxos.agent.prompting import validate_action
+    a, err = validate_action("open_url", {"url": "https://spotify.com", "browser": "default"})
+    assert err is None and a.args == {"url": "https://spotify.com"}
+    a, _ = validate_action("open_url", {"url": "https://x.com", "browser": "Safari"})
+    assert a.args["browser"] == "Safari"
