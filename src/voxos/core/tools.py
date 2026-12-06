@@ -39,7 +39,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              {"app": S, "max_depth": I}, ("app",), Risk.SAFE, observes=True),
     ToolSpec("click", "Press a UI element by its path from the latest read_ui of that app.",
              {"app": S, "path": S}, ("app", "path"), Risk.MODERATE),
-    ToolSpec("set_field", "Set the value of a text field by path from the latest read_ui.",
+    ToolSpec("set_field", "Set the value of a text field by path from the latest read_ui (or by its label, "
+             "e.g. 'To').",
              {"app": S, "path": S, "value": S}, ("app", "path", "value"), Risk.MODERATE),
     ToolSpec("type_text", "Type text into the focused element of the frontmost app.", {"text": S}, ("text",),
              Risk.MODERATE),

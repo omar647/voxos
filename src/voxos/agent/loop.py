@@ -19,7 +19,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message
-from voxos.agent.literal import click_steps, literal_steps
+from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -532,6 +532,12 @@ class Agent:
         except Exception:
             installed = []
         steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES)
+        if steps is None:
+            try:
+                front = self.registry.backend.frontmost_app()
+            except Exception:
+                front = None
+            steps = field_steps(text, installed, front)
         if steps is None:
             return None
 

@@ -284,6 +284,13 @@ class ToolRegistry:
             return self._finish(action, None, "invalid arguments", "invalid", False,
                                 f"media: action must be play, pause, next or previous (got {args['action']!r})")
 
+        if action.tool in ("click", "set_field") and not re.fullmatch(r"\d+(?:/\d+)*", str(args["path"]).strip()) \
+                and not self.dry_run:
+            try:
+                args = {**args, "path": self._path_for_label(args["app"], str(args["path"]),
+                                                              fields=action.tool == "set_field")}
+            except BackendError as e:
+                return self._finish(action, None, "invalid arguments", "invalid", False, str(e))
         hint = self._hint(action.tool, args)
         redact = ("text", "value") if hint.get("secret") else ()
         decision: Decision = self.policy.decide(Action(action.tool, args, action.why, action.id), hint)
@@ -332,6 +339,28 @@ class ToolRegistry:
                 pass
         return StepResult(action=action, ok=ok, output=output, error=error, skipped=skipped,
                           duration_ms=duration_ms)
+
+    def _path_for_label(self, app: str, label: str, fields: bool) -> str:
+        """A label where a path was expected ("To", "the subject field", "Send"): the one element of the app whose
+        label has every word of it (a text field for set_field, a pressable element for click). Small models pass
+        labels; people name fields by their labels."""
+        root = self.backend.ui_tree(app)
+        self._remember(app, root)
+        want = [w for w in _words(label) if w not in ("the", "a", "an", "field", "box", "text", "input")] or \
+            _words(label)
+        inputs = {"text_field", "text_area", "search_field", "combo_box", "secure_text_field"}
+        nodes = [n for n in root.walk() if n.path and n.enabled and
+                 ((n.role in inputs) if fields else (n.role not in CONTAINER_ROLES and n.role != "static_text"))]
+        exact = [n for n in nodes if _words(n.label) == want]
+        hits = exact or [n for n in nodes if want and all(_has_word(w, _words(n.label)) for w in want)]
+        if len({n.path for n in hits}) == 1:
+            return hits[0].path
+        kind = "text field" if fields else "element"
+        if not hits:
+            names = ", ".join(repr(n.label) for n in nodes if n.label)[:300]
+            raise BackendError(f"no {kind} labelled {label!r} in {app}" + (f" (there is {names})" if names else ""))
+        raise BackendError(f"several {kind}s match {label!r} in {app}: "
+                           + ", ".join(repr(n.label) for n in hits[:5]))
 
     def _cached_node(self, app: str, path: str) -> UINode | None:
         tree = self._trees.get(app.lower())

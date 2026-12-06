@@ -116,3 +116,47 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
             steps.append(Action("wait", {"seconds": 1.5}, why="let the page update"))
         steps.append(Action("click_text", {"target": t}, why=why))
     return steps
+
+
+# "in mail click new message and put bob@example.com in the to field": put the words in the field named, by its label
+_FIELD = re.compile(
+    r"^(?:please\s+)?(?:can you\s+)?(?:in\s+(?P<app>[\w .-]+?)\s*,\s*|in\s+(?P<app1>\w+)\s+)?"
+    r"(?:click(?:\s+on)?\s+(?P<click>.+?)\s*,?\s+(?:and\s+(?:then\s+)?|then\s+))?"
+    r"(?:(?:put|type|enter|write|paste)\s+(?P<value>.+?)\s+(?:in|into)\s+(?:the\s+)?(?P<field>[\w ]+?)|"
+    r"fill\s+in\s+(?:the\s+)?(?P<field2>[\w ]+?)\s+(?:field|box)\s+with\s+(?P<value2>.+?)|"
+    r"set\s+(?:the\s+)?(?P<field3>[\w ]+?)\s+(?:field|box)\s+to\s+(?P<value3>.+?))"
+    r"(?:\s+(?:field|box))?(?:\s+in\s+(?P<app2>[\w .-]+?))?[.!?]*$", re.I)
+
+
+def field_steps(text: str, installed: Iterable[str], frontmost: str | None) -> list[Action] | None:
+    """'put <words> in the <label> field [in <app>]', 'fill in the <label> field with <words>', 'set the <label>
+    field to <words>', optionally after 'in <app>,' and 'click <thing> and': the field is found by its label in the
+    app's accessibility tree (set_field takes a label). Only when 'field' or 'box' is said, so 'type hello in notes'
+    stays typing into an app."""
+    if not re.search(r"\b(?:field|box)\b", text, re.I):
+        return None
+    m = _FIELD.match(text.strip())
+    if not m:
+        return None
+    field = (m.group("field") or m.group("field2") or m.group("field3") or "").strip()
+    value = (m.group("value") or m.group("value2") or m.group("value3") or "").strip().strip('"')
+    if not field or not value:
+        return None
+    apps = {a.lower(): a for a in installed}
+    named = (m.group("app") or m.group("app1") or m.group("app2") or "").strip().lower()
+    named = re.sub(r"^the\s+|\s+app$", "", named)
+    if named and named not in apps:
+        return None
+    app = apps.get(named) or frontmost
+    if not app:
+        return None
+    why = text.strip()
+    steps: list[Action] = []
+    if named:
+        steps.append(Action("focus_app", {"name": app}, why=why))
+    if m.group("click"):
+        target = re.sub(r"^(?:the|on)\s+", "", m.group("click").strip(), flags=re.I)
+        steps += [Action("click_text", {"target": target, "app": app}, why=why),
+                  Action("wait", {"seconds": 1.0}, why="let it open")]
+    steps.append(Action("set_field", {"app": app, "path": field, "value": value}, why=why))
+    return steps
