@@ -206,3 +206,26 @@ def canon(label: str, value: str, norm: Normalizer | None = None) -> str:
 
 
 _DEFAULT = Normalizer()
+
+
+# How a request to VoxOS starts, after fillers and politeness: an imperative verb, a question word, or a command noun
+# ("volume up", "screenshot"). Taken from the openings of the router grammar's requests (grammar.py).
+REQUEST_STARTS = frozenset("""
+open launch start run quit close kill exit go search google look find show bring pull get set turn make crank raise
+lower increase decrease bump boost reduce mute unmute silence play pause resume stop skip next previous back type write
+enter input press hit tap click select push take capture snap screenshot create new jot note add text message tell
+send reply ask email remind read check what what's whats how where when who why which switch focus swap flip change
+put move copy paste scroll reload refresh volume sound brightness help cancel forget nevermind undo minimize hide
+maximize spin fire boot load visit head navigate translate explain compare summarize summarise display list empty
+delete remove save lock restart shut begin continue keep use draft compose call dictate record mark fill sign log
+zoom full split rename duplicate install update download upload share print plus minus louder quieter softer
+""".split())
+_POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|just|please|hey|yo|"
+                     r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\b[\s,.]*)+", re.I)
+
+
+def looks_like_request(text: str) -> bool:
+    """Does `text` start the way a request to VoxOS starts ("open Safari", "can you mute", "volume up")?"""
+    t = _POLITE.sub("", (text or "").strip()).strip()
+    w = re.match(r"[a-z']+", t.lower())
+    return bool(w) and w.group(0) in REQUEST_STARTS

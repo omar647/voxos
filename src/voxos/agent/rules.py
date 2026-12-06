@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Callable, Iterable
 
-from voxos.core.context import Context, is_reference
+from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
 
 
@@ -378,6 +378,11 @@ class RulePlanner:
             return [A("set_volume", delta=step if i == "volume_up" else -step)]
         if i == "mute":
             return [A("set_volume", level=0)]
+        if i == "media_previous":
+            back = re.search(r"\b(?:go|switch|get|take me|flip|jump)\s+back\s+to\s+(.+?)[.!?]*$", c.text, re.I)
+            if back and not re.search(r"\b(?:song|track|tune)\b", back.group(1), re.I):
+                # "go back to the other one": a place to go back to, not the previous track
+                return [A("open_app", name=self._app(back.group(1), ctx, required=True))]
         if i.startswith("media_"):
             verb = i.split("_", 1)[1]
             if re.search(r"\b(?:click|tap|double[- ]click)\b", c.text, re.I) and ctx.frontmost not in MUSIC_APPS:
@@ -392,6 +397,14 @@ class RulePlanner:
         if i == "close_window":
             if re.search(r"\btabs?\b", c.text, re.I):
                 return [A("close_tab")]          # the browser closes its own tab: never Cmd+W into the wrong app
+            if re.search(r"\b(?:quit|exit|kill)\b", c.text, re.I):
+                # "now quit it": quitting is about the app, whatever the router called it
+                return [A("quit_app", name=self._app(None, ctx, required=True, default_last=True))]
+            top = next((e for e in reversed(ctx.entities) if e.kind in _REFERABLE), None)
+            if (re.search(r"\bclose\s+(?:it|that|this)\b", c.text, re.I) and top is not None and top.kind == "app"
+                    and not re.search(r"\bwindows?\b", c.text, re.I)):
+                # "open safari" / "close it": "it" is Safari, and "close Safari" quits it
+                return [A("quit_app", name=top.value)]
             last = ctx.last_app
             # a window: bring the app it belongs to forward first, so Cmd+W can't land in another app
             return ([A("focus_app", name=last)] if last else []) + [A("press_keys", keys="cmd+w")]
@@ -476,7 +489,8 @@ class RulePlanner:
                 # called "The" failed first and only then reached the LLM (14 s, live); go to the LLM directly.
                 raise Escalate(f"{phrase!r} is not an app name")
             if is_reference(phrase) or low in _PLACEHOLDERS:
-                v = ctx.resolve("that app" if low in _PLACEHOLDERS else phrase, kind="app")
+                ref = ("the other app" if "other" in low.split() else "that app") if low in _PLACEHOLDERS else phrase
+                v = ctx.resolve(ref, kind="app")
                 if v:
                     return v
                 raise Escalate(f"can't resolve {phrase!r}")

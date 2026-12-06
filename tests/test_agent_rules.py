@@ -334,3 +334,42 @@ def test_mac_close_tab_uses_the_browser_not_keys():
 
     assert M().close_tab() == "https://www.google.com/search?q=bitcoin in Google Chrome"
     assert scripts[-1] == 'tell application "Google Chrome" to close active tab of front window'
+
+
+def test_other_alone_as_the_app_slot_is_the_other_app(rp):
+    """"switch to the other app": the router's app slot caught only "other"."""
+    ctx = Context()
+    ctx.push("app", "Visual Studio Code")
+    ctx.push("app", "Safari")
+    assert calls(plan1(rp, "switch_app", ctx=ctx, app="other")) == [("open_app", {"name": "Visual Studio Code"})]
+
+
+def test_go_back_to_a_place_is_not_the_previous_track(rp):
+    ctx = Context()
+    ctx.push("app", "Safari")
+    ctx.push("app", "Notes")
+    assert calls(plan1(rp, "media_previous", "go back to the other one", ctx=ctx)) == [("open_app", {"name": "Safari"})]
+    assert calls(plan1(rp, "media_previous", "go back to the last song", ctx=ctx)) == [("media", {"action": "previous"})]
+    assert calls(plan1(rp, "media_previous", "go back", ctx=ctx)) == [("media", {"action": "previous"})]
+
+
+def test_close_it_or_quit_it_after_an_app_quits_that_app(rp):
+    ctx = Context()
+    ctx.push("app", "Music")
+    assert calls(plan1(rp, "close_window", "now quit it", ctx=ctx)) == [("quit_app", {"name": "Music"})]
+    assert calls(plan1(rp, "close_window", "close it", ctx=ctx)) == [("quit_app", {"name": "Music"})]
+    assert calls(plan1(rp, "close_window", "close the window", ctx=ctx)) == [("focus_app", {"name": "Music"}),
+                                                                           ("press_keys", {"keys": "cmd+w"})]
+    ctx.push("url", "https://github.com")         # "it" is now the page: a window/tab, not the app
+    assert calls(plan1(rp, "close_window", "close it", ctx=ctx))[-1] == ("press_keys", {"keys": "cmd+w"})
+
+
+@pytest.mark.parametrize("said,meant", [
+    ("quit slack I mean spotify", "quit spotify"), ("never mind, close it", "close it"),
+    ("open safari, never mind, open notes", "open notes"), ("set the volume to 20 I mean 30", "set the volume to 30"),
+    ("never mind", "never mind"), ("what I mean is nothing", "what I mean is nothing"),
+    ("tell him I mean it", "tell him I mean it"), ("open Safari", "open Safari"),
+])
+def test_spoken_corrections(said, meant):
+    from voxos.agent.loop import apply_correction
+    assert apply_correction(said) == meant

@@ -34,6 +34,36 @@ _CANCEL = re.compile(
     r"quit it|enough|that'?s enough|shut up|be quiet|quiet|don'?t do (?:it|that)|stop stop)"
     r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
 
+_CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather)(?:[\s,.;]+|$)", re.I)
+
+
+_NOT_A_FIX = {"is", "was", "it", "that", "this", "to", "by", "and", "but", "so", "i", "you", "we", "they", "he", "she",
+              "like", "well"}
+
+
+def apply_correction(text: str) -> str:
+    """What was meant after a spoken correction, said literally: "quit slack I mean spotify" -> "quit spotify" (the
+    correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
+    (a new request replaces the old one), "never mind, close it" -> "close it". Unchanged without a correction, or
+    when nothing follows it (that's a cancel)."""
+    from voxos.nlu.normalize import looks_like_request
+    ms = list(_CORRECTION.finditer(text or ""))
+    if not ms:
+        return text
+    m = ms[-1]
+    before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
+    if not after:
+        return text
+    if not before or looks_like_request(after):
+        return after
+    bw, aw = before.split(), after.split()
+    if aw[0].lower() in _NOT_A_FIX or len(aw) > 3:    # "what I mean is ...": talk, not a correction
+        return text
+    if len(aw) >= len(bw):
+        return after
+    return " ".join(bw[: len(bw) - len(aw)] + aw)
+
+
 LLM_ORDER = ("claude", "ollama")
 MODES = ("auto", "rules", "ollama", "claude")
 
@@ -217,6 +247,11 @@ class Agent:
             if played is not None:
                 return played
         found = split_message(join_spelled(text), self._contacts()) if text else None
+        if found is None and text:
+            fixed = apply_correction(text)
+            if fixed != text:
+                text = fixed
+                found = split_message(join_spelled(text), self._contacts())
         if found is not None:
             pre, msg = found
             if not pre:
