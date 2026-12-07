@@ -269,3 +269,25 @@ def test_typed_spelled_name_and_dry_run_reply():
     assert r.plans[0].actions[0].args == {"to": "Nikel", "text": "I'm running late"}
     assert r.spoken_reply == 'Would send "I\'m running late" to Nikel (dry run).'
     assert b.snapshot()["messages"]["sent"] == []
+
+
+def test_tell_someone_about_something_asks_what_to_say():
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001"}})
+    agent, _ = agent_on(b, True)
+    questions = []
+    agent.ask = lambda q: questions.append(q) or "it starts at 8"
+    r = agent.handle("tell Sara about the party")
+    assert questions == ["What should I say to Sara?"]
+    assert r.success and b.snapshot()["messages"]["sent"] == [{"to": "Sara Kim (+15550001)", "text": "it starts at 8"}]
+
+
+@pytest.mark.parametrize("said,body", [("text the family dinner's ready", "dinner's ready"),
+                                       ("tell the family that dinner is ready", "Dinner is ready"),
+                                       ("message family I'm home", "I'm home")])
+def test_a_group_chat_said_by_its_name(said, body):
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001"}, "chats": {"Family": "chat-1"}})
+    agent, _ = agent_on(b, True)
+    r = agent.handle(said)
+    assert r.success
+    sent = b.snapshot()["messages"]["sent"]
+    assert len(sent) == 1 and "Family" in sent[0]["to"] and sent[0]["text"] == body

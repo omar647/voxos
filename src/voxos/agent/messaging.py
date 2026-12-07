@@ -272,6 +272,12 @@ def _invert(clause: str, to: str) -> str | None:
             if w in _IRREGULAR_PAST and toks[0].lower() in _DETERMINERS:
                 subj, aux, rest = " ".join(toks[:i]), "did", [_IRREGULAR_PAST[w]] + toks[i + 1:]
                 break
+            if w.endswith("ed") and len(w) > 4 and first in _DETERMINERS:
+                # "the package arrived" -> "has the package arrived": a regular past tense is its own participle
+                head = toks[i - 1].lower()
+                plural = head.endswith("s") and not head.endswith("ss")
+                subj, aux, rest = " ".join(toks[:i]), ("have" if plural else "has"), toks[i:]
+                break
         else:
             if len(toks) >= 3 and first in _DETERMINERS and toks[2].lower().endswith("s"):
                 subj, aux, rest = " ".join(toks[:2]), "does", [_base_verb(toks[2])] + toks[3:]
@@ -282,6 +288,8 @@ def _invert(clause: str, to: str) -> str | None:
         mapped, subj = subj, "you"
     elif subj == "i":
         subj = "I"
+    elif subj.split()[0].lower() in ("his", "her") and about_recipient(to, clause):
+        subj = "your " + subj.split(None, 1)[1]          # "if her flight landed" -> "has your flight landed"
     if subj.lower() in _SUBJECTS:          # "the keys are" keeps its own agreement
         aux = _agree(aux, subj)
     tail = " ".join(rest)
@@ -301,6 +309,8 @@ def _question(body: str, to: str) -> str:
         out = _invert(clause, to)
     elif lead == "to" and len(toks) > 1:
         return _request(" ".join(toks[1:]), to)
+    elif lead == "for" and len(toks) > 1:              # "ask Will for the wifi password" -> "Can I get ...?"
+        out = "can I get " + objects_to_you(" ".join(toks[1:]), _object_genders(to))
     elif lead == "about" and len(toks) > 1:            # "ask John about dinner" -> "What about dinner?"
         out = "what about " + objects_to_you(" ".join(toks[1:]), _object_genders(to))
     elif lead in _WH:
@@ -334,6 +344,8 @@ def _reported(body: str, to: str) -> str:
     m = re.match(r"^to\s+(\w.*)$", body, re.I)
     if m:
         return _request(m.group(1), to)
+    if re.match(r"^about\s+\w", body, re.I):
+        return ""                          # "tell Sara about the party": what to say wasn't said, so it's asked
     if about_recipient(to, body):
         out = to_second_person(body, to)
         if out != body:
@@ -412,8 +424,14 @@ def _after_recipient(rest: str) -> tuple[str, str, str]:
     return (m.group("sep") or "").lower(), m.group("punct") or "", m.group("body")
 
 
-def _split_recipient(rest: str, contacts: list[str] | None, strict: bool) -> tuple[str, str, str, str] | None:
+def _split_recipient(rest: str, contacts: list[str] | None, strict: bool,
+                     chats: list[str] | None = None) -> tuple[str, str, str, str] | None:
     """(to, sep, punct, body) from the words after the verb."""
+    for name in sorted(chats or [], key=len, reverse=True):
+        # a named conversation, said by its name ("text the family dinner's ready" with a chat called Family)
+        m = re.match(rf"^(?:(?:the|my|our)\s+)?{re.escape(name)}\b(?P<rest>.*)$", rest.strip(), re.I | re.S)
+        if m and name.strip() and (m.group("rest").strip() or not strict):
+            return (name, *_after_recipient(m.group("rest")))
     rest = re.sub(r"^(?:my|our)\s+(?!.*\b(?:group|chat)\b)", "", rest.strip(), flags=re.I)  # "text my mom ..."
     m = _GROUP.match(rest)
     if m and m.group("name").lower() not in _NOT_A_NAME:
@@ -502,7 +520,8 @@ def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
     return None
 
 
-def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, str] | None:
+def parse_message(text: str, contacts: list[str] | None = None,
+                  chats: list[str] | None = None) -> tuple[str, str] | None:
     """(recipient, message) if the utterance is a request to text someone, else None. The recipient can name
     several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks)."""
     t = _LEAD.sub("", text.strip().rstrip("!?.").strip())
@@ -539,11 +558,13 @@ def parse_message(text: str, contacts: list[str] | None = None) -> tuple[str, st
             if w.lower() not in _NOT_A_NAME and len(w) > 1:
                 return w, ""          # "text Nikhil": a recipient, no message yet (the agent asks)
             return None
-        found = _split_recipient(rest, contacts, mode in _STRICT)
+        found = _split_recipient(rest, contacts, mode in _STRICT, chats)
         if not found:
             return None
         to, sep, punct, body = found
         msg = _compose("text" if mode == "reply" else mode, to, sep, punct, body)
+        if not msg and mode == "tell" and not sep and re.match(r"^about\s+\w", body, re.I):
+            return to, ""             # "tell Sara about the party": a message to Sara, its words not said yet
         return (to, msg) if msg else None
     return None
 
@@ -581,16 +602,17 @@ def trailing_request(text: str, installed: list[str] | None = None) -> tuple[str
     return (head, m.group("tail").strip().rstrip(".!")) if head else None
 
 
-def split_message(text: str, contacts: list[str] | None = None) -> tuple[str, tuple[str, str]] | None:
+def split_message(text: str, contacts: list[str] | None = None,
+                  chats: list[str] | None = None) -> tuple[str, tuple[str, str]] | None:
     """('open safari', ('Arsalan', 'hi')) for 'open safari and text Arsalan hi'. The prefix is '' when there is none,
     or when it only opens Messages (sending does that anyway). The message runs to the end of the utterance, so
     'text mom I'm home and safe' keeps its 'and'."""
-    whole = parse_message(text, contacts)
+    whole = parse_message(text, contacts, chats)
     if whole:
         return "", whole
     for part in _CLAUSE_SPLIT.finditer(text.strip()):
         pre, tail = text.strip()[:part.start()], text.strip()[part.end():]
-        msg = parse_message(tail, contacts)
+        msg = parse_message(tail, contacts, chats)
         if msg:
             pre = pre.strip().rstrip(",.")
             return ("" if _OPEN_MESSAGES.match(pre) else pre), msg

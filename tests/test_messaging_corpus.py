@@ -124,6 +124,21 @@ CORPUS = [
     # -- "text X and ask him ..." is one message
     ("text John and ask him if he's coming", ("John", "Are you coming?")),
     ("message Rose and tell her I'm running late", ("Rose", "I'm running late")),
+    # -- ask X for Y -> asking for it
+    ("ask Will for the wifi password", ("Will", "Can I get the wifi password?")),
+    ("ask mom for her recipe", ("mom", "Can I get your recipe?")),
+    ("ask John for a ride", ("John", "Can I get a ride?")),
+    # -- noun subjects with a regular past tense: its own participle
+    ("ask Sara if the package arrived", ("Sara", "Has the package arrived?")),
+    ("ask Mark if the store opened", ("Mark", "Has the store opened?")),
+    ("ask dad if the plumber called", ("dad", "Has the plumber called?")),
+    ("ask John if the kids finished dinner", ("John", "Have the kids finished dinner?")),
+    ("ask Rose if her flight landed", ("Rose", "Has your flight landed?")),
+    ("ask John if his car got fixed", ("John", "Did your car get fixed?")),
+    ("ask dad if her flight landed", ("dad", "Has her flight landed?")),        # dad isn't "her"
+    # -- tell X about Y: the words weren't said, so the agent asks what to say
+    ("tell Sara about the party", ("Sara", "")),
+    ("let John know about the delay", ("John", "")),
 ]
 
 

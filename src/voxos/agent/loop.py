@@ -140,6 +140,7 @@ _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login
                           r"search|\bid\b", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
+_MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
 _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
                        r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
                        r"(?:is|are)\s+(?:a\s+)?required\b", re.I)
@@ -310,15 +311,16 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
-        found = split_message(join_spelled(text), self._contacts()) if text else None
+        found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
         if found is None and text:
             fixed = apply_correction(text)
             if fixed != text:
                 text = fixed
-                found = split_message(join_spelled(text), self._contacts())
+                found = split_message(join_spelled(text), self._contacts(), self._chats(text))
         if found is not None:
             after = trailing_request(text, self._installed())
-            if after is not None and split_message(join_spelled(after[0]), self._contacts()) is not None:
+            if after is not None and \
+                    split_message(join_spelled(after[0]), self._contacts(), self._chats(text)) is not None:
                 # "text Sara I'm on my way and then turn the volume down": the message, then the rest as said
                 sent = self._run(tr, after[0], t0, token)
                 rest = self._run(tr, after[1], t0, token)
@@ -918,6 +920,18 @@ class Agent:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)
         try:
             return list(fn()) if callable(fn) else []
+        except Exception:
+            return []
+
+    def _chats(self, text: str) -> list[str]:
+        """Named conversations in Messages (group chats), so 'text the family ...' finds a chat called Family. Only
+        looked up for something said like a message (on the Mac it is a Messages query)."""
+        if not _MESSAGE_VERB.search(text or ""):
+            return []
+        b = getattr(self.registry, "backend", None)
+        fn = getattr(b, "message_chats", None)
+        try:
+            return list(fn()) if callable(fn) else list(getattr(b, "chats", None) or [])
         except Exception:
             return []
 
