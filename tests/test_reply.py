@@ -41,3 +41,22 @@ def test_a_declined_step_is_named_and_a_blocked_one_says_why():
 def test_stopped_says_what_was_done_so_far():
     assert make_reply([_ok("open_app", name="Slack")], cancelled=True) == "Okay, stopped. So far I opened Slack."
     assert make_reply([], cancelled=True) == "Okay, stopped."
+
+
+def test_a_failure_made_good_another_way_is_said_and_planner_hints_are_not():
+    fail = StepResult(Action("open_app", {"name": "zoom"}), False, error="no app named 'zoom' is installed")
+    assert make_reply([fail, _ok("open_url", url="https://zoom.us")]) == "Couldn't open zoom. Opened zoom.us."
+    hint = StepResult(Action("set_field", {"app": "Safari", "path": "0/1", "value": "x"}), False,
+                      error="set_field: Safari wasn't read this turn, so path '0/1' is a guess")
+    assert make_reply([hint, _ok("read_ui", app="Safari"), _ok("set_field", app="Safari", path="0/2", value="x")]) \
+        == "Read Safari and filled that in."
+    no = StepResult(Action("click", {"app": "Safari", "path": "0/2/4"}), False, skipped=True,
+                    error="user declined: presses button 'Send' (send is hard to undo)")
+    assert make_reply([no]) == "Okay, I didn't click Send, since you said no."
+
+
+def test_the_planners_summary_is_said_only_when_it_answers():
+    assert make_reply([_ok("set_toggle", label="Bluetooth", on=True)], done_summary="Turned off Bluetooth.") == \
+        "Turned Bluetooth on."
+    assert make_reply([_ok("read_ui", app="Safari")], done_summary="It says hello.") == "It says hello."
+    assert make_reply([], done_summary="Nothing to do.") == "Nothing to do."

@@ -90,7 +90,7 @@ def test_rules_step_failure_escalates_to_llm_replan():
     assert not res.steps[0].ok and res.steps[1].ok
     assert [p.source for p in res.plans] == ["rules", "ollama"]
     assert ollama.replan_calls and ollama.replan_calls[0][0].action.tool == "open_app"
-    assert res.success and "website" in res.spoken_reply
+    assert res.success and res.spoken_reply == "Couldn't open zoom.us. Opened zoom.us."
 
 
 def test_claude_error_falls_back_to_ollama():

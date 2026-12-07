@@ -1,8 +1,8 @@
 """OllamaPlanner: a local LLM (qwen2.5:7b by default) planning in JSON. Fully offline.
 
-The model gets the tool catalogue in the system prompt and answers {"actions":[{"tool","args"}], "done": bool}.
-(No "why" per action: on a 7-step chain it was a fifth of the output tokens, and output is most of a call's time.
-An action's why is the user's request.)
+The model gets the tool catalogue in the system prompt and answers {"actions":[{"tool","args","why"}], "done": bool}.
+(Dropping "why" was measured, 926a895 -> 38c2766: fewer tokens on easy plans, but the 7B lost the thread on dialog
+recoveries and wrote more on those; it stays. An action without one gets the user's request as its why.)
 Output is parsed defensively (code fences, trailing commas, single quotes, alternative key names), validated against
 core/tools.py, and on problems retried once with the validation errors.
 """
@@ -25,7 +25,7 @@ from voxos.core.types import Action, Plan, RouterResult, StepResult
 
 OUTPUT_FORMAT = """\
 Answer with ONE JSON object and nothing else:
-{"actions": [{"tool": "<tool name>", "args": {...}}], "done": <true|false>}
+{"actions": [{"tool": "<tool name>", "args": {...}, "why": "<short reason>"}], "done": <true|false>}
 - "actions" are run in order. Use only the tools listed, with their argument names.
 - Set "done": true when these actions finish the whole request (no need to see their results first).
 - Set "done": false when you need to see a result first (read_ui, look, run_shell, find_files, list_apps,
@@ -36,10 +36,10 @@ Answer with ONE JSON object and nothing else:
 EXAMPLE = """\
 Example. Request: "open a terminal in my voxos folder, start claude there to fix the tests, then search for mlx docs
 and turn it down a bit"
-{"actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/me/code/voxos"}},
- {"tool": "start_claude", "args": {"path": "/Users/me/code/voxos", "prompt": "fix the tests"}},
- {"tool": "web_search", "args": {"query": "mlx docs"}},
- {"tool": "set_volume", "args": {"delta": -10}}], "done": true}
+{"actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/me/code/voxos"}, "why": "terminal in voxos"},
+ {"tool": "start_claude", "args": {"path": "/Users/me/code/voxos", "prompt": "fix the tests"}, "why": "claude in voxos"},
+ {"tool": "web_search", "args": {"query": "mlx docs"}, "why": "search"},
+ {"tool": "set_volume", "args": {"delta": -10}, "why": "turn it down"}], "done": true}
 
 Notes:
 - start_claude opens its own Terminal window; always give it the folder as "path" when the user names one, and
@@ -378,6 +378,8 @@ class OllamaPlanner:
         else:
             parsed = True
         if errors:
+            if self.calls:
+                self.calls[-1]["errors"] = errors[:4]       # what made it ask again (profiling)
             messages += [{"role": "assistant", "content": content},
                          {"role": "user", "content": "Your answer had problems:\n- " + "\n- ".join(errors[:8]) +
                           "\nReply again with the corrected JSON object only, using only the listed tools and "
@@ -393,6 +395,8 @@ class OllamaPlanner:
         actions = fixup(actions)
         missing = self._missing(router, actions, history)
         if missing:
+            if self.calls:
+                self.calls[-1]["missing"] = missing[:4]
             # a dropped or merged part of a chained request: ask once more, with the parts it missed
             messages += [{"role": "assistant", "content": content},
                          {"role": "user", "content": "Your plan leaves out part of the request. Not done yet:\n- " +

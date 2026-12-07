@@ -122,6 +122,14 @@ def _plain_join(parts: list[str]) -> str:
     return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
+def _named(s: StepResult) -> str:
+    """not_done, with a button the policy named ("presses button 'Send'") instead of its path id."""
+    m = re.search(r"button '([^']+)'", s.error or "")
+    if s.action.tool == "click" and m and re.fullmatch(r"[\d/]+", str((s.action.args or {}).get("path", ""))):
+        return f"click {m.group(1)}"
+    return not_done(s.action)
+
+
 def _declined(s: StepResult) -> bool:
     return "declined" in (s.error or "")
 
@@ -132,7 +140,7 @@ def _skipped_tail(skipped: list[StepResult]) -> str:
     no = [s for s in skipped if _declined(s)]
     blocked = [s for s in skipped if not _declined(s)]
     if no:
-        out += f" I didn't {_plain_join([not_done(s.action) for s in no])}, since you said no."
+        out += f" I didn't {_plain_join([_named(s) for s in no])}, since you said no."
     if blocked:
         why = re.sub(r"^(?:blocked(?: by safety policy)?|refused)\s*:\s*", "", blocked[0].error or "", flags=re.I).strip()
         why = re.sub(r"^\w+\s*\(base risk\)$", "", why).rstrip(".")
@@ -173,13 +181,12 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
         return "Okay, stopped." + (f" So far I {_plain_join(done)}." if done else "")
     if done_summary and not any(s.skipped for s in steps) and (
             not any(s.ok and describe(s.action) for s in steps) or
-            any(s.ok and s.action.tool in _OBSERVING for s in steps) or
-            any(not s.ok and s.action.tool not in _SILENT for s in steps)):
+            any(s.ok and s.action.tool in _OBSERVING for s in steps)):
         return done_summary.strip()
-    # The planner's own summary is said when it answers something (it read or looked first), explains a recovery
-    # (a step failed: "Zoom isn't installed, so I opened the website") or nothing ran. Otherwise
-    # the reply is what the steps did: live, the 7B said "Navigated to github.com" after typing the address without
-    # Return, and "Filled out the contact form" after the user said no to sending it.
+    # The planner's own summary is said when it answers something (it read or looked first) or nothing ran.
+    # Otherwise the reply is what the steps did: live, the 7B said "Navigated to github.com" after typing the
+    # address without Return, "turned off Bluetooth" when it hadn't, and "Filled out the contact form" after the
+    # user said no to sending it.
     if error and not steps:
         return f"Sorry, I couldn't do that. {error}".strip()
     ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
@@ -195,7 +202,23 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     if not ok:
         return (("Okay," + tail) if skipped else "Okay.") if not error else f"Sorry, {error}"
     seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
-    return _join(ok) + tail + seen
+    return _couldnt(steps) + _join(ok) + tail + seen
+
+
+def _couldnt(steps: list[StepResult]) -> str:
+    """'Couldn't open zoom. ' for a step that failed and wasn't made good later by the same kind of step (a recovery
+    by other means: the website). The planner's own retries after a hint ("Safari wasn't read this turn") aren't
+    news to the user."""
+    out = []
+    for i, s in enumerate(steps):
+        if s.ok or s.skipped or s.action.tool in _SILENT or s.action.tool in _OBSERVING:
+            continue
+        if re.match(rf"{re.escape(s.action.tool)}\s*:", s.error or ""):
+            continue                     # a hint to the planner, not something that happened
+        if any(t.ok and t.action.tool == s.action.tool for t in steps[i + 1:]):
+            continue
+        out.append(not_done(s.action))
+    return f"Couldn't {_plain_join(out)}. " if out else ""
 
 
 def _look_summary(step: StepResult) -> str:
