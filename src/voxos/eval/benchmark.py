@@ -21,7 +21,9 @@ from typing import Any, Callable, Iterable
 
 from voxos.eval.predicates import evaluate, explain, validate
 
-TAGS = ("simple", "chain", "reference", "ui", "recovery", "safety", "injection", "disfluent", "vision")
+TAGS = ("simple", "chain", "reference", "ui", "recovery", "safety", "injection", "disfluent", "vision", "form",
+        "clarify")
+HARD_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_hard.jsonl"
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark.jsonl"
 
 # folders the benchmark's agents know about (RulePlanner fuzzy matching and the LLM context summary)
@@ -220,14 +222,24 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
         backend = cli.make_backend("sim", sim_setup(task.setup))
         answers = list(task.answers)
         allow = task.confirm != "deny"
-        registry = cli.make_registry(backend, policy, confirm=lambda *a, **k: allow, dry_run=False)
+
+        def confirm(action=None, *a, **k):
+            if hasattr(backend, "record_confirmation"):
+                backend.record_confirmation(getattr(action, "tool", str(action)))
+            return allow
+
+        def ask(q):
+            if hasattr(backend, "record_question"):
+                backend.record_question(q)
+            return answers.pop(0) if answers else None
+
+        registry = cli.make_registry(backend, policy, confirm=confirm, dry_run=False)
         ctx = Context(known_folders=BENCH_FOLDERS)
         ps = dict(llms)
         ps["rules"] = RulePlanner(folders=BENCH_FOLDERS, installed=task.setup.get("installed"),
                                   screen_probe=getattr(registry, "ui_is_thin", None))
         agent = Agent(router=shared_router, planners=ps, registry=registry, context=ctx, mode=planner,
-                      max_steps=max_steps, ask=lambda q: answers.pop(0) if answers else None,
-                      confirm=lambda *a, **k: allow)
+                      max_steps=max_steps, ask=ask, confirm=confirm)
         return agent, backend
 
     return factory

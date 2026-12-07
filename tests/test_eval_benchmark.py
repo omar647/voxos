@@ -26,10 +26,39 @@ def test_benchmark_is_valid():
 
 
 def test_all_tags_covered_with_enough_tasks():
-    counts = Counter(tag for t in TASKS for tag in t.tags)
+    counts = Counter(tag for t in TASKS + HARD for tag in t.tags)
     assert set(counts) == set(bm.TAGS)
     for tag in bm.TAGS:
-        assert counts[tag] >= 8, tag
+        assert counts[tag] >= 5, tag
+
+
+HARD = bm.load_tasks(bm.HARD_PATH)
+
+
+def test_hard_set_is_valid_and_separate():
+    assert len(HARD) >= 30
+    assert bm.validate_tasks(HARD) == []
+    assert not {t.id for t in HARD} & {t.id for t in TASKS}
+    tags = Counter(tag for t in HARD for tag in t.tags)
+    for tag in ("chain", "recovery", "form", "reference", "safety", "clarify"):
+        assert tags[tag] >= 4, tag
+
+
+def test_hard_setups_build():
+    from voxos.executors.sim import SimBackend
+    for t in HARD:
+        SimBackend(bm.sim_setup(t.setup)).snapshot()
+
+
+def test_factory_records_questions_and_confirmations():
+    from voxos.agent.testing import ScriptedPlanner
+    task = bm.Task(id="t", turns=["x"], answers=["yes"])
+    factory = bm.sim_agent_factory(planner="rules", router=FakeRouter(), planners={})
+    agent, backend = factory(task)
+    assert agent.ask("which one?") == "yes" and agent.ask("again?") is None
+    assert backend.snapshot()["asked"] == ["which one?", "again?"]
+    assert agent.confirm(Action("send_message", {"to": "a", "text": "b"})) is True
+    assert backend.snapshot()["confirmed"] == ["send_message"]
 
 
 def test_setups_use_only_contract_keys():

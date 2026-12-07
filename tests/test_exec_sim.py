@@ -7,7 +7,8 @@ H = SIM_HOME
 
 SNAPSHOT_KEYS = {"running", "frontmost", "volume", "muted", "media", "browser", "terminal", "claude_sessions",
                  "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications",
-                 "spoken", "clicks", "screen", "messages"}
+                 "spoken", "clicks", "screen", "messages", "opened", "settings", "dialogs", "forms", "asked",
+                 "confirmed"}
 
 
 def find(tree: UINode, role=None, label=None, startswith=None) -> UINode:
@@ -56,7 +57,7 @@ def test_snapshot_value_shapes_after_activity():
     b.speak("hello")
     b.run_shell("pwd")
     s = b.snapshot()
-    assert set(s["browser"]["tabs"][0]) == {"url", "title"}
+    assert set(s["browser"]["tabs"][0]) == {"url", "title", "back", "fwd"}
     assert all(set(w) == {"cwd", "commands"} for w in s["terminal"]["windows"])
     assert set(s["claude_sessions"][0]) == {"path", "prompt"}
     assert set(s["notes"][0]) == {"title", "body"}
@@ -277,7 +278,7 @@ def test_open_url_tabs_and_navigation():
     b = SimBackend()
     b.open_url("github.com")
     s = b.snapshot()["browser"]
-    assert s == {"tabs": [{"url": "https://github.com", "title": "GitHub"}], "active": 0}
+    assert s == {"tabs": [{"url": "https://github.com", "title": "GitHub", "back": [], "fwd": []}], "active": 0}
     assert b.frontmost_app() == "Safari"
     b.open_url("https://news.ycombinator.com")
     s = b.snapshot()["browser"]
@@ -717,3 +718,76 @@ def test_shell_history_records_every_call(fs):
 def test_shell_parse_error(fs):
     r = sh(fs, "echo 'oops")
     assert r.exit_code != 0 and "parse error" in r.stderr
+
+
+def _press_label(b, app, label):
+    def walk(n):
+        if n.label == label and n.role in ("button", "checkbox", "radio", "row"):
+            return n
+        for c in n.children:
+            r = walk(c)
+            if r:
+                return r
+    node = walk(b.ui_tree(app))
+    assert node is not None, label
+    b.press(app, node.path)
+
+
+def test_dialog_blocks_the_app_until_answered():
+    b = SimBackend({"dialogs": [{"app": "Mail", "title": "Welcome to Mail", "buttons": ["Not Now", "Continue"]}]})
+    assert b.snapshot()["dialogs"]["open"] == []            # Mail isn't running yet
+    b.open_app("Mail")
+    tree = b.ui_tree("Mail")
+    assert tree.children[0].role == "sheet" and tree.children[0].label == "Welcome to Mail"
+    with pytest.raises(BackendError, match="Welcome to Mail.*Continue"):
+        _press_label(b, "Mail", "New Message")
+    with pytest.raises(BackendError, match="dialog"):
+        b.type_text("hi")
+    with pytest.raises(BackendError, match="dialog"):
+        b.key_combo("cmd+n")
+    _press_label(b, "Mail", "Continue")
+    snap = b.snapshot()
+    assert snap["dialogs"] == {"open": [], "answered": [{"app": "Mail", "title": "Welcome to Mail",
+                                                         "button": "Continue"}]}
+    _press_label(b, "Mail", "New Message")
+    assert len(b.snapshot()["mail"]["drafts"]) == 1
+
+
+def test_dialog_return_presses_the_default_button():
+    b = SimBackend({"running": ["Finder", "Notes"], "frontmost": "Notes",
+                    "dialogs": [{"app": "Notes", "title": "What's New", "buttons": ["Later", "Continue"]}]})
+    b.key_combo("return")
+    assert b.snapshot()["dialogs"]["answered"][0]["button"] == "Continue"
+    b.key_combo("cmd+n")
+    assert len(b.snapshot()["notes"]) == 1
+
+
+def test_web_form_fields_required_and_submit():
+    b = SimBackend({"web_forms": {"example.com/signup": {"fields": ["Name", "Email"], "submit": "Sign Up",
+                                                          "optional": ["Email"]}}})
+    b.open_url("https://example.com/signup")
+
+    def field(label):
+        def walk(n):
+            if n.label == label and n.role == "text_field":
+                return n
+            for c in n.children:
+                r = walk(c)
+                if r:
+                    return r
+        return walk(b.ui_tree("Safari"))
+    with pytest.raises(BackendError, match="Name is required"):
+        _press_label(b, "Safari", "Sign Up")
+    b.set_value("Safari", field("Name").path, "Jane")
+    assert b.snapshot()["forms"]["values"] == {"Name": "Jane"}
+    _press_label(b, "Safari", "Sign Up")
+    assert b.snapshot()["forms"]["submitted"] == [{"form": "example.com/signup",
+                                                   "values": {"Name": "Jane", "Email": ""}}]
+
+
+def test_opened_files_and_settings_in_snapshot():
+    b = SimBackend({"files": {"~/Documents/a.pdf": "x"}})
+    b.run_shell("open ~/Documents/a.pdf")
+    s = b.snapshot()
+    assert s["opened"] == ["/Users/user/Documents/a.pdf"]
+    assert s["settings"] == {"wifi": True, "bluetooth": True, "appearance": "Light", "brightness": 75}

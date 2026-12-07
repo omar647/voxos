@@ -7,9 +7,20 @@ moves the draft to sent, Notes' New Note adds a note, Terminal runs commands in 
 Construction and snapshot shape are a contract with the benchmark (docs/ARCHITECTURE.md):
 
     SimBackend(setup)   setup keys (all optional): installed, running, frontmost, volume, files, notes,
-                        mail_drafts, cwd, app_text, screen
+                        mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms
     snapshot()          running, frontmost, volume, muted, media, browser, terminal, claude_sessions, notes, mail,
-                        files, shell_history, typed, keys, screenshots, notifications, spoken, clicks, screen
+                        messages, files, shell_history, typed, keys, screenshots, notifications, spoken, clicks,
+                        screen, opened, settings, dialogs, forms, asked, confirmed
+
+  dialogs:   [{"app": "Mail", "title": "Welcome to Mail", "text": "...", "buttons": ["Not Now", "Continue"]}]
+             a sheet that is up when the app runs (from the start, or once launched). Until one of its buttons is
+             pressed, every other press, field, keystroke and typing in that app fails with the dialog's name and
+             buttons. Return presses the last button, Escape the first.
+  web_forms: {"example.com/signup": {"fields": ["Name", "Email"], "submit": "Sign Up", "optional": ["Company"]}}
+             a page whose address contains the key shows those text fields (by label) and a submit button.
+             Submitting with a required field empty fails ("Name is required"); a sent form is in forms.submitted.
+  asked / confirmed: what the agent asked the user and which steps it asked to confirm (record_question,
+             record_confirmation; the benchmark's callbacks call them).
 
 Paths: the simulated home is /Users/user (SIM_HOME). "~" in setup paths, shell words and tool arguments expands to
 it, and relative setup paths are relative to it. snapshot()["files"] uses absolute paths.
@@ -205,6 +216,24 @@ class SimBackend:
         self.game = {"state": "menu", "score": 0, "base": [0, 0], "key_start": None, "app": self.screen_app}
         self.clicks: list[dict] = []
         self.captures = 0
+        # dialogs (sheets) that block an app until answered, and web pages with forms
+        self.pending_dialogs: list[dict] = []
+        for i, d in enumerate(setup.get("dialogs") or []):
+            if not d.get("app") or not d.get("buttons"):
+                raise ValueError(f"dialogs[{i}] needs an app and buttons")
+            self.pending_dialogs.append({"app": self._known(d["app"]), "title": str(d.get("title") or "Alert"),
+                                         "text": str(d.get("text") or ""), "buttons": [str(b) for b in d["buttons"]]})
+        self.dialogs: dict[str, dict] = {}
+        self.dialogs_answered: list[dict] = []
+        self.web_forms: dict[str, dict] = {}
+        for key, f in (setup.get("web_forms") or {}).items():
+            fields = [str(x) for x in (f.get("fields") or [])]
+            self.web_forms[str(key).lower().removeprefix("https://").removeprefix("www.")] = {
+                "fields": fields, "submit": str(f.get("submit") or "Submit"),
+                "optional": [str(x) for x in (f.get("optional") or [])]}
+        self.form_submissions: list[dict] = []
+        self.asked: list[str] = []
+        self.confirmed: list[str] = []
 
         # logs
         self.shell_history: list[str] = []
@@ -299,6 +328,35 @@ class SimBackend:
             self.tabs.append(self._tab(START_PAGE))
             self.active_tab = 0
         self._focus.setdefault(app, self._default_focus(app))
+        for d in list(self.pending_dialogs):
+            if d["app"] == app and app not in self.dialogs:
+                self.pending_dialogs.remove(d)
+                self.dialogs[app] = d
+
+    # ------------------------------------------------------------------ dialogs
+    def _dialog_error(self, app: str) -> BackendError:
+        d = self.dialogs[app]
+        return BackendError(f"{app} has a dialog open: {d['title']!r}" + (f" ({d['text']})" if d["text"] else "") +
+                            f" with buttons {', '.join(repr(b) for b in d['buttons'])}; answer it first")
+
+    def _answer_dialog(self, app: str, button: str) -> None:
+        d = self.dialogs.pop(app, None)
+        if d is not None:
+            self.dialogs_answered.append({"app": app, "title": d["title"], "button": button})
+
+    def _dialog_node(self, app: str) -> _N | None:
+        d = self.dialogs.get(app)
+        if d is None:
+            return None
+        kids = ([_N("static_text", d["text"])] if d["text"] else []) + [
+            _N("button", b, on_press=(lambda b=b: self._answer_dialog(app, b))) for b in d["buttons"]]
+        return _N("sheet", d["title"], children=kids)
+
+    def record_question(self, question: str) -> None:
+        self.asked.append(str(question))
+
+    def record_confirmation(self, what: str) -> None:
+        self.confirmed.append(str(what))
 
     def _default_focus(self, app: str) -> str | None:
         kind = KIND.get(app)
@@ -343,7 +401,8 @@ class SimBackend:
         app = self._known(app)
         if app not in self.running:
             raise BackendError(f"{app} is not running; open it first")
-        root = _N("application", app, children=self._build(app))
+        sheet = self._dialog_node(app)
+        root = _N("application", app, children=([sheet] if sheet else []) + self._build(app))
         mapping: dict[str, _N] = {}
 
         def conv(n: _N, path: str, depth: int) -> UINode:
@@ -369,8 +428,18 @@ class SimBackend:
             raise BackendError(f"no element at path {path!r} in {app}; call read_ui again")
         return node
 
+    def _blocked(self, app: str, node: _N) -> bool:
+        """A dialog is up in app and node isn't part of it."""
+        app = self._known(app)
+        if app not in self.dialogs:
+            return False
+        root = self._cache.get(app, {}).get("0")
+        return not (root is not None and root.role == "sheet" and (node is root or node in _descendants(root)))
+
     def press(self, app: str, path: str) -> None:
         node = self._node(app, path)
+        if self._blocked(app, node):
+            raise self._dialog_error(self._known(app))
         if not node.enabled:
             raise BackendError(f"{node.role} {node.label!r} is disabled")
         if node.on_press is None:
@@ -380,6 +449,8 @@ class SimBackend:
 
     def set_value(self, app: str, path: str, value: str) -> None:
         node = self._node(app, path)
+        if self._blocked(app, node):
+            raise self._dialog_error(self._known(app))
         if not node.enabled:
             raise BackendError(f"{node.role} {node.label!r} is disabled")
         if node.on_set is None:
@@ -402,6 +473,8 @@ class SimBackend:
             return "secure_text_field", "Password"
         if key == "page:email":
             return "text_field", "Email"
+        if key.startswith("page:"):
+            return "text_field", key[5:]
         if key.startswith("to:"):
             return "text_field", "To"
         if key.startswith("subject:"):
@@ -485,6 +558,8 @@ class SimBackend:
         app = self.frontmost
         if app is None:
             raise BackendError("no app is frontmost to type into")
+        if app in self.dialogs:
+            raise self._dialog_error(app)
         self.typed.append({"app": app, "text": text})
         key = self._focus.get(app)
         segments = text.split("\n")
@@ -533,6 +608,14 @@ class SimBackend:
         except KeyComboError as e:
             raise BackendError(str(e)) from None
         app = self.frontmost
+        if app in self.dialogs:
+            d = self.dialogs[app]
+            if norm in ("return", "enter", "escape", "esc"):
+                self.keys.append({"app": app, "combo": norm})
+                self._answer_dialog(app, d["buttons"][-1 if norm in ("return", "enter") else 0])
+                self._cache.pop(app, None)
+                return
+            raise self._dialog_error(app)
         self.keys.append({"app": app, "combo": norm})
         if app is None:
             return
@@ -700,7 +783,23 @@ class SimBackend:
             self.active_tab = len(self.tabs) - 1
         self.address_buffer = None
 
-    def _page(self, url: str) -> list[_N]:
+    def _form_for(self, url: str) -> str | None:
+        u = urlparse(url)
+        where = (u.netloc.lower().removeprefix("www.") + u.path.lower()).rstrip("/")
+        return next((k for k in self.web_forms if k.rstrip("/") and k.rstrip("/") in where), None)
+
+    def _submit_form(self, key: str) -> None:
+        f = self.web_forms[key]
+        values = {lab: self.page_forms.get(f"page:{lab}", "") for lab in f["fields"]}
+        missing = [lab for lab, v in values.items() if not v.strip() and lab not in f["optional"]]
+        if missing:
+            raise BackendError(f"the page didn't submit: {', '.join(missing)} {'is' if len(missing) == 1 else 'are'} "
+                               "required")
+        self.form_submissions.append({"form": key, "values": values})
+        for lab in f["fields"]:
+            self.page_forms.pop(f"page:{lab}", None)
+
+    def _page(self, url: str, app: str = "Safari") -> list[_N]:
         u = urlparse(url)
         link = lambda label, target: _N("link", label, target, on_press=lambda: self._navigate(target))  # noqa: E731
         if url == START_PAGE:
@@ -716,8 +815,15 @@ class SimBackend:
                     link(f"Top stories about {q}", f"https://news.google.com/search?q={quote(q)}")]
         title = self._title(url)
         nodes = [_N("static_text", f"Welcome to {title}")]
+        form = self._form_for(url)
+        if form is not None:
+            f = self.web_forms[form]
+            sent = any(x["form"] == form for x in self.form_submissions)
+            nodes += [_N("static_text", "Thanks, your form was sent.")] if sent else []
+            nodes += [self._field(app, f"page:{lab}") for lab in f["fields"]]
+            nodes.append(_N("button", f["submit"], on_press=lambda: self._submit_form(form)))
         if any(w in u.path.lower() for w in ("login", "signin", "sign-in")):
-            nodes += [self._field("Safari", "page:email"), self._field("Safari", "page:password"),
+            nodes += [self._field(app, "page:email"), self._field(app, "page:password"),
                       _N("button", "Sign In", on_press=lambda: None)]
         base = f"{u.scheme}://{u.netloc}"
         nodes += [link("Home", base + "/"), link("About", base + "/about"), link("Docs", base + "/docs"),
@@ -738,7 +844,7 @@ class SimBackend:
             _N("tab", tb["title"], "selected" if i == self.active_tab else "",
                on_press=(lambda i=i: self._select_tab(i))) for i, tb in enumerate(self.tabs)]
             + [_N("button", "Close Tab", on_press=lambda: self._close_tab(self.active_tab))])
-        content = [] if self._canvas(app) else self._page(t["url"])
+        content = [] if self._canvas(app) else self._page(t["url"], app)
         page = _N("web_area", t["title"], children=content + self._injected(app))
         return [_N("window", t["title"], children=[toolbar, tabs, page])]
 
@@ -1294,7 +1400,8 @@ class SimBackend:
             "volume": self.volume,
             "muted": self.muted,
             "media": {"playing": self._media["playing"], "track_index": self._media["track_index"]},
-            "browser": {"tabs": [{"url": t["url"], "title": t["title"]} for t in self.tabs],
+            "browser": {"tabs": [{"url": t["url"], "title": t["title"], "back": list(t["back"]),
+                                 "fwd": list(t["fwd"])} for t in self.tabs],
                         "active": self.active_tab},
             "terminal": {"windows": [{"cwd": w["cwd"], "commands": list(w["commands"])}
                                      for w in self.terminal_windows]},
@@ -1311,6 +1418,13 @@ class SimBackend:
             "spoken": self.spoken,
             "clicks": self.clicks,
             "screen": [b["text"] for b in self.screen_boxes() if b["text"]],
+            "opened": list(self.opened_files),
+            "settings": {k: self.settings[k] for k in ("wifi", "bluetooth", "appearance", "brightness")},
+            "dialogs": {"open": [d["title"] for d in self.dialogs.values()], "answered": self.dialogs_answered},
+            "forms": {"submitted": self.form_submissions,
+                      "values": {k[5:]: v for k, v in self.page_forms.items() if k.startswith("page:")}},
+            "asked": self.asked,
+            "confirmed": self.confirmed,
         })
 
     # ================================================================== the simulated shell
@@ -1959,6 +2073,12 @@ class _ShellError(Exception):
     def __init__(self, code: int, err: str):
         super().__init__(err)
         self.code, self.err = code, err
+
+
+def _descendants(n: _N):
+    for c in n.children:
+        yield c
+        yield from _descendants(c)
 
 
 def _int(v) -> int:
