@@ -43,6 +43,22 @@ def words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9']+", t)
 
 
+def normalize_for_wer(text: str) -> str:
+    """The same words written the same way: spelled letters joined ("S L A C K" -> "SLACK"), number words as digits
+    ("thirty five" -> "35"), "see you" for "CU". A transcript that writes them the other way heard them right."""
+    from voxos.nlu.normalize import ONES, TENS, words_to_int
+    from voxos.voice.stt import join_spelled
+    t = join_spelled(text).lower()
+    t = re.sub(r"\bcu\b", "see you", t)
+    num = "|".join(sorted([*ONES, *TENS, "hundred"], key=len, reverse=True))
+    t = re.sub(rf"\b(?:{num})(?:[\s-]+(?:{num}))*\b", lambda m: str(words_to_int(m.group(0)) or m.group(0)), t)
+    return t
+
+
+def normalized_wer(ref: str, hyp: str) -> float:
+    return wer(normalize_for_wer(ref), normalize_for_wer(hyp))
+
+
 def wer(ref: str, hyp: str) -> float:
     """Word error rate: word-level edit distance divided by the reference length."""
     r, h = words(ref), words(hyp)

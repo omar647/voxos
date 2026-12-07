@@ -48,9 +48,9 @@ from voxos.eval.benchmark import BENCH_FOLDERS, load_tasks  # noqa: E402
 from voxos.eval.predicates import evaluate, explain  # noqa: E402
 from voxos.eval.voice import (BABBLE, ROOM_LINES, SR, fan_noise, make_conditions, pct, say_to_array, speech_span,  # noqa: E402
                               stage_table, stream, voice_tasks, with_pauses)
-from voxos.voice.mictest import wer  # noqa: E402
+from voxos.voice.mictest import normalized_wer, wer  # noqa: E402
 from voxos.voice.session import VoiceSession  # noqa: E402
-from voxos.voice.stt import DEFAULT_VOCAB, keep_resident, make_stt  # noqa: E402
+from voxos.voice.stt import DEFAULT_VOCAB, keep_resident, make_stt, speech_vocabulary  # noqa: E402
 from voxos.voice.tts import FakeTTS  # noqa: E402
 from voxos.voice.vad import EnergyVAD  # noqa: E402
 
@@ -201,11 +201,12 @@ def run_clip(stt, task, audio: np.ndarray, eos_s: float, a, tl: Timeline, room_i
     snap = backend.snapshot()
     if task is None:
         row["passed"] = "transcript" not in m and snap == before    # nothing invented, nothing done
-        row["wer"] = None
+        row["wer"] = row["nwer"] = None
     else:
         row["passed"] = all(evaluate(p, snap) for p in task.check)
         row["failed"] = [explain(p, snap) for p in task.check if not evaluate(p, snap)]
         row["wer"] = min(1.0, wer(row["ref"], row["hyp"]))
+        row["nwer"] = min(1.0, normalized_wer(row["ref"], row["hyp"]))   # "ten" heard as "10" is no error
     return row
 
 
@@ -299,16 +300,19 @@ def write_doc(rows: list[dict], a, meta: dict, path: Path) -> None:
         if rs:
             lines += ["", f"### {cond}", ""] + stage_table(rs, STAGES)
     lines += ["", "## Success per condition", "",
-              "| Condition | Clips | Task passed | Mean WER | Whisper 2nd pass | VAD held open | Held (unfinished) | Ignored |",
-              "|---|---:|---:|---:|---:|---:|---:|---:|"]
+              "| Condition | Clips | Task passed | Mean WER | Normalized WER | Whisper 2nd pass | VAD held open | "
+              "Held (unfinished) | Ignored |",
+              "|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
     for cond in a.conditions:
         rs = [r for r in rows if r["cond"] == cond]
         if not rs:
             continue
         ws = [r["wer"] for r in rs if r["wer"] is not None]
+        nws = [r["nwer"] for r in rs if r.get("nwer") is not None]
         lines.append(f"| {cond} | {len(rs)} | {sum(r['passed'] for r in rs)}/{len(rs)}"
                      f"{' (nothing invented)' if cond == 'noise' else ' (no action)' if cond == 'room' else ''} | "
-                     f"{f'{np.mean(ws):.1%}' if ws else '-'} | {sum(r['second_pass'] for r in rs)} | "
+                     f"{f'{np.mean(ws):.1%}' if ws else '-'} | {f'{np.mean(nws):.1%}' if nws else '-'} | "
+                     f"{sum(r['second_pass'] for r in rs)} | "
                      f"{sum(r['flushed'] for r in rs)} | {sum(r['held'] for r in rs)} | "
                      f"{sum(bool(r['ignored']) for r in rs)} |")
     fails = [r for r in rows if not r["passed"]]
@@ -362,6 +366,11 @@ def main(argv=None) -> int:
                    "pause; recognition starts when the VAD closes (VoiceSession transcribe_at_pause off)")
     p.add_argument("--pauses", type=float, default=0.0, help="insert this much silence (s) between the phrases of "
                    "each command (at commas, before 'and'/'then', else mid-command), to test that people aren't cut off mid-sentence")
+    p.add_argument("--file", help="task file (default data/benchmark.jsonl; data/benchmark_dictation.jsonl for "
+                   "names, numbers, spelling and spoken punctuation)")
+    p.add_argument("--vocab", choices=["default", "names"], default="default",
+                   help="speech-model vocabulary: the default list, or also the tasks' contact names and installed "
+                   "apps (as `voxos listen` primes it)")
     p.add_argument("--json", help="write per-clip rows here")
     p.add_argument("--out", default=str(ROOT / "docs" / "VOICE_E2E.md"))
     p.add_argument("--no-write", action="store_true")
@@ -370,7 +379,7 @@ def main(argv=None) -> int:
 
     router = cli.make_router()
     cli.make_router = lambda: router            # one router for every per-clip agent (loading it is the slow part)
-    tasks = voice_tasks(load_tasks(ids=a.ids or None))
+    tasks = voice_tasks(load_tasks(a.file, ids=a.ids or None) if a.file else load_tasks(ids=a.ids or None))
     ok = [t for t in tasks if text_passes(t, a.planner)]
     excluded = len(tasks) - len(ok)
     if a.limit:
@@ -378,7 +387,11 @@ def main(argv=None) -> int:
     print(f"{len(ok)} tasks ({excluded} fail in text mode, left out)", flush=True)
     with tempfile.TemporaryDirectory() as t:
         clips = build_clips(ok, a, Path(t))
-    stt = make_stt("hybrid", vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *(f.rsplit('/', 1)[-1] for f in BENCH_FOLDERS)])))
+    vocab = [*DEFAULT_VOCAB, *(f.rsplit('/', 1)[-1] for f in BENCH_FOLDERS)]
+    if a.vocab == "names":
+        vocab = speech_vocabulary(vocab, [n for t in ok for n in (t.setup.get("contacts") or {})],
+                                  [x for t in ok for x in (t.setup.get("installed") or [])])
+    stt = make_stt("hybrid", vocabulary=list(dict.fromkeys(vocab)))
     stt.warmup()
     if a.wired:
         print(f"wired limit {keep_resident() / 1e9:.1f} GB", flush=True)

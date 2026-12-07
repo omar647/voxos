@@ -31,6 +31,22 @@ def is_junk(text: str) -> bool:
     return all(w.strip("'") in FILLERS for w in t.split())
 
 
+def speech_vocabulary(base: Iterable[str], contacts: Iterable[str] = (), apps: Iterable[str] = (),
+                      max_extra: int = 40) -> list[str]:
+    """The words to prime the speech model with: the base list plus people's first names and the installed apps'
+    names that a recognizer is likely to miss (not plain dictionary words). A Whisper prompt holds about 224 tokens,
+    so the extras are capped; names are matched afterwards anyway (agent/messaging.py)."""
+    out = list(dict.fromkeys(base))
+    seen = {w.lower() for w in out}
+    extra: list[str] = []
+    for n in [*(c.split()[0] for c in contacts if c and c.split()), *apps]:
+        n = n.strip()
+        if n and n.lower() not in seen and not n.lower().startswith(("the ", "system ")):
+            seen.add(n.lower())
+            extra.append(n)
+    return out + extra[:max_extra]
+
+
 def split_joined(text: str, vocabulary: Iterable[str]) -> str:
     """'OpenSafari.' -> 'Open Safari.': Whisper sometimes glues a word onto a vocabulary hint it was primed with."""
     names = sorted({v for v in vocabulary if v and v[0].isupper() and " " not in v}, key=len, reverse=True)

@@ -70,3 +70,20 @@ def test_recordings_of_other_people_are_not_scored():
     assert keep == [0, 2]
     scored = mictest.restrict(clips, results, keep)
     assert scored[1]["wer"] == 0.0 and scored[0]["wer"] > 0
+
+
+def test_speech_vocabulary_adds_first_names_and_apps_capped():
+    from voxos.voice.stt import speech_vocabulary
+    v = speech_vocabulary(["Vox", "Safari"], ["Siobhan Byrne", "Joaquin Ortiz", "siobhan x"], ["Safari", "Obsidian",
+                                                                                              "System Information"])
+    assert v == ["Vox", "Safari", "Siobhan", "Joaquin", "Obsidian"]
+    assert len(speech_vocabulary([], [f"N{i} X" for i in range(100)], max_extra=40)) == 40
+
+
+def test_normalized_wer_ignores_how_numbers_and_spelling_are_written():
+    from voxos.voice.mictest import normalized_wer, wer
+    assert normalized_wer("set the volume to thirty five", "Set the volume to 35.") == 0
+    assert normalized_wer("open S L A C K", "Open Slack.") == 0
+    assert normalized_wer("text Siobhan see you at the gym", "Text Siobhan CU at the gym.") == 0
+    assert wer("set the volume to thirty five", "Set the volume to 35.") > 0
+    assert normalized_wer("text Arsalan hi", "Text Arcelon hi") > 0

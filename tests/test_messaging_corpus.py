@@ -253,3 +253,30 @@ def test_message_then_a_request_runs_both():
 ])
 def test_spoken_punctuation_in_dictated_text(said, want):
     assert parse_message(said, CONTACTS + ["Siobhan Byrne"]) == want
+
+
+@pytest.mark.parametrize("heard,who", [("Arcelon", "Arsalan Khan"), ("Nick Hiller", "Nikhila Rao"),
+                                       ("Fawas", "Fawaz Haddad")])
+def test_misheard_contact_names_sound_alike(heard, who):
+    from voxos.executors.mac import closest_names
+    assert closest_names(heard, ["Arsalan Khan", "Nikhila Rao", "Fawaz Haddad", "Mark Lee", "Mike Ross"]) == [who]
+
+
+def test_unrelated_names_do_not_sound_alike():
+    from voxos.executors.mac import closest_names
+    assert closest_names("Sara", ["Arsalan Khan", "Siobhan Byrne"]) == []
+    assert closest_names("Mike", ["Mark Lee"]) == []
+
+
+def test_a_name_split_in_two_by_the_recognizer_is_joined_back():
+    from voxos.agent.loop import Agent
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    from voxos.executors.sim import SimBackend
+    b = SimBackend({"contacts": {"Arsalan Khan": "+1", "Mark Lee": "+2"}})
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda a, *r: True, sleep=lambda s: None)
+    agent = Agent(router=None, planners={}, registry=reg, mode="rules")
+    agent.handle("Text Arcel and I'll be there in 10 minutes.")
+    agent.handle("text Mark and I will be late")                # a real contact: "and" stays in the message
+    assert b.snapshot()["messages"]["sent"] == [{"to": "Arsalan Khan (+1)", "text": "I'll be there in 10 minutes"},
+                                                {"to": "Mark Lee (+2)", "text": "and I will be late"}]

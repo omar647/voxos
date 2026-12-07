@@ -690,6 +690,7 @@ class Agent:
             if not answer or _declines(answer):
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
+        to, body = self._rejoin_recipient(to, body)
         names = [to] if to in self._contacts() else recipients(to) or [to]
         # several people ("text mom and dad ..."): one message each, each confirmed on its own
         actions = [Action("send_message", {"to": n, "text": body}, why=f'"{body}" to {n}') for n in names]
@@ -712,6 +713,26 @@ class Agent:
         timings["exec_ms"] += self._ms(t)
         ok = all(s.ok for s in steps)
         return self._finish(tr, None, [plan], steps, " ".join(replies), ok, t0, timings)
+
+    def _rejoin_recipient(self, to: str, body: str) -> tuple[str, str]:
+        """'Text Arcel and I'll be there': the recognizer split a name in two ('Arsalan' -> 'Arcel and'). When the
+        recipient alone matches no contact but it and the message's first word together sound like exactly one,
+        that word belongs to the name."""
+        from voxos.executors.mac import closest_names
+        contacts = self._contacts()
+        words = body.split()
+        if not contacts or len(words) < 2 or " " in to.strip() or closest_names(to, contacts):
+            return to, body
+        import difflib
+        from voxos.executors.mac import sound_key
+        joined = (to + words[0].strip(",.")).lower()
+        jk = sound_key(joined)
+        hits = [c for c in contacts if c.split() and len(sound_key(c.split()[0])) >= 3 and
+                jk.startswith(sound_key(c.split()[0])) and len(jk) - len(sound_key(c.split()[0])) <= 1 and
+                difflib.SequenceMatcher(None, joined, c.split()[0].lower()).ratio() >= 0.6]
+        if len(hits) == 1:
+            return hits[0], " ".join(words[1:])
+        return to, body
 
     # -- game mode ----------------------------------------------------------------------------------------------
     def _play(self, tr, text, t0, timings) -> TurnResult | None:

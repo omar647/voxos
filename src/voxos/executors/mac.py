@@ -160,14 +160,33 @@ def contacts_lookup_script(name: str) -> str:
 CONTACT_NAMES_SCRIPT = 'tell application "Contacts" to get name of every person'
 
 
+def sound_key(word: str) -> str:
+    """A rough phonetic key: the first letter, then the consonants as they sound ('Arcelon' and 'Arsalan' -> 'arsln';
+    'Nick Hiller' and 'Nikhila' -> 'nkl' once a final r, a non-rhotic 'a', is dropped)."""
+    s = re.sub(r"[^a-z]", "", word.lower())
+    if not s:
+        return ""
+    for a, b in (("ph", "f"), ("ck", "k"), ("sch", "sk"), ("gh", "g"), ("q", "k"), ("x", "ks"), ("z", "s"),
+                 ("v", "f")):
+        s = s.replace(a, b)
+    s = re.sub(r"c(?=[eiy])", "s", s).replace("c", "k")
+    rest = re.sub(r"[aeiouhwy]", "", s[1:])
+    key = s[0] + re.sub(r"(.)\1+", r"\1", rest)
+    return re.sub(r"(.)\1+", r"\1", key).rstrip("r") if len(key) > 3 else re.sub(r"(.)\1+", r"\1", key)
+
+
 def closest_names(name: str, names: list[str], cutoff: float = 0.72) -> list[str]:
-    """Contact names that sound like `name`: speech-to-text spells names wrong ('ARSALON' for 'Arsalan')."""
+    """Contact names that sound like `name`: speech-to-text spells names wrong ('ARSALON' for 'Arsalan', 'Arcelon',
+    'Nick Hiller' for 'Nikhila')."""
     import difflib
     key = name.lower().strip()
+    sk = sound_key(key)
     scored = []
     for full in names:
         parts = [full.lower()] + full.lower().split()
         best = max(difflib.SequenceMatcher(None, key, p).ratio() for p in parts)
+        if len(sk) >= 3 and any(sound_key(p) == sk for p in parts):
+            best = max(best, 0.9)
         if best >= cutoff:
             scored.append((best, full))
     scored.sort(key=lambda x: -x[0])
