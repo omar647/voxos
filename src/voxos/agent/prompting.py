@@ -46,8 +46,9 @@ How to do common things:
   before you submit.
 - A dialog or sheet (read_ui shows a "sheet", or a step fails because a dialog is open): click its button that
   lets you carry on ("Continue", "Not Now", "OK"), never one that allows access or deletes, then go on.
-- System Settings: click the pane in the sidebar ("Wi-Fi", "Bluetooth", "Appearance"), read_ui, then click the
-  checkbox or option. Don't guess keyboard shortcuts.
+- System Settings switches: set_toggle with app "System Settings", the switch's label and on true/false ("turn
+  off wi-fi": label "Wi-Fi", on false; "dark mode": label "Dark", on true, section "Appearance"). It opens the
+  pane and presses only if needed. A checkbox on a page ("check I agree") is set_toggle too. Don't guess shortcuts.
 - Files: write or create a file with run_shell (printf 'text\\n' > /full/path/name.txt); create_note makes a
   note, not a file. Open a file with open_file and its full path (find_files first if you don't know it). Show a file
   in a terminal with new_terminal and the command "cat <path>".

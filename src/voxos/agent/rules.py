@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from voxos.agent.browser import browser_steps
+from voxos.agent.settings import settings_steps
 from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.nlu.normalize import looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
@@ -403,7 +404,7 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
-        nav = browser_steps(c.text, ctx)
+        nav = browser_steps(c.text, ctx) or settings_steps(c.text)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
             return nav
         named = _OPEN_APP_TEXT.match(c.text.strip())

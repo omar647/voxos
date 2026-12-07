@@ -139,6 +139,21 @@ def t_browser_nav(r, b):
     assert not run(r, "browser_nav", action="sideways").ok
 
 
+@case
+def t_set_toggle(r, b):
+    run(r, "open_app", name="System Settings")
+    st = lambda: b.snapshot()["settings"]  # noqa: E731
+    out = run(r, "set_toggle", app="System Settings", label="Wi-Fi", on=False)       # opens the Wi-Fi pane first
+    assert out.ok and st()["wifi"] is False
+    assert run(r, "set_toggle", app="System Settings", label="wifi", on=False).ok and st()["wifi"] is False
+    assert "already off" in run(r, "set_toggle", app="System Settings", label="Wi-Fi", on=False).output
+    assert run(r, "set_toggle", app="System Settings", label="Wi-Fi", on="true").ok and st()["wifi"] is True
+    assert run(r, "set_toggle", app="System Settings", label="Dark", on=True, section="Appearance").ok
+    assert st()["appearance"] == "Dark"
+    assert not run(r, "set_toggle", app="System Settings", label="Dark", on=False).ok   # an option, not a switch
+    assert not run(r, "set_toggle", app="System Settings", label="Teleporter", on=True).ok
+
+
 def test_tabs_by_position():
     b = SimBackend()
     r = ToolRegistry(b, SafetyPolicy())

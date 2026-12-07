@@ -22,6 +22,7 @@ from typing import Any, Callable
 from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.browser import browser_steps
 from voxos.agent.compose import compose_steps, split_compose
+from voxos.agent.settings import settings_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -706,7 +707,7 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
-        nav = browser_steps(text, self.context) or compose_steps(text)
+        nav = browser_steps(text, self.context) or compose_steps(text) or settings_steps(text)
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:

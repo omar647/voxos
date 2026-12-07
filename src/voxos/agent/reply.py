@@ -49,6 +49,11 @@ def describe(a: Action) -> str | None:
         return f"pressed {g.get('keys')}"
     if t == "run_shell":
         return "ran the command"
+    if t == "set_toggle":
+        lab = str(g.get("label") or "it")
+        if g.get("section") == "Appearance" or lab in ("Dark", "Light", "Auto"):
+            return f"switched to {lab.lower()} mode" if lab != "Auto" else "set the appearance to auto"
+        return f"turned {lab} {'on' if g.get('on') else 'off'}"
     if t == "switch_tab":
         q = str(g.get("query") or "").strip()
         return f"switched to the {q} tab" if q and not q.lower().startswith("tab ") else f"switched to {q or 'the tab'}"

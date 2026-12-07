@@ -548,6 +548,52 @@ class ToolRegistry:
         self.backend.set_value(app, path, value)
         return f"set {path} in {app}"
 
+    _TOGGLES = {"checkbox", "switch", "radio", "toggle"}
+    _ON = {"1", "true", "on", "yes", "selected", "checked"}
+
+    def _toggles(self, app: str, label: str) -> list[UINode]:
+        root = self.backend.ui_tree(app, 30)
+        self._remember(app, root)
+        want = [w for w in _words(label) if w not in ("the", "a", "an", "switch", "toggle", "checkbox", "box",
+                                                      "option", "mode")] or _words(label)
+        nodes = [n for n in root.walk() if n.path and n.enabled and n.role in self._TOGGLES and n.label]
+        exact = [n for n in nodes if _words(n.label) == want or "".join(_words(n.label)) == "".join(want)]
+        return exact or [n for n in nodes if all(_has_word(w, _words(n.label)) for w in want)]
+
+    def _t_set_toggle(self, app: str, label: str, on: bool, section: str | None = None) -> str:
+        """A switch set the way it was asked: read it, press it only if it isn't that way already ('turn off
+        wi-fi' when it is already off must not turn it on). Not showing: go to its pane first (the section, else a
+        sidebar row with the switch's own name, as System Settings has)."""
+        if isinstance(on, str):
+            on = on.strip().lower() in ("true", "on", "1", "yes")
+        hits = self._toggles(app, label)
+        if not hits:
+            pane = section or label
+            root = self.backend.ui_tree(app, 30)
+            rows = [n for n in root.walk() if n.path and n.enabled and n.role in ("row", "cell", "tab", "button",
+                                                                                   "link", "layout_item")
+                    and n.label and "".join(_words(n.label)) == "".join(_words(pane))]
+            if len({n.path for n in rows}) != 1:
+                raise BackendError(f"no switch labelled {label!r} in {app}" + (
+                    f" and no {pane!r} pane to open" if not rows else f"; several {pane!r} items"))
+            self.backend.press(app, rows[0].path)
+            self._trees.pop(app.lower(), None)
+            hits = self._toggles(app, label)
+        if not hits:
+            raise BackendError(f"no switch labelled {label!r} in {app}")
+        if len({n.path for n in hits}) > 1:
+            raise BackendError(f"several switches match {label!r} in {app}: "
+                               + ", ".join(repr(n.label) for n in hits[:5]))
+        node = hits[0]
+        now = str(node.value).strip().lower() in self._ON
+        if node.role == "radio" and not on:
+            raise BackendError(f"{node.label!r} is one of several options: pick the one wanted instead")
+        if now == bool(on):
+            return f"{node.label} was already {'on' if on else 'off'}"
+        self.backend.press(app, node.path)
+        self._trees.pop(app.lower(), None)
+        return f"turned {node.label} {'on' if on else 'off'}"
+
     def _t_type_text(self, text: str) -> str:
         self.backend.type_text(text)
         return f"typed {len(text)} characters"

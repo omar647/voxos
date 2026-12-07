@@ -760,6 +760,8 @@ class SafetyPolicy:
             if t == "click_at" and not label:
                 return base[0], "clicks a screen point with no readable text under it"
             return base
+        if t == "set_toggle":
+            return label_risk(str(a.get("label") or ""), "checkbox") or base
         if t == "set_field":
             label = str(hint.get("label") or "")
             role = str(hint.get("role") or "")

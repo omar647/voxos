@@ -42,6 +42,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("set_field", "Set the value of a text field by path from the latest read_ui (or by its label, "
              "e.g. 'To').",
              {"app": S, "path": S, "value": S}, ("app", "path", "value"), Risk.MODERATE),
+    ToolSpec("set_toggle", "Turn a switch, checkbox or option on or off by its label (System Settings 'Wi-Fi', "
+             "'Bluetooth', the 'Dark' appearance, a page's 'I agree' box). Presses it only if it isn't that way "
+             "already. section: the sidebar pane it's in when that isn't showing (e.g. 'Appearance').",
+             {"app": S, "label": S, "on": {"type": "boolean"}, "section": S}, ("app", "label", "on"), Risk.MODERATE),
     ToolSpec("type_text", "Type text into the focused element of the frontmost app.", {"text": S}, ("text",),
              Risk.MODERATE),
     ToolSpec("press_keys", "Press a key combination, e.g. 'cmd+t', 'cmd+shift+4', 'return'.", {"keys": S}, ("keys",),
