@@ -439,6 +439,8 @@ class Agent:
                         break           # live: the same "Could you provide more details?" six times in a row
                     asked[q] = 1
                 t = self.clock()
+                if pname not in ("rules", "replay", "game"):
+                    action = self._known_folder(action)
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
@@ -591,6 +593,25 @@ class Agent:
         return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
                 f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
                 f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
+
+    def _known_folder(self, action: Action) -> Action:
+        """A folder the LLM wrote with a made-up parent ('/Users/user/Desktop/opengrid-main/website' for the user's
+        answer 'the website one') is the known folder of that name, when exactly one known folder has it."""
+        key = {"new_terminal": "cwd", "start_claude": "path", "run_shell": "cwd"}.get(action.tool)
+        path = str((action.args or {}).get(key) or "").rstrip("/") if key else ""
+        known = [f.rstrip("/") for f in getattr(self.context, "known_folders", []) or []]
+        if not path.startswith("/") or not known or path in known:
+            return action
+        name = os.path.basename(path).lower()
+        same = [k for k in known if os.path.basename(k).lower() == name]
+        if len(same) != 1:
+            return action
+        try:
+            if self.registry.backend.path_exists(path):
+                return action           # a real folder of that name: the one written
+        except Exception:
+            pass
+        return Action(action.tool, {**action.args, key: same[0]}, why=action.why, id=action.id)
 
     def _unnamed_folder(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """'open my project in a terminal' with several projects: the LLM picked one the user never named. A known

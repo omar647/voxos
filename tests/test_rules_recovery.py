@@ -119,3 +119,20 @@ def test_find_by_words_keeps_short_words_with_digits():
     from voxos.core.types import Action
     step = reg.execute(Action("find_files", {"query": "q4 report"}))
     assert step.ok and step.output == ["/Users/user/Documents/report-q4.pdf"]
+
+
+def test_a_known_folder_with_a_made_up_parent_is_the_known_one():
+    """Live in the hard set: the answer 'the website one' -> new_terminal in /Users/user/Desktop/opengrid-main/website
+    (no such folder); the known folder named website is /Users/user/code/website."""
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.context import Context
+    from voxos.core.types import Action
+    b = SimBackend()
+    folders = ["/Users/user/code/website", "/Users/user/Desktop/opengrid-main"]
+    b.dirs.update(["/Users/user/code", "/Users/user/Desktop", *folders])
+    llm = ScriptedPlanner("ollama", plans=[[Action("new_terminal", {"cwd": "/Users/user/Desktop/opengrid-main/website"}),
+                                            Action("done", {})]])
+    agent = Agent(router=None, planners={"ollama": llm}, registry=cli.make_registry(b, "normal"),
+                  context=Context(known_folders=folders), mode="ollama")
+    agent.handle("open the website project in a terminal")
+    assert [w["cwd"] for w in b.snapshot()["terminal"]["windows"]] == ["/Users/user/code/website"]
