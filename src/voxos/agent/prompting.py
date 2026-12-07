@@ -59,7 +59,8 @@ How to do common things:
 - A link or result on a page: read_ui the browser and click it. "go back" / "the previous page" after browsing is
   browser_nav "back" ("go forward": "forward", "reload" / "refresh": "reload"). A tab by name or position ("the
   youtube tab", "the first one", "the other tab"): switch_tab / close_tab with query "youtube" / "first" / "other".
-- "mute" is set_volume with "muted": true. "add X to that note": add_to_note (create_note would make a second one).
+- "mute" is set_volume with "muted": true. "add X to that note": add_to_note (create_note would make a second one);
+  "call it X" / "rename the note to X": rename_note.
 - "find X" / "show me X" / "what's in X": look and tell the user what you found with done; open only when asked.
   "the second one" is the second item of "Last files found" in the context.
 - Ask (ask_user) once, only when you can't tell what the user means: "it" / "him" / "that" with nothing in the

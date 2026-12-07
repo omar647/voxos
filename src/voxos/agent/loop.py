@@ -48,6 +48,7 @@ _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\
                                r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
                                r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
+_PARTS = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+)?then\s+", re.I)
 _NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
                        r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
@@ -432,6 +433,22 @@ class Agent:
                                 [s for r in results for s in r.steps], reply, all(r.success for r in results),
                                 t0, timings)
         literal = self._literal(text) if text else None
+        pieces = self._literal_chain(text) if text and literal is None else None
+        if pieces is not None:
+            # "open the lunch email in mail, reply saying sounds good and send it, then open calendar": parts that
+            # are each done step by step as said, one after another; what a part did is known to the next
+            results = []
+            for piece in pieces:
+                r = self._run(tr, piece, t0, token)
+                results.append(r)
+                for s in r.steps:
+                    self.context.observe_step(s)
+                if token.cancelled:
+                    break
+            reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
+            return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
+                                [s for r in results for s in r.steps], reply, all(r.success for r in results),
+                                t0, timings)
         router: RouterResult | None = None
         text = folder_in_terminal(text) if text else text
         if self.router is not None and text and literal is None:
@@ -1098,6 +1115,17 @@ class Agent:
                 known |= _BROWSERS      # the page opens in a browser: filling it in there is the same request
         return True
 
+    def _literal_chain(self, text: str) -> list[str] | None:
+        """A request said as parts (commas, "then") where some part has literal steps and the whole doesn't: the
+        parts, in order. Every part must start like a request ("..., reply saying sounds good, see you" is one
+        part: "see you" isn't a request)."""
+        parts = [p.strip(" ,.") for p in _PARTS.split(text.strip()) if p and p.strip(" ,.")]
+        if len(parts) < 2 or not all(looks_like_request(p) for p in parts):
+            return None
+        if not any(self._literal(p) is not None for p in parts):
+            return None
+        return parts
+
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
@@ -1111,6 +1139,13 @@ class Agent:
                     -len(self.context.last_list) <= n < len(self.context.last_list):
                 # "open the second one" after a find: that file, from the list the user was given
                 return [Action("open_file", {"path": self.context.last_list[n]}, why=text.strip())]
+        from voxos.agent.rules import _RENAME_NOTE
+        renamed = _RENAME_NOTE.match(text.strip())
+        if renamed and (renamed.group("t") or self.context.last_note):
+            # "no, call it shopping" right after making the note: that note, renamed (any planner)
+            title = (renamed.group("t") or "").strip() or self.context.last_note
+            return [Action("rename_note", {"title": title, "new_title": renamed.group("new").strip(" .!\"'")},
+                           why=text.strip())]
         typed = _IN_THAT_TERMINAL.match(text.strip())
         if typed and any(e.kind == "terminal" for e in getattr(self.context, "entities", []) or []):
             # "run git status in that terminal": typed into the terminal that's open, where the user sees it

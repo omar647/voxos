@@ -133,6 +133,29 @@ def add_to_note_script(title: str, text: str) -> str:
             "end tell")
 
 
+def rename_note_script(title: str, new_title: str) -> str:
+    """Rename the newest note named title. A note's name is its first line, so the title line of its body changes too
+    (note_script writes it as an <h1>)."""
+    old_h1 = "<h1>" + html.escape(title) + "</h1>"
+    new_h1 = "<h1>" + html.escape(new_title) + "</h1>"
+    return ('tell application "Notes"\n'
+            f"    set found to (notes whose name is {applescript_quote(title)})\n"
+            '    if (count of found) is 0 then return "missing"\n'
+            "    set n to item 1 of found\n"
+            "    set b to body of n\n"
+            f"    if b contains {applescript_quote(old_h1)} then\n"
+            "        set AppleScript's text item delimiters to " + applescript_quote(old_h1) + "\n"
+            "        set parts to text items of b\n"
+            "        set AppleScript's text item delimiters to " + applescript_quote(new_h1) + "\n"
+            "        set body of n to (parts as text)\n"
+            "        set AppleScript's text item delimiters to \"\"\n"
+            "    else\n"
+            f"        set name of n to {applescript_quote(new_title)}\n"
+            "    end if\n"
+            '    return "ok"\n'
+            "end tell")
+
+
 # Child processes inherit MallocStackLogging* from some terminals and print "can't turn off malloc stack logging"
 _CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("MallocStackLogging")}
 
@@ -879,6 +902,11 @@ class MacBackend:
 
     def create_note(self, title: str, body: str = "") -> None:
         self.run_applescript(note_script(str(title), str(body or "")))
+
+    def rename_note(self, title: str, new_title: str) -> None:
+        out = self.run_applescript(rename_note_script(str(title), str(new_title)))
+        if out.strip() == "missing":
+            raise BackendError(f"no note called {title!r}")
 
     def add_to_note(self, title: str, text: str) -> None:
         out = self.run_applescript(add_to_note_script(str(title), str(text)))

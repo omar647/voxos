@@ -159,3 +159,27 @@ def test_guards_for_a_bare_terminal_and_a_folder_opened_for_a_file():
     assert agent._folder_for_file(folder, "open my thesis folder") is None
     assert agent._folder_for_file(Action("open_file", {"path": "/Users/user/Documents/thesis/chapter1.md"}),
                                   "open my thesis chapter") is None
+
+
+@pytest.mark.parametrize("turns,title", [
+    (["make a note called groceries", "no, call it shopping"], "shopping"),
+    (["make a note called groceries with milk", "rename the groceries note to weekly shop"], "weekly shop"),
+])
+def test_a_note_renamed(turns, title):
+    t = Task("n", turns, check=[{"any": "notes", "where": {"title": title}},
+                                {"none": "notes", "where": {"title": "groceries"}}], tags=["reference"])
+    r = _run(t)
+    assert r["passed"], r["failed_checks"]
+    assert r["turns"][-1]["reply"] == f"Renamed groceries to {title}."
+
+
+def test_call_it_without_a_note_is_not_a_rename():
+    t = Task("n", ["open safari", "call it a day"], check=[{"path": "notes", "len": 0}], tags=["reference"])
+    r = _run(t)
+    assert "rename_note" not in r["turns"][-1]["actions"]
+
+
+def test_rename_note_script_quotes_the_titles():
+    from voxos.executors.mac import rename_note_script
+    s = rename_note_script('a "b"', "c")
+    assert 'notes whose name is "a \\"b\\""' in s and "<h1>c</h1>" in s

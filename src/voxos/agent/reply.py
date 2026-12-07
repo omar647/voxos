@@ -64,6 +64,8 @@ def describe(a: Action) -> str | None:
             str(g.get("action")), "done")
     if t == "close_tab":
         return f"closed the {g['query']} tab" if g.get("query") else "closed the tab"
+    if t == "rename_note":
+        return f"renamed {g.get('title')} to {g.get('new_title')}"
     if t == "add_to_note":
         return f"added that to {g.get('title')}"
     if t == "open_file":
@@ -102,7 +104,7 @@ _BASE = {"opened": "open", "switched": "switch", "searched": "search", "muted": 
          "turned": "turn", "started": "start", "skipped": "skip", "went": "go", "paused": "pause", "made": "make",
          "typed": "type", "pressed": "press", "ran": "run", "texted": "text", "took": "take", "looked": "look",
          "clicked": "click", "filled": "fill", "closed": "close", "added": "add", "reloaded": "reload",
-         "checked": "check"}
+         "checked": "check", "renamed": "rename"}
 
 
 def not_done(a: Action) -> str:

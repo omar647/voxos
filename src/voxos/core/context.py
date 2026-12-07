@@ -205,6 +205,12 @@ class Context:
                     self.last_list = list(paths)
         elif t == "open_file":
             self.push("file", a.get("path"))
+        elif t == "rename_note":
+            old, new = str(a.get("title") or ""), str(a.get("new_title") or "")
+            self.entities = [e for e in self.entities if not (e.kind == "note" and e.value == old)]
+            self.push("note", new)
+            if old in self.note_text:
+                self.note_text[new] = self.note_text.pop(old)
         elif t == "add_to_note":
             self.push("note", a.get("title"))
             if a.get("title") in self.note_text:

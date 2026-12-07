@@ -92,6 +92,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("create_note", "Create a note in Notes.", {"title": S, "body": S}, ("title",), Risk.MODERATE),
     ToolSpec("add_to_note", "Add text to the end of an existing note in Notes, found by its title.",
              {"title": S, "text": S}, ("title", "text"), Risk.MODERATE),
+    ToolSpec("rename_note", "Rename an existing note in Notes, found by its title.",
+             {"title": S, "new_title": S}, ("title", "new_title"), Risk.MODERATE),
     ToolSpec("send_message", "Send a text (iMessage/SMS via Messages) to a contact name, phone number or email. "
              "Always confirmed with the user first.", {"to": S, "text": S}, ("to", "text"), Risk.DANGEROUS),
     ToolSpec("open_file", "Open a file or folder by its full path with its default app (a PDF in Preview, a folder in "

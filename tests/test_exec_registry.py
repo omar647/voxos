@@ -346,6 +346,14 @@ def t_add_to_note(r, b):
 
 
 @case
+def t_rename_note(r, b):
+    assert not run(r, "rename_note", title="groceries", new_title="shopping").ok      # no such note
+    run(r, "create_note", title="groceries", body="milk")
+    assert run(r, "rename_note", title="Groceries", new_title="shopping").ok
+    assert b.notes == [{"title": "shopping", "body": "milk"}]
+
+
+@case
 def t_open_file(r, b):
     b.files[f"{H}/Documents/plan.pdf"] = "x"
     assert run(r, "open_file", path=f"{H}/Documents/plan.pdf").ok and b.opened_files == [f"{H}/Documents/plan.pdf"]

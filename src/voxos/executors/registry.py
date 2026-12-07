@@ -774,6 +774,10 @@ class ToolRegistry:
         self._need("add_to_note")(str(title), str(text))
         return f"added to note {title!r}"
 
+    def _t_rename_note(self, title: str, new_title: str) -> str:
+        self._need("rename_note")(str(title), str(new_title))
+        return f"renamed note {title!r} to {new_title!r}"
+
     def _t_send_message(self, to: str, text: str) -> str:
         if not str(text or "").strip():
             raise BackendError("empty message")

@@ -302,6 +302,11 @@ _ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write)\s+(?P<x>.+?)
                           r"(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note[.!]*$", re.I)
 
 
+_RENAME_NOTE = re.compile(r"^(?:(?:no|nope|actually|sorry|wait|oh)[\s,]+)*(?:please\s+)?(?:rename|retitle|call|name|title)\s+"
+                          r"(?:(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note|it|that|this one)\s+"
+                          r"(?:to\s+|as\s+)?(?P<new>\S.*?)[.!]*$", re.I)
+
+
 class RulePlanner:
     name = "rules"
 
@@ -408,6 +413,11 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
+        renamed = _RENAME_NOTE.match(c.text.strip())
+        if renamed and (renamed.group("t") or ctx.last_note):
+            # "rename the groceries note to shopping", "no, call it shopping" right after making it
+            title = (renamed.group("t") or "").strip() or ctx.last_note
+            return [A("rename_note", title=title, new_title=renamed.group("new").strip(" .!\"'"))]
         added = _ADD_TO_NOTE.match(c.text.strip())
         if added:                       # "add bread to that note": the note there is, never a second one
             title = (added.group("t") or "").strip() or ctx.last_note

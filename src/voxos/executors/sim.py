@@ -961,6 +961,16 @@ class SimBackend:
         self.selected_note = len(self.notes) - 1
         self._cache.pop("Notes", None)
 
+    def rename_note(self, title: str, new_title: str) -> None:
+        want = str(title).strip().lower()
+        hits = [i for i, n in enumerate(self.notes) if n["title"].strip().lower() == want] or \
+            [i for i, n in enumerate(self.notes) if want and want in n["title"].lower()]
+        if not hits:
+            raise BackendError(f"no note called {title!r}")
+        self.notes[hits[-1]]["title"] = str(new_title).strip()
+        self.selected_note = hits[-1]
+        self._cache.pop("Notes", None)
+
     def add_to_note(self, title: str, text: str) -> None:
         want = str(title).strip().lower()
         hits = [i for i, n in enumerate(self.notes) if n["title"].strip().lower() == want] or \
