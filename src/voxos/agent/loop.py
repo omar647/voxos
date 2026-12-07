@@ -138,6 +138,11 @@ _PICK_N = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "f
            "5th": 4, "last": -1}
 _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
                           r"search|\bid\b", re.I)
+# an email address or a web address, said as one thing (jane@example.com, example.com/contact)
+_COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
+_REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
+                       r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
+                       r"(?:is|are)\s+(?:a\s+)?required\b", re.I)
 _DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
 # buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
 _CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
@@ -436,9 +441,18 @@ class Agent:
                     cleared = self._clear_dialog(step, steps)
                     if cleared is not None:
                         step = cleared
+                if not step.ok and not step.skipped and not token.cancelled:
+                    # a form refused for a required field the user didn't give: ask for it, fill it, send again
+                    filled = self._fill_required(step, steps)
+                    if filled is not None:
+                        step = filled
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
                 self._emit("step", step)
+                if step.action.tool == "ask_user" and step.action is not action:
+                    # the required-field question went unanswered or was declined: nothing is sent, and it ends here
+                    done_summary, finished = getattr(self, "_unsent", None) or "Okay, never mind.", True
+                    break
                 if step.skipped:
                     continue
                 if not step.ok:
@@ -516,14 +530,24 @@ class Agent:
         return (f"{action.tool}: {action.args.get('app')} wasn't read this turn, so path {path!r} is a guess; "
                 f"call read_ui on it first, or pass the element's label as path")
 
-    def _said_words(self, text: str, steps: list[StepResult]) -> set[str]:
-        """Words the user said: this request, the last turns, and answers to questions this turn."""
-        said = set(re.findall(r"[a-z0-9]+", text.lower()))
+    def _said_words(self, text: str, steps: list[StepResult], keep_whole: str | None = None) -> set[str]:
+        """Words the user said: this request, the last turns, and answers to questions this turn.
+
+        With keep_whole (a value about to go into a field): an email address or web address the user said counts
+        as one thing, not as loose words, unless the value has it whole. Live: a contact form needed a name the
+        user never gave, and the 7B typed 'Jane' from jane@example.com."""
+        def words(t: str) -> set[str]:
+            t = t.lower()
+            if keep_whole is not None:
+                whole = keep_whole.lower()
+                t = _COMPOUND.sub(lambda m: m.group(0) if m.group(0) in whole else " ", t)
+            return set(re.findall(r"[a-z0-9]+", t))
+        said = words(text)
         for r in list(getattr(self.context, "history", []))[-3:]:
-            said |= set(re.findall(r"[a-z0-9]+", (r.utterance or "").lower()))
+            said |= words(r.utterance or "")
         for s in steps:
             if s.action.tool == "ask_user" and s.ok and isinstance(s.output, str):
-                said |= set(re.findall(r"[a-z0-9]+", s.output.lower()))
+                said |= words(s.output)
         return said
 
     def _unsaid_value(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
@@ -533,7 +557,7 @@ class Agent:
             return None
         value = action.args.get("value" if action.tool == "set_field" else "fields", "")
         words = [w for w in re.findall(r"[a-z]+", str(value).lower()) if len(w) >= 3]
-        said = self._said_words(text, steps)
+        said = self._said_words(text, steps, keep_whole=str(value))
         new = [w for w in words if w not in said and not (w.endswith("s") and w[:-1] in said)]
         if not new:
             return None
@@ -593,6 +617,43 @@ class Agent:
             return None
         return (f"set_field: {value} is an email address and {label!r} isn't a field for one; put it in the email "
                 f"field, and if the user didn't say what goes in {label!r}, ask_user for it")
+
+    def _fill_required(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
+        """A form that didn't go because a required field is empty ("Name is required"): the user didn't give it.
+        Fill nothing from elsewhere: ask one question per missing field, put the answer in that field, then the same
+        submit again. Unanswered or declined: nothing is sent (the question step is returned and the turn ends)."""
+        m = _REQUIRED.search(failed.error or "")
+        if not m:
+            return None
+        labels = [x.strip(" '\"") for x in re.split(r",\s*|\s+and\s+", m.group("fields")) if x.strip(" '\"")]
+        if not labels or len(labels) > 4:
+            return None
+        app = str((failed.action.args or {}).get("app") or "")
+        if not app:
+            try:
+                app = self.registry.backend.frontmost_app() or ""
+            except Exception:
+                app = ""
+        app = app or str(getattr(self.context, "frontmost", "") or "")
+        if not app:
+            return None
+        steps.append(failed)
+        self._emit("step", failed)
+        for label in labels:
+            ask = self._execute(Action("ask_user", {"question": f"What should I put in the {label} field?"},
+                                       why=f"the form needs {label} and the user didn't say it"))
+            if not ask.ok or _declines(ask.output) or not str(ask.output or "").strip():
+                self._unsent = f"Okay, I didn't send it: it needs the {label}."
+                return ask
+            steps.append(ask)
+            self._emit("step", ask)
+            put = self._execute(Action("set_field", {"app": app, "path": label, "value": str(ask.output).strip()},
+                                       why=f"the {label} the user gave"))
+            if not put.ok:
+                return put
+            steps.append(put)
+            self._emit("step", put)
+        return self._execute(failed.action)
 
     def _clear_dialog(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
         m = _DIALOG.search(failed.error or "")

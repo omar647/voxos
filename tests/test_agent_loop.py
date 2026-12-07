@@ -544,7 +544,7 @@ def test_a_field_value_the_user_never_said_is_refused():
     agent, reg = make(None, {"ollama": llm})
     agent.ask = lambda q: "Jane Smith"
     agent.handle("put jane@example.com in the email field")
-    assert "never said 'doe'" in llm.replan_calls[0][0].error and "ask_user" in llm.replan_calls[0][0].error
+    assert "never said 'jane doe'" in llm.replan_calls[0][0].error and "ask_user" in llm.replan_calls[0][0].error
     assert [(c.tool, c.args.get("value")) for c in reg.calls if c.tool != "read_ui"] == [("set_field", "Jane Smith")]
 
 
