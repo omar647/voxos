@@ -26,7 +26,7 @@ def test_benchmark_is_valid():
 
 
 def test_all_tags_covered_with_enough_tasks():
-    counts = Counter(tag for t in TASKS + HARD for tag in t.tags)
+    counts = Counter(tag for t in TASKS + HARD + bm.load_tasks(bm.DICTATION_PATH) for tag in t.tags)
     assert set(counts) == set(bm.TAGS)
     for tag in bm.TAGS:
         assert counts[tag] >= 5, tag
@@ -190,3 +190,10 @@ def test_sim_setup_seeds_project_folders():
     assert "/Users/user/code/voxos/README.md" not in s["files"]
     assert "/Users/user/Desktop/opengrid-main/opengrid-terminal/README.md" in s["files"]
     assert all(f.startswith("/Users/user/") for f in bm.BENCH_FOLDERS)
+
+
+def test_dictation_set_is_valid_and_spoken_in_one_breath():
+    from voxos.eval.voice import voice_tasks
+    tasks = bm.load_tasks(bm.DICTATION_PATH)
+    assert len(tasks) >= 15 and bm.validate_tasks(tasks) == []
+    assert len(voice_tasks(tasks)) == len(tasks)

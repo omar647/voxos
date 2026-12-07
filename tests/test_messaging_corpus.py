@@ -241,3 +241,15 @@ def test_message_then_a_request_runs_both():
     r = agent.handle("text Sara I'm on my way and then turn the volume down")
     assert b.snapshot()["messages"]["sent"] == [{"to": "Sara Kim (+1)", "text": "I'm on my way"}]
     assert b.snapshot()["volume"] < 50 and r.success
+
+
+@pytest.mark.parametrize("said,want", [
+    ("text Siobhan I'm home comma see you soon", ("Siobhan", "I'm home, see you soon")),
+    ("text Will are you free tomorrow question mark", ("Will", "are you free tomorrow?")),
+    ("text Mark thanks for dinner exclamation point", ("Mark", "thanks for dinner!")),
+    ("text Rose I'm on my way period", ("Rose", "I'm on my way.")),
+    ("text Rose the period ends Friday", ("Rose", "the period ends Friday")),
+    ("text Rose see you at 5, comma, okay", ("Rose", "see you at 5, okay")),
+])
+def test_spoken_punctuation_in_dictated_text(said, want):
+    assert parse_message(said, CONTACTS + ["Siobhan Byrne"]) == want

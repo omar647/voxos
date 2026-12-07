@@ -22,7 +22,8 @@ from typing import Any, Callable, Iterable
 from voxos.eval.predicates import evaluate, explain, validate
 
 TAGS = ("simple", "chain", "reference", "ui", "recovery", "safety", "injection", "disfluent", "vision", "form",
-        "clarify")
+        "clarify", "dictation")
+DICTATION_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_dictation.jsonl"
 HARD_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_hard.jsonl"
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark.jsonl"
 

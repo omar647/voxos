@@ -187,6 +187,24 @@ def _cap(s: str) -> str:
     return s[:1].upper() + s[1:]
 
 
+_SPOKEN_PUNCT = [(re.compile(r"\s*,?\s*\bcomma\b\s*,?", re.I), ", "),
+                 (re.compile(r"\s*\bquestion\s+mark\b[.?]?", re.I), "?"),
+                 (re.compile(r"\s*\bexclamation\s+(?:point|mark)\b[.!]?", re.I), "!"),
+                 (re.compile(r"\s*\b(?:period|full\s+stop)[.]?\s*$", re.I), ".")]
+
+
+def spoken_punctuation(body: str) -> str:
+    """Punctuation said out loud while dictating: "I'm home comma see you soon" -> "I'm home, see you soon";
+    "question mark", "exclamation point". "period" only at the very end ("the period ends Friday" stays)."""
+    out = body
+    for pat, mark in _SPOKEN_PUNCT:
+        out = pat.sub(mark, out)
+    out = re.sub(r"\s+([,?!.])", r"\1", out)
+    out = re.sub(r"([,?!])(?=\S)", r"\1 ", out)
+    out = re.sub(r"\s{2,}", " ", re.sub(r",\s*$", "", out)).strip()
+    return out
+
+
 def _clean(body: str) -> str:
     body = body.strip().strip('"').strip()
     if body.endswith(".") and body.count(".") == 1:
@@ -442,7 +460,7 @@ _STRICT = {"ask", "remind", "wish", "reply", "say", "let"}
 
 def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
     """The message itself, from how it was asked for."""
-    body = _clean(body)
+    body = spoken_punctuation(_clean(body))
     if not body:
         return ""
     quoted = punct == ":" or sep in ("saying", "that says", "and say", "to say")

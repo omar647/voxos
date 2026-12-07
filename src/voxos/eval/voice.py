@@ -176,7 +176,7 @@ def stage_table(rows: list[dict], stages: list[tuple[str, str]], group: str | No
     return out
 
 
-SIMPLE_TAGS = frozenset({"simple", "chain", "disfluent"})
+SIMPLE_TAGS = frozenset({"simple", "chain", "disfluent", "dictation"})
 
 
 def voice_tasks(tasks: list, max_words: int = 14, tags: Iterable[str] = SIMPLE_TAGS) -> list:
