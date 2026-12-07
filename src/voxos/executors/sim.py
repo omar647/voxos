@@ -38,6 +38,7 @@ from typing import Callable
 from urllib.parse import parse_qs, quote, urlparse
 
 from voxos.executors.apps import resolve_app
+from voxos.executors.tabs import tab_index, tab_position
 from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, normalize_combo
 from voxos.executors.mac import claude_command
@@ -750,6 +751,15 @@ class SimBackend:
         self.address_buffer = None
 
     def switch_tab(self, query: str) -> str:
+        pos = tab_position(query)
+        if pos is not None:                     # "the first tab", "the other one": by position in the window
+            self.active_tab = tab_index(pos, len(self.tabs), self.active_tab)
+            self.address_buffer = None
+            t = self.tabs[self.active_tab]
+            browser = next((a for a in self.running if KIND.get(a) == "browser"), None)
+            if browser:
+                self.focus_app(browser)
+            return f"{t['url']} in {browser or 'the browser'}"
         words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
         for i, t in enumerate(self.tabs):
             hay = (t["url"] + " " + t.get("title", "")).lower().replace("-", " ").replace(".", " ").replace("/", " ")
@@ -1420,7 +1430,7 @@ class SimBackend:
             "media": {"playing": self._media["playing"], "track_index": self._media["track_index"]},
             "browser": {"tabs": [{"url": t["url"], "title": t["title"], "back": list(t["back"]),
                                  "fwd": list(t["fwd"])} for t in self.tabs],
-                        "active": self.active_tab},
+                        "active": self.active_tab, "reloads": self.reloads},
             "terminal": {"windows": [{"cwd": w["cwd"], "commands": list(w["commands"])}
                                      for w in self.terminal_windows]},
             "claude_sessions": self.claude_sessions,

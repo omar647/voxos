@@ -49,6 +49,12 @@ def describe(a: Action) -> str | None:
         return f"pressed {g.get('keys')}"
     if t == "run_shell":
         return "ran the command"
+    if t == "switch_tab":
+        q = str(g.get("query") or "").strip()
+        return f"switched to the {q} tab" if q and not q.lower().startswith("tab ") else f"switched to {q or 'the tab'}"
+    if t == "browser_nav":
+        return {"back": "went back", "forward": "went forward", "reload": "reloaded the page"}.get(
+            str(g.get("action")), "done")
     if t == "close_tab":
         return f"closed the {g['query']} tab" if g.get("query") else "closed the tab"
     if t == "add_to_note":

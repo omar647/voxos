@@ -1,0 +1,76 @@
+"""Browser tabs said by position: "the first tab", "the second one", "the last tab", "the other tab", "the next tab",
+"this tab". Both backends list the front window's tabs and pick the one meant; a query that isn't a position
+("the youtube tab") is matched against addresses and titles as before.
+"""
+
+from __future__ import annotations
+
+import re
+
+from voxos.executors.base import BackendError
+
+_ORDINAL = {"first": 1, "1st": 1, "second": 2, "2nd": 2, "third": 3, "3rd": 3, "fourth": 4, "4th": 4, "fifth": 5,
+            "5th": 5, "sixth": 6, "6th": 6, "seventh": 7, "7th": 7, "eighth": 8, "8th": 8, "ninth": 9, "9th": 9,
+            "tenth": 10, "10th": 10}
+_NUMBER = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+           "ten": 10}
+_FILLER = {"the", "tab", "tabs", "one", "page", "browser", "number", "no", "my", "over", "back"}
+
+
+def tab_position(query: str | None) -> str | None:
+    """The position a tab query says ('1', '2', '-1', '-2', 'other', 'next', 'previous', 'current'), or None when it
+    names a tab by its address or title instead."""
+    if not query:
+        return None
+    raw = re.findall(r"[a-z0-9]+", query.lower())
+    if not raw:
+        return None
+    if len(raw) <= 3 and raw[-1] in _NUMBER and "tab" in raw:
+        return str(_NUMBER[raw[-1]])            # "tab two"
+    words = [w for w in raw if w not in _FILLER]
+    if not words:
+        return None
+    key = " ".join(words)
+    if key in _ORDINAL:
+        return str(_ORDINAL[key])
+    if key.isdigit() and 0 < int(key) < 100:
+        return key                              # "tab 2"
+    if key in ("last", "final", "rightmost", "right most", "newest", "latest"):
+        return "-1"
+    if key in ("second to last", "second last", "next to last", "penultimate"):
+        return "-2"
+    if key in ("leftmost", "left most"):
+        return "1"
+    if key in ("other", "another"):
+        return "other"
+    if key in ("next", "following"):
+        return "next"
+    if key in ("previous", "prior"):
+        return "previous"
+    if key in ("this", "that", "current", "same", "open", "active", "this current", "that same"):
+        return "current"
+    return None
+
+
+def tab_index(position: str, count: int, active: int) -> int:
+    """0-based index of the tab at a position among count tabs (active is the selected one's 0-based index)."""
+    if count <= 0:
+        raise BackendError("no browser tab is open")
+    if position == "current":
+        return max(0, min(active, count - 1))
+    if position == "next":
+        return (active + 1) % count
+    if position == "previous":
+        return (active - 1) % count
+    if position == "other":
+        if count == 2:
+            return 1 - max(0, min(active, 1))
+        if count == 1:
+            raise BackendError("only one tab is open")
+        raise BackendError(f"which tab? {count} tabs are open")
+    n = int(position)
+    i = n - 1 if n > 0 else count + n
+    if not 0 <= i < count:
+        raise BackendError(f"there {'is' if count == 1 else 'are'} only {count} tab{'' if count == 1 else 's'} "
+                           f"open")
+    return i

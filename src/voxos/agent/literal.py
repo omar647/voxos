@@ -86,6 +86,8 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
     m = _CHAIN.match(text.strip())
     if not m:
         return None
+    if re.search(r"\bin\s+(?:a\s+)?(?:new|another|separate|different)\s+(?:tab|window)\b", text, re.I):
+        return None                 # "open youtube.com in a new tab": a page to open, not a label to click
     where = (m.group("where") or "").strip()
     chain = m.group("chain").strip()
     if where and re.search(r"(?:^|\s)(?:button|link|tab)$", where, re.I) and \
@@ -104,6 +106,8 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
         return None                 # "open my project in a terminal": a new window to open it in, not a place
     if re.match(r"(?:my|our)\s", chain, re.I):
         return None                 # "open my resume in preview": the user's own file or folder, not a label
+    if any(re.fullmatch(r"[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}(?:/\S*)?", t, re.I) for t in targets):
+        return None                 # "open github.com ...": an address, not an on-screen label
     if any(t.lower() in _VAGUE or _COMMAND.match(t) for t in targets):
         return None                 # "the link" / "play music": not a named thing to click
     apps = {a.lower(): a for a in installed}

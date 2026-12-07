@@ -45,6 +45,8 @@ from voxos.executors.audit import AuditLog
 from voxos.executors.base import Backend, BackendError, UINode
 from voxos.executors.safety import Decision, SafetyPolicy, injection_note
 
+BROWSER_APPS = ("Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
+
 ConfirmFn = Callable[[Action, Risk, str], bool]
 AskFn = Callable[[str], str]
 
@@ -606,6 +608,35 @@ class ToolRegistry:
             where = self._need("switch_tab")(str(query))        # the named tab first, then close it
             app = app or (where.rsplit(" in ", 1)[-1] if " in " in where else None)
         return "closed " + self._need("close_tab")(app)
+
+    _NAV_KEYS = {"back": "cmd+[", "forward": "cmd+]", "reload": "cmd+r"}
+
+    def _t_browser_nav(self, action: str, app: str | None = None) -> str:
+        """Back / Forward / Reload in the browser: the browser is brought forward first, so the key can't land in
+        another app (live: Cmd+W went to the editor in front, not the browser)."""
+        act = str(action).strip().lower()
+        act = {"previous": "back", "go back": "back", "next": "forward", "refresh": "reload"}.get(act, act)
+        keys = self._NAV_KEYS.get(act)
+        if keys is None:
+            raise BackendError(f"browser_nav: action is back, forward or reload, not {action!r}")
+        b = self.backend
+        running = list(b.running_apps() or [])
+        browsers = [a for a in running if a in BROWSER_APPS]
+        turn = getattr(self, "_turn_app", None)
+        front = b.frontmost_app()
+        browser = (app if app else turn if turn in browsers else front if front in browsers
+                   else browsers[0] if browsers else None)
+        if browser is None:
+            raise BackendError("no browser is open")
+        if front != browser:
+            b.focus_app(browser)
+            for _ in range(15):
+                if b.frontmost_app() == browser:
+                    break
+                time.sleep(0.1)
+        self._turn_app = browser
+        b.key_combo(keys)
+        return f"{'reloaded the page' if act == 'reload' else 'went ' + act} in {browser}"
 
     def _t_web_search(self, query: str) -> str:
         url = "https://www.google.com/search?q=" + quote_plus(query)

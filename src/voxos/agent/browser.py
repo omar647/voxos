@@ -1,0 +1,156 @@
+"""The browser, said the way people say it: "go back", "go forward", "reload the page", "the previous page",
+"switch to the second tab", "close the first one", "close the other tab", "close that tab", "open the wikipedia
+result".
+
+A tab is one of several things in the browser: closing it never quits the browser. A position ("first", "last",
+"other", "next") goes to switch_tab / close_tab as the query and the backend picks the tab in the front window
+(executors/tabs.py). "the first one" / "the other one" without the word "tab" means a tab only when what the
+conversation touched last is a web page or the browser is in front; otherwise the other planners handle it.
+"""
+
+from __future__ import annotations
+
+import re
+
+from voxos.core.context import Context
+from voxos.core.types import Action
+
+BROWSER_APPS = ("Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
+_BROWSER_WORDS = {"safari": "Safari", "chrome": "Google Chrome", "google chrome": "Google Chrome", "arc": "Arc",
+                  "firefox": "Firefox", "brave": "Brave Browser", "edge": "Microsoft Edge"}
+
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|just|alright|vox)[\s,]+)+", re.I)
+_IN_BROWSER = re.compile(r"\s+(?:in|on)\s+(?:the\s+)?(?P<b>browser|safari|google chrome|chrome|arc|firefox|brave|edge)$",
+                         re.I)
+_POS = (r"(?P<pos>first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|seventh|eighth|ninth|tenth|last|final|"
+        r"second to last|second last|other|next|previous|prior|this|that|current|same|leftmost|rightmost|newest|"
+        r"latest)")
+
+_BACK = re.compile(
+    r"^(?:(?:go|navigate|head|take me|step)\s+back(?:\s+(?:a|one)\s+page)?|back(?:\s+(?:a|one)\s+page)?|"
+    r"(?:go|take me|navigate)\s+(?:back\s+)?to\s+the\s+(?:previous|last|prior)\s+page|(?:the\s+)?previous\s+page|"
+    r"(?:hit|press|click|tap)\s+(?:the\s+)?back(?:\s+button)?)" + r"$", re.I)
+_FORWARD = re.compile(
+    r"^(?:(?:go|navigate|head|step)\s+forwards?(?:\s+(?:a|one)\s+page)?|forwards?(?:\s+(?:a|one)\s+page)?|"
+    r"(?:hit|press|click|tap)\s+(?:the\s+)?forward(?:\s+button)?)" + r"$", re.I)
+_RELOAD = re.compile(
+    r"^(?:reload|refresh)(?:\s+(?:the|this|that)\s+(?:page|tab|site|website|web\s?page))?(?:\s+(?:it|again))?"
+    + r"$", re.I)
+_SWITCH = re.compile(
+    r"^(?:switch|go|change|move|jump|flip|get|take me)\s+(?:back\s+)?(?:over\s+)?to\s+(?:the\s+)?"
+    rf"(?:{_POS}|(?P<name>[\w .'-]+?))\s+tab" + r"$|"
+    rf"^(?:show|open|pick|select)\s+(?:me\s+)?(?:the\s+)?{_POS.replace('pos', 'pos2')}\s+tab" + "$|"
+    r"^(?:tab|go to tab|switch to tab)\s+(?P<num>\d|one|two|three|four|five|six|seven|eight|nine)$", re.I)
+_CLOSE = re.compile(
+    r"^(?:close|shut|get rid of|kill|close out|x out)\s+(?:out\s+)?(?:of\s+)?(?:the\s+)?"
+    rf"{_POS}\s+(?P<noun>tab|one)$|"
+    r"^(?:close|shut|close out)\s+tab\s+(?P<num>\d|one|two|three|four|five|six|seven|eight|nine)$", re.I)
+_CLOSE_NAMED = re.compile(r"^(?:close|shut|get rid of|close out)\s+(?:the\s+|my\s+)?(?P<name>[\w .'-]+?)\s+tab$", re.I)
+_RESULT = re.compile(
+    r"^(?:open|click(?:\s+on)?|tap(?:\s+on)?|go\s+to|pick|choose|select)\s+(?:the\s+)?(?P<name>[\w .'-]+?)\s+"
+    r"(?:search\s+)?(?:result|link)$", re.I)
+
+
+def _clean(text: str) -> str:
+    t = re.sub(r"[.!?]+$", "", text.strip())
+    t = _LEAD.sub("", t).strip(" ,")
+    return re.sub(r"\s+", " ", t)
+
+
+def browser_in_use(ctx: Context | None) -> bool:
+    """The conversation is on a web page: the newest thing it touched is a URL or search, or a browser is in front."""
+    if ctx is None:
+        return False
+    if ctx.frontmost in BROWSER_APPS:
+        return True
+    top = next((e for e in reversed(ctx.entities) if e.kind in ("app", "url", "file", "folder", "terminal", "note",
+                                                                 "query")), None)
+    return top is not None and (top.kind in ("url", "query") or (top.kind == "app" and top.value in BROWSER_APPS))
+
+
+_JOIN = re.compile(r"\s*,?\s*\b(?:and then|and|then)\b\s*|\s*,\s*", re.I)
+
+
+def browser_steps(text: str, ctx: Context | None = None) -> list[Action] | None:
+    """The browser steps for one clause, or None when it isn't about the browser's pages or tabs. Joined parts that
+    are all browser steps ("switch to the second tab and reload it") are each done, in order."""
+    one = _browser_step(text, ctx)
+    if one is not None:
+        return one
+    parts = [p for p in _JOIN.split(text.strip()) if p and p.strip()]
+    if len(parts) < 2:
+        return None
+    out: list[Action] = []
+    for p in parts:
+        acts = _browser_step(p, ctx)
+        if acts is None:
+            return None
+        out += acts
+    return out
+
+
+def _browser_step(text: str, ctx: Context | None) -> list[Action] | None:
+    t = _clean(text)
+    named = _IN_BROWSER.search(t)
+    b = named.group("b").lower() if named else ""
+    if named:
+        t = t[: named.start()].strip()
+    if not t:
+        return None
+    why = text.strip()
+    in_use = browser_in_use(ctx) or bool(named)
+
+    def app_of(_m=None) -> dict:
+        return {"app": _BROWSER_WORDS[b]} if b in _BROWSER_WORDS else {}
+
+    m = _BACK.match(t)
+    if m:
+        bare = not re.search(r"\b(?:page|button)\b", t, re.I)
+        if bare and not in_use:
+            return None                    # "go back" after opening an app: back to where they were, not a page
+        return [Action("browser_nav", {"action": "back", **app_of(m)}, why=why)]
+    m = _FORWARD.match(t)
+    if m:
+        bare = not re.search(r"\b(?:page|button)\b", t, re.I)
+        if bare and not in_use:
+            return None
+        return [Action("browser_nav", {"action": "forward", **app_of(m)}, why=why)]
+    m = _RELOAD.match(t)
+    if m:
+        bare = not re.search(r"\b(?:page|tab|site|website|webpage|web page)\b", t, re.I)
+        if bare and not in_use:
+            return None                    # "refresh" in Finder or an editor isn't the browser's
+        return [Action("browser_nav", {"action": "reload", **app_of(m)}, why=why)]
+    m = _SWITCH.match(t)
+    if m:
+        pos = m.group("pos") or m.group("pos2")
+        if m.group("num"):
+            return [Action("switch_tab", {"query": f"tab {m.group('num')}"}, why=why)]
+        if pos:
+            return [Action("switch_tab", {"query": pos.lower()}, why=why)]
+        name = re.sub(r"^(?:the|my)\s+", "", (m.group("name") or "").strip(), flags=re.I)
+        if name and name.lower() not in ("new", "a new", "another", "a"):
+            return [Action("switch_tab", {"query": name}, why=why)]
+        return None
+    m = _CLOSE_NAMED.match(t)
+    if m and not _CLOSE.match(t):
+        name = m.group("name").strip()
+        if name.lower() not in ("new", "current", "open", "active", "same", "whole", "this", "that", "the", "a", "my"):
+            return [Action("close_tab", {"query": name, **app_of(m)}, why=why)]   # "close the youtube tab"
+    m = _CLOSE.match(t)
+    if m:
+        if m.group("num"):
+            return [Action("close_tab", {"query": f"tab {m.group('num')}"}, why=why)]
+        pos, noun = m.group("pos").lower(), m.group("noun").lower()
+        if noun == "one" and not in_use:
+            return None                    # "close the other one" after two apps: an app, not a tab
+        if pos in ("this", "that", "current", "same"):
+            return [Action("close_tab", {**app_of(m)}, why=why)]
+        return [Action("close_tab", {"query": pos, **app_of(m)}, why=why)]
+    m = _RESULT.match(t)
+    if m and in_use:
+        name = m.group("name").strip()
+        if name.lower() in ("first", "top", "second", "third", "last", "next"):
+            return None                    # "the first result": a position on the page, the LLM reads it
+        return [Action("click_text", {"target": name}, why=why)]
+    return None

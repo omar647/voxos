@@ -43,7 +43,7 @@ with screen boxes draws on a canvas: its accessibility web area is empty. See do
 ```
 running: list[str]; frontmost: str|None; volume: int; muted: bool
 media: {playing: bool, track_index: int}
-browser: {tabs: [{url, title}], active: int}
+browser: {tabs: [{url, title, back, fwd}], active: int, reloads: int}
 terminal: {windows: [{cwd, commands: [str]}]}
 claude_sessions: [{path, prompt}]
 notes: [{title, body}]

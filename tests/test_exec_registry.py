@@ -125,6 +125,40 @@ def t_close_tab(r, b):
 
 
 @case
+def t_browser_nav(r, b):
+    assert not run(r, "browser_nav", action="back").ok                    # no browser open
+    run(r, "open_url", url="https://github.com")
+    b._navigate("https://github.com/anthropics")                         # a link followed in the same tab
+    run(r, "open_app", name="Notes")                                      # another app in front
+    assert run(r, "browser_nav", action="back").ok
+    snap = b.snapshot()
+    assert snap["frontmost"] == "Safari" and snap["browser"]["tabs"][0]["url"] == "https://github.com"
+    assert run(r, "browser_nav", action="forward").ok
+    assert b.snapshot()["browser"]["tabs"][0]["url"] == "https://github.com/anthropics"
+    assert run(r, "browser_nav", action="reload").ok and b.snapshot()["browser"]["reloads"] == 1
+    assert not run(r, "browser_nav", action="sideways").ok
+
+
+def test_tabs_by_position():
+    b = SimBackend()
+    r = ToolRegistry(b, SafetyPolicy())
+    for u in ("https://github.com", "https://youtube.com", "https://docs.python.org"):
+        run(r, "open_url", url=u)
+    urls = lambda: [t["url"] for t in b.snapshot()["browser"]["tabs"]]  # noqa: E731
+    active = lambda: b.snapshot()["browser"]["active"]  # noqa: E731
+    assert run(r, "switch_tab", query="the first tab").ok and active() == 0
+    assert run(r, "switch_tab", query="next").ok and active() == 1
+    assert run(r, "switch_tab", query="last").ok and active() == 2
+    assert run(r, "switch_tab", query="tab 2").ok and active() == 1
+    assert not run(r, "switch_tab", query="other").ok                    # three open: which one?
+    assert not run(r, "switch_tab", query="fifth").ok
+    assert run(r, "close_tab", query="second").ok
+    assert urls() == ["https://github.com", "https://docs.python.org"]
+    assert run(r, "close_tab", query="the other one").ok and len(urls()) == 1
+    assert "Safari" in b.snapshot()["running"]                           # a tab closed, never the browser
+
+
+@case
 def t_send_message(r, b):
     assert not run(r, "send_message", to="Arsalan", text="hi").ok          # DANGEROUS: no confirm callback -> refused
     assert b.snapshot()["messages"]["sent"] == []

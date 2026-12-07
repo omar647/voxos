@@ -32,6 +32,7 @@ from typing import Any, Callable
 from voxos.executors.apps import resolve_app
 from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, flags_for, keycode, parse_combo
+from voxos.executors.tabs import tab_index, tab_position
 from voxos.vision.geometry import Capture, Rect
 
 ACCESSIBILITY_HELP = ("VoxOS needs Accessibility access to read and control apps: open System Settings > Privacy & "
@@ -696,7 +697,12 @@ class MacBackend:
     _CHROMIUM = ("Google Chrome", "Arc", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
 
     def switch_tab(self, query: str) -> str:
-        """Front the tab (in any open browser) whose URL or title contains every word of the query."""
+        """Front the tab (in any open browser) whose URL or title contains every word of the query. A position
+        ("first", "last", "other", "next") picks among the front window's tabs of the browser in front (else the
+        first one running)."""
+        pos = tab_position(query)
+        if pos is not None:
+            return self._switch_tab_at(pos)
         words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
         if not words:
             raise BackendError("which tab?")
@@ -726,6 +732,32 @@ class MacBackend:
                         time.sleep(0.15)
                     return f"{url} in {browser}"
         raise BackendError(f"no open tab matches {query!r}")
+
+    def _switch_tab_at(self, pos: str) -> str:
+        browsers = (*self._TAB_SCRIPTS, *self._CHROMIUM)
+        running = [a for a in self.running_apps() if a in browsers]
+        front = self.frontmost_app()
+        browser = front if front in running else (running[0] if running else None)
+        if browser is None:
+            raise BackendError("no browser is open")
+        safari = browser == "Safari"
+        active = "index of current tab of front window" if safari else "active tab index of front window"
+        out = self.run_applescript(f'tell application "{browser}" to return ((count of tabs of front window) as text) '
+                                   f'& "," & (({active}) as text)').strip()
+        try:
+            count, current = (int(x) for x in out.split(",")[:2])
+        except ValueError:
+            raise BackendError(f"couldn't read the tabs of {browser}") from None
+        ti = tab_index(pos, count, current - 1) + 1
+        pick = (f"set current tab of front window to tab {ti} of front window" if safari
+                else f"set active tab index of front window to {ti}")
+        url = self.run_applescript(f'tell application "{browser}"\n {pick}\n activate\n'
+                                   f' return URL of tab {ti} of front window\nend tell').strip()
+        for _ in range(15):                      # wait until it is really in front before anything clicks
+            if self.frontmost_app() == browser:
+                break
+            time.sleep(0.15)
+        return f"{url or f'tab {ti}'} in {browser}"
 
     def close_tab(self, app: str | None = None) -> str:
         """Close only the active tab of the browser (named, else the one used most recently). Live bug: Cmd+W went

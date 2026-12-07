@@ -49,7 +49,9 @@ Notes:
 - "open a terminal (in folder F) and run C" is ONE new_terminal with "command": C (and "cwd": F); "open another
   terminal and run D" is a second new_terminal. The user wants to see it run. Use run_shell only when you need
   the command's output yourself.
-- "close Safari" / "close it" (an app) means quit_app on that app; close_tab only when the user says "tab".
+- "close Safari" / "close it" (an app) means quit_app on that app. A tab, or one of several pages ("close the
+  first one", "the other tab", "that tab") is close_tab with query "first" / "second" / "last" / "other" (or the
+  site's name): never quit_app, the browser stays open.
   "it", "that app" and "the other one" are the apps on the "References" line of the context; "go back to the
   other one" / "switch back to X" is focus_app on that app (switch_tab is for browser tabs).
 - A search or address field does nothing until Return: after set_field / type_text into one to search or go

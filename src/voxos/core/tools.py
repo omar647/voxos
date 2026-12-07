@@ -60,11 +60,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              Risk.MODERATE),
     ToolSpec("open_url", "Open a URL in the default browser, or in a named browser ('Google Chrome').",
              {"url": S, "browser": S}, ("url",), Risk.SAFE),
-    ToolSpec("switch_tab", "Bring forward the browser tab whose address or title matches the words (e.g. 'opengrid "
-             "terminal'), across all browser windows.", {"query": S}, ("query",), Risk.SAFE),
-    ToolSpec("close_tab", "Close a browser tab: the current one, or the one whose address or title matches query "
-             "(e.g. 'youtube'). Closes only the tab, never the window or app.", {"app": S, "query": S}, (),
+    ToolSpec("switch_tab", "Bring forward a browser tab: the one whose address or title matches the words (e.g. "
+             "'opengrid terminal'), or one by position: 'first', 'second', 'last', 'other', 'next', 'previous'.", {"query": S}, ("query",), Risk.SAFE),
+    ToolSpec("close_tab", "Close a browser tab: the current one, the one whose address or title matches query "
+             "(e.g. 'youtube'), or one by position (query 'first', 'second', 'last', 'other'). Closes only the tab, "
+             "never the window or app.", {"app": S, "query": S}, (),
              Risk.MODERATE),
+    ToolSpec("browser_nav", "The browser's Back, Forward or Reload button: action 'back' (the previous page), "
+             "'forward' or 'reload', in the browser named or the one in use. For 'go back' after browsing.",
+             {"action": S, "app": S}, ("action",), Risk.SAFE),
     ToolSpec("web_search", "Search the web in the default browser.", {"query": S}, ("query",), Risk.SAFE),
     ToolSpec("run_shell", "Run a shell command and return exit code, stdout and stderr.",
              {"command": S, "cwd": S}, ("command",), Risk.MODERATE, observes=True),

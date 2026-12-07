@@ -13,6 +13,7 @@ import re
 from pathlib import Path
 from typing import Callable, Iterable
 
+from voxos.agent.browser import browser_steps
 from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.nlu.normalize import looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
@@ -402,6 +403,9 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
+        nav = browser_steps(c.text, ctx)
+        if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
+            return nav
         named = _OPEN_APP_TEXT.match(c.text.strip())
         if i not in ("open_app", "switch_app") and named:
             # "open v s code" came back as press_keys "v": the words are exactly "open" and an app's name (letters
@@ -428,6 +432,10 @@ class RulePlanner:
                 return [A("open_app", name=browser), A("web_search", query=app_phrase.strip())]
             return [A("open_app", name=name)]
         if i == "quit_app":
+            if (not c.slot("app") or re.search(r"\btabs?\b", c.text, re.I)) and re.search(
+                    r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|next|previous)\s+one\b", c.text, re.I) \
+                    and not re.search(r"\b(?:quit|exit)\b", c.text, re.I):
+                raise Escalate("one of several things to close, not an app to quit")
             return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
         if i == "open_url":
             url = c.slot("url")

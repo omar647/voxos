@@ -38,7 +38,7 @@ def test_snapshot_keys_exactly_match_contract():
     s = SimBackend().snapshot()
     assert set(s) == SNAPSHOT_KEYS
     assert set(s["media"]) == {"playing", "track_index"}
-    assert set(s["browser"]) == {"tabs", "active"}
+    assert set(s["browser"]) == {"tabs", "active", "reloads"}
     assert set(s["terminal"]) == {"windows"}
     assert set(s["mail"]) == {"drafts", "sent"}
     assert set(s["messages"]) == {"sent"}
@@ -84,7 +84,7 @@ def test_defaults():
     assert s["running"] == ["Finder"] and s["frontmost"] == "Finder"
     assert s["volume"] == 50 and s["muted"] is False
     assert s["media"] == {"playing": False, "track_index": 0}
-    assert s["browser"] == {"tabs": [], "active": 0}
+    assert s["browser"] == {"tabs": [], "active": 0, "reloads": 0}
     assert s["files"] == {} and s["notes"] == []
 
 
@@ -278,7 +278,7 @@ def test_open_url_tabs_and_navigation():
     b = SimBackend()
     b.open_url("github.com")
     s = b.snapshot()["browser"]
-    assert s == {"tabs": [{"url": "https://github.com", "title": "GitHub", "back": [], "fwd": []}], "active": 0}
+    assert s == {"tabs": [{"url": "https://github.com", "title": "GitHub", "back": [], "fwd": []}], "active": 0, "reloads": 0}
     assert b.frontmost_app() == "Safari"
     b.open_url("https://news.ycombinator.com")
     s = b.snapshot()["browser"]

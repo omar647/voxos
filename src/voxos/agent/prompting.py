@@ -51,8 +51,9 @@ How to do common things:
   note, not a file. Open a file with open_file and its full path (find_files first if you don't know it). Show a file
   in a terminal with new_terminal and the command "cat <path>".
 - Email: there is no email tool. Open Mail, click New Message, fill To / Subject / body by label, click Send.
-- A link or result on a page: read_ui the browser and click it. "go back" after browsing is the browser's Back
-  (press_keys "cmd+["). A named tab ("close the youtube tab", "close the first one"): close_tab with query.
+- A link or result on a page: read_ui the browser and click it. "go back" / "the previous page" after browsing is
+  browser_nav "back" ("go forward": "forward", "reload" / "refresh": "reload"). A tab by name or position ("the
+  youtube tab", "the first one", "the other tab"): switch_tab / close_tab with query "youtube" / "first" / "other".
 - "mute" is set_volume with "muted": true. "add X to that note": add_to_note (create_note would make a second one).
 - "find X" / "show me X" / "what's in X": look and tell the user what you found with done; open only when asked.
   "the second one" is the second item of "Last files found" in the context.

@@ -20,6 +20,7 @@ import time
 from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message, trailing_request
+from voxos.agent.browser import browser_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -126,6 +127,8 @@ class CancelToken:
         return self._ev.is_set()
 
 
+_ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
+                     r"\bone of\b", re.I)
 _ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd", "3rd", "top", "newest", "latest",
              "oldest"}
 _BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge"}
@@ -397,7 +400,8 @@ class Agent:
                     asked[q] = 1
                 t = self.clock()
                 guess = (self._guessed_path(action, steps) or self._unsaid_value(action, text, steps) or
-                         self._ambiguous_pick(action, text, steps)) if pname not in ("rules", "replay", "game") else None
+                         self._ambiguous_pick(action, text, steps) or self._quits_for_one(action, text)
+                         ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
@@ -501,6 +505,24 @@ class Agent:
             return None
         return (f"set_field: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
                 "for it (one short question)")
+
+    @staticmethod
+    def _quits_for_one(action: Action, text: str) -> str | None:
+        """Closing a tab, or one of several things ('close the first one'), is never quitting the app (live in the
+        bench: the 7B quit Safari for 'close the first one' after opening two tabs). Quitting an app the user named
+        is fine ('quit safari and close the first tab')."""
+        if action.tool != "quit_app":
+            return None
+        if not _ONE_OF.search(text or ""):
+            return None
+        if re.search(r"\b(?:quit|exit)\b", text, re.I) and not re.search(r"\btabs?\b", text, re.I):
+            return None                 # "quit the other one": quitting was said
+        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+        app = str((action.args or {}).get("name") or "")
+        if set(re.findall(r"[a-z0-9]+", app.lower())) & said or (app == "Google Chrome" and "chrome" in said):
+            return None
+        return ("quit_app: the user asked to close one tab or one of several things, not to quit the app; use "
+                "close_tab with query 'first' / 'second' / 'last' / 'other' (or the site's name)")
 
     def _ambiguous_pick(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """Opening one of several files that a search this turn found, when nothing the user said tells them apart
@@ -655,6 +677,9 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
+        nav = browser_steps(text, self.context)
+        if nav is not None:
+            return nav                  # "go back", "close the first one" (a tab): the browser's own steps
         try:
             installed = self.registry.backend.installed_apps()
         except Exception:
