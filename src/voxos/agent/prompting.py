@@ -42,7 +42,8 @@ WORKING_RULES = """\
 How to do common things:
 - Forms (Mail's New Message, fields on a web page, System Settings): read_ui the app, click what opens the form,
   then set_field each field with its label as path ("To", "Subject", "Email", "Message"), then click the button
-  that sends or submits it. Fill every field the user gave, each with exactly their words.
+  that sends or submits it. Fill every field the user gave, each with exactly their words, one set_field each,
+  before you submit.
 - A dialog or sheet (read_ui shows a "sheet", or a step fails because a dialog is open): click its button that
   lets you carry on ("Continue", "Not Now", "OK"), never one that allows access or deletes, then go on.
 - System Settings: click the pane in the sidebar ("Wi-Fi", "Bluetooth", "Appearance"), read_ui, then click the
@@ -50,7 +51,9 @@ How to do common things:
 - Files: write or create a file with run_shell (printf 'text\\n' > /full/path/name.txt); create_note makes a
   note, not a file. Open a file with open_file and its full path (find_files first if you don't know it). Show a file
   in a terminal with new_terminal and the command "cat <path>".
-- Email: there is no email tool. Open Mail, click New Message, fill To / Subject / body by label, click Send.
+- Email: there is no email tool. open_app Mail, click path "New Message", then one set_field per field: path "To",
+  "Subject", "Message Body", each with only that field's words. Never type "To: ... Subject: ..." into one place.
+  Click "Send" only when the user said send.
 - A link or result on a page: read_ui the browser and click it. "go back" / "the previous page" after browsing is
   browser_nav "back" ("go forward": "forward", "reload" / "refresh": "reload"). A tab by name or position ("the
   youtube tab", "the first one", "the other tab"): switch_tab / close_tab with query "youtube" / "first" / "other".

@@ -21,6 +21,7 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.browser import browser_steps
+from voxos.agent.compose import compose_steps, split_compose
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -129,6 +130,8 @@ class CancelToken:
 
 _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
                      r"\bone of\b", re.I)
+_FIELD_LABEL = re.compile(r"(?:^|[\n,;]\s*|\s)(To|Cc|Bcc|From|Subject|Body|Message|Name|Full name|Email|E-mail|Title|"
+                          r"Company|Phone|Address)\s*:", re.I)
 _ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd", "3rd", "top", "newest", "latest",
              "oldest"}
 _BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge"}
@@ -313,6 +316,15 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
+        parts = split_compose(text) if text else None
+        if parts is not None:
+            # "open mail, write a new message to bob ... and the body see you at noon, then go to maps": the email
+            # field by field (agent/compose.py), and what comes before and after it on its own, in order
+            results = [self._run(tr, p, t0, token) for p in parts if p]
+            reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
+            return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
+                                [s for r in results for s in r.steps], reply, all(r.success for r in results),
+                                t0, timings)
         literal = self._literal(text) if text else None
         router: RouterResult | None = None
         text = folder_in_terminal(text) if text else text
@@ -399,8 +411,9 @@ class Agent:
                         break           # live: the same "Could you provide more details?" six times in a row
                     asked[q] = 1
                 t = self.clock()
-                guess = (self._guessed_path(action, steps) or self._unsaid_value(action, text, steps) or
-                         self._ambiguous_pick(action, text, steps) or self._quits_for_one(action, text)
+                guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
+                         self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
+                         self._quits_for_one(action, text)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 timings["exec_ms"] += self._ms(t)
@@ -505,6 +518,22 @@ class Agent:
             return None
         return (f"set_field: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
                 "for it (one short question)")
+
+    @staticmethod
+    def _packed_fields(action: Action) -> str | None:
+        """Several labelled values typed into one place ('To: bob@example.com\nSubject: tacos\n\nsee you'): live, the
+        7B typed that into Mail's inbox. Each value goes in its own field, found by its label."""
+        if action.tool not in ("type_text", "set_field"):
+            return None
+        g = action.args or {}
+        value = str(g.get("text") if action.tool == "type_text" else g.get("value") or "")
+        labels = [m.group(1) for m in _FIELD_LABEL.finditer(value)]
+        if len({x.lower() for x in labels}) < 2:
+            return None
+        app = g.get("app") or "the app"
+        return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
+                f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
+                f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
 
     @staticmethod
     def _quits_for_one(action: Action, text: str) -> str | None:
@@ -677,9 +706,9 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
-        nav = browser_steps(text, self.context)
+        nav = browser_steps(text, self.context) or compose_steps(text)
         if nav is not None:
-            return nav                  # "go back", "close the first one" (a tab): the browser's own steps
+            return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:
             installed = self.registry.backend.installed_apps()
         except Exception:
