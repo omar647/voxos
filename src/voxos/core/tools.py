@@ -42,6 +42,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("set_field", "Set the value of a text field by path from the latest read_ui (or by its label, "
              "e.g. 'To').",
              {"app": S, "path": S, "value": S}, ("app", "path", "value"), Risk.MODERATE),
+    ToolSpec("fill_form", "Fill a form's fields from the user's own words, each field found by its label: e.g. "
+             "fields 'the full name Jane Doe, the email jane@example.com and the company Acme' on a web page. "
+             "Fields the words don't mention stay empty.", {"fields": S, "app": S}, ("fields",), Risk.MODERATE),
     ToolSpec("set_toggle", "Turn a switch, checkbox or option on or off by its label (System Settings 'Wi-Fi', "
              "'Bluetooth', the 'Dark' appearance, a page's 'I agree' box). Presses it only if it isn't that way "
              "already. section: the sidebar pane it's in when that isn't showing (e.g. 'Appearance').",

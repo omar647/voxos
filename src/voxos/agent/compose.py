@@ -119,3 +119,43 @@ def split_compose(text: str) -> tuple[str, str, str] | None:
     if compose_steps(body) is None:
         return None
     return before, body, after
+
+
+# "go to example.com/signup, fill in the full name Jane Doe, the email jane@example.com and the company Acme, then
+# create the account": the page, its fields by their labels (fill_form), then the button that was named
+_FORM = re.compile(
+    r"^(?:please\s+)?(?:can you\s+)?(?:go to|open|visit|head to|pull up)\s+(?P<url>[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}"
+    r"(?:/\S*)?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)"
+    r"(?P<fill>(?:fill\s+(?:in|out)|put|type|enter)\b.+?)"
+    r"(?:\s*,?\s*(?:and\s+)?then\s+(?P<submit>[^,]+?))?[.!]*$", re.I)
+_SUBMIT_IT = re.compile(r"^(?:submit|send)(?:\s+(?:it|that|the\s+form|the\s+page))?$|^(?:press|hit)\s+(?:return|enter)$",
+                        re.I)
+_SUBMIT_NAMED = re.compile(r"^(?:(?:click|press|hit|tap)\s+(?:on\s+)?(?:the\s+)?(?P<x>.+?)(?:\s+button)?|"
+                           r"(?P<y>(?:create|sign|log|register|save|post|book|subscribe|continue|join|apply|order|"
+                           r"check out|request)\b.*))$", re.I)
+
+
+def form_steps(text: str) -> list[Action] | None:
+    """open the page, fill_form with the user's words, then submit as said; None for any other shape."""
+    m = _FORM.match((text or "").strip())
+    if not m:
+        return None
+    fill = m.group("fill").strip()
+    if not re.search(r"\b(?:field|box)\b", fill, re.I) and not re.match(r"fill\s+(?:in|out)\b", fill, re.I):
+        return None                      # "go to x.com and type hello": typing, not a form
+    url = m.group("url")
+    why = text.strip()
+    steps = [Action("open_url", {"url": url if "://" in url else "https://" + url}, why=why),
+             Action("wait", {"seconds": 2.0}, why="let the page load"),
+             Action("fill_form", {"fields": fill}, why=why)]
+    sub = (m.group("submit") or "").strip()
+    if sub:
+        if _SUBMIT_IT.match(sub):
+            steps.append(Action("press_keys", {"keys": "return"}, why=sub))       # Return in a field submits it
+        else:
+            n = _SUBMIT_NAMED.match(sub)
+            if not n:
+                return None              # "then set the volume": another request, the planners take it all
+            target = re.sub(r"^(?:the|an?)\s+|\s+button$", "", (n.group("x") or n.group("y")).strip(), flags=re.I)
+            steps.append(Action("click_text", {"target": target}, why=sub))
+    return steps

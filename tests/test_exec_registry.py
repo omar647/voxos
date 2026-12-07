@@ -140,6 +140,21 @@ def t_browser_nav(r, b):
 
 
 @case
+def t_fill_form(r, b):
+    b2 = SimBackend({"web_forms": {"example.com/signup": {"fields": ["Full name", "Email", "Company"],
+                                                         "submit": "Create Account"}}})
+    r2 = ToolRegistry(b2, SafetyPolicy("normal", home=H))
+    assert not run(r2, "fill_form", fields="the email x@y.com").ok                 # nothing in front
+    run(r2, "open_url", url="example.com/signup")
+    out = run(r2, "fill_form", fields="the full name Jane Doe, the email jane@example.com and the company Acme")
+    assert out.ok, out.error
+    tree = {n.label: n.value for n in b2.ui_tree("Safari", 30).walk()}
+    assert tree["Full name"] == "Jane Doe" and tree["Email"] == "jane@example.com" and tree["Company"] == "Acme"
+    assert not run(r2, "fill_form", fields="the colour blue").ok                   # names no field: fails, says which
+    assert run(r2, "fill_form", fields="the password hunter2").skipped              # secrets are never typed
+
+
+@case
 def t_set_toggle(r, b):
     run(r, "open_app", name="System Settings")
     st = lambda: b.snapshot()["settings"]  # noqa: E731

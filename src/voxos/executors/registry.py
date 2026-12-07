@@ -548,6 +548,37 @@ class ToolRegistry:
         self.backend.set_value(app, path, value)
         return f"set {path} in {app}"
 
+    _INPUTS = {"text_field", "text_area", "search_field", "combo_box"}
+
+    def _t_fill_form(self, fields: str, app: str | None = None) -> str:
+        """The user's words split over the form's own labels (executors/forms.py), one field each. On a web page
+        only the page's fields count (not the address bar). Password fields are never filled."""
+        from voxos.executors.forms import match_fields
+        b = self.backend
+        app = app or getattr(self, "_turn_app", None) or b.frontmost_app()
+        if not app:
+            raise BackendError("fill_form: no app is in front")
+        root = b.ui_tree(app, 30)
+        self._remember(app, root)
+        nodes = list(root.walk())
+        pages = [n.path for n in nodes if n.role == "web_area" and n.path]
+        inputs = [n for n in nodes if n.path and n.enabled and n.label and n.role in self._INPUTS
+                  and (not pages or any(n.path.startswith(p + "/") for p in pages))]
+        if not inputs:
+            raise BackendError(f"no form fields in {app}")
+        values = match_fields(fields, [n.label for n in inputs])
+        if not values:
+            raise BackendError(f"fill_form: the words name none of the fields in {app} ("
+                               + ", ".join(repr(n.label) for n in inputs[:8]) + ")")
+        done = []
+        for n in inputs:
+            if n.label in values and n.label not in done:
+                b.set_value(app, n.path, values[n.label])
+                done.append(n.label)
+        self._trees.pop(app.lower(), None)
+        empty = [n.label for n in inputs if n.label not in values]
+        return (f"filled {', '.join(done)} in {app}" + (f"; left empty: {', '.join(empty)}" if empty else ""))
+
     _TOGGLES = {"checkbox", "switch", "radio", "toggle"}
     _ON = {"1", "true", "on", "yes", "selected", "checked"}
 

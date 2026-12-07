@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import compose_steps, split_compose
+from voxos.agent.compose import compose_steps, form_steps, split_compose
 from voxos.agent.settings import settings_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
@@ -510,14 +510,15 @@ class Agent:
     def _unsaid_value(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """An LLM filling a field with words the user never said is making it up (live in the bench: a contact form
         needed a name, and the model typed 'Jane Doe' from the email address). It fails with a hint to ask."""
-        if action.tool != "set_field":
+        if action.tool not in ("set_field", "fill_form"):
             return None
-        words = [w for w in re.findall(r"[a-z]+", str(action.args.get("value", "")).lower()) if len(w) >= 3]
+        value = action.args.get("value" if action.tool == "set_field" else "fields", "")
+        words = [w for w in re.findall(r"[a-z]+", str(value).lower()) if len(w) >= 3]
         said = self._said_words(text, steps)
         new = [w for w in words if w not in said and not (w.endswith("s") and w[:-1] in said)]
         if not new:
             return None
-        return (f"set_field: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
+        return (f"{action.tool}: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
                 "for it (one short question)")
 
     @staticmethod
@@ -707,7 +708,8 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
-        nav = browser_steps(text, self.context) or compose_steps(text) or settings_steps(text)
+        nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
+               settings_steps(text))
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:

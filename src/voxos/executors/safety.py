@@ -760,6 +760,8 @@ class SafetyPolicy:
             if t == "click_at" and not label:
                 return base[0], "clicks a screen point with no readable text under it"
             return base
+        if t == "fill_form" and PASSWORD_HINT.search(str(a.get("fields") or "")):
+            return Risk.BLOCKED, "entering a password/secret into a form is never automated"
         if t == "set_toggle":
             return label_risk(str(a.get("label") or ""), "checkbox") or base
         if t == "set_field":

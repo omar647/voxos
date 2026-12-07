@@ -531,7 +531,7 @@ def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back():
                                     A("click", app="Safari", path="Sign Up"), A("done", summary="ok")]])
     agent, reg = make(None, {"ollama": llm})
     agent.ask = lambda q: pytest.fail(f"should not ask: {q}")
-    agent.handle("go to example.com/signup, fill in the name Jane Doe and the email jane@example.com, then sign up")
+    agent.handle("sign me up on example.com/signup with the name Jane Doe and the email jane@example.com")
     assert [c.tool for c in reg.calls] == ["open_url", "read_ui", "set_field", "set_field", "click"]
 
 

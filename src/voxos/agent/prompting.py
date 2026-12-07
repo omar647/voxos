@@ -43,7 +43,8 @@ How to do common things:
 - Forms (Mail's New Message, fields on a web page, System Settings): read_ui the app, click what opens the form,
   then set_field each field with its label as path ("To", "Subject", "Email", "Message"), then click the button
   that sends or submits it. Fill every field the user gave, each with exactly their words, one set_field each,
-  before you submit.
+  before you submit. On a web page, fill_form with the user's words for the fields ("the full name Jane Doe, the
+  email jane@example.com") fills them all by their labels at once.
 - A dialog or sheet (read_ui shows a "sheet", or a step fails because a dialog is open): click its button that
   lets you carry on ("Continue", "Not Now", "OK"), never one that allows access or deletes, then go on.
 - System Settings switches: set_toggle with app "System Settings", the switch's label and on true/false ("turn
