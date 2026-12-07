@@ -729,11 +729,13 @@ class ToolRegistry:
                 if b.frontmost_app() == browser:
                     break
                 time.sleep(0.1)
-            else:
+        self._turn_app = browser
+        scripted = getattr(b, "browser_nav", None)
+        if scripted is None or not scripted(browser, act):
+            if b.frontmost_app() != browser:
                 # the keys go to whatever is in front: never into another app (Cmd+R reloads an editor's file)
                 raise BackendError(f"{browser} didn't come to the front, so I didn't press {act}")
-        self._turn_app = browser
-        b.key_combo(keys)
+            b.key_combo(keys)
         return f"{'reloaded the page' if act == 'reload' else 'went ' + act} in {browser}"
 
     def _t_web_search(self, query: str) -> str:

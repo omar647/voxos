@@ -643,3 +643,17 @@ def test_note_scripts_skip_recently_deleted_and_mute_says_muted():
     m.set_muted(True)
     m.set_muted(False)
     assert seen == ["set volume with output muted", "set volume without output muted"]
+
+
+def test_browser_nav_scripts_the_browser_instead_of_keys_where_it_can():
+    assert MacBackend.browser_nav_script("Google Chrome", "back") == \
+        'tell application "Google Chrome" to go back active tab of front window'
+    assert "set URL of current tab of front window" in MacBackend.browser_nav_script("Safari", "reload")
+    assert MacBackend.browser_nav_script("Safari", "back") is None          # Safari has no Back command: keys
+    m, _, _ = make_mac()
+    sent = []
+    m.run_applescript = sent.append
+    m._resolve = lambda n: n
+    assert m.browser_nav("Google Chrome", "reload") and sent == [
+        'tell application "Google Chrome" to reload active tab of front window']
+    assert not m.browser_nav("Safari", "forward")

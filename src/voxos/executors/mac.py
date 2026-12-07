@@ -864,6 +864,26 @@ class MacBackend:
             time.sleep(0.15)
         return f"{url or f'tab {ti}'} in {browser}"
 
+    @classmethod
+    def browser_nav_script(cls, browser: str, action: str) -> str | None:
+        """The browser's own Back / Forward / Reload, no key press (Cmd+[ in a focused web text field can indent
+        instead of going back). Chromium browsers script all three; Safari only reload (its URL set again)."""
+        if browser in cls._CHROMIUM:
+            verb = {"back": "go back", "forward": "go forward", "reload": "reload"}.get(action)
+            return f'tell application "{browser}" to {verb} active tab of front window' if verb else None
+        if browser == "Safari" and action == "reload":
+            return ('tell application "Safari" to set URL of current tab of front window to '
+                    '(URL of current tab of front window)')
+        return None
+
+    def browser_nav(self, browser: str, action: str) -> bool:
+        """Back / Forward / Reload done by the browser itself; False when it has no script for it (keys then)."""
+        script = self.browser_nav_script(self._resolve(browser), action)
+        if script is None:
+            return False
+        self.run_applescript(script)
+        return True
+
     def close_tab(self, app: str | None = None) -> str:
         """Close only the active tab of the browser (named, else the one used most recently). Live bug: Cmd+W went
         to whatever app was in front (the editor), not the browser that had the tab."""

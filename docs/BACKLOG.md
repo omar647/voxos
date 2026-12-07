@@ -18,7 +18,7 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 41/41** (qwen2.5:7b, 2026-12-07). "open my
+4. **Hard set 2 (data/benchmark_hard2.jsonl, 42 tasks): 24/41 -> 42/42** (qwen2.5:7b, 2026-12-07; h2-ask-tab added: two GitHub tabs, "close the github tab" asks which). Hard set 39/39. "open my
    thesis chapter" now asks "Which one: chapter1.md, chapter2.md or chapter3.md?" and opens the pick. The 7B's
    open_app "Thesis Chapter" (no such app anywhere, but files with those words) is now that question too (1.8 s
    turn). Rules on it: 16 -> 27/41.
@@ -41,6 +41,13 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    declines; and on SimBackend steps take ~0 ms, so the bench can't show a gain. Needs the user's call on running a
    SAFE first step (open an app the user named) before the read-back. The "invalid" re-ask still regenerates the
    whole plan (1-2 calls per set).
+
+9. **Live check of the Mac paths (operator, needs the user's Mac):** the "Only verifiable live" list in
+   docs/EXECUTORS.md (System Settings switch labels and sidebar rows, fill_form on React pages, Cmd+[ in a web text
+   field, Notes rename fallback, Safari window order before close_tab). Offline, browser_nav could use each
+   browser's own AppleScript (Chrome `go back` / `reload`; Safari has none for Back) instead of keys.
+10. **"which one?" elsewhere:** notes (add_to_note / rename_note take the first note with that exact name; a near
+   name or several notes could be asked about), Mail messages ("reply to the email from Sara" with two).
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
