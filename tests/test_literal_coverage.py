@@ -61,3 +61,20 @@ def test_a_literal_step_that_fails_goes_to_the_llm_to_recover():
     assert llm.replan_calls and any(not s.ok for s in llm.replan_calls[0])
     assert r.plans[0].notes == "literal" and r.success
     assert any("buy milk" in n["body"] for n in b.snapshot()["notes"])
+
+
+@pytest.mark.parametrize("said", ["go to example.com and tell me what it says", "open my project in a terminal",
+                                  "open my resume in preview"])
+def test_not_literal_steps(said):
+    from voxos.agent.literal import click_steps, literal_steps
+    from voxos.agent.rules import SITES
+    from voxos.executors.sim import DEFAULT_INSTALLED
+    assert literal_steps(said, DEFAULT_INSTALLED, SITES) is None and click_steps(said, DEFAULT_INSTALLED, SITES) is None
+
+
+def test_in_an_app_that_isnt_running_opens_it():
+    from voxos.agent.literal import click_steps
+    from voxos.agent.rules import SITES
+    from voxos.executors.sim import DEFAULT_INSTALLED
+    steps = click_steps("open the lunch email in mail", DEFAULT_INSTALLED, SITES)
+    assert [(a.tool, a.args) for a in steps][0] == ("open_app", {"name": "Mail"})

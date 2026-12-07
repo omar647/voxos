@@ -742,6 +742,9 @@ class MacBackend:
         level = max(0, min(100, int(level)))
         self.run_applescript(f"set volume output volume {level}" + (" without output muted" if level else ""))
 
+    def set_muted(self, muted: bool) -> None:
+        self.run_applescript("set volume " + ("with" if muted else "without") + " output muted")
+
     def get_volume(self) -> int:
         out = self.run_applescript("output volume of (get volume settings)").strip()
         try:

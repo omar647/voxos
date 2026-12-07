@@ -27,6 +27,8 @@ def describe(a: Action) -> str | None:
     if t == "web_search":
         return f"searched for {g.get('query')}"
     if t == "set_volume":
+        if "muted" in g and "level" not in g and "delta" not in g:
+            return "muted the sound" if g["muted"] else "unmuted the sound"
         if "level" in g:
             return "muted the sound" if g["level"] == 0 else f"set the volume to {g['level']}"
         d = int(g.get("delta", 0) or 0)
@@ -48,7 +50,9 @@ def describe(a: Action) -> str | None:
     if t == "run_shell":
         return "ran the command"
     if t == "close_tab":
-        return "closed the tab"
+        return f"closed the {g['query']} tab" if g.get("query") else "closed the tab"
+    if t == "open_file":
+        return f"opened {os.path.basename(str(g.get('path', '')).rstrip('/')) or 'it'}"
     if t == "send_message":
         return f"texted {g.get('to', 'them')}"
     if t == "screenshot":

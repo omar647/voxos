@@ -204,10 +204,29 @@ def test_max_steps_bound():
 
 
 def test_max_replans_bound():
-    llm = ScriptedPlanner("ollama", plans=[[A("list_apps")]], replans=[[A("list_apps")] for _ in range(50)])
+    llm = ScriptedPlanner("ollama", plans=[[A("list_apps")]],
+                          replans=[[A("find_files", query=f"q{i}")] for i in range(50)])
     agent, reg = make(None, {"ollama": llm}, max_replans=3)
     res = agent.handle("x")
     assert len(llm.replan_calls) == 3 and not res.success
+
+
+def test_the_same_observation_with_nothing_changed_is_not_repeated():
+    """Live: find_files 'thesis chapters' nine times in a row. Looking again changes nothing: the plan ends."""
+    llm = ScriptedPlanner("ollama", plans=[[A("find_files", query="thesis chapters")]],
+                          replans=[[A("find_files", query="thesis chapters")] for _ in range(10)])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("find my thesis chapters")
+    assert [c.tool for c in reg.calls] == ["find_files"] and len(llm.replan_calls) == 1
+
+
+def test_an_observation_after_a_change_runs_again():
+    llm = ScriptedPlanner("ollama", plans=[[A("read_ui", app="Notes")]],
+                          replans=[[A("click", app="Notes", path="0/0"), A("read_ui", app="Notes")],
+                                   [A("done", summary="ok")]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("tidy up my notes")
+    assert [c.tool for c in reg.calls] == ["read_ui", "click", "read_ui"]
 
 
 def test_cancellation_mid_plan():

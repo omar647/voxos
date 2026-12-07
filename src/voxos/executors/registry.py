@@ -34,6 +34,7 @@ Optional backend extensions used when present (both SimBackend and MacBackend im
 from __future__ import annotations
 
 import re
+import shlex
 import time
 from typing import Any, Callable
 from urllib.parse import quote_plus
@@ -277,9 +278,10 @@ class ToolRegistry:
             args = validate_args(spec, action.args)
         except ArgError as e:
             return self._finish(action, None, "invalid arguments", "invalid", False, str(e))
-        if action.tool == "set_volume" and ("level" in args) == ("delta" in args):
+        if action.tool == "set_volume" and ("level" in args) == ("delta" in args) and \
+                not ("muted" in args and "level" not in args and "delta" not in args):
             return self._finish(action, None, "invalid arguments", "invalid", False,
-                                "set_volume: give exactly one of level or delta")
+                                "set_volume: give exactly one of level or delta (or muted alone)")
         if action.tool == "media" and args["action"].strip().lower() not in MEDIA_SYNONYMS:
             return self._finish(action, None, "invalid arguments", "invalid", False,
                                 f"media: action must be play, pause, next or previous (got {args['action']!r})")
@@ -596,7 +598,10 @@ class ToolRegistry:
         self._turn_app = out.rsplit(" in ", 1)[-1] if " in " in out else None
         return "switched to " + out
 
-    def _t_close_tab(self, app: str | None = None) -> str:
+    def _t_close_tab(self, app: str | None = None, query: str | None = None) -> str:
+        if query and str(query).strip():
+            where = self._need("switch_tab")(str(query))        # the named tab first, then close it
+            app = app or (where.rsplit(" in ", 1)[-1] if " in " in where else None)
         return "closed " + self._need("close_tab")(app)
 
     def _t_web_search(self, query: str) -> str:
@@ -626,7 +631,10 @@ class ToolRegistry:
         note = self._flag(out, "AppleScript output")
         return out + ("\n" + note if note else "")
 
-    def _t_set_volume(self, level: int | None = None, delta: int | None = None) -> str:
+    def _t_set_volume(self, level: int | None = None, delta: int | None = None, muted: bool | None = None) -> str:
+        if muted is not None and level is None and delta is None:
+            self._need("set_muted")(bool(muted))
+            return "muted" if muted else "unmuted"
         target = level if level is not None else self.backend.get_volume() + int(delta or 0)
         target = max(0, min(100, int(target)))
         self.backend.set_volume(target)
@@ -650,8 +658,18 @@ class ToolRegistry:
         who = self._need("send_message")(str(to), str(text))
         return f"sent {text!r} to {who}"
 
-    def _t_find_files(self, query: str) -> list[str]:
-        return list(self._need("find_files")(query))
+    def _t_open_file(self, path: str) -> str:
+        r = self.backend.run_shell("open " + shlex.quote(str(path)), timeout_s=self.shell_timeout_s)
+        if r.exit_code != 0:
+            raise BackendError((r.stderr or r.stdout).strip() or f"could not open {path}")
+        return f"opened {path}"
+
+    def _t_find_files(self, query: str) -> list[str] | str:
+        hits = list(self._need("find_files")(query))
+        if not hits:     # a small model searched "thesis chapters" again and again; say what would find more
+            return (f"no file or folder name contains {query!r}. Names are matched as one piece of text: try a "
+                    "single word from the name (e.g. 'chapter'), or list the folder with run_shell ls.")
+        return hits
 
     def _t_notify(self, title: str, body: str | None = None) -> str:
         self.backend.notify(title, body or "")

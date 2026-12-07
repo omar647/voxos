@@ -12,13 +12,13 @@ APPS = ["Mail", "Safari", "Notes", "Finder"]
 
 @pytest.mark.parametrize("said,want", [
     ("in mail click new message and put bob@example.com in the to field",
-     [("focus_app", {"name": "Mail"}), ("click_text", {"target": "new message", "app": "Mail"}), ("wait", {"seconds": 1.0}),
+     [("open_app", {"name": "Mail"}), ("click_text", {"target": "new message", "app": "Mail"}), ("wait", {"seconds": 1.0}),
       ("set_field", {"app": "Mail", "path": "to", "value": "bob@example.com"})]),
     ("type quarterly report in the subject field", [("set_field", {"app": "Mail", "path": "subject",
                                                                    "value": "quarterly report"})]),
     ("fill in the subject box with lunch on friday", [("set_field", {"app": "Mail", "path": "subject",
                                                                      "value": "lunch on friday"})]),
-    ("set the to field to sara@example.com in mail", [("focus_app", {"name": "Mail"}),
+    ("set the to field to sara@example.com in mail", [("open_app", {"name": "Mail"}),
                                                       ("set_field", {"app": "Mail", "path": "to",
                                                                      "value": "sara@example.com"})]),
 ])

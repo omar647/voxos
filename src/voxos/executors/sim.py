@@ -1293,6 +1293,9 @@ class SimBackend:
         if self.volume > 0:
             self.muted = False
 
+    def set_muted(self, muted: bool) -> None:
+        self.muted = bool(muted)
+
     def get_volume(self) -> int:
         return self.volume
 

@@ -116,6 +116,12 @@ def t_close_tab(r, b):
     run(r, "open_url", url="https://example.org")
     n = len(b.snapshot()["browser"]["tabs"])
     assert run(r, "close_tab").ok and len(b.snapshot()["browser"]["tabs"]) == n - 1
+    run(r, "open_url", url="https://github.com")
+    run(r, "open_url", url="https://youtube.com")
+    assert run(r, "close_tab", query="github").ok                # a named tab, not the current one
+    assert [t["url"] for t in b.snapshot()["browser"]["tabs"]][-1] == "https://youtube.com"
+    assert not any("github" in t["url"] for t in b.snapshot()["browser"]["tabs"])
+    assert not run(r, "close_tab", query="nothing like it").ok
 
 
 @case
@@ -233,6 +239,8 @@ def t_set_volume(r, b):
     assert run(r, "set_volume", delta=-50).output == "volume 0" and b.volume == 0
     assert run(r, "set_volume", level=250).output == "volume 100"
     assert run(r, "set_volume", delta=10).output == "volume 100"
+    assert run(r, "set_volume", muted=True).output == "muted" and b.muted
+    assert run(r, "set_volume", muted=False).ok and not b.muted
 
 
 @case
@@ -256,6 +264,17 @@ def t_create_note(r, b):
 def t_find_files(r, b):
     b.files[f"{H}/Documents/plan.md"] = "x"
     assert run(r, "find_files", query="plan").output == [f"{H}/Documents/plan.md"]
+
+
+@case
+def t_open_file(r, b):
+    b.files[f"{H}/Documents/plan.pdf"] = "x"
+    assert run(r, "open_file", path=f"{H}/Documents/plan.pdf").ok and b.opened_files == [f"{H}/Documents/plan.pdf"]
+    res = run(r, "open_file", path=f"{H}/Documents/nope.pdf")
+    assert not res.ok and "does not exist" in res.error
+    r2, b2 = reg(confirm=lambda *a: False)
+    b2.files[f"{H}/Downloads/setup.command"] = "x"
+    assert run(r2, "open_file", path=f"{H}/Downloads/setup.command").skipped    # runs code: confirmed
 
 
 @case

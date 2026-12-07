@@ -125,6 +125,8 @@ class CancelToken:
         return self._ev.is_set()
 
 
+_BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge"}
+
 def _available(p: Any) -> bool:
     f = getattr(p, "available", None)
     if f is None:
@@ -334,6 +336,8 @@ class Agent:
         done_sigs: set = set()
         asked: dict[str, int] = {}
         failures: dict[str, int] = {}
+        observed: dict[str, int] = {}       # observing step -> when it last ran (a step count)
+        changed_at = -1                     # when a step last changed something
 
         t = self.clock()
         if literal is not None:
@@ -378,6 +382,10 @@ class Agent:
                 if sig in prior_sigs and not (spec is not None and spec.observes):
                     repeats += 1                   # an earlier plan already did exactly this: skip it
                     continue
+                if spec is not None and spec.observes and action.tool != "ask_user" and \
+                        observed.get(sig, -2) > changed_at:
+                    repeats += 1                   # the same look again with nothing changed since: same answer
+                    continue                       # (live: find_files "thesis chapters" nine times in a row)
                 if action.tool == "ask_user":
                     q = re.sub(r"\W+", " ", str((action.args or {}).get("question", ""))).strip().lower()
                     if q in asked or len(asked) >= 2:
@@ -397,6 +405,10 @@ class Agent:
                     need_replan = True
                     break
                 done_sigs.add(sig)
+                if spec is not None and spec.observes:
+                    observed[sig] = len(steps)
+                else:
+                    changed_at = len(steps)
                 if action.tool == "ask_user" and _declines(step.output):
                     done_summary, finished = "Okay, never mind.", True    # "no" to a clarifying question ends it
                     break
@@ -552,6 +564,8 @@ class Agent:
         """Every app the plan touches was named, or is the one in use, and anything it types comes from the
         user's words. Plans that pass are run without the read-back."""
         said = set(re.findall(r"[a-z0-9]+", text.lower()))
+        for r in list(getattr(self.context, "history", []))[-3:]:
+            said |= set(re.findall(r"[a-z0-9]+", (r.utterance or "").lower()))   # "that file" from a turn before
         known = {self.context.frontmost, self.context.last_app}
         for a in acts:
             args = a.args or {}
@@ -565,6 +579,8 @@ class Agent:
                     return False
             if a.tool in ("open_app", "focus_app") and app:
                 known.add(app)          # later steps in that app are part of the same request
+            if a.tool in ("open_url", "web_search"):
+                known |= _BROWSERS      # the page opens in a browser: filling it in there is the same request
         return True
 
     def _literal(self, text: str) -> list | None:

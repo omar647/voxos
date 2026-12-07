@@ -41,6 +41,8 @@ def literal_steps(text: str, installed: Iterable[str], sites: dict[str, str]) ->
     browser = BROWSERS.get((m.group("browser") or "").lower())
     words = re.sub(r"^to\s+", "", m.group("text").strip().strip('"'), flags=re.I)
     verb = m.group("verb").lower()
+    if re.match(r"(?:me|us)\b", words, re.I):
+        return None                              # "go to example.com and tell me what it says": said to VoxOS
     if not words or not target:
         return None
     why = text.strip()
@@ -98,6 +100,10 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
         return None
     if where and re.search(r"\b(?:folder|directory|dir|repo|project)\b|\s(?:and|then)\s", where, re.I):
         return None                 # "a terminal in my website folder and run ...": a folder, and more commands
+    if where and re.match(r"(?:a|an|another|new)\s", where, re.I):
+        return None                 # "open my project in a terminal": a new window to open it in, not a place
+    if re.match(r"(?:my|our)\s", chain, re.I):
+        return None                 # "open my resume in preview": the user's own file or folder, not a label
     if any(t.lower() in _VAGUE or _COMMAND.match(t) for t in targets):
         return None                 # "the link" / "play music": not a named thing to click
     apps = {a.lower(): a for a in installed}
@@ -107,8 +113,8 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
     steps: list[Action] = []
     if where:
         place = _WHERE_TAIL.sub("", where).strip()
-        if place.lower() in apps:
-            steps.append(Action("focus_app", {"name": apps[place.lower()]}, why=why))
+        if place.lower() in apps:   # open_app brings it forward, launching it if it isn't running
+            steps.append(Action("open_app", {"name": apps[place.lower()]}, why=why))
         else:
             steps.append(Action("switch_tab", {"query": place}, why=why))
     for i, t in enumerate(targets):
@@ -153,7 +159,7 @@ def field_steps(text: str, installed: Iterable[str], frontmost: str | None) -> l
     why = text.strip()
     steps: list[Action] = []
     if named:
-        steps.append(Action("focus_app", {"name": app}, why=why))
+        steps.append(Action("open_app", {"name": app}, why=why))
     if m.group("click"):
         target = re.sub(r"^(?:the|on)\s+", "", m.group("click").strip(), flags=re.I)
         steps += [Action("click_text", {"target": target, "app": app}, why=why),

@@ -120,6 +120,7 @@ class Context:
         self.last_utterance: str | None = None
         self.turn = 0
         self.frontmost = frontmost
+        self.last_list: list[str] = []         # the latest list of files found, in order ("open the second one")
 
     # -- memory -------------------------------------------------------------------------------------------------
     def push(self, kind: str, value: Any) -> None:
@@ -192,6 +193,10 @@ class Context:
                 if folder:
                     self.push("folder", folder)
                 self.push("file", paths[0])
+                if t == "find_files":
+                    self.last_list = list(paths)
+        elif t == "open_file":
+            self.push("file", a.get("path"))
 
     def observe_step(self, step: StepResult) -> None:
         if not step.skipped:
@@ -271,6 +276,9 @@ class Context:
                 refs.append(f"{said} = {_clip(v, 60)}")
         if refs:     # resolved the way the rules do, so the LLM doesn't guess (it closed a tab for "close it")
             lines.append("References: " + "; ".join(refs))
+        if self.last_list:      # "the second one" / "the last one" counts in this order
+            lines.append("Last files found (in order): " + "; ".join(
+                f"{i}. {_clip(p, 70)}" for i, p in enumerate(self.last_list[:8], 1)))
         if self.known_folders:
             lines.append("Known project folders: " + "; ".join(self.known_folders[:12]))
         out = "\n".join(lines) or "No prior context."

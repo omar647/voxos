@@ -736,6 +736,12 @@ class SafetyPolicy:
             return _mx(base, classify_applescript(str(a.get("script", "")), self.classifier(hint)))
         if t == "open_url":
             return _mx(base, self._url_risk(str(a.get("url", ""))))
+        if t == "open_file":
+            p = str(a.get("path", "")).rstrip("/")
+            if re.search(r"\.(?:app|command|sh|zsh|bash|tool|pkg|mpkg|terminal|workflow|scpt|applescript|"
+                         r"jar|py|rb|pl)$", p, re.I):
+                return _mx(base, (Risk.DANGEROUS, f"opening {p.rsplit('/', 1)[-1]} runs code"))
+            return base
         if t == "click":
             label = str(hint.get("label") or "")
             role = str(hint.get("role") or "")

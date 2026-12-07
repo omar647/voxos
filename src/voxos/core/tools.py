@@ -62,8 +62,9 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              {"url": S, "browser": S}, ("url",), Risk.SAFE),
     ToolSpec("switch_tab", "Bring forward the browser tab whose address or title matches the words (e.g. 'opengrid "
              "terminal'), across all browser windows.", {"query": S}, ("query",), Risk.SAFE),
-    ToolSpec("close_tab", "Close the current tab of a browser (default: the browser used most recently). Closes only "
-             "the tab, never the window or app.", {"app": S}, (), Risk.MODERATE),
+    ToolSpec("close_tab", "Close a browser tab: the current one, or the one whose address or title matches query "
+             "(e.g. 'youtube'). Closes only the tab, never the window or app.", {"app": S, "query": S}, (),
+             Risk.MODERATE),
     ToolSpec("web_search", "Search the web in the default browser.", {"query": S}, ("query",), Risk.SAFE),
     ToolSpec("run_shell", "Run a shell command and return exit code, stdout and stderr.",
              {"command": S, "cwd": S}, ("command",), Risk.MODERATE, observes=True),
@@ -73,13 +74,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              "with a first prompt.", {"prompt": S, "path": S}, (), Risk.MODERATE),
     ToolSpec("applescript", "Run AppleScript (for apps with a scripting dictionary). Prefer specific tools.",
              {"script": S}, ("script",), Risk.DANGEROUS, observes=True),
-    ToolSpec("set_volume", "Set output volume 0-100, or change it by a signed delta.",
-             {"level": I, "delta": I}, (), Risk.SAFE),
+    ToolSpec("set_volume", "Set output volume 0-100, or change it by a signed delta, or mute (muted: true) / unmute "
+             "(muted: false).", {"level": I, "delta": I, "muted": {"type": "boolean"}}, (), Risk.SAFE),
     ToolSpec("media", "Control playback: play, pause, next, previous.", {"action": S}, ("action",), Risk.SAFE),
     ToolSpec("screenshot", "Take a screenshot and return the file path.", {"path": S}, (), Risk.SAFE),
     ToolSpec("create_note", "Create a note in Notes.", {"title": S, "body": S}, ("title",), Risk.MODERATE),
     ToolSpec("send_message", "Send a text (iMessage/SMS via Messages) to a contact name, phone number or email. "
              "Always confirmed with the user first.", {"to": S, "text": S}, ("to", "text"), Risk.DANGEROUS),
+    ToolSpec("open_file", "Open a file or folder by its full path with its default app (a PDF in Preview, a folder in "
+             "Finder). Use find_files first when you don't know the exact path.", {"path": S}, ("path",),
+             Risk.MODERATE),
     ToolSpec("find_files", "Find files by name (Spotlight) and return paths.", {"query": S}, ("query",), Risk.SAFE,
              observes=True),
     ToolSpec("notify", "Show a macOS notification.", {"title": S, "body": S}, ("title",), Risk.SAFE),
