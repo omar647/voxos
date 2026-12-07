@@ -264,6 +264,13 @@ def t_create_note(r, b):
 def t_find_files(r, b):
     b.files[f"{H}/Documents/plan.md"] = "x"
     assert run(r, "find_files", query="plan").output == [f"{H}/Documents/plan.md"]
+    b.files[f"{H}/Downloads/budget-2026.xlsx"] = "x"
+    b.files[f"{H}/Documents/thesis/chapter1.md"] = "x"
+    b.files[f"{H}/Documents/thesis/chapter2.md"] = "x"
+    assert run(r, "find_files", query="budget.xlsx").output == [f"{H}/Downloads/budget-2026.xlsx"]
+    assert run(r, "find_files", query="thesis chapters").output == [f"{H}/Documents/thesis/chapter1.md",
+                                                                    f"{H}/Documents/thesis/chapter2.md"]
+    assert "no file" in run(r, "find_files", query="tax return").output
 
 
 @case

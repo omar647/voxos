@@ -352,7 +352,7 @@ class Agent:
 
         replans = 0
         while plan is not None:
-            if pname not in ("rules", "replay", "game") and not self._plan_ok(plan):
+            if pname not in ("rules", "replay", "game") and not self._plan_ok(plan, steps):
                 plans.append(plan)
                 done_summary, cancelled = "Okay, I won't.", False
                 steps.append(StepResult(Action("done", {"summary": "declined plan"}), False, skipped=True,
@@ -560,7 +560,7 @@ class Agent:
             return plan, name
         return None, pname
 
-    def _plan_ok(self, plan: Plan) -> bool:
+    def _plan_ok(self, plan: Plan, steps: list | None = None) -> bool:
         """A plan from the LLM that clicks, types or runs things across several steps is read back and confirmed
         once. Live: the local 7B, unsure what was said, proposed opening System Settings, clicking four controls,
         and typing the user's text message into Terminal."""
@@ -568,18 +568,27 @@ class Agent:
         driving = [a for a in acts if a.tool in _DRIVES]
         if len(acts) < 3 or not driving or self.ask is None:
             return True
-        if self._grounded(plan.utterance or "", acts):
+        if self._grounded(plan.utterance or "", acts, steps or []):
             return True                 # it only touches what was asked for: no need to double-check
         answer = self.ask(f"I'm not sure I got that. I'd {_describe(acts)}. Should I?")
         return bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
 
-    def _grounded(self, text: str, acts: list) -> bool:
+    def _grounded(self, text: str, acts: list, steps: list | None = None) -> bool:
         """Every app the plan touches was named, or is the one in use, and anything it types comes from the
         user's words. Plans that pass are run without the read-back."""
         said = set(re.findall(r"[a-z0-9]+", text.lower()))
         for r in list(getattr(self.context, "history", []))[-3:]:
             said |= set(re.findall(r"[a-z0-9]+", (r.utterance or "").lower()))   # "that file" from a turn before
         known = {self.context.frontmost, self.context.last_app}
+        for s in steps or []:            # apps this request already opened or read (a replan carries on there)
+            if s.ok and not s.skipped:
+                g = s.action.args or {}
+                if s.action.tool in ("open_app", "focus_app"):
+                    known.add(g.get("name"))
+                elif s.action.tool in ("read_ui", "click", "set_field"):
+                    known.add(g.get("app"))
+                elif s.action.tool in ("open_url", "web_search"):
+                    known |= _BROWSERS
         for a in acts:
             args = a.args or {}
             app = args.get("app") or (args.get("name") if a.tool in ("open_app", "focus_app", "quit_app") else None)

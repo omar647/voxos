@@ -673,10 +673,25 @@ class ToolRegistry:
 
     def _t_find_files(self, query: str) -> list[str] | str:
         hits = list(self._need("find_files")(query))
+        if not hits:
+            hits = self._find_by_words(query)
         if not hits:     # a small model searched "thesis chapters" again and again; say what would find more
             return (f"no file or folder name contains {query!r}. Names are matched as one piece of text: try a "
                     "single word from the name (e.g. 'chapter'), or list the folder with run_shell ls.")
         return hits
+
+    def _find_by_words(self, query: str) -> list[str]:
+        """No name contains the whole query ('budget.xlsx' for budget-2026.xlsx, 'thesis chapters'): the files whose
+        path has every word of it (plural or not), found through the longest word."""
+        words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query) if len(w) >= 3]
+        stems = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words]
+        if len(stems) < 2:
+            return []
+        try:
+            pool = list(self._need("find_files")(max(stems, key=len)))
+        except BackendError:
+            return []
+        return [p for p in pool if all(s in p.lower() for s in stems)][:50]
 
     def _t_notify(self, title: str, body: str | None = None) -> str:
         self.backend.notify(title, body or "")

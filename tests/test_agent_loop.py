@@ -520,3 +520,16 @@ def test_words_after_the_app_that_are_not_a_request_stay():
     agent, reg = make(r)
     agent.handle(text)
     assert [(a.tool, a.args) for a in reg.calls] == [("open_app", {"name": "Notes"})] and r.calls == [text]
+
+
+def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back():
+    """'go to example.com/signup, fill in ...': after open_url and read_ui, the plan that fills the page's fields is
+    the request itself; it was declined as 'not sure I got that'."""
+    llm = ScriptedPlanner("ollama", plans=[[A("open_url", url="example.com/signup"), A("read_ui", app="Safari")]],
+                          replans=[[A("set_field", app="Safari", path="Name", value="Jane Doe"),
+                                    A("set_field", app="Safari", path="Email", value="jane@example.com"),
+                                    A("click", app="Safari", path="Sign Up"), A("done", summary="ok")]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.ask = lambda q: pytest.fail(f"should not ask: {q}")
+    agent.handle("go to example.com/signup, fill in the name Jane Doe and the email jane@example.com, then sign up")
+    assert [c.tool for c in reg.calls] == ["open_url", "read_ui", "set_field", "set_field", "click"]
