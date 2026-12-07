@@ -142,6 +142,7 @@ _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
+_PLACE_WORDS = frozenset("terminal folder project repo code app main desktop documents downloads src the a".split())
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
 _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
                        r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
@@ -602,7 +603,9 @@ class Agent:
         if not path or path not in known or len(known) < 2:
             return None
         said = self._said_words(text, steps)
-        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p).lower()))  # noqa: E731
+        # a folder is named by its own words, not ones said for something else ('in a terminal' for
+        # opengrid-terminal)
+        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p).lower())) - _PLACE_WORDS  # noqa: E731
         if tok(path) & said or any(path in (s.action.args or {}).values() for s in steps if s.ok):
             return None
         if not re.search(r"\b(?:my|the|our|a)\s+(?:project|repo|repository|code|folder|app|codebase)\b", text, re.I):

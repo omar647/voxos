@@ -798,7 +798,8 @@ class ToolRegistry:
     def _find_by_words(self, query: str) -> list[str]:
         """No name contains the whole query ('budget.xlsx' for budget-2026.xlsx, 'thesis chapters'): the files whose
         path has every word of it (plural or not), found through the longest word."""
-        words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query) if len(w) >= 3]
+        words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query)
+                 if len(w) >= 3 or len(w) == 2 and re.search(r"\d", w)]     # 'q4 report' keeps q4
         stems = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words]
         if len(stems) < 2:
             return []

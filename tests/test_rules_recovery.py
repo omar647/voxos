@@ -90,3 +90,32 @@ def test_a_plan_that_asks_first_is_not_read_back():
                   ask=lambda q: asked.append(q) or "Sara")
     agent.handle("let whoever is free know I'm running late")     # reaches the LLM ('text him' is asked earlier)
     assert asked == ["Who?"]
+
+
+def test_a_folder_isnt_named_by_a_word_said_for_something_else():
+    """Live in the hard set: 'open my project in a terminal' opened opengrid-terminal ('terminal' was said)."""
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.context import Context
+    from voxos.core.types import Action
+    b = SimBackend()
+    folders = ["/Users/user/code/website", "/Users/user/Desktop/opengrid-main/opengrid-terminal"]
+    b.dirs.update(["/Users/user/code", "/Users/user/Desktop/opengrid-main", *folders])
+    llm = ScriptedPlanner("ollama", plans=[[Action("new_terminal", {"cwd": folders[1]})]], replans=[None])
+    agent = Agent(router=None, planners={"ollama": llm}, registry=cli.make_registry(b, "normal"),
+                  context=Context(known_folders=folders), mode="ollama", ask=lambda q: None)
+    agent.handle("open my project in a terminal")
+    assert "ask_user" in llm.replan_calls[0][0].error
+    # named by its own word, it opens
+    llm2 = ScriptedPlanner("ollama", plans=[[Action("new_terminal", {"cwd": folders[1]}), Action("done", {})]])
+    agent2 = Agent(router=None, planners={"ollama": llm2}, registry=cli.make_registry(b, "normal"),
+                   context=Context(known_folders=folders), mode="ollama")
+    agent2.handle("open my opengrid project in a terminal")
+    assert any(w["cwd"] == folders[1] for w in b.snapshot()["terminal"]["windows"])
+
+
+def test_find_by_words_keeps_short_words_with_digits():
+    b = SimBackend({"files": {"~/Documents/report-q3.pdf": "3", "~/Documents/report-q4.pdf": "4"}})
+    reg = cli.make_registry(b, "normal")
+    from voxos.core.types import Action
+    step = reg.execute(Action("find_files", {"query": "q4 report"}))
+    assert step.ok and step.output == ["/Users/user/Documents/report-q4.pdf"]
