@@ -140,3 +140,13 @@ def test_rules_never_quit_for_a_tab_reference():
     from voxos.agent.testing import clause
     with pytest.raises(Escalate):
         RulePlanner(folders=[]).clause_actions(clause("close the fourth one", "quit_app"), _apps())
+
+
+def test_llm_browser_nav_that_was_not_said_is_sent_back():
+    agent, b, llm = _agent([[Action("browser_nav", {"action": "forward"})]],
+                           [[Action("switch_tab", {"query": "second"}), Action("done", {"summary": "ok"})]])
+    for u in ("https://github.com", "https://youtube.com", "https://docs.python.org"):
+        b.open_url(u)
+    agent.handle("now I want the second tab")
+    assert "switch_tab" in llm.replan_calls[0][0].error
+    assert b.snapshot()["browser"]["active"] == 1

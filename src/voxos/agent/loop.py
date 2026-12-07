@@ -414,7 +414,7 @@ class Agent:
                 t = self.clock()
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
-                         self._quits_for_one(action, text)
+                         self._quits_for_one(action, text) or self._nav_unsaid(action, text)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 timings["exec_ms"] += self._ms(t)
@@ -536,6 +536,19 @@ class Agent:
         return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
                 f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
                 f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
+
+    @staticmethod
+    def _nav_unsaid(action: Action, text: str) -> str | None:
+        """browser_nav only for what was said: live, the 7B went 'forward' for 'switch to the second tab'."""
+        if action.tool != "browser_nav":
+            return None
+        act = str((action.args or {}).get("action", "")).lower()
+        said = {"back": r"\b(?:back|previous|prior)\b", "forward": r"\bforwards?\b",
+                "reload": r"\b(?:reload|refresh|again)\b"}.get(act)
+        if said is None or re.search(said, text or "", re.I):
+            return None
+        return (f"browser_nav: the user didn't ask to go {act}; a tab by position is switch_tab with query "
+                "'first' / 'second' / 'last' / 'other'")
 
     @staticmethod
     def _quits_for_one(action: Action, text: str) -> str | None:
