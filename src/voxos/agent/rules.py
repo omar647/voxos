@@ -558,6 +558,10 @@ class RulePlanner:
         if i == "new_terminal":
             return [A("new_terminal", command=c.slot("command") or None,
                       cwd=self._path_from_text(c, ctx, required=False))]
+        if i == "start_claude" and not re.search(r"\b(?:claude|cloud|clawed|clod)\b", c.text, re.I):
+            raise Escalate("start_claude without 'claude' said")   # "in my voxos folder, create ...": not a session
+        if i == "find_file" and re.search(r"\b(?:create|make|write|save|new)\b", c.text, re.I):
+            raise Escalate("making a file isn't finding one")     # "create a file called todo.txt that says ..."
         if i == "start_claude":
             path = self._path_from_text(c, ctx, False)
             return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]

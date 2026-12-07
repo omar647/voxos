@@ -71,7 +71,7 @@ def test_every_intent(rp, intent):
         with pytest.raises(Escalate):
             plan1(rp, intent, **slots)
         return
-    p = plan1(rp, intent, utt=f"say {intent}", **slots)
+    p = plan1(rp, intent, utt=f"say {intent.replace('_', ' ')}", **slots)
     assert p.source == "rules"
     assert calls(p) == expected
     for a in p.actions:
@@ -113,7 +113,8 @@ def test_start_claude_same_folder_and_text_path(rp):
     ctx = Context()
     ctx.update(TurnResult(Transcript("t"), None, [], [StepResult(Action("new_terminal", {"cwd": "/Users/me/code/voxos"}),
                                                                  True)], "", True))
-    assert calls(plan1(rp, "start_claude", ctx=ctx, path="the same folder")) == [
+    assert calls(plan1(rp, "start_claude", "start claude in the same folder", ctx=ctx,
+                       path="the same folder")) == [
         ("start_claude", {"path": "/Users/me/code/voxos"})]
     text = "start claude in my website folder"
     assert calls(plan1(rp, "start_claude", utt=text)) == [("start_claude", {"path": "/Users/me/code/website"})]
@@ -227,7 +228,7 @@ def test_robust_to_router_slot_slips(rp):
     assert calls(plan1(rp, "quit_app", ctx=ctx, app="App")) == [("quit_app", {"name": "Spotify"})]
     # "the same folder" tagged as "same"
     ctx.push("folder", "/Users/me/code/voxos")
-    assert calls(plan1(rp, "start_claude", ctx=ctx, path="same")) == [("start_claude", {"path": "/Users/me/code/voxos"})]
+    assert calls(plan1(rp, "start_claude", "claude in the same", ctx=ctx, path="same")) == [("start_claude", {"path": "/Users/me/code/voxos"})]
     # two title spans, the first a place word
     from voxos.core.types import Span, Clause
     cl = Clause("make a note there called standup", "create_note", 0.99, (Span("title", "there"), Span("title", "standup")))
@@ -442,3 +443,13 @@ def test_an_email_address_is_never_opened_as_a_page(rp, utt, url):
     from voxos.agent.rules import Escalate
     with pytest.raises(Escalate):
         plan1(rp, "open_url", utt, url=url)
+
+
+def test_a_misrouted_clause_goes_to_the_llm_instead_of_doing_something_else(rp):
+    """Live in the hard set: 'in my voxos folder' routed as start_claude, 'create a file called todo.txt that says
+    ship it' as find_file. Neither is what was said."""
+    with pytest.raises(Escalate):
+        plan1(rp, "start_claude", "in my voxos folder", path="voxos")
+    with pytest.raises(Escalate):
+        plan1(rp, "find_file", "create a file called todo.txt that says ship it", query="todo.txt")
+    assert calls(plan1(rp, "find_file", "find my todo file", query="todo"))[0][0] == "find_files"
