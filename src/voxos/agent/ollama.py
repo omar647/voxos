@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from voxos.agent.prompting import (SAFETY_RULES, PlannerError, describe_tools, format_history, router_hint,
+from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, router_hint,
                                    uncovered_clauses, validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
@@ -61,7 +61,7 @@ def system_prompt(tools: list[dict] | None) -> str:
     return (
         "You are VoxOS, a voice assistant that operates a Mac by calling tools. The user spoke a request; "
         "speech-to-text may have mangled words, so interpret generously (\"saffari\" is Safari).\n\n"
-        f"Tools:\n{describe_tools(tools)}\n\n{SAFETY_RULES}\n\n{OUTPUT_FORMAT}\n\n{EXAMPLE}"
+        f"Tools:\n{describe_tools(tools)}\n\n{SAFETY_RULES}\n\n{WORKING_RULES}\n\n{OUTPUT_FORMAT}\n\n{EXAMPLE}"
     )
 
 
