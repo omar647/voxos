@@ -5,6 +5,7 @@
   voxos listen [--ptt]       voice loop (mic -> VAD -> Whisper -> agent -> say)
   voxos bench                run data/benchmark.jsonl on SimBackend, write docs/RESULTS.md
   voxos doctor               check permissions, mic, Ollama, API key, router model
+  voxos selfcheck [--live]   walk through the Mac-only paths one by one (live: on this Mac, asks first)
 
 Common flags: --backend sim|mac (default sim), --planner auto|rules|ollama|claude, --policy strict|normal|yolo,
 --dry-run. Real components (LocalRouter, SimBackend/MacBackend, ToolRegistry, SafetyPolicy, AuditLog) are imported
@@ -573,6 +574,11 @@ def cmd_mic_test(args) -> int:
     return 0
 
 
+def cmd_selfcheck(args) -> int:
+    from voxos.selfcheck import main
+    return main(args.live, browser=args.browser, report=args.report, only=args.only, each_step=args.each_step)
+
+
 def cmd_doctor(args) -> int:
     pr = Printer()
     bad = 0
@@ -624,6 +630,15 @@ def build_parser() -> argparse.ArgumentParser:
                    help="run the tasks N times and report per-task pass counts (the LLM varies between runs)")
     b.add_argument("--baseline", default=None,
                    help="a --json report from before a change: list the tasks whose pass rate moved")
+    sc = sub.add_parser("selfcheck", help="check the Mac-only paths one by one (--live: on this Mac, asks first)")
+    sc.add_argument("--live", action="store_true",
+                    help="on this Mac: test notes, a scratch browser window, a local form, System Settings panes and "
+                         "a scratch folder, each asked about first and cleaned up (default: on SimBackend)")
+    sc.add_argument("--browser", default="Safari", help="Safari (default) or Google Chrome")
+    sc.add_argument("--report", default=None, help="where to write the report (live default ~/.voxos/selfcheck.txt)")
+    sc.add_argument("--only", nargs="*", help="check keys: notes notes-fallback tabs nav form settings-read "
+                                              "settings-appearance finder program")
+    sc.add_argument("--each-step", action="store_true", help="also ask before every single action")
     sub.add_parser("doctor", help="check the environment")
     sub.add_parser("mic-test", help="read a few commands aloud; picks the most accurate speech model for your voice")
     rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")
@@ -640,6 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
+            "selfcheck": cmd_selfcheck,
             "mic-test": cmd_mic_test,
             "retrain": cmd_retrain}
 

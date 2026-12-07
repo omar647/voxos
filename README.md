@@ -179,6 +179,7 @@ Opt-in suites:
 
 ```bash
 ./voxos doctor                                   # permissions, mic, Ollama, model, Whisper
+./voxos selfcheck --live                         # check the Mac-only paths one by one (asks first; see below)
 ./voxos mic-test                                 # read 8 commands aloud; picks the speech model for your voice
 ./voxos text                                     # type requests (simulated desktop by default: safe)
 ./voxos say "open notes and make a note called ideas" --snapshot
@@ -196,6 +197,33 @@ The real Mac needs these permissions for your terminal (or the app running VoxOS
 - **Microphone**,
 - **Input Monitoring**, for watch-me only, and
 - **Automation**, prompted per app the first time.
+
+### Live self-check (on your Mac)
+
+A few Mac paths can only be checked on a real Mac (the "Only verifiable live" list in docs/EXECUTORS.md). Run, in a
+terminal you type into:
+
+```bash
+./voxos selfcheck --live                         # Safari; --browser "Google Chrome" for Chrome
+```
+
+It goes through 9 checks one at a time and asks before each one (y runs it, n skips it, q stops; `--each-step` also
+asks before every single action). Each check uses only things it makes and removes itself:
+- **Notes**: a note titled "VoxOS self-check <time>" is created, added to, renamed and deleted, and a second one
+  with no title heading is renamed (the `set name of` fallback). Only notes whose title starts with "VoxOS
+  self-check" are read or deleted.
+- **Browser**: a new window with two example.com tabs for list_tabs, switching (by address and "the next tab"),
+  close_tab, Back / Forward / Reload; a local HTML form for fill_form (and whether the page's own script saw the
+  values, as a React page needs), then Back from inside a focused text field. Only tabs whose address contains
+  "voxos-selfcheck" are closed.
+- **System Settings**: the Wi-Fi and Bluetooth panes are opened from the sidebar and their switches read, never
+  pressed (Wi-Fi checked against `networksetup`). The Appearance pane is read; it is switched to the other mode and
+  straight back only if you type y. System Settings is quit afterwards if it wasn't open.
+- **Finder**: a scratch folder under ~/.voxos is opened with open_file, and opening a scratch program must be asked
+  about (the self-check answers no, so it never runs). The window is closed and the folder deleted.
+
+Nothing sends a message or an email. It prints PASS / FAIL / SKIP per check with the error, and writes the report
+to `~/.voxos/selfcheck.txt`. `./voxos selfcheck` without `--live` runs the same checks on the simulated desktop.
 
 To use Claude as the planner, set `ANTHROPIC_API_KEY`. Without it, VoxOS runs fully offline on Ollama.
 

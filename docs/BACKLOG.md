@@ -42,7 +42,8 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    SAFE first step (open an app the user named) before the read-back. The "invalid" re-ask still regenerates the
    whole plan (1-2 calls per set).
 
-9. **Live check of the Mac paths (operator, needs the user's Mac):** the "Only verifiable live" list in
+9. **Live check of the Mac paths (operator, needs the user's Mac):** `./voxos selfcheck --live` walks through it
+   (asks before each check, cleans up, report in ~/.voxos/selfcheck.txt); the user runs it. The "Only verifiable live" list in
    docs/EXECUTORS.md (System Settings switch labels and sidebar rows, fill_form on React pages, Cmd+[ in a web text
    field, Notes rename fallback, Safari window order before close_tab). Offline, browser_nav could use each
    browser's own AppleScript (Chrome `go back` / `reload`; Safari has none for Back) instead of keys.

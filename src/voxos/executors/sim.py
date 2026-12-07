@@ -197,6 +197,7 @@ class SimBackend:
                          "brightness": 75}
         self.finder_dir = SIM_HOME
         self.opened_files: list[str] = []
+        self.executables: set[str] = set()       # files a real Mac would run when opened (chmod +x)
         self.vscode = {"folder": self.cwd, "file": None, "buffer": "", "saved": []}
         self.app_text: dict[str, list[str]] = {}
         for app, text in (setup.get("app_text") or {}).items():
@@ -293,6 +294,10 @@ class SimBackend:
 
     def path_exists(self, path: str, cwd: str | None = None) -> bool:
         return self._exists(self._abs(path, self._abs(cwd) if cwd else None))
+
+    def is_executable(self, path: str) -> bool:
+        p = self._abs(path)
+        return p in self.files and p in self.executables
 
     def resolve_dir(self, path: str | None) -> str:
         """A folder for start_claude / new_terminal: absolute, ~, relative to cwd, or a bare project name found
