@@ -291,3 +291,33 @@ def test_a_group_chat_said_by_its_name(said, body):
     assert r.success
     sent = b.snapshot()["messages"]["sent"]
     assert len(sent) == 1 and "Family" in sent[0]["to"] and sent[0]["text"] == body
+
+
+def test_text_him_with_no_one_said_asks_who_once():
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001", "John Smith": "+15550002"}})
+    agent, _ = agent_on(b, True)
+    questions = []
+    agent.ask = lambda q: questions.append(q) or "Sara"
+    r = agent.handle("text him that I'm running late")
+    assert questions == ["Who should I text?"] and r.success
+    assert b.snapshot()["messages"]["sent"] == [{"to": "Sara Kim (+15550001)", "text": "I'm running late"}]
+
+
+def test_text_him_after_texting_someone_is_that_person():
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001", "John Smith": "+15550002"}})
+    agent, _ = agent_on(b, True)
+    agent.ask = lambda q: pytest.fail(f"asked {q!r}")
+    agent.handle("text John see you at 8")
+    r = agent.handle("ask him if he's bringing the cake")
+    assert r.success
+    assert b.snapshot()["messages"]["sent"][-1] == {"to": "John Smith (+15550002)",
+                                                    "text": "Are you bringing the cake?"}
+
+
+@pytest.mark.parametrize("answer", [None, "never mind"])
+def test_text_him_unanswered_sends_nothing(answer):
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001"}})
+    agent, _ = agent_on(b, True)
+    agent.ask = lambda q: answer
+    r = agent.handle("text him that I'm running late")
+    assert not r.success and b.snapshot()["messages"]["sent"] == []

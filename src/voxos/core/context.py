@@ -20,7 +20,7 @@ from typing import Any, Iterable
 
 from voxos.core.types import Action, StepResult, TurnResult
 
-KINDS = ("app", "url", "file", "folder", "terminal", "note", "query", "text")
+KINDS = ("app", "url", "file", "folder", "terminal", "note", "query", "text", "person")
 # kinds a bare "it"/"this"/"that" can mean (typed text and search queries are rarely what "it" points at)
 _REFERABLE = ("app", "url", "file", "folder", "terminal", "note")
 
@@ -189,6 +189,8 @@ class Context:
             self.push("note", a.get("title"))
         elif t == "type_text":
             self.push("text", a.get("text"))
+        elif t == "send_message":
+            self.push("person", a.get("to"))       # "text him ..." next: the person texted last
         elif t in ("find_files", "screenshot"):
             paths = _paths_from(output) or ([a["path"]] if t == "screenshot" and a.get("path") else [])
             if paths:

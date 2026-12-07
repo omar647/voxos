@@ -88,5 +88,5 @@ def test_a_plan_that_asks_first_is_not_read_back():
     asked = []
     agent = Agent(router=None, planners={"ollama": llm}, registry=cli.make_registry(b, "normal"), mode="ollama",
                   ask=lambda q: asked.append(q) or "Sara")
-    agent.handle("text him that I'm running late")
+    agent.handle("let whoever is free know I'm running late")     # reaches the LLM ('text him' is asked earlier)
     assert asked == ["Who?"]

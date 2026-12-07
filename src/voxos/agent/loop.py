@@ -140,6 +140,8 @@ _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login
                           r"search|\bid\b", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
+_PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
+                         r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
 _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
                        r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
@@ -311,6 +313,12 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
+        if text:
+            who = self._pronoun_recipient(text)
+            if who is False:
+                return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
+            if who:
+                text = who
         found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
         if found is None and text:
             fixed = apply_correction(text)
@@ -922,6 +930,33 @@ class Agent:
             return list(fn()) if callable(fn) else []
         except Exception:
             return []
+
+    def _pronoun_recipient(self, text: str) -> str | bool | None:
+        """'text him that I'm running late': who 'him' is. The person texted last, or else ask (one question).
+        Returns the request with the name in place of the pronoun, False if the question went unanswered, or None
+        when it isn't a message to a pronoun."""
+        m = _PRONOUN_TO.match(text.strip())
+        if not m or not m.group("rest").strip() or \
+                (m.group("verb").lower() == "let" and not re.match(r"\s*know\b", m.group("rest"), re.I)):
+            return None
+        person = next((e.value for e in reversed(getattr(self.context, "entities", []) or []) if e.kind == "person"),
+                      None)
+        if person is None:
+            if self.ask is None:
+                return None
+            verb = m.group("verb").lower()
+            q = {"tell": "Who should I tell?", "ask": "Who should I ask?", "remind": "Who should I remind?",
+                 "let": "Who should I tell?"}.get(verb, "Who should I text?")
+            try:
+                answer = self.ask(q)
+            except Exception:
+                answer = None
+            if not answer or _declines(answer):
+                return False
+            person = re.sub(r"^(?:to\s+)?(?:it's\s+|its\s+)?", "", strip_wake(answer).strip().rstrip(".!"), flags=re.I)
+            if not person:
+                return False
+        return f"{m.group('lead')}{person}{m.group('rest')}"
 
     def _chats(self, text: str) -> list[str]:
         """Named conversations in Messages (group chats), so 'text the family ...' finds a chat called Family. Only
