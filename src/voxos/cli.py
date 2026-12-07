@@ -636,7 +636,7 @@ def build_parser() -> argparse.ArgumentParser:
                          "a scratch folder, each asked about first and cleaned up (default: on SimBackend)")
     sc.add_argument("--browser", default="Safari", help="Safari (default) or Google Chrome")
     sc.add_argument("--report", default=None, help="where to write the report (live default ~/.voxos/selfcheck.txt)")
-    sc.add_argument("--only", nargs="*", help="check keys: notes notes-fallback tabs nav form settings-read "
+    sc.add_argument("--only", nargs="*", help="check keys: notes notes-fallback tabs nav form settings-read mail-read "
                                               "settings-appearance finder program")
     sc.add_argument("--each-step", action="store_true", help="also ask before every single action")
     sub.add_parser("doctor", help="check the environment")

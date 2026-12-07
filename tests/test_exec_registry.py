@@ -429,6 +429,13 @@ def t_click_at(r, b):
     assert res.ok and "'PLAY'" in res.output and b2.clicks[-1]["target"] == "PLAY"
 
 
+@case
+def t_show_email(r, b):
+    res = run(r, "show_email", query="lunch")
+    assert res.ok and res.output == "showing Lunch? from bob@example.com in Mail"
+    assert b.frontmost == "Mail" and b.inbox[b.selected_mail]["subject"] == "Lunch?"
+
+
 def test_every_tool_has_a_dispatch_case():
     assert set(DISPATCH_CASES) == set(TOOLS)
 

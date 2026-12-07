@@ -190,6 +190,55 @@ def reply_steps(text: str, mail_in_use: bool) -> list[Action] | None:
     return steps
 
 
+# an email said by who sent it or what it's about: "the email from sara", "sara's email", "the email about lunch",
+# "the latest email from sara about the report"
+_WHICH_EMAIL = (r"(?:(?:the|that|my)\s+)?(?:(?:latest|last|newest|new)\s+)?(?:e-?mail|mail)\s+(?:(?:from|by)\s+"
+                r"[\w.@+-]+(?:\s+[\w.@+-]+)?(?:\s+(?:about|on|re)\s+[\w' -]+?)?|(?:about|on|re)\s+[\w' -]+?)"
+                r"|[\w.-]+'s\s+(?:(?:latest|last|newest)\s+)?(?:e-?mail|mail)(?:\s+(?:about|on|re)\s+[\w' -]+?)?")
+_LEAD = r"^(?:(?:ok(?:ay)?|now|so|then|please|and|can you|could you)[\s,]+)*"
+_REPLY_TO_EMAIL = re.compile(
+    _LEAD + r"(?:reply|respond|write back|answer)\s+to\s+(?P<which>" + _WHICH_EMAIL + r")"
+    r"(?:\s+(?:saying|with|that says|and say|to say)\s+|\s*:\s*)(?P<body>.+?)"
+    r"(?P<send>\s*,?\s*(?:and|then|and then)\s+send\s+(?:it|that|the\s+reply)?)?[.!]*$", re.I)
+_OPEN_EMAIL = re.compile(_LEAD + r"(?:open|show(?:\s+me)?|read|pull\s+up|bring\s+up|go\s+to|select)\s+(?P<which>"
+                         + _WHICH_EMAIL + r")(?:\s+in\s+(?:the\s+)?mail(?:\s+app)?)?[.!]*$", re.I)
+
+
+def _email_query(which: str) -> str:
+    """The words that pick the email: "the email from sara about lunch" -> "sara about lunch"."""
+    q = re.sub(r"^(?:(?:the|that|my)\s+)?(?:(?:latest|last|newest|new)\s+)?(?:e-?mail|mail)\s+(?:(?:from|by)\s+)?",
+               "", which.strip(), flags=re.I)
+    q = re.sub(r"'s\s+(?:(?:latest|last|newest)\s+)?(?:e-?mail|mail)\b", "", q, flags=re.I)
+    q = q.strip() or which.strip()
+    latest = re.search(r"\b(?:latest|last|newest)\b", which, re.I)
+    return f"latest {q}" if latest and not re.search(r"\b(?:latest|last|newest)\b", q, re.I) else q
+
+
+def email_steps(text: str) -> list[Action] | None:
+    """"reply to the email from sara saying ok (and send it)", "open sara's email": that email selected in Mail by
+    its sender / subject (show_email; several fit: the agent asks which), then the reply as said."""
+    t = (text or "").strip()
+    why = t
+    m = _REPLY_TO_EMAIL.match(t)
+    if m:
+        body = _clean(m.group("body"))
+        if not body:
+            return None
+        steps = [Action("open_app", {"name": "Mail"}, why=why),
+                 Action("show_email", {"query": _email_query(m.group("which"))}, why=why),
+                 Action("click", {"app": "Mail", "path": "Reply"}, why=why),
+                 Action("wait", {"seconds": 1.0}, why="let the reply open"),
+                 Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why)]
+        if m.group("send"):
+            steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))   # confirmed by the policy
+        return steps
+    m = _OPEN_EMAIL.match(t)
+    if m:
+        return [Action("open_app", {"name": "Mail"}, why=why),
+                Action("show_email", {"query": _email_query(m.group("which"))}, why=why)]
+    return None
+
+
 # "in notes, click new note, set the title to shopping list and the body to apples and pears": in that app, the
 # click said, then its fields by their labels
 _APP_FORM = re.compile(

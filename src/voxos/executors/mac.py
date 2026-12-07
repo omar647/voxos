@@ -188,6 +188,35 @@ def rename_note_script(title: str, new_title: str) -> str:
             "end tell")
 
 
+# every live note's title (Recently Deleted left out), one per line
+NOTE_TITLES_SCRIPT = ('tell application "Notes"\n    set out to {}\n    repeat with n in notes\n'
+                      '        if name of container of n is not "Recently Deleted" then set end of out to (name of n)\n'
+                      "    end repeat\n    set AppleScript's text item delimiters to linefeed\n"
+                      "    return out as text\nend tell")
+
+
+def mail_list_script(limit: int = 50) -> str:
+    """The first inbox messages as id TAB sender TAB subject TAB seconds-since-received lines."""
+    return ('tell application "Mail"\n    set out to {}\n    set k to count of messages of inbox\n'
+            f"    if k > {int(limit)} then set k to {int(limit)}\n"
+            "    repeat with i from 1 to k\n        set m to message i of inbox\n"
+            "        set end of out to ((id of m) as text) & tab & (sender of m) & tab & (subject of m) & tab & "
+            "(((current date) - (date received of m)) as integer as text)\n"
+            "    end repeat\n    set AppleScript's text item delimiters to linefeed\n    return out as text\nend tell")
+
+
+def show_email_script(msg_id: str) -> str:
+    """Select the inbox message with that id in Mail's front viewer (showing the inbox), so Reply acts on it."""
+    n = int(str(msg_id))
+    return ('tell application "Mail"\n    activate\n'
+            f"    set m to first message of inbox whose id is {n}\n"
+            "    if (count of message viewers) is 0 then make new message viewer\n"
+            "    set v to message viewer 1\n"
+            "    set selected mailboxes of v to {inbox}\n"
+            "    set selected messages of v to {m}\n"
+            '    return "ok"\nend tell')
+
+
 # Child processes inherit MallocStackLogging* from some terminals and print "can't turn off malloc stack logging"
 _CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("MallocStackLogging")}
 
@@ -1022,6 +1051,28 @@ class MacBackend:
         out = self.run_applescript(add_to_note_script(str(title), str(text)))
         if out.strip() == "missing":
             raise BackendError(f"no note called {title!r} (create_note makes a new one)")
+
+    def note_titles(self) -> list[str]:
+        """Every note's title (not Recently Deleted): to tell which note was meant."""
+        return [t for t in self.run_applescript(NOTE_TITLES_SCRIPT, timeout=20).splitlines() if t.strip()]
+
+    def mail_messages(self, limit: int = 50) -> list[dict]:
+        """Inbox messages, newest first: {id, from, subject, age (seconds since received)}."""
+        out = []
+        for line in self.run_applescript(mail_list_script(limit), timeout=20).splitlines():
+            parts = line.split("\t", 3)
+            if len(parts) >= 3 and parts[0].strip().isdigit():
+                age = parts[3].strip() if len(parts) > 3 else ""
+                out.append({"id": parts[0].strip(), "from": parts[1].strip(), "subject": parts[2].strip(),
+                            "age": int(age) if age.lstrip("-").isdigit() else None})
+        # newest first, whatever order Mail keeps them in
+        return sorted(out, key=lambda m: m["age"] if m["age"] is not None else 1 << 60)
+
+    def show_email(self, msg_id: str) -> str:
+        if not str(msg_id).strip().isdigit():
+            raise BackendError(f"no email with id {msg_id!r}")
+        self.run_applescript(show_email_script(str(msg_id).strip()))
+        return str(msg_id)
 
     def _contacts_script(self, script: str) -> str:
         """Run a Contacts script. Contacts refuses scripting until it is running (-600), so start it hidden first."""

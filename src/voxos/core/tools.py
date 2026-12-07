@@ -94,6 +94,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              {"title": S, "text": S}, ("title", "text"), Risk.MODERATE),
     ToolSpec("rename_note", "Rename an existing note in Notes, found by its title.",
              {"title": S, "new_title": S}, ("title", "new_title"), Risk.MODERATE),
+    ToolSpec("show_email", "Select an email in Mail's inbox by words of its sender or subject (e.g. 'sara', 'lunch "
+             "friday'), so Reply or Delete act on it.", {"query": S}, ("query",), Risk.SAFE),
     ToolSpec("send_message", "Send a text (iMessage/SMS via Messages) to a contact name, phone number or email. "
              "Always confirmed with the user first.", {"to": S, "text": S}, ("to", "text"), Risk.DANGEROUS),
     ToolSpec("open_file", "Open a file or folder by its full path with its default app (a PDF in Preview, a folder in "

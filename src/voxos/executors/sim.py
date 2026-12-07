@@ -7,7 +7,7 @@ moves the draft to sent, Notes' New Note adds a note, Terminal runs commands in 
 Construction and snapshot shape are a contract with the benchmark (docs/ARCHITECTURE.md):
 
     SimBackend(setup)   setup keys (all optional): installed, running, frontmost, volume, files, notes,
-                        mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms
+                        mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms, inbox
     snapshot()          running, frontmost, volume, muted, media, browser, terminal, claude_sessions, notes, mail,
                         messages, files, shell_history, typed, keys, screenshots, notifications, spoken, clicks,
                         screen, opened, settings, dialogs, forms, asked, confirmed
@@ -178,7 +178,9 @@ class SimBackend:
         self.messages_sent: list[dict] = []
         self.contacts: dict[str, str] = dict(setup.get("contacts") or {})   # name -> phone/email
         self.chats: dict[str, str] = dict(setup.get("chats") or {})         # group chat name -> chat id
-        self.inbox: list[dict] = copy.deepcopy(INBOX)
+        self.inbox: list[dict] = copy.deepcopy(INBOX) if setup.get("inbox") is None else [
+            {"from": str(m.get("from", "")), "subject": str(m.get("subject", "")), "body": str(m.get("body", ""))}
+            for m in setup["inbox"]]
         self.mail_trash: list[dict] = []
         self.mailbox = "Inbox"
         self.selected_mail = 0
@@ -992,6 +994,28 @@ class SimBackend:
         n["body"] = (n["body"].rstrip("\n") + "\n" + str(text)) if n["body"] else str(text)
         self.selected_note = hits[-1]
         self._cache.pop("Notes", None)
+
+    def note_titles(self) -> list[str]:
+        return [n["title"] for n in self.notes]
+
+    def mail_messages(self, limit: int = 50) -> list[dict]:
+        """The inbox, newest first as Mail lists it: {id, from, subject}."""
+        return [{"id": str(i), "from": m.get("from", ""), "subject": m.get("subject", "")}
+                for i, m in enumerate(self.inbox[:limit])]
+
+    def show_email(self, msg_id: str) -> str:
+        """Select that inbox message in Mail's message list (Reply and Delete then act on it)."""
+        try:
+            i = int(str(msg_id))
+            m = self.inbox[i]
+        except (ValueError, IndexError):
+            raise BackendError(f"no email with id {msg_id!r} in the inbox") from None
+        if "Mail" not in self.installed:
+            raise BackendError("Mail is not installed")
+        self._set_front("Mail")
+        self.mailbox, self.selected_mail = "Inbox", i
+        self._cache.pop("Mail", None)
+        return f"{m.get('subject', '')!r} from {m.get('from', '')}"
 
     def _build_notes(self, app: str) -> list[_N]:
         rows = [_N("row", n["title"], n["body"][:40], on_press=(lambda i=i: setattr(self, "selected_note", i)))

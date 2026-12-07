@@ -794,6 +794,20 @@ class ToolRegistry:
         self._need("rename_note")(str(title), str(new_title))
         return f"renamed note {title!r} to {new_title!r}"
 
+    def _t_show_email(self, query: str) -> str:
+        """The inbox message whose sender and subject have the words said ("id:<id>" from a list: that one)."""
+        from voxos.executors.named import email_labels, emails_that_fit, sender_name
+        msgs = list(self._need("mail_messages")())
+        hits = emails_that_fit(query, msgs)
+        if not hits:
+            raise BackendError(f"no email in the inbox is from or about {query!r}")
+        if len(hits) > 1:
+            raise BackendError(f"several emails match {query!r}: " + "; ".join(email_labels(hits)[:5]))
+        self._need("show_email")(str(hits[0]["id"]))
+        self._turn_app = "Mail"
+        m = hits[0]
+        return f"showing {str(m.get('subject') or '(no subject)').strip()} from {sender_name(m.get('from', ''))} in Mail"
+
     def _t_send_message(self, to: str, text: str) -> str:
         if not str(text or "").strip():
             raise BackendError("empty message")

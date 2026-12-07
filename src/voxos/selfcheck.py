@@ -10,6 +10,7 @@ Each check works on things it makes itself and removes afterwards:
     from inside a focused text field.
   - System Settings: the Wi-Fi and Bluetooth panes are opened and their switches read, never pressed. The
     Appearance pane is read; it is switched to the other mode and back only if the user types y, and restored.
+  - Mail: the 5 newest inbox messages are listed (read only; only the count is reported).
   - Finder: a scratch folder under ~/.voxos is opened with open_file; a scratch program in it must be asked about
     (the self-check answers no, so it never runs). The folder's window is closed and the folder deleted.
 
@@ -486,6 +487,10 @@ class SelfCheck:
             Item("settings-appearance", "System Settings: Appearance (switched only if you say so)",
                  "opens the Appearance pane and reads Light / Dark / Auto; asks before switching to the other "
                  "mode, and switches back right after", _appearance, _settings_cleanup),
+            Item("mail-read", "Mail: list the inbox (read only)",
+                 "reads the sender and subject of the 5 newest inbox messages (what \"the email from Sara\" looks "
+                 "through). Nothing is selected, opened, marked or sent; only the count goes in the report",
+                 _mail_read),
             Item("finder", "Finder: open_file on a scratch folder",
                  f"makes {self.scratch} with a text file, opens the folder in Finder, then closes that window",
                  _finder, _finder_cleanup),
@@ -568,6 +573,8 @@ def _notes(sc: SelfCheck) -> str:
     sc.step("create_note", title=t, body="Made by voxos selfcheck; it deletes this note.")
     titles = sc.fx.note_titles()
     _expect(titles.count(t) == 1, f"create_note: expected one note {t!r}, Notes has {titles.count(t)}")
+    listed = sc.reg.backend.note_titles()            # what "which note?" reads: every title
+    _expect(t in listed, f"note_titles doesn't list {t!r} ({len(listed)} titles)")
     sc.step("add_to_note", title=t, text="second line from the self-check")
     _expect("second line from the self-check" in sc.fx.note_body(t), "add_to_note: the line isn't in the note")
     sc.step("rename_note", title=t, new_title=new)
@@ -767,6 +774,15 @@ def _settings_cleanup(sc: SelfCheck) -> None:
             raise CheckFailed(f"couldn't put Appearance back to {want}: do it in System Settings")
     if not sc.state.pop("settings_was_running", True) and SETTINGS in sc.reg.backend.running_apps():
         sc.reg.execute(Action("quit_app", {"name": SETTINGS}))
+
+
+def _mail_read(sc: SelfCheck) -> str:
+    msgs = sc.reg.backend.mail_messages(5)
+    _expect(all(str(m.get("id", "")).isdigit() and "subject" in m and m.get("from") for m in msgs),
+            f"mail_messages: rows without an id / sender ({len(msgs)} rows)")
+    ages = [m["age"] for m in msgs if m.get("age") is not None]
+    _expect(ages == sorted(ages), "mail_messages: not newest first")
+    return f"read {len(msgs)} messages" + ("" if msgs else " (the inbox is empty)")
 
 
 def _finder(sc: SelfCheck) -> str:

@@ -53,9 +53,10 @@ How to do common things:
 - Files: write or create a file with run_shell (printf 'text\\n' > /full/path/name.txt); create_note makes a
   note, not a file. Open a file with open_file and its full path (find_files first if you don't know it). Show a file
   in a terminal with new_terminal and the command "cat <path>".
-- Email: there is no email tool. open_app Mail, click path "New Message", then one set_field per field: path "To",
+- Email: no tool writes one. open_app Mail, click path "New Message", then one set_field per field: path "To",
   "Subject", "Message Body", each with only that field's words. Never type "To: ... Subject: ..." into one place.
-  Click "Send" only when the user said send.
+  Click "Send" only when the user said send. An email in the inbox ("the email from Sara", "the lunch email"):
+  show_email with its words, then click "Reply" to reply to it.
 - A link or result on a page: read_ui the browser and click it. "go back" / "the previous page" after browsing is
   browser_nav "back" ("go forward": "forward", "reload" / "refresh": "reload"). A tab by name or position ("the
   youtube tab", "the first one", "the other tab"): switch_tab / close_tab with query "youtube" / "first" / "other".

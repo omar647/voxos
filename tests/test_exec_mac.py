@@ -657,3 +657,32 @@ def test_browser_nav_scripts_the_browser_instead_of_keys_where_it_can():
     assert m.browser_nav("Google Chrome", "reload") and sent == [
         'tell application "Google Chrome" to reload active tab of front window']
     assert not m.browser_nav("Safari", "forward")
+
+
+# ------------------------------------------------------------------ notes and emails listed for "which one?"
+def test_mail_messages_parse_newest_first_and_show_email_selects_by_id():
+    m, _, _ = make_mac()
+    sent: list[str] = []
+
+    def run_as(script, timeout=20):
+        sent.append(script)
+        if "count of messages of inbox" in script:
+            return ("12\tSara Lee <sara@example.com>\tQ3 report\t90000\n"
+                    "15\tSara Lee <sara@example.com>\tLunch\t60\nbad row\n9\tBob <b@x.com>\tHi\t")
+        return "ok"
+    m.run_applescript = run_as
+    msgs = m.mail_messages()
+    assert [x["id"] for x in msgs] == ["15", "12", "9"]          # by age; no age last
+    assert msgs[0] == {"id": "15", "from": "Sara Lee <sara@example.com>", "subject": "Lunch", "age": 60}
+    m.show_email("15")
+    assert "whose id is 15" in sent[-1] and "set selected messages of v to {m}" in sent[-1]
+    with pytest.raises(BackendError):
+        m.show_email("15 or true")
+
+
+def test_note_titles_leave_out_recently_deleted():
+    from voxos.executors.mac import NOTE_TITLES_SCRIPT
+    m, _, _ = make_mac()
+    m.run_applescript = lambda script, timeout=20: "Shopping list\n\nIdeas"
+    assert m.note_titles() == ["Shopping list", "Ideas"]
+    assert '"Recently Deleted"' in NOTE_TITLES_SCRIPT

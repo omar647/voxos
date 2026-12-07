@@ -71,6 +71,9 @@ def describe(a: Action) -> str | None:
         return f"renamed {g.get('title')} to {g.get('new_title')}"
     if t == "add_to_note":
         return f"added that to {g.get('title')}"
+    if t == "show_email":
+        q = str(g.get("query") or "").strip()
+        return "opened that email" if not q or q.lower().startswith("id:") else f"opened the {q} email"
     if t == "open_file":
         return f"opened {os.path.basename(str(g.get('path', '')).rstrip('/')) or 'it'}"
     if t == "send_message":

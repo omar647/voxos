@@ -22,7 +22,7 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import app_form_steps, compose_steps, form_steps, reply_steps, split_compose
+from voxos.agent.compose import app_form_steps, compose_steps, email_steps, form_steps, reply_steps, split_compose
 from voxos.agent.settings import settings_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
@@ -527,6 +527,7 @@ class Agent:
         steps: list[StepResult] = []
         errors: list[str] = []
         done_summary: str | None = None
+        unanswered: str | None = None          # a "which one?" / required-field question left unanswered
         cancelled = limit_hit = stuck = False
         done_sigs: set = set()
         refused: set = set()                # steps the user declined or the policy refused, this turn
@@ -625,9 +626,18 @@ class Agent:
                         action = Action("open_file", {"path": options[0]}, why=action.why, id=action.id)
                 tabs = self._tabs_that_fit(action) if not guess and not options and self.ask is not None and \
                     pname != "game" and not token.cancelled else []
+                named = self._named_that_fit(action) if not guess and not options and not tabs and \
+                    pname != "game" and not token.cancelled else None
+                if isinstance(named, Action):
+                    action, named = named, None     # the one note whose title has the words said: that note
+                if named is not None and self.ask is None:
+                    named = None
                 if options:
                     # several files fit what was said equally well: one question naming them, then the one picked
                     step = self._ask_which(action, options, steps)
+                elif named is not None:
+                    # "add milk to the shopping note" with two shopping notes, "reply to the email from sara" with two
+                    step = self._ask_which_named(action, *named, steps)
                 elif tabs:
                     # "close the github tab" with two github tabs open: which one, by their titles
                     step = self._ask_which_tab(action, tabs, steps)
@@ -655,7 +665,7 @@ class Agent:
                 if step.action.tool == "ask_user" and step.action is not action:
                     # the required-field question went unanswered or was declined: nothing is sent, and it ends here
                     done_summary, finished = getattr(self, "_unsent", None) or "Okay, never mind.", True
-                    self._unsent = None
+                    unanswered, self._unsent = done_summary, None
                     break
                 if step.skipped:
                     refused.add(sig)
@@ -712,6 +722,10 @@ class Agent:
             return self._finish(tr, router, plans, steps, reply, False, t0, timings)
         success = self._success(plans, steps, cancelled, limit_hit, done_summary)
         reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None)
+        if unanswered and reply != unanswered and not cancelled:
+            # "Opened Mail." alone hides that the reply wasn't written: say what was left undone too
+            rest = re.sub(r"^okay,\s*", "", unanswered, flags=re.I)
+            reply = reply.rstrip() + " " + rest[:1].upper() + rest[1:]
         if plans and plans[0].notes == "cancel" and not steps:
             reply = "Okay."
         return self._finish(tr, router, plans, steps, reply, success, t0, timings)
@@ -1183,6 +1197,65 @@ class Agent:
         return self._execute(Action(a.tool, {**a.args, key: pick}, why=f"the one the user picked: {answer}",
                                     id=a.id))
 
+    def _named_that_fit(self, action: Action):
+        """A note or an email said by its words. One note has them all (no title is the words exactly): the step on
+        that note (an Action). Several notes or emails fit: (kind, labels, values, arg) for one question. Else None."""
+        from voxos.executors.named import email_labels, emails_that_fit, notes_that_fit
+        backend = getattr(self.registry, "backend", None)
+        args = action.args or {}
+        if action.tool in ("add_to_note", "rename_note"):
+            title = str(args.get("title") or "").strip()
+            lister = getattr(backend, "note_titles", None)
+            if not title or lister is None:
+                return None
+            try:
+                titles = [str(t) for t in lister() or []]
+            except Exception:
+                return None
+            exact, fit = notes_that_fit(title, titles)
+            if exact is not None:
+                return None
+            if len(fit) == 1:
+                return Action(action.tool, {**args, "title": fit[0]}, why=action.why, id=action.id)
+            return ("note", fit[:6], fit[:6], "title") if len(fit) >= 2 else None
+        if action.tool == "show_email":
+            query = str(args.get("query") or "").strip()
+            lister = getattr(backend, "mail_messages", None)
+            if not query or query.lower().startswith("id:") or lister is None:
+                return None
+            try:
+                hits = emails_that_fit(query, [m for m in lister() or [] if isinstance(m, dict)])
+            except Exception:
+                return None
+            if len(hits) < 2:
+                return None
+            hits = hits[:6]
+            return ("email", email_labels(hits), [f"id:{m.get('id')}" for m in hits], "query")
+        return None
+
+    def _ask_which_named(self, action: Action, kind: str, labels: list[str], values: list[str], arg: str,
+                         steps: list[StepResult]) -> StepResult:
+        """One question naming the notes / emails that fit, then the same step on the one picked. No answer or
+        "never mind": nothing is changed, and the turn ends there."""
+        def q(x: str) -> str:
+            return f'"{x}"' if kind == "note" else x
+        listed = ", ".join(map(q, labels[:-1])) + " or " + q(labels[-1])
+        ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
+                                   why=f"several {kind}s fit and the user didn't say which"))
+        answer = str(ask.output or "").strip() if ask.ok else ""
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            self._unsent = ("Okay, I left the notes as they are." if kind == "note"
+                            else "Okay, I didn't pick any of the emails.")
+            return ask
+        steps.append(ask)
+        self._emit("step", ask)
+        k = pick_option(answer, labels, paths=False)
+        if k is None:
+            return StepResult(action, False, error=f"{action.tool}: the user answered {answer!r} to which of "
+                                                   f"{'; '.join(labels)}; use the one they named")
+        return self._execute(Action(action.tool, {**(action.args or {}), arg: values[k]},
+                                    why=f"the {kind} the user picked: {answer}", id=action.id))
+
     def _folder_for_file(self, action: Action, text: str) -> str | None:
         """'open my thesis chapter': the 7B opened the thesis folder. A folder is opened when the user said a folder;
         otherwise look for what they named, and ask which if several fit."""
@@ -1480,7 +1553,7 @@ class Agent:
                     Action("type_text", {"text": cmd}, why=text.strip()),
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
-               reply_steps(text, mail) or settings_steps(text))
+               email_steps(text) or reply_steps(text, mail) or settings_steps(text))
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:

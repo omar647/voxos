@@ -47,12 +47,19 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    docs/EXECUTORS.md (System Settings switch labels and sidebar rows, fill_form on React pages, Cmd+[ in a web text
    field, Notes rename fallback, Safari window order before close_tab). Offline, browser_nav could use each
    browser's own AppleScript (Chrome `go back` / `reload`; Safari has none for Back) instead of keys.
-10. **"which one?" elsewhere:** notes (add_to_note / rename_note take the first note with that exact name; a near
-   name or several notes could be asked about), Mail messages ("reply to the email from Sara" with two).
+10. **Notes with the same title twice:** "which one?" names notes by title, so two notes both called "Shopping"
+   can't be told apart in the question (nor by add_to_note / rename_note, which take the newest). Needs a note id
+   through the tools, or naming them by their first line.
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- One question for several notes or emails: "add bread to the shopping note" with "Shopping list" and "Shopping for
+  the party" asks 'Which one: "Shopping list" or "Shopping for the party"?' and adds to the pick; one note with the
+  words is that note (the Mac needed the exact title). "reply to the email from sara saying ..." / "open sara's
+  email" / "the latest email from bob" select it with show_email (sender and subject words; Mac: Mail's own
+  AppleScript by id), and two from Sara ask "Which one: Lunch on Friday or Q3 report draft?". No answer: nothing
+  changed, and the reply says what was left undone ("Opened Mail. I didn't pick any of the emails.").
 - One question for several buttons / links / switches: a click, click_text, set_field or set_toggle refused because
   several labels fit ("2 things on the page match 'h100 index'", "several elements match 'reply'") asks "Which one:
   ...?" and runs the step on the label picked; no answer: nothing clicked.

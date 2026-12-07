@@ -59,7 +59,8 @@ applescript_quote(text) -> str ; claude_command(path, prompt) -> str
 
 Backend extensions (both backends; the registry uses them when present): `new_terminal(command=None, cwd=None)`,
 `start_claude(path=None, prompt=None)`, `create_note(title, body="")`, `find_files(query, limit=50)`,
-`focused_element() -> UINode | None`, `path_exists(path, cwd=None)`, `resolve_dir(path)`.
+`focused_element() -> UINode | None`, `path_exists(path, cwd=None)`, `resolve_dir(path)`,
+`note_titles()`, `mail_messages(limit=50) -> [{id, from, subject, age}]` (newest first), `show_email(id)`.
 Folder arguments for `start_claude` / `new_terminal` accept absolute paths, `~/...`, or a bare project name
 looked up under `~`, `~/Desktop`, `~/Documents`, `~/Projects`, `~/code`, `~/src`, `~/dev`, `~/Developer`, ...;
 a missing folder raises `BackendError`.
@@ -79,7 +80,8 @@ Music, Spotify, Mail, Messages, Visual Studio Code, Slack, Calendar, System Sett
 added), `running` (default `["Finder"]`; `[]` means nothing), `frontmost` (added to running if needed; default the
 last running app), `volume` (default 50), `files` (`{path: content}`; a value of `None` or a key ending in `/`
 makes a folder), `notes` (`[{title, body}]` or titles), `mail_drafts` (`[{to, subject, body}]`), `cwd`
-(default home), `app_text` (`{app: text | [text]}` injected as static text into that app's tree).
+(default home), `app_text` (`{app: text | [text]}` injected as static text into that app's tree), `inbox`
+(`[{from, subject, body}]`, replacing the default three messages).
 
 Home is `/Users/user` (`SIM_HOME`). `~` and relative setup paths expand against it; `snapshot()["files"]` uses
 absolute paths. The clock is fixed (`date` -> `Thu Jan 15 09:30:00 PST 2026`).
@@ -135,6 +137,8 @@ arithmetic expressions only). Unknown commands exit 127; `cd` does not persist b
   (System Settings switch rows); an untitled row or cell takes its first text (the Settings sidebar). A row that
   can't be pressed is selected (`AXSelected`) before it is focused. A sheet over the window makes `press` /
   `set_value` behind it raise "<app> has a dialog open: ... with buttons ...; answer it first", as the Sim does.
+- Notes and Mail: `note_titles` lists every live note's title; `mail_messages` the 50 first inbox messages with
+  their age in seconds (sorted newest first); `show_email(id)` selects one in the front viewer showing the inbox.
 - Tabs: `list_tabs` asks each running browser (Safari, Chromium family) for window, index, URL, title;
   `switch_tab` picks from it (an exact address first, then all words), `close_tab` without an app closes in the
   browser in front. `browser_nav` (Cmd+[ / Cmd+] / Cmd+R) presses nothing if the browser didn't come forward.
@@ -145,7 +149,8 @@ arithmetic expressions only). Unknown commands exit 127; `cd` does not persist b
 switches (Wi-Fi, Bluetooth) and Appearance options expose labels the above finds and react to AXPress; whether
 selecting a sidebar row opens its pane; whether AXValue on web form fields reaches React-style pages (`fill_form`);
 Cmd+[ inside a focused web text field (it may indent instead of going back); Notes `set name of` for a title the
-`<h1>` swap didn't find; Safari's `set index of window` bringing that window to `front window` before close_tab.
+`<h1>` swap didn't find; Safari's `set index of window` bringing that window to `front window` before close_tab; Mail's
+`set selected messages` of the front viewer (show_email) for a message picked by id.
 `./voxos selfcheck --live` (src/voxos/selfcheck.py, run by the user) checks each of these on scratch notes, tabs, a
 local form, read-only Settings panes and a scratch folder, and writes ~/.voxos/selfcheck.txt.
 

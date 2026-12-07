@@ -207,7 +207,7 @@ terminal you type into:
 ./voxos selfcheck --live                         # Safari; --browser "Google Chrome" for Chrome
 ```
 
-It goes through 9 checks one at a time and asks before each one (y runs it, n skips it, q stops; `--each-step` also
+It goes through 10 checks one at a time and asks before each one (y runs it, n skips it, q stops; `--each-step` also
 asks before every single action). Each check uses only things it makes and removes itself:
 - **Notes**: a note titled "VoxOS self-check <time>" is created, added to, renamed and deleted, and a second one
   with no title heading is renamed (the `set name of` fallback). Only notes whose title starts with "VoxOS
@@ -219,6 +219,8 @@ asks before every single action). Each check uses only things it makes and remov
 - **System Settings**: the Wi-Fi and Bluetooth panes are opened from the sidebar and their switches read, never
   pressed (Wi-Fi checked against `networksetup`). The Appearance pane is read; it is switched to the other mode and
   straight back only if you type y. System Settings is quit afterwards if it wasn't open.
+- **Mail**: the 5 newest inbox messages are listed (sender and subject, what "the email from Sara" looks
+  through), read only; the report has only the count.
 - **Finder**: a scratch folder under ~/.voxos is opened with open_file, and opening a scratch program must be asked
   about (the self-check answers no, so it never runs). The window is closed and the folder deleted.
 
