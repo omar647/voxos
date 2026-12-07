@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -125,6 +126,8 @@ class CancelToken:
         return self._ev.is_set()
 
 
+_ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd", "3rd", "top", "newest", "latest",
+             "oldest"}
 _BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge"}
 
 def _available(p: Any) -> bool:
@@ -393,7 +396,8 @@ class Agent:
                         break           # live: the same "Could you provide more details?" six times in a row
                     asked[q] = 1
                 t = self.clock()
-                guess = self._guessed_path(action, steps) if pname not in ("rules", "replay", "game") else None
+                guess = (self._guessed_path(action, steps) or self._unsaid_value(action, text, steps) or
+                         self._ambiguous_pick(action, text, steps)) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
@@ -474,6 +478,49 @@ class Agent:
                 return None
         return (f"{action.tool}: {action.args.get('app')} wasn't read this turn, so path {path!r} is a guess; "
                 f"call read_ui on it first, or pass the element's label as path")
+
+    def _said_words(self, text: str, steps: list[StepResult]) -> set[str]:
+        """Words the user said: this request, the last turns, and answers to questions this turn."""
+        said = set(re.findall(r"[a-z0-9]+", text.lower()))
+        for r in list(getattr(self.context, "history", []))[-3:]:
+            said |= set(re.findall(r"[a-z0-9]+", (r.utterance or "").lower()))
+        for s in steps:
+            if s.action.tool == "ask_user" and s.ok and isinstance(s.output, str):
+                said |= set(re.findall(r"[a-z0-9]+", s.output.lower()))
+        return said
+
+    def _unsaid_value(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
+        """An LLM filling a field with words the user never said is making it up (live in the bench: a contact form
+        needed a name, and the model typed 'Jane Doe' from the email address). It fails with a hint to ask."""
+        if action.tool != "set_field":
+            return None
+        words = [w for w in re.findall(r"[a-z]+", str(action.args.get("value", "")).lower()) if len(w) >= 3]
+        said = self._said_words(text, steps)
+        new = [w for w in words if w not in said and not (w.endswith("s") and w[:-1] in said)]
+        if not new:
+            return None
+        return (f"set_field: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
+                "for it (one short question)")
+
+    def _ambiguous_pick(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
+        """Opening one of several files that a search this turn found, when nothing the user said tells them apart
+        ('open the report' with report-q3.pdf and report-q4.pdf): ask which one instead of picking."""
+        if action.tool != "open_file":
+            return None
+        hits = next((s.output for s in reversed(steps) if s.action.tool == "find_files" and s.ok
+                     and isinstance(s.output, list)), None)
+        path = str(action.args.get("path", ""))
+        if not hits or len(hits) < 2 or path not in hits:
+            return None
+        said = self._said_words(text, steps)
+        if said & _ORDINALS:
+            return None                  # "open the second one": the user picked by position
+        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p.rstrip("/")).lower()))  # noqa: E731
+        common = set.intersection(*(tok(h) for h in hits))
+        if (tok(path) - common) & said:
+            return None
+        names = ", ".join(os.path.basename(h.rstrip("/")) for h in hits[:5])
+        return f"open_file: several files match ({names}) and the user didn't say which; ask_user which one"
 
     @staticmethod
     def _success(plans, steps, cancelled, limit_hit, done_summary) -> bool:

@@ -533,3 +533,34 @@ def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back():
     agent.ask = lambda q: pytest.fail(f"should not ask: {q}")
     agent.handle("go to example.com/signup, fill in the name Jane Doe and the email jane@example.com, then sign up")
     assert [c.tool for c in reg.calls] == ["open_url", "read_ui", "set_field", "set_field", "click"]
+
+
+def test_a_field_value_the_user_never_said_is_refused():
+    """A contact form needed a name; the model filled 'Jane Doe' from jane@example.com. It has to ask instead."""
+    llm = ScriptedPlanner("ollama", plans=[[A("set_field", app="Safari", path="Name", value="Jane Doe")]],
+                          replans=[[A("ask_user", question="What name should I use?")],
+                                   [A("set_field", app="Safari", path="Name", value="Jane Smith"),
+                                    A("done", summary="ok")]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.ask = lambda q: "Jane Smith"
+    agent.handle("put jane@example.com in the email field")
+    assert "never said 'doe'" in llm.replan_calls[0][0].error and "ask_user" in llm.replan_calls[0][0].error
+    assert [(c.tool, c.args.get("value")) for c in reg.calls if c.tool != "read_ui"] == [("set_field", "Jane Smith")]
+
+
+def test_picking_one_of_several_files_found_asks_first():
+    llm = ScriptedPlanner("ollama", plans=[[A("find_files", query="report")]],
+                          replans=[[A("open_file", path="/u/report-q3.pdf")], None])
+    agent, reg = make(None, {"ollama": llm})
+    reg.backend.files.update({"/u/report-q3.pdf": "3", "/u/report-q4.pdf": "4"})
+    agent.handle("open the report")
+    assert all(c.tool != "open_file" for c in reg.calls)
+
+
+def test_a_file_the_user_named_or_counted_is_opened():
+    from voxos.core.types import StepResult
+    agent, reg = make(None, {})
+    hits = [StepResult(A("find_files", query="report"), True, output=["/u/report-q3.pdf", "/u/report-q4.pdf"])]
+    assert agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the q4 report", hits) is None
+    assert agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the second one", hits) is None
+    assert "ask_user" in agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the report", hits)

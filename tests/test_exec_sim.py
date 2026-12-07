@@ -791,3 +791,20 @@ def test_opened_files_and_settings_in_snapshot():
     s = b.snapshot()
     assert s["opened"] == ["/Users/user/Documents/a.pdf"]
     assert s["settings"] == {"wifi": True, "bluetooth": True, "appearance": "Light", "brightness": 75}
+
+
+def test_return_in_a_web_form_field_submits_it():
+    b = SimBackend({"web_forms": {"example.com/signup": {"fields": ["Name"], "submit": "Sign Up"}}})
+    b.open_url("https://example.com/signup")
+    tree = b.ui_tree("Safari")
+
+    def field(n):
+        if n.role == "text_field" and n.label == "Name":
+            return n
+        for c in n.children:
+            r = field(c)
+            if r:
+                return r
+    b.set_value("Safari", field(tree).path, "Jane")
+    b.key_combo("return")
+    assert b.snapshot()["forms"]["submitted"] == [{"form": "example.com/signup", "values": {"Name": "Jane"}}]

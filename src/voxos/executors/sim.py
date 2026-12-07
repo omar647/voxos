@@ -586,6 +586,10 @@ class SimBackend:
             self.address_buffer = None
             if target and target.strip():
                 self._navigate(self._to_url(target.strip()))
+        elif kind == "browser" and key and key.startswith("page:"):
+            form = self._form_for(self._active()["url"]) if self.tabs else None
+            if form is not None and f"page:" in key and key[5:] in self.web_forms[form]["fields"]:
+                self._submit_form(form)          # Return in a form's field submits it, as in a real browser
         elif kind == "messages" and key == "message":
             self._messages_send()
         elif kind == "slack" and key == "message":
