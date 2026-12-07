@@ -245,10 +245,28 @@ def uncovered_clauses(router: RouterResult | None, actions: list[Action], min_co
     terminal", "turn it up") needs its own action: three "new terminal" clauses need three terminals."""
     if router is None or len(router.clauses) < 2:
         return []
+    return _uncovered(router.clauses, actions, min_conf)
+
+
+def insert_at(router: RouterResult, actions: list[Action], clause: str, min_conf: float = 0.9) -> int:
+    """Where the steps of a missing clause go in a plan: after the actions that carry out the clauses said before
+    it (the fewest leading actions that cover them), so the request still runs in the order said."""
+    idx = next((i for i, c in enumerate(router.clauses) if c.text == clause), None)
+    if idx is None:
+        return len(actions)
+    before = router.clauses[:idx]
+    want = set(_uncovered(before, actions, min_conf))     # earlier clauses the whole plan doesn't cover either
+    for k in range(len(actions) + 1):
+        if set(_uncovered(before, actions[:k], min_conf)) <= want:
+            return k
+    return len(actions)
+
+
+def _uncovered(clauses, actions: list[Action], min_conf: float) -> list[str]:
     acts = [a for a in actions if a.tool != "done"]
     missing: list[str] = []
     need: dict[tuple, int] = {}
-    for c in router.clauses:
+    for c in clauses:
         tools = _COVER_TOOLS.get(c.intent)
         if not tools or c.confidence < min_conf:
             continue

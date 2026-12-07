@@ -18,8 +18,8 @@ from typing import Any
 
 import httpx
 
-from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, router_hint,
-                                   uncovered_clauses, validate_action)
+from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
+                                   _uncovered, router_hint, uncovered_clauses, validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -214,6 +214,16 @@ def fixup(actions: list[Action]) -> list[Action]:
     return out
 
 
+def _sig(a: Action) -> str:
+    return a.tool + json.dumps(a.args or {}, sort_keys=True, default=str).lower()
+
+
+def _covers_none(router, clause: str, a: Action) -> bool:
+    """Does action a do nothing for this clause of the request?"""
+    c = next((c for c in router.clauses if c.text == clause), None)
+    return c is None or bool(_uncovered((c,), [a], 0.0))
+
+
 class OllamaPlanner:
     name = "ollama"
 
@@ -281,6 +291,36 @@ class OllamaPlanner:
             return []
         ran = [s.action for s in (history or []) if s.ok and not s.skipped]
         return uncovered_clauses(router, ran + real)
+
+    @classmethod
+    def _merge_missing(cls, router, actions: list[Action], extra: list[Action], missing: list[str],
+                       history: list[StepResult] | None) -> list[Action]:
+        """The plan with the steps for its missing clauses put in where those clauses were said. An answer that is a
+        whole plan again (it covers what the first one did, and more) is taken as it is."""
+        real = [a for a in actions if a.tool != "done"]
+        tail = [a for a in actions if a.tool == "done"]
+        extra = [a for a in extra if a.tool != "done"]
+        if not extra:
+            return actions
+        covered = [c.text for c in router.clauses if c.text not in uncovered_clauses(router, real)]
+        if covered and not set(covered) & set(uncovered_clauses(router, extra)):
+            return fixup(extra) + tail                     # the whole plan again
+        have = {_sig(a) for a in real}
+        extra = [a for a in extra if _sig(a) not in have]  # a step it repeated anyway
+        groups: dict[str, list[Action]] = {m: [] for m in missing}
+        cur = missing[0]
+        for a in extra:
+            cur = next((m for m in missing if m in groups and not _covers_none(router, m, a)), cur)
+            groups[cur].append(a)
+        at = {m: insert_at(router, real, m) for m in missing}
+        out: list[Action] = []
+        for k in range(len(real) + 1):
+            for m in missing:
+                if at[m] == k:
+                    out += groups[m]
+            if k < len(real):
+                out.append(real[k])
+        return fixup(out) + tail
 
     # -- internals ----------------------------------------------------------------------------------------------
     @staticmethod
@@ -403,17 +443,22 @@ class OllamaPlanner:
             self._asked_missing |= set(missing)   # live: "type github.com" sent back 4 times in one turn
             if self.calls:
                 self.calls[-1]["missing"] = missing[:4]
-            # a dropped or merged part of a chained request: ask once more, with the parts it missed
+            # a dropped or merged part of a chained request: ask only for the steps of the parts it missed, and put
+            # them in where they were said (regenerating the whole plan cost a full plan's output tokens again)
             messages += [{"role": "assistant", "content": content},
                          {"role": "user", "content": "Your plan leaves out part of the request. Not done yet:\n- " +
-                          "\n- ".join(f'"{m}"' for m in missing[:6]) + "\nReply with the complete JSON object: every "
-                          "remaining step of the request, in the order said, one action per part."}]
+                          "\n- ".join(f'"{m}"' for m in missing[:6]) + "\nReply with a JSON object holding only the "
+                          "actions for these parts, in the order said, one action per part: "
+                          '{"actions": [...], "done": true}. Your actions above stay as they are: don\'t repeat '
+                          "them."}]
             self._why = "missing"
             try:
                 actions2, done2, errors2 = parse_plan(self._chat(messages))
-                actions2 = fixup(actions2)
-                if len(self._missing(router, actions2, history)) < len(uncovered) and not errors2:
-                    actions, done, errors = actions2, done2, errors2
+                if not errors2:
+                    merged = self._merge_missing(router, actions, fixup(actions2), missing, history)
+                    if len(self._missing(router, merged, history)) < len(uncovered):
+                        actions, errors = merged, errors2
+                        done = done or done2
             except PlannerError:
                 pass
         actions = [a if a.why else Action(a.tool, a.args, why=utterance[:200], id=a.id) for a in actions]

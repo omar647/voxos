@@ -302,3 +302,49 @@ def test_tool_call_debris_is_not_an_error():
     acts, done, errors = parse_plan('{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
                                     '"done\': false}]}<tool_call>\\n"], "done": true}')
     assert [a.tool for a in acts] == ["open_app"] and errors == []
+
+
+def _three_clauses():
+    from voxos.core.types import Clause, RouterResult, Span
+    return RouterResult("open safari, go to github.com and turn it up", (
+        Clause("open safari", "open_app", 0.99, (Span("app", "safari", 5, 11),)),
+        Clause("go to github.com", "open_url", 0.99, (Span("url", "github.com", 6, 16),)),
+        Clause("turn it up", "volume_up", 0.99, ())), 1.0)
+
+
+def test_a_missing_clause_asks_only_for_its_steps_and_puts_them_where_said():
+    from voxos.agent.ollama import OllamaPlanner
+    p = OllamaPlanner(client=None)
+    sent = []
+    answers = iter(['{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
+                    '{"tool": "set_volume", "args": {"delta": 10}}], "done": true}',
+                    '{"actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}], "done": true}'])
+
+    def chat(messages):
+        sent.append(messages[-1]["content"])
+        return next(answers)
+    p._chat = chat
+    rr = _three_clauses()
+    plan = p._run(rr.text, None, "u", router=rr)
+    assert [a.tool for a in plan.actions] == ["open_app", "open_url", "set_volume", "done"]
+    assert "only the actions for these parts" in sent[-1] and "go to github.com" in sent[-1]
+
+
+def test_a_whole_plan_again_is_taken_as_it_is_and_repeats_are_dropped():
+    from voxos.agent.ollama import OllamaPlanner
+    p = OllamaPlanner(client=None)
+    rr = _three_clauses()
+    answers = iter(['{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}], "done": true}',
+                    '{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
+                    '{"tool": "open_url", "args": {"url": "https://github.com"}}, '
+                    '{"tool": "set_volume", "args": {"delta": 10}}], "done": true}'])
+    p._chat = lambda messages: next(answers)
+    plan = p._run(rr.text, None, "u", router=rr)
+    assert [a.tool for a in plan.actions] == ["open_app", "open_url", "set_volume", "done"]
+    # only the new steps, with the first plan's step repeated: no second open_app
+    answers = iter(['{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}], "done": true}',
+                    '{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
+                    '{"tool": "set_volume", "args": {"delta": 10}}], "done": true}'])
+    p.new_turn()
+    plan = p._run(rr.text, None, "u", router=rr)
+    assert [a.tool for a in plan.actions] == ["open_app", "set_volume", "done"]

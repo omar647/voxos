@@ -69,3 +69,14 @@ def test_the_media_step_left_out_is_the_one_named():
     acts = [A("media", action="next"), A("set_volume", delta=10), A("screenshot"), A("open_app", name="Slack")]
     assert uncovered_clauses(r, acts) == ["play music"]
     assert not uncovered_clauses(r, [A("media", action="play")] + acts)
+
+
+def test_steps_for_a_missing_clause_go_where_it_was_said():
+    from voxos.agent.prompting import insert_at
+    rr = R.parse("open safari, then open notes, then turn the volume up")
+    texts = [c.text for c in rr.clauses]
+    plan = [A("open_app", name="Safari"), A("set_volume", delta=10)]
+    missing = uncovered_clauses(rr, plan)
+    assert missing == [texts[1]]
+    assert insert_at(rr, plan, missing[0]) == 1
+    assert insert_at(rr, [A("set_volume", delta=10), A("open_app", name="Safari")], missing[0]) == 2
