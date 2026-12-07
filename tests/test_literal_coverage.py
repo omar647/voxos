@@ -40,3 +40,24 @@ def plan(said):
 ])
 def test_literal(said, want):
     assert plan(said) == want
+
+
+def test_a_literal_step_that_fails_goes_to_the_llm_to_recover():
+    """'open notes and type buy milk' with a dialog up: the literal steps fail at the typing, and the LLM planner
+    gets the failure to recover from (it answers the dialog and finishes)."""
+    from voxos.agent.loop import Agent
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.types import Action
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    from voxos.executors.sim import SimBackend
+    b = SimBackend({"notes": ["todo"], "dialogs": [{"app": "Notes", "title": "What's New", "buttons": ["Continue"]}]})
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda *a: True, sleep=lambda s: None)
+    llm = ScriptedPlanner("ollama", replans=[[Action("click", {"app": "Notes", "path": "Continue"}),
+                                              Action("type_text", {"text": "buy milk"}),
+                                              Action("done", {"summary": "ok"})]])
+    r = Agent(router=None, planners={"ollama": llm}, registry=reg, mode="ollama").handle(
+        "open notes and type buy milk")
+    assert llm.replan_calls and any(not s.ok for s in llm.replan_calls[0])
+    assert r.plans[0].notes == "literal" and r.success
+    assert any("buy milk" in n["body"] for n in b.snapshot()["notes"])

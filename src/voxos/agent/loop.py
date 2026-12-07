@@ -306,11 +306,9 @@ class Agent:
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
         literal = self._literal(text) if text else None
-        if literal is not None:
-            return literal(tr, t0, timings)
         router: RouterResult | None = None
         text = folder_in_terminal(text) if text else text
-        if self.router is not None and text:
+        if self.router is not None and text and literal is None:
             t = self.clock()
             try:
                 router = self._split_run_on(self.router.parse(text))
@@ -324,7 +322,7 @@ class Agent:
             return self._finish(tr, router, [], [], "", False, t0, timings)
         if router is not None and len(router.clauses) == 1 and router.clauses[0].intent == "cancel":
             return self._finish(tr, router, [], [], "Okay.", True, t0, timings)
-        learned = self._learning(tr, text, router, t0, timings)
+        learned = self._learning(tr, text, router, t0, timings) if literal is None else None
         if learned is not None:
             return learned
 
@@ -338,7 +336,11 @@ class Agent:
         failures: dict[str, int] = {}
 
         t = self.clock()
-        if self.context.is_repeat(text) and self.context.last_actions:
+        if literal is not None:
+            # the steps exactly as said; a step that fails (a dialog in the way, no such button) goes to the LLM
+            # planners to recover, like any other plan
+            plan, pname = Plan(literal, "rules", text, notes="literal"), "rules"
+        elif self.context.is_repeat(text) and self.context.last_actions:
             plan, pname = Plan(self.context.replay_actions(), "replay", text), "replay"
         else:
             plan, pname = self._first_plan(self._chain(router), text, router, errors)
@@ -565,7 +567,7 @@ class Agent:
                 known.add(app)          # later steps in that app are part of the same request
         return True
 
-    def _literal(self, text: str):
+    def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
         try:
@@ -579,26 +581,7 @@ class Agent:
             except Exception:
                 front = None
             steps = field_steps(text, installed, front)
-        if steps is None:
-            return None
-
-        def run(tr, t0, timings):
-            plan = Plan(steps, "rules", text, notes="literal")
-            self._emit("plan", plan)
-            done: list[StepResult] = []
-            t = self.clock()
-            for a in steps:
-                if self._token is not None and self._token.cancelled:
-                    break
-                st = self._execute(a)
-                done.append(st)
-                self._emit("step", st)
-                if not st.ok:
-                    break
-            timings["exec_ms"] += self._ms(t)
-            ok = len(done) == len(steps) and all(s.ok for s in done)
-            return self._finish(tr, None, [plan], done, make_reply(done), ok, t0, timings)
-        return run
+        return steps
 
     def _installed(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "installed_apps", None)
