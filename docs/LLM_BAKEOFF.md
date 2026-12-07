@@ -49,3 +49,6 @@ tasks 61/61 -> 61/61 (all turns median 2.6 -> 2.8 s, p95 10.6 -> 7.8 s), the har
 (median 2.8 -> 2.9 s, p95 27.2 -> 12.9 s). A missing clause is now asked for on its own (output tokens of those
 re-asks 471 -> 267 on the 61 set, 445 -> 295 on the hard set); "show that file in a terminal" passes at 72df18d.
 
+
+Update 2026-12-07 (at 3bd76e9, after the show_email tool and the notes / emails "which one?"): the 61 LLM-only
+tasks 61/61 (qwen2.5:7b; mean 3.9 s per turn, p95 9.5 s).
