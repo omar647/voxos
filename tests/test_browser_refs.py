@@ -174,3 +174,56 @@ def test_llm_closing_a_tab_that_was_said_runs(said):
     b.open_url("https://youtube.com")
     agent.handle(said)
     assert len(b.snapshot()["browser"]["tabs"]) == 1
+
+
+# -- several tabs fit what was said: one question naming them by title, then the one picked --------------------------
+def _two_github(answers, then):
+    from voxos.eval.benchmark import Task, run, sim_agent_factory
+    t = Task("tabs", ["open github.com/omar/voxos and github.com/omar/opengrid", then], setup={}, check=[],
+             tags=["reference"], answers=list(answers))
+    return run(sim_agent_factory("rules"), [t])["results"][0]
+
+
+@pytest.mark.parametrize("answer,left", [("the voxos one", "opengrid"), ("opengrid", "voxos"),
+                                         ("the second one", "voxos")])
+def test_close_the_github_tab_asks_which_and_closes_the_pick(answer, left):
+    r = _two_github([answer], "close the github tab")
+    calls = r["turns"][-1]["calls"]
+    assert [c["tool"] for c in calls] == ["ask_user", "close_tab"] and all(c["ok"] for c in calls)
+    assert calls[0]["args"]["question"] == "Which one: GitHub - omar/voxos or GitHub - omar/opengrid?"
+    gone = "voxos" if left == "opengrid" else "opengrid"
+    assert r["turns"][-1]["reply"] == f"Closed the github.com/omar/{gone} tab."
+
+
+def test_switch_to_the_github_tab_asks_which():
+    r = _two_github(["voxos"], "switch to the github tab")
+    calls = r["turns"][-1]["calls"]
+    assert [c["tool"] for c in calls] == ["ask_user", "switch_tab"]
+    assert calls[1]["args"]["query"] == "https://github.com/omar/voxos"
+
+
+def test_no_answer_to_which_tab_closes_nothing():
+    r = _two_github([], "close the github tab")
+    assert [c["tool"] for c in r["turns"][-1]["calls"]] == ["ask_user"]
+    assert r["turns"][-1]["reply"] == "Okay, I didn't close any of them."
+
+
+def test_a_tab_named_well_enough_is_not_asked_about():
+    r = _two_github(["x"], "close the opengrid tab")
+    assert [c["tool"] for c in r["turns"][-1]["calls"]] == ["close_tab"]
+
+
+def test_sim_lists_tabs_and_switches_to_one_by_its_address():
+    b = SimBackend()
+    b.open_url("https://github.com/a")
+    b.open_url("https://github.com/b")
+    tabs = b.list_tabs()
+    assert [(t["window"], t["index"], t["url"]) for t in tabs] == [(1, 1, "https://github.com/a"),
+                                                                 (1, 2, "https://github.com/b")]
+    assert b.switch_tab("https://github.com/a").startswith("https://github.com/a in ")
+    assert b.switch_tab("github") .startswith("https://github.com/a")      # by words: the first that fits
+
+
+def test_tab_labels_fall_back_to_addresses_when_titles_match():
+    tabs = [{"url": "https://www.x.com/a/", "title": "X"}, {"url": "https://x.com/b", "title": "X"}]
+    assert Agent._tab_labels(tabs) == ["x.com/a", "x.com/b"]

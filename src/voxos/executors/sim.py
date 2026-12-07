@@ -38,7 +38,7 @@ from typing import Callable
 from urllib.parse import parse_qs, quote, urlparse
 
 from voxos.executors.apps import resolve_app
-from voxos.executors.tabs import tab_index, tab_position
+from voxos.executors.tabs import find_tab, tab_index, tab_position
 from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, normalize_combo
 from voxos.executors.mac import claude_command
@@ -760,16 +760,22 @@ class SimBackend:
             if browser:
                 self.focus_app(browser)
             return f"{t['url']} in {browser or 'the browser'}"
-        words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
-        for i, t in enumerate(self.tabs):
-            hay = (t["url"] + " " + t.get("title", "")).lower().replace("-", " ").replace(".", " ").replace("/", " ")
-            if words and all(w in hay for w in words):
-                self.active_tab = i
-                browser = next((a for a in self.running if KIND.get(a) == "browser"), None)
-                if browser:
-                    self.focus_app(browser)
-                return f"{t['url']} in {browser or 'the browser'}"
-        raise BackendError(f"no open tab matches {query!r}")
+        i = find_tab(query, [(t["url"], t.get("title", "")) for t in self.tabs])
+        if i is None:
+            raise BackendError(f"no open tab matches {query!r}")
+        t = self.tabs[i]
+        self.active_tab = i
+        browser = next((a for a in self.running if KIND.get(a) == "browser"), None)
+        if browser:
+            self.focus_app(browser)
+        return f"{t['url']} in {browser or 'the browser'}"
+
+    def list_tabs(self) -> list[dict]:
+        browser = next((a for a in self.running if KIND.get(a) == "browser"), None)
+        if browser is None:
+            return []
+        return [{"browser": browser, "window": 1, "index": i + 1, "url": t["url"], "title": t.get("title", "")}
+                for i, t in enumerate(self.tabs)]
 
     def close_tab(self, app: str | None = None) -> str:
         if not self.tabs:

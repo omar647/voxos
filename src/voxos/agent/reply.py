@@ -24,8 +24,10 @@ def describe(a: Action) -> str | None:
     if t == "focus_app":
         return f"switched to {g.get('name')}"
     if t == "open_url":
-        host = urlparse(str(g.get("url", ""))).netloc or str(g.get("url", ""))
-        return f"opened {host.removeprefix('www.')}"
+        u = urlparse(str(g.get("url", "")))
+        host = (u.netloc or str(g.get("url", ""))).removeprefix("www.")
+        page = host + u.path.rstrip("/") if u.netloc and not u.query and not u.fragment else host
+        return f"opened {page if len(page) <= 40 else host}"     # the page said, when it's short to say
     if t == "web_search":
         return f"searched for {g.get('query')}"
     if t == "set_volume":
@@ -57,13 +59,14 @@ def describe(a: Action) -> str | None:
             return f"switched to {lab.lower()} mode" if lab != "Auto" else "set the appearance to auto"
         return f"turned {lab} {'on' if g.get('on') else 'off'}"
     if t == "switch_tab":
-        q = str(g.get("query") or "").strip()
+        q = re.sub(r"^https?://(?:www\.)?", "", str(g.get("query") or "").strip()).rstrip("/")   # a tab picked
         return f"switched to the {q} tab" if q and not q.lower().startswith("tab ") else f"switched to {q or 'the tab'}"
     if t == "browser_nav":
         return {"back": "went back", "forward": "went forward", "reload": "reloaded the page"}.get(
             str(g.get("action")), "done")
     if t == "close_tab":
-        return f"closed the {g['query']} tab" if g.get("query") else "closed the tab"
+        q = re.sub(r"^https?://(?:www\.)?", "", str(g.get("query") or "").strip()).rstrip("/")
+        return f"closed the {q} tab" if q else "closed the tab"
     if t == "rename_note":
         return f"renamed {g.get('title')} to {g.get('new_title')}"
     if t == "add_to_note":

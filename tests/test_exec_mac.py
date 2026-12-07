@@ -528,3 +528,47 @@ def test_front_and_running_apps_come_from_lsappinfo():
                     "Google Chrome": "/Applications/Google Chrome.app", "Terminal": "/x/Terminal.app"}
     assert m.frontmost_app() == "System Settings"
     assert m.running_apps() == ["System Settings", "Terminal", "Google Chrome"]
+
+
+# ------------------------------------------------------------------ browser tabs (scripts checked, nothing run)
+def _tab_mac(listing: dict, front="Safari"):
+    m, _, _ = make_mac()
+    sent: list[str] = []
+
+    def run_as(script):
+        sent.append(script)
+        for browser, rows in listing.items():
+            if script.startswith("set sep to character id 9") and f'tell application "{browser}"' in script:
+                return rows
+        return ""
+    m.run_applescript = run_as
+    m.running_apps = lambda: ["Finder", *listing]
+    m.frontmost_app = lambda: front
+    return m, sent
+
+
+def test_tab_listing_scripts_use_each_browsers_words():
+    s = MacBackend._tab_listing("Safari")
+    assert "(name of t)" in s and "character id 9" in s and '"\\t"' not in s
+    c = MacBackend._tab_listing("Google Chrome")
+    assert "(title of t)" in c and 'tell application "Google Chrome"' in c
+
+
+def test_list_tabs_reads_every_browser():
+    m, _ = _tab_mac({"Safari": "1\t1\thttps://github.com/a\tGitHub - a\n1\t2\thttps://github.com/b\tGitHub - b",
+                     "Google Chrome": "2\t1\thttps://x.com\tX\tmore\nnot a row"})
+    tabs = m.list_tabs()
+    assert [(t["browser"], t["window"], t["index"], t["url"], t["title"]) for t in tabs] == [
+        ("Safari", 1, 1, "https://github.com/a", "GitHub - a"), ("Safari", 1, 2, "https://github.com/b", "GitHub - b"),
+        ("Google Chrome", 2, 1, "https://x.com", "X\tmore")]
+
+
+def test_switch_tab_by_address_picks_that_tab_in_its_window():
+    m, sent = _tab_mac({"Safari": "1\t1\thttps://github.com/a\tA\n2\t1\thttps://github.com/b\tB"})
+    assert m.switch_tab("https://github.com/b") == "https://github.com/b in Safari"
+    assert "set current tab of window 2 to tab 1 of window 2" in sent[-1] and "set index of window 2 to 1" in sent[-1]
+    m, sent = _tab_mac({"Google Chrome": "1\t3\thttps://github.com/a\tA"}, front="Google Chrome")
+    assert m.switch_tab("github") == "https://github.com/a in Google Chrome"
+    assert "set active tab index of window 1 to 3" in sent[-1]
+    with pytest.raises(BackendError):
+        m.switch_tab("youtube")

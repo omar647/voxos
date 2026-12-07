@@ -31,6 +31,7 @@ from voxos.agent.reply import make_reply
 from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
+from voxos.executors.tabs import tab_matches, tab_position, tab_words
 from voxos.nlu.normalize import folder_in_terminal, looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
@@ -189,9 +190,10 @@ def shlex_split(c: str) -> list[str]:
         return c.split()
 
 
-def pick_option(answer: str, options: list[str]) -> int | None:
-    """Which of the options (file paths or names) an answer to "which one?" names: by the words that tell them
-    apart ("chapter 2", "the q4 one"), else by position ("the second", "2", "the last one"). None: no single one."""
+def pick_option(answer: str, options: list[str], paths: bool = True) -> int | None:
+    """Which of the options (file paths or names; paths=False: names or titles taken whole) an answer to "which
+    one?" names: by the words that tell them apart ("chapter 2", "the q4 one"), else by position ("the second",
+    "2", "the last one"). None: no single one."""
     if not answer or not options:
         return None
     words = re.findall(r"[a-z]+|\d+", answer.lower())
@@ -200,7 +202,7 @@ def pick_option(answer: str, options: list[str]) -> int | None:
         if k is not None and -len(options) <= k < len(options):
             return k % len(options)
     said = _pieces(answer)
-    names = [_pieces(os.path.basename(o.rstrip("/"))) for o in options]
+    names = [_pieces(os.path.basename(o.rstrip("/")) if paths else o) for o in options]
     common = set.intersection(*(set(n) for n in names)) if names else set()
     score = [len((set(n) - common) & set(said)) for n in names]
     best = max(score)
@@ -618,9 +620,14 @@ class Agent:
                     options = self._files_not_app(action) or options
                     if options:
                         action = Action("open_file", {"path": options[0]}, why=action.why, id=action.id)
+                tabs = self._tabs_that_fit(action) if not guess and not options and self.ask is not None and \
+                    pname != "game" and not token.cancelled else []
                 if options:
                     # several files fit what was said equally well: one question naming them, then the one picked
                     step = self._ask_which(action, options, steps)
+                elif tabs:
+                    # "close the github tab" with two github tabs open: which one, by their titles
+                    step = self._ask_which_tab(action, tabs, steps)
                 else:
                     step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 if not step.ok and not step.skipped and pname == "rules" and not token.cancelled:
@@ -1067,6 +1074,65 @@ class Agent:
             return StepResult(action, False, error=f"open_file: the user answered {answer!r} to which of "
                                                    f"{', '.join(names)}; open the one they named")
         return self._execute(Action("open_file", {"path": options[k]}, why=f"the one the user picked: {answer}"))
+
+    def _tabs_that_fit(self, action: Action) -> list[dict]:
+        """The open tabs a switch_tab / close_tab by name could mean, when more than one fits ("the github tab" with
+        two GitHub pages open), one per address. [] when it names one, a position, or the tabs can't be listed."""
+        if action.tool not in ("switch_tab", "close_tab"):
+            return []
+        query = str((action.args or {}).get("query") or "").strip()
+        if not query or tab_position(query) is not None or not tab_words(query):
+            return []
+        lister = getattr(getattr(self.registry, "backend", None), "list_tabs", None)
+        if lister is None:
+            return []
+        try:
+            tabs = [t for t in lister() or [] if isinstance(t, dict)]
+        except Exception:
+            return []
+        if any(str(t.get("url") or "").strip() == query for t in tabs):
+            return []                    # the tab's own address: the one picked
+        fit: dict[str, dict] = {}
+        for t in tabs:
+            url = str(t.get("url") or "").strip()
+            if url and url not in fit and tab_matches(query, url, str(t.get("title") or "")):
+                fit[url] = t
+        return list(fit.values())[:6] if len(fit) >= 2 else []
+
+    @staticmethod
+    def _tab_labels(tabs: list[dict]) -> list[str]:
+        """How the tabs are named in the question: their titles, or their addresses when titles don't tell them
+        apart."""
+        def short(t: str) -> str:
+            t = re.sub(r"\s+", " ", t).strip()
+            return t if len(t) <= 60 else t[:60].rsplit(" ", 1)[0] + "..."
+        titles = [short(str(t.get("title") or "")) for t in tabs]
+        if all(titles) and len({x.lower() for x in titles}) == len(titles):
+            return titles
+        return [short(re.sub(r"^https?://(?:www\.)?", "", str(t.get("url") or "")).rstrip("/")) for t in tabs]
+
+    def _ask_which_tab(self, action: Action, tabs: list[dict], steps: list[StepResult]) -> StepResult:
+        """One question naming the tabs that fit, then the same step on the one picked (by its address). No answer
+        or "never mind": no tab is switched to or closed, and the turn ends there."""
+        labels = self._tab_labels(tabs)
+        listed = ", ".join(labels[:-1]) + " or " + labels[-1]
+        ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
+                                   why="several tabs fit and the user didn't say which"))
+        answer = str(ask.output or "").strip() if ask.ok else ""
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            self._unsent = ("Okay, I didn't close any of them." if action.tool == "close_tab"
+                            else "Okay, I left the tabs as they are.")
+            return ask
+        steps.append(ask)
+        self._emit("step", ask)
+        k = pick_option(answer, labels, paths=False)
+        if k is None:
+            return StepResult(action, False, error=f"{action.tool}: the user answered {answer!r} to which of "
+                                                   f"{'; '.join(labels)}; use the one they named")
+        args = {**(action.args or {}), "query": str(tabs[k].get("url") or "")}
+        if action.tool == "close_tab" and tabs[k].get("browser"):
+            args["app"] = tabs[k]["browser"]
+        return self._execute(Action(action.tool, args, why=f"the tab the user picked: {answer}", id=action.id))
 
     def _folder_for_file(self, action: Action, text: str) -> str | None:
         """'open my thesis chapter': the 7B opened the thesis folder. A folder is opened when the user said a folder;

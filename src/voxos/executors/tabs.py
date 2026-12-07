@@ -74,3 +74,28 @@ def tab_index(position: str, count: int, active: int) -> int:
         raise BackendError(f"there {'is' if count == 1 else 'are'} only {count} tab{'' if count == 1 else 's'} "
                            f"open")
     return i
+
+
+_NOT_A_TAB_WORD = ("the", "site", "website", "page", "tab")
+
+
+def tab_words(query: str | None) -> list[str]:
+    """The words of a tab query that must all be in a tab's address or title ("the github tab" -> ["github"])."""
+    return [w for w in re.findall(r"[a-z0-9]+", str(query or "").lower()) if w not in _NOT_A_TAB_WORD]
+
+
+def tab_matches(query: str | None, url: str, title: str = "") -> bool:
+    """A tab fits a query when its address or title holds every word of the query."""
+    words = tab_words(query)
+    hay = (url + " " + title).lower().replace("-", " ").replace(".", " ").replace("/", " ")
+    return bool(words) and all(w in hay for w in words)
+
+
+def find_tab(query: str | None, tabs: list[tuple[str, str]]) -> int | None:
+    """Index of the tab (url, title) a query means: the one whose address is the query exactly (a tab picked from a
+    list of several), else the first that holds every word. None: no tab fits."""
+    q = str(query or "").strip()
+    for i, (url, _title) in enumerate(tabs):
+        if q and url.strip() == q:
+            return i
+    return next((i for i, (url, title) in enumerate(tabs) if tab_matches(q, url, title)), None)

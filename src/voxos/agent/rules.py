@@ -459,6 +459,12 @@ class RulePlanner:
                 raise Escalate("one of several things to close, not an app to quit")
             return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
         if i == "open_url":
+            urls = [sp.value for sp in c.slots if sp.label == "url"]
+            if len(urls) >= 2 and not any(is_reference(u) for u in urls) and \
+                    all(re.search(r"\.|\bdot\b", u) for u in urls):
+                # "open github.com/a and github.com/b" read as one clause: each page it names, in order (live: only
+                # the first was opened, on Sim)
+                return [A("open_url", url=normalize_url(u)) for u in dict.fromkeys(urls)]
             url = c.slot("url")
             if url and is_reference(url):
                 url = ctx.resolve(url, kind="url")

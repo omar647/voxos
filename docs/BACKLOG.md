@@ -45,6 +45,10 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- One question for several tabs: "close the github tab" / "switch to the github tab" with two GitHub pages open asks
+  "Which one: GitHub - omar/voxos or GitHub - omar/opengrid?" (titles; addresses when titles match) and acts on the
+  pick by its address; no answer: nothing closed. `list_tabs` on both backends (Mac: the AppleScript switch_tab used,
+  factored out). "open github.com/a and github.com/b" opens both (the second was dropped); replies name a short page.
 - One question when several things fit equally well: "open my thesis chapter" with three chapters asks "Which one:
   chapter1.md, chapter2.md or chapter3.md?" and opens the one picked (by its words, "chapter two", or position);
   a question the 7B asks after a search names the options; "text Sara hi" with two Saras asks which one. No answer:

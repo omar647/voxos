@@ -32,7 +32,7 @@ from typing import Any, Callable
 from voxos.executors.apps import resolve_app
 from voxos.executors.base import BackendError, ShellResult, UINode
 from voxos.executors.keys import KeyComboError, flags_for, keycode, parse_combo
-from voxos.executors.tabs import tab_index, tab_position
+from voxos.executors.tabs import find_tab, tab_index, tab_position, tab_words
 from voxos.vision.geometry import Capture, Rect
 
 ACCESSIBILITY_HELP = ("VoxOS needs Accessibility access to read and control apps: open System Settings > Privacy & "
@@ -719,42 +719,61 @@ class MacBackend:
     }
     _CHROMIUM = ("Google Chrome", "Arc", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
 
+    @staticmethod
+    def _tab_listing(browser: str) -> str:
+        """AppleScript listing every tab of a browser, one per line: window index, tab index, URL, title, separated
+        by tab characters. Inside a browser's tell block "tab" means a browser tab, so the separator is
+        character id 9; Safari calls a tab's title "name", Chromium browsers "title"."""
+        title = "name" if browser == "Safari" else "title"
+        return (f'set sep to character id 9\ntell application "{browser}"\n set out to {{}}\n set wi to 0\n'
+                f' repeat with w in windows\n  set wi to wi + 1\n  set ti to 0\n  repeat with t in tabs of w\n'
+                f'   set ti to ti + 1\n'
+                f'   set end of out to (wi as text) & sep & (ti as text) & sep & (URL of t) & sep & ({title} of t)\n'
+                f'  end repeat\n end repeat\n'
+                f" set AppleScript's text item delimiters to linefeed\n return out as text\nend tell")
+
+    def list_tabs(self) -> list[dict]:
+        """Every tab of every open browser that VoxOS can drive: {browser, window, index, url, title} (window and
+        index 1-based, as the browser numbers them). Asks each browser; one that won't answer is left out."""
+        out: list[dict] = []
+        for browser in [a for a in self.running_apps() if a in (*self._TAB_SCRIPTS, *self._CHROMIUM)]:
+            try:
+                listing = self.run_applescript(self._tab_listing(browser))
+            except BackendError:
+                continue
+            for row in listing.splitlines():
+                parts = row.split("\t", 3)
+                if len(parts) < 4 or not parts[0].strip().isdigit() or not parts[1].strip().isdigit():
+                    continue
+                wi, ti, url, title = parts
+                out.append({"browser": browser, "window": int(wi), "index": int(ti), "url": url.strip(),
+                            "title": title.strip()})
+        return out
+
     def switch_tab(self, query: str) -> str:
-        """Front the tab (in any open browser) whose URL or title contains every word of the query. A position
-        ("first", "last", "other", "next") picks among the front window's tabs of the browser in front (else the
-        first one running)."""
+        """Front the tab (in any open browser) whose URL is the query, else whose URL or title contains every word
+        of the query. A position ("first", "last", "other", "next") picks among the front window's tabs of the
+        browser in front (else the first one running)."""
         pos = tab_position(query)
         if pos is not None:
             return self._switch_tab_at(pos)
-        words = [w for w in re.findall(r"[a-z0-9]+", query.lower()) if w not in ("the", "site", "website", "page", "tab")]
-        if not words:
+        if not tab_words(query) and "://" not in str(query or ""):
             raise BackendError("which tab?")
-        for browser in [a for a in self.running_apps() if a in (*self._TAB_SCRIPTS, *self._CHROMIUM)]:
-            safari = browser == "Safari"
-            # (inside a browser's tell block "tab" means a browser tab, so the separator is character id 9)
-            listing = (f'set sep to character id 9\ntell application "{browser}"\n set out to {{}}\n set wi to 0\n'
-                       f' repeat with w in windows\n  set wi to wi + 1\n  set ti to 0\n  repeat with t in tabs of w\n'
-                       f'   set ti to ti + 1\n'
-                       f'   set end of out to (wi as text) & sep & (ti as text) & sep & (URL of t) & sep & '
-                       f'({"name" if safari else "title"} of t)\n  end repeat\n end repeat\n'
-                       f" set AppleScript's text item delimiters to linefeed\n return out as text\nend tell")
-            try:
-                rows = [r.split("\t", 3) for r in self.run_applescript(listing).splitlines() if r.count("\t") >= 3]
-            except BackendError:
-                continue
-            for wi, ti, url, title in rows:
-                hay = (url + " " + title).lower().replace("-", " ").replace(".", " ").replace("/", " ")
-                if all(w in hay for w in words):
-                    pick = (f"set current tab of window {wi} to tab {ti} of window {wi}" if safari
-                            else f"set active tab index of window {wi} to {ti}")
-                    self.run_applescript(f'tell application "{browser}"\n {pick}\n set index of window {wi} to 1\n'
-                                         f" activate\nend tell")
-                    for _ in range(15):                  # wait until it is really in front before anything clicks
-                        if self.frontmost_app() == browser:
-                            break
-                        time.sleep(0.15)
-                    return f"{url} in {browser}"
-        raise BackendError(f"no open tab matches {query!r}")
+        tabs = self.list_tabs()
+        k = find_tab(query, [(t["url"], t["title"]) for t in tabs])
+        if k is None:
+            raise BackendError(f"no open tab matches {query!r}")
+        t = tabs[k]
+        browser, wi, ti = t["browser"], t["window"], t["index"]
+        pick = (f"set current tab of window {wi} to tab {ti} of window {wi}" if browser == "Safari"
+                else f"set active tab index of window {wi} to {ti}")
+        self.run_applescript(f'tell application "{browser}"\n {pick}\n set index of window {wi} to 1\n'
+                             f" activate\nend tell")
+        for _ in range(15):                  # wait until it is really in front before anything clicks
+            if self.frontmost_app() == browser:
+                break
+            time.sleep(0.15)
+        return f"{t['url']} in {browser}"
 
     def _switch_tab_at(self, pos: str) -> str:
         browsers = (*self._TAB_SCRIPTS, *self._CHROMIUM)
