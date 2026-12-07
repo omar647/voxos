@@ -462,6 +462,10 @@ class RulePlanner:
                     url = spoken
             if not url:
                 raise Escalate("open_url without a url")
+            if re.fullmatch(r"(?:\w+://)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+/?", url.strip()) or \
+                    re.search(r"\b(?:e-?mail|mail)\b", c.text, re.I) and "@" in c.text:
+                # "email it to alice@example.com": an email address is someone to write to, not a page to open
+                raise Escalate("an email address isn't a web address")
             return [A("open_url", url=normalize_url(url))]
         if i == "web_search":
             q = c.slot("query")
@@ -559,6 +563,9 @@ class RulePlanner:
             return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
         if i == "create_note":
             body = c.slot("text")
+            at = c.text.lower().find(body.lower()) if body else -1
+            if at >= 0:  # the words run to the end of the clause ("revenue up ten percent": the span stopped at ten)
+                body = c.text[at:].strip().rstrip(",;") or body
             if body:     # "with the body ship the bench": the word naming the field isn't part of what goes in it
                 body = re.sub(r"^(?:the\s+)?(?:body|text|content|contents)(?:\s+(?:is|of|saying|that says|reads))?[:,]?\s+",
                               "", body, flags=re.I) or body

@@ -434,3 +434,11 @@ def test_mute_and_unmute_are_the_mute_switch(rp, said, muted):
 def test_a_note_body_without_the_word_body(rp, body):
     p = plan1(rp, "create_note", "x", title="standup", text=body)
     assert calls(p) == [("create_note", {"title": "standup", "body": "ship the bench"})]
+
+
+@pytest.mark.parametrize("utt,url", [("email it to alice@example.com", "alice@example.com"),
+                                     ("go to bob@example.com", "bob@example.com")])
+def test_an_email_address_is_never_opened_as_a_page(rp, utt, url):
+    from voxos.agent.rules import Escalate
+    with pytest.raises(Escalate):
+        plan1(rp, "open_url", utt, url=url)
