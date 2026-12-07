@@ -357,6 +357,9 @@ class ToolRegistry:
         hits = exact or [n for n in nodes if want and all(_has_word(w, _words(n.label)) for w in want)]
         if len({n.path for n in hits}) == 1:
             return hits[0].path
+        fresh = [n for n in hits if str(n.value).lower() != "selected"]
+        if len(hits) > 1 and len({n.path for n in fresh}) == 1:
+            return fresh[0].path        # Settings' "Wi-Fi" pane row is already selected: the Wi-Fi switch is meant
         kind = "text field" if fields else "element"
         if not hits:
             names = ", ".join(repr(n.label) for n in nodes if n.label)[:300]
@@ -651,6 +654,10 @@ class ToolRegistry:
     def _t_create_note(self, title: str, body: str | None = None) -> str:
         self._need("create_note")(title, body or "")
         return f"created note {title!r}"
+
+    def _t_add_to_note(self, title: str, text: str) -> str:
+        self._need("add_to_note")(str(title), str(text))
+        return f"added to note {title!r}"
 
     def _t_send_message(self, to: str, text: str) -> str:
         if not str(text or "").strip():

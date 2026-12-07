@@ -50,3 +50,12 @@ def test_a_send_button_named_by_label_is_still_confirmed():
     reg.execute(Action("click", {"app": "Mail", "path": "New Message"}))
     st = reg.execute(Action("click", {"app": "Mail", "path": "Send"}))
     assert asked and st.skipped and b.snapshot()["mail"]["sent"] == []
+
+
+def test_a_label_on_a_selected_row_and_a_control_means_the_control():
+    """System Settings: 'Wi-Fi' is the sidebar row (selected once the pane is open) and the switch in the pane."""
+    b = cli.make_backend("sim", sim_setup({"running": ["Finder", "System Settings"], "frontmost": "System Settings"}))
+    reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: True)
+    assert reg.execute(Action("click", {"app": "System Settings", "path": "Wi-Fi"})).ok      # the pane
+    assert reg.execute(Action("click", {"app": "System Settings", "path": "Wi-Fi"})).ok      # the switch
+    assert b.snapshot()["settings"]["wifi"] is False

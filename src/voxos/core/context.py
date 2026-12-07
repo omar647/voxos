@@ -181,6 +181,9 @@ class Context:
         elif t == "run_shell":
             if a.get("cwd"):
                 self.push("folder", a.get("cwd"))
+            listed = _ls_paths(str(a.get("command") or ""), a.get("cwd"), output)
+            if listed:
+                self.last_list = listed
         elif t == "create_note":
             self.push("app", "Notes")
             self.push("note", a.get("title"))
@@ -197,6 +200,8 @@ class Context:
                     self.last_list = list(paths)
         elif t == "open_file":
             self.push("file", a.get("path"))
+        elif t == "add_to_note":
+            self.push("note", a.get("title"))
 
     def observe_step(self, step: StepResult) -> None:
         if not step.skipped:
@@ -322,6 +327,19 @@ class Context:
 def _clip(s: str, n: int) -> str:
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _ls_paths(command: str, cwd: Any, output: Any) -> list[str]:
+    """The entries an 'ls [dir]' printed, as full paths, in order (for "open the second one")."""
+    m = re.fullmatch(r"\s*ls(?:\s+-[a-zA-Z1]+)*(?:\s+(?P<d>[^\s|;&><]+))?\s*", command)
+    out = output.get("stdout") if isinstance(output, dict) else None
+    if not m or not isinstance(out, str) or (isinstance(output, dict) and output.get("exit_code")):
+        return []
+    d = m.group("d") or (str(cwd) if cwd else "")
+    if not d.startswith(("/", "~")):
+        return []
+    names = [x.strip() for x in out.splitlines() if x.strip() and not x.startswith("total ") and " " not in x.strip()]
+    return [os.path.join(d.rstrip("/"), n.rstrip("/")) for n in names][:50]
 
 
 def _paths_from(output: Any) -> list[str]:

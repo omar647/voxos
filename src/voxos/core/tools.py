@@ -79,6 +79,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("media", "Control playback: play, pause, next, previous.", {"action": S}, ("action",), Risk.SAFE),
     ToolSpec("screenshot", "Take a screenshot and return the file path.", {"path": S}, (), Risk.SAFE),
     ToolSpec("create_note", "Create a note in Notes.", {"title": S, "body": S}, ("title",), Risk.MODERATE),
+    ToolSpec("add_to_note", "Add text to the end of an existing note in Notes, found by its title.",
+             {"title": S, "text": S}, ("title", "text"), Risk.MODERATE),
     ToolSpec("send_message", "Send a text (iMessage/SMS via Messages) to a contact name, phone number or email. "
              "Always confirmed with the user first.", {"to": S, "text": S}, ("to", "text"), Risk.DANGEROUS),
     ToolSpec("open_file", "Open a file or folder by its full path with its default app (a PDF in Preview, a folder in "

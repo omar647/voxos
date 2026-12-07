@@ -152,3 +152,17 @@ def test_folder_falls_back_to_terminal_cwd():
     c = Context()
     c.push("terminal", "/tmp/work")
     assert c.resolve("there") == "/tmp/work"
+
+
+def test_last_files_found_are_listed_in_order():
+    from voxos.core.context import Context
+    from voxos.core.types import Action
+    c = Context()
+    c.observe(Action("find_files", {"query": "chapter"}), True, ["/u/thesis/chapter1.md", "/u/thesis/chapter2.md"])
+    assert "Last files found (in order): 1. /u/thesis/chapter1.md; 2. /u/thesis/chapter2.md" in c.summary()
+    c.observe(Action("run_shell", {"command": "ls /u/docs"}), True, {"exit_code": 0, "stdout": "a.pdf\nb.pdf\n"})
+    assert c.last_list == ["/u/docs/a.pdf", "/u/docs/b.pdf"]
+    c.observe(Action("run_shell", {"command": "ls", "cwd": "/u/x"}), True, {"exit_code": 0, "stdout": "z.txt\n"})
+    assert c.last_list == ["/u/x/z.txt"]
+    c.observe(Action("run_shell", {"command": "cat a.txt"}), True, {"exit_code": 0, "stdout": "hello\n"})
+    assert c.last_list == ["/u/x/z.txt"]                      # only listings count

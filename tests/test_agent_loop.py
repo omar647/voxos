@@ -467,17 +467,18 @@ def test_llm_plan_that_drives_the_ui_is_read_back_first():
     agent2, reg2 = make(None, {"ollama": llm2})
     agent2.ask = lambda q: "yes"
     agent2.handle("to nickel high")
-    # a yes runs it, up to the first click on a path nobody read: that's a guess, refused without pressing anything
-    assert [c.tool for c in reg2.calls] == ["open_app"]
+    # a yes runs it, up to the first click on a path nobody read: that's a guess, refused without pressing anything,
+    # and the app is read for the replan
+    assert [c.tool for c in reg2.calls] == ["open_app", "read_ui"]
 
 
 def test_llm_click_on_a_path_it_never_read_is_refused_then_read():
     llm = ScriptedPlanner("ollama", plans=[[A("click", app="Music", path="0/1/1")]],
-                          replans=[[A("read_ui", app="Music")], [A("click", app="Music", path="0/1/1")], None])
+                          replans=[[A("click", app="Music", path="0/1/1")], None])
     agent, reg = make(None, {"ollama": llm})
     agent.handle("click the pause button in music")
-    assert [c.tool for c in reg.calls] == ["read_ui", "click"]           # the guess never reached the app
-    assert "read_ui" in llm.replan_calls[0][0].error
+    assert [c.tool for c in reg.calls] == ["read_ui", "click"]    # the guess never reached the app; it was read
+    assert "read_ui" in llm.replan_calls[0][0].error and llm.replan_calls[0][1].action.tool == "read_ui"
 
 
 def test_simple_llm_plans_are_not_questioned():

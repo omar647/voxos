@@ -51,6 +51,8 @@ def describe(a: Action) -> str | None:
         return "ran the command"
     if t == "close_tab":
         return f"closed the {g['query']} tab" if g.get("query") else "closed the tab"
+    if t == "add_to_note":
+        return f"added that to {g.get('title')}"
     if t == "open_file":
         return f"opened {os.path.basename(str(g.get('path', '')).rstrip('/')) or 'it'}"
     if t == "send_message":

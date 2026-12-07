@@ -947,6 +947,17 @@ class SimBackend:
         self.selected_note = len(self.notes) - 1
         self._cache.pop("Notes", None)
 
+    def add_to_note(self, title: str, text: str) -> None:
+        want = str(title).strip().lower()
+        hits = [i for i, n in enumerate(self.notes) if n["title"].strip().lower() == want] or \
+            [i for i, n in enumerate(self.notes) if want and want in n["title"].lower()]
+        if not hits:
+            raise BackendError(f"no note called {title!r} (create_note makes a new one)")
+        n = self.notes[hits[-1]]
+        n["body"] = (n["body"].rstrip("\n") + "\n" + str(text)) if n["body"] else str(text)
+        self.selected_note = hits[-1]
+        self._cache.pop("Notes", None)
+
     def _build_notes(self, app: str) -> list[_N]:
         rows = [_N("row", n["title"], n["body"][:40], on_press=(lambda i=i: setattr(self, "selected_note", i)))
                 for i, n in enumerate(self.notes)]

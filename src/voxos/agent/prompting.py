@@ -53,7 +53,9 @@ How to do common things:
 - Email: there is no email tool. Open Mail, click New Message, fill To / Subject / body by label, click Send.
 - A link or result on a page: read_ui the browser and click it. "go back" after browsing is the browser's Back
   (press_keys "cmd+["). A named tab ("close the youtube tab", "close the first one"): close_tab with query.
-- "mute" is set_volume with "muted": true.
+- "mute" is set_volume with "muted": true. "add X to that note": add_to_note (create_note would make a second one).
+- "find X" / "show me X" / "what's in X": look and tell the user what you found with done; open only when asked.
+  "the second one" is the second item of "Last files found" in the context.
 - Ask (ask_user) once, only when you can't tell what the user means: "it" / "him" / "that" with nothing in the
   context, several files or folders fit and the user didn't say which, or a form needs something the user didn't
   give (a name). Never make up personal details. A clear request needs no question."""
@@ -141,6 +143,12 @@ def normalize_ui_path(path: str) -> str:
     return m.group(1) if m else path.strip()
 
 
+# "search for it" with nothing to refer to: the model searched for the word "it"
+_NAMED_ARGS = ("query", "to", "name", "title", "url", "path", "cwd")
+_BARE_REFERENCES = {"it", "that", "this", "him", "her", "them", "they", "he", "she", "there", "those", "these",
+                    "the other one", "that one", "this one", "the same", "same"}
+
+
 def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None, str | None]:
     """Check a proposed tool call against core/tools.py. Returns (action, None) or (None, error)."""
     if not isinstance(tool, str) or tool not in TOOLS:
@@ -178,6 +186,11 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
     missing = [r for r in spec.required if r not in clean or clean[r] in ("", None)]
     if missing:
         return None, f"{tool}: missing required argument(s) {missing}"
+    for k in _NAMED_ARGS:
+        v = clean.get(k)
+        if isinstance(v, str) and v.strip().lower().strip(".?!") in _BARE_REFERENCES:
+            return None, (f"{tool}: {k} {v!r} is a reference, not a value: use what it refers to from the context, "
+                          "or ask_user what the user means if the context doesn't say")
     return Action(tool, clean, why=str(why or "")[:200]), None
 
 

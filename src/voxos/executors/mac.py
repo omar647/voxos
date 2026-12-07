@@ -120,6 +120,18 @@ def note_script(title: str, body: str) -> str:
             "end tell")
 
 
+def add_to_note_script(title: str, text: str) -> str:
+    """Append lines to the newest note named title (the HTML body keeps one <div> per line)."""
+    extra = "".join(f"<div>{html.escape(line) or '<br>'}</div>" for line in text.split("\n"))
+    return ('tell application "Notes"\n'
+            f"    set found to (notes whose name is {applescript_quote(title)})\n"
+            '    if (count of found) is 0 then return "missing"\n'
+            "    set n to item 1 of found\n"
+            f"    set body of n to (body of n) & {applescript_quote(extra)}\n"
+            '    return "ok"\n'
+            "end tell")
+
+
 # Child processes inherit MallocStackLogging* from some terminals and print "can't turn off malloc stack logging"
 _CHILD_ENV = {k: v for k, v in os.environ.items() if not k.startswith("MallocStackLogging")}
 
@@ -816,6 +828,11 @@ class MacBackend:
 
     def create_note(self, title: str, body: str = "") -> None:
         self.run_applescript(note_script(str(title), str(body or "")))
+
+    def add_to_note(self, title: str, text: str) -> None:
+        out = self.run_applescript(add_to_note_script(str(title), str(text)))
+        if out.strip() == "missing":
+            raise BackendError(f"no note called {title!r} (create_note makes a new one)")
 
     def _contacts_script(self, script: str) -> str:
         """Run a Contacts script. Contacts refuses scripting until it is running (-600), so start it hidden first."""

@@ -225,3 +225,17 @@ def test_ensure_loaded_loads_with_the_chat_context_size():
     rec = []
     _ps_planner([{"name": "qwen2.5:7b", "context_length": 8192}], rec)._ensure_loaded()
     assert rec == []
+
+
+@pytest.mark.parametrize("tool,args", [("web_search", {"query": "it"}), ("send_message", {"to": "him", "text": "hi"}),
+                                       ("open_app", {"name": "that"}), ("open_file", {"path": "it"})])
+def test_a_bare_reference_is_not_an_argument(tool, args):
+    from voxos.agent.prompting import validate_action
+    a, err = validate_action(tool, args)
+    assert a is None and "reference" in err and "ask_user" in err
+
+
+def test_words_that_contain_references_are_fine():
+    from voxos.agent.prompting import validate_action
+    assert validate_action("web_search", {"query": "is it raining"})[0] is not None
+    assert validate_action("click", {"app": "Safari", "path": "0/1"})[0] is not None

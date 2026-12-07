@@ -403,6 +403,19 @@ class Agent:
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
+                    app = str((action.args or {}).get("app") or "")
+                    if action.tool in ("click", "set_field") and app and self.llm_chain() and \
+                            len(steps) < self.max_steps:
+                        # the app isn't what the planner thought (a guessed or stale path, a dialog in the way, no
+                        # such label): read it now, so the replan sees it as it is instead of guessing again
+                        look = Action("read_ui", {"app": app}, why="see the app as it is now")
+                        lsig = _signature(look)
+                        if observed.get(lsig, -2) <= changed_at:
+                            seen = self._execute(look)
+                            steps.append(seen)
+                            self._emit("step", seen)
+                            if seen.ok:
+                                observed[lsig] = len(steps)
                     break
                 done_sigs.add(sig)
                 if spec is not None and spec.observes:
