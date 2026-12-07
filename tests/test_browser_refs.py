@@ -150,3 +150,27 @@ def test_llm_browser_nav_that_was_not_said_is_sent_back():
     agent.handle("now I want the second tab")
     assert "switch_tab" in llm.replan_calls[0][0].error
     assert b.snapshot()["browser"]["active"] == 1
+
+
+def test_llm_closing_a_tab_for_it_after_an_app_is_sent_back():
+    """Live in the LLM-only bench: 'open safari' then 'close it', and the 7B closed 'the first tab'."""
+    agent, b, llm = _agent([[Action("open_app", {"name": "Safari"}), Action("done", {"summary": "ok"})],
+                            [Action("close_tab", {"query": "first"})]],
+                           [[Action("quit_app", {"name": "Safari"}), Action("done", {"summary": "ok"})]])
+    agent.handle("open safari")
+    agent.handle("close it")
+    err = llm.replan_calls[-1][0].error
+    assert "didn't say a tab" in err and "quit_app" in err and "Safari" in err
+    assert "Safari" not in b.snapshot()["running"]
+
+
+@pytest.mark.parametrize("said", ["close that tab", "close the first one", "close youtube"])
+def test_llm_closing_a_tab_that_was_said_runs(said):
+    agent, b, _ = _agent([[Action("open_app", {"name": "Safari"}), Action("done", {"summary": "ok"})],
+                          [Action("close_tab", {"query": "youtube" if "youtube" in said else "first"}),
+                           Action("done", {"summary": "ok"})]])
+    agent.handle("open safari")
+    b.open_url("https://github.com")
+    b.open_url("https://youtube.com")
+    agent.handle(said)
+    assert len(b.snapshot()["browser"]["tabs"]) == 1

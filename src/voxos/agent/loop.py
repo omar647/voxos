@@ -431,7 +431,8 @@ class Agent:
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
-                         self._quits_for_one(action, text) or self._nav_unsaid(action, text) or
+                         self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
+                         self._nav_unsaid(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
@@ -703,6 +704,26 @@ class Agent:
             return None
         return ("quit_app: the user asked to close one tab or one of several things, not to quit the app; use "
                 "close_tab with query 'first' / 'second' / 'last' / 'other' (or the site's name)")
+
+    def _tab_unsaid(self, action: Action, text: str) -> str | None:
+        """A tab the user never said: 'close it' right after 'open safari' means Safari (live in the bench: the 7B
+        closed 'the first tab' instead). A tab counts as said by 'tab', its position or the site's name, or when the
+        last thing talked about is a page."""
+        if action.tool not in ("close_tab", "switch_tab"):
+            return None
+        if _ONE_OF.search(text or "") or re.search(r"(?:tabs?|page|site|website)", text or "", re.I):
+            return None
+        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+        query = set(re.findall(r"[a-z0-9]+", str((action.args or {}).get("query") or "").lower()))
+        if query & said:
+            return None                 # "close youtube": the site, by name
+        top = next((e for e in reversed(getattr(self.context, "entities", []) or [])
+                    if e.kind in ("app", "url", "file", "folder", "terminal", "note")), None)
+        if top is None or top.kind != "app":
+            return None
+        verb = "quit_app" if action.tool == "close_tab" else "focus_app"
+        return (f"{action.tool}: the user didn't say a tab; what they said refers to {top.value} (the app): "
+                f"{verb} with name {top.value!r}")
 
     def _ambiguous_pick(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """Opening one of several files that a search this turn found, when nothing the user said tells them apart
