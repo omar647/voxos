@@ -369,6 +369,13 @@ class ToolRegistry:
         raise BackendError(f"several {kind}s match {label!r} in {app}: "
                            + ", ".join(repr(n.label) for n in hits[:5]))
 
+    def field_label(self, app: str, path: str) -> str | None:
+        """The label of the element at a path (from the latest read of the app), or the path when it is a label."""
+        if not re.fullmatch(r"\d+(?:/\d+)*", str(path).strip()):
+            return str(path)
+        node = self._cached_node(app, path)
+        return node.label if node is not None else None
+
     def _cached_node(self, app: str, path: str) -> UINode | None:
         tree = self._trees.get(app.lower())
         if tree is None and not self.dry_run:

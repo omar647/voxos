@@ -79,3 +79,23 @@ def test_app_form_steps():
     assert steps[2].args == {"target": "new note", "app": "Notes"} and steps[-1].args["app"] == "Notes"
     assert app_form_steps("in notes, set the volume to 20", ["Notes"]) is None
     assert app_form_steps("in zoom, set the title to x", ["Notes"]) is None
+
+
+def test_an_email_address_in_a_name_field_is_sent_back():
+    from voxos import cli
+    from voxos.agent.loop import Agent
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.types import Action
+    from voxos.executors.sim import SimBackend
+    b = SimBackend({"web_forms": {"example.com/contact": {"fields": ["Name", "Email", "Message"], "submit": "Send"}}})
+    b.open_url("example.com/contact")
+    reg = cli.make_registry(b, "normal")
+    llm = ScriptedPlanner("ollama", plans=[[Action("read_ui", {"app": "Safari"})]],
+                          replans=[[Action("set_field", {"app": "Safari", "path": "0/2/1", "value": "jane@example.com"})],
+                                   None])
+    agent = Agent(router=None, planners={"ollama": llm}, registry=reg, mode="ollama")
+    agent.handle("my email is jane@example.com, fill the contact form")
+    err = next(s.error for s in llm.replan_calls[1] if s.action.tool == "set_field")
+    assert "isn't a field for one" in err and "ask_user" in err
+    assert b.page_forms.get("page:Name", "") == ""
+    assert Agent._packed_fields(Action("set_field", {"app": "Mail", "path": "To", "value": "a@b.co"})) is None

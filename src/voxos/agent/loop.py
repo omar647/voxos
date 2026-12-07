@@ -131,6 +131,13 @@ class CancelToken:
 
 _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
                      r"\bone of\b", re.I)
+_PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just)[\s,]+)*(?:open|show(?:\s+me)?|pull up)\s+"
+                   r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)"
+                   r"(?:\s+(?:one|file|result|match))?[.!]*$", re.I)
+_PICK_N = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
+           "5th": 4, "last": -1}
+_EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
+                          r"search|\bid\b", re.I)
 _DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
 # buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
 _CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
@@ -417,8 +424,10 @@ class Agent:
                     asked[q] = 1
                 t = self.clock()
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
+                         self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
-                         self._quits_for_one(action, text) or self._nav_unsaid(action, text)
+                         self._quits_for_one(action, text) or self._nav_unsaid(action, text) or
+                         self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 if not step.ok and not step.skipped and pname == "rules" and not token.cancelled:
@@ -546,6 +555,44 @@ class Agent:
         return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
                 f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
                 f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
+
+    def _unnamed_folder(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
+        """'open my project in a terminal' with several projects: the LLM picked one the user never named. A known
+        folder is used only when something the user said names it; otherwise ask which."""
+        key = {"new_terminal": "cwd", "start_claude": "path", "run_shell": "cwd"}.get(action.tool)
+        if key is None:
+            return None
+        path = str((action.args or {}).get(key) or "").rstrip("/")
+        known = [f.rstrip("/") for f in getattr(self.context, "known_folders", []) or []]
+        if not path or path not in known or len(known) < 2:
+            return None
+        said = self._said_words(text, steps)
+        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p).lower()))  # noqa: E731
+        if tok(path) & said or any(path in (s.action.args or {}).values() for s in steps if s.ok):
+            return None
+        if not re.search(r"\b(?:my|the|our|a)\s+(?:project|repo|repository|code|folder|app|codebase)\b", text, re.I):
+            return None
+        names = ", ".join(os.path.basename(k) for k in known[:5])
+        return f"{action.tool}: several projects fit ({names}) and the user didn't say which; ask_user which one"
+
+    def _misplaced_value(self, action: Action) -> str | None:
+        """An email address set into a field that isn't for one (live: the 7B put jane@example.com into a contact
+        form's Name field when the user hadn't given a name). The user's value belongs in its own field."""
+        if action.tool != "set_field":
+            return None
+        g = action.args or {}
+        value = str(g.get("value") or "").strip()
+        if not re.fullmatch(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", value):
+            return None
+        fn = getattr(self.registry, "field_label", None)
+        try:
+            label = fn(str(g.get("app") or ""), str(g.get("path") or "")) if callable(fn) else None
+        except Exception:
+            label = None
+        if not label or _EMAIL_FIELD.search(label):
+            return None
+        return (f"set_field: {value} is an email address and {label!r} isn't a field for one; put it in the email "
+                f"field, and if the user didn't say what goes in {label!r}, ask_user for it")
 
     def _clear_dialog(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
         m = _DIALOG.search(failed.error or "")
@@ -706,6 +753,8 @@ class Agent:
         once. Live: the local 7B, unsure what was said, proposed opening System Settings, clicking four controls,
         and typing the user's text message into Terminal."""
         acts = [a for a in plan.actions if a.tool not in ("done", "say", "wait")]
+        if acts and acts[0].tool == "ask_user":
+            return True                 # it asks first and plans again with the answer: nothing to read back yet
         driving = [a for a in acts if a.tool in _DRIVES]
         if len(acts) < 3 or not driving or self.ask is None:
             return True
@@ -750,6 +799,15 @@ class Agent:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
         mail = "Mail" in (self.context.frontmost, self.context.last_app)
+        picked = _PICK.match(text.strip())
+        if picked and self.context.last_list:
+            top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
+                                                                                   "terminal", "note")), None)
+            n = _PICK_N.get(picked.group("n").lower())
+            if top is not None and top.kind in ("file", "folder") and n is not None and \
+                    -len(self.context.last_list) <= n < len(self.context.last_list):
+                # "open the second one" after a find: that file, from the list the user was given
+                return [Action("open_file", {"path": self.context.last_list[n]}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
                reply_steps(text, mail) or settings_steps(text))
         if nav is not None:

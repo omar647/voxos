@@ -18,17 +18,26 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set, what's left (qwen2.5:7b 27/35, `bench --planner ollama --file data/benchmark_hard.jsonl`):** Mail
-   compose (the model types "To: ... Subject: ..." instead of filling the fields), a web form's first field skipped,
-   System Settings toggles (and a 45 s planning timeout on it), replying to a selected email, "go back" after
-   browsing (focus/switch_tab instead of Back), "close the first one" for a tab (quits the browser), "open my
-   project" with several projects (picks one instead of asking).
-5. **Messaging, the rest.** "ask X for Y", "tell X about Y", questions with noun subjects and regular past tense
+4. **Hard set, what's left (39 tasks, qwen2.5:7b; `bench --planner ollama --file data/benchmark_hard.jsonl`):**
+   a contact form missing a required field (the 7B fills it from another value instead of asking: a guard for an
+   email address put into a field not labelled for one would help), "open my project" with several projects
+   (picks one instead of asking), clarify turns that end with "no answer" / a declined read-back under load, and
+   "open the second one" after a find whose question went unanswered. Run-to-run spread is about 3 tasks.
+5. **"go to X" with the browser open opens a new tab** (Sim and `open URL` on the Mac), so "go back" after it has
+   no page to go back to. A person would type X into the current tab's address bar. Doing that changes what
+   "go to" does everywhere: the user's call.
+6. **Messaging, the rest.** "ask X for Y", "tell X about Y", questions with noun subjects and regular past tense
    ("ask X if the package arrived"); group chats named without "group"/"chat".
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Browser references: tabs by position ("close the first one", "the other tab", "the second tab", "that tab",
+  "the youtube tab"), Back / Forward / Reload (browser_nav), "open the wikipedia result"; closing a tab never quits
+  the browser (rules, literal pre-pass, and a guard on LLM quit_app). 4 hard-set tasks added.
+- Forms field by field: Mail compose and reply (agent/compose.py), web forms and in-app forms by their labels
+  (fill_form, executors/forms.py), System Settings switches (set_toggle, agent/settings.py); several "Label: value"
+  pairs typed into one field are sent back; a rules step blocked by a dialog answers it cautiously and retries.
 - Hard LLM set (data/benchmark_hard.jsonl, 35 tasks: 4-6 step chains, failures mid-chain, dialogs, forms, references
   across turns, refuse/confirm, one clarifying question). qwen2.5:7b 12/35 -> 27/35; old 61 LLM tasks still 61/61.
   Sim: dialogs, web forms, asked/confirmed in the snapshot. Agent: open_file, add_to_note, mute, close_tab(query),

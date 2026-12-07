@@ -49,3 +49,44 @@ def test_the_lunch_email_is_the_message_about_lunch():
     agent.handle("reply saying sounds good and send it")       # no confirm callback: Send is refused
     assert b.snapshot()["mail"]["sent"] == []
     assert any("sounds good" in d["body"] and "bob@example.com" in d["to"] for d in b.snapshot()["mail"]["drafts"])
+
+
+def test_an_unnamed_project_is_asked_for():
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.context import Context
+    from voxos.core.types import Action
+    b = SimBackend()
+    folders = ["/Users/user/code/website", "/Users/user/code/voxos"]
+    b.dirs.update(["/Users/user/code", *folders])
+    llm = ScriptedPlanner("ollama", plans=[[Action("new_terminal", {"cwd": folders[1]})]],
+                          replans=[[Action("ask_user", {"question": "Which project?"})],
+                                   [Action("new_terminal", {"cwd": folders[0]}), Action("done", {"summary": "ok"})]])
+    agent = Agent(router=None, planners={"ollama": llm}, registry=cli.make_registry(b, "normal"),
+                  context=Context(known_folders=folders), mode="ollama", ask=lambda q: "the website one")
+    agent.handle("open my project in a terminal")
+    assert "ask_user" in llm.replan_calls[0][0].error
+    assert any(w["cwd"] == folders[0] for w in b.snapshot()["terminal"]["windows"])
+    assert not any(w["cwd"] == folders[1] for w in b.snapshot()["terminal"]["windows"])
+
+
+def test_open_the_second_one_after_a_find():
+    agent, b = _agent({"files": {"~/Documents/thesis/chapter1.md": "1", "~/Documents/thesis/chapter2.md": "2"}})
+    agent.context.observe(Action := __import__("voxos.core.types", fromlist=["Action"]).Action(
+        "find_files", {"query": "thesis chapters"}), True,
+        ["/Users/user/Documents/thesis/chapter1.md", "/Users/user/Documents/thesis/chapter2.md"])
+    agent.handle("open the second one")
+    assert b.snapshot()["opened"] == ["/Users/user/Documents/thesis/chapter2.md"]
+
+
+def test_a_plan_that_asks_first_is_not_read_back():
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.types import Action
+    b = SimBackend({"contacts": {"Sara Kim": "+15550001", "John Smith": "+15550002"}})
+    llm = ScriptedPlanner("ollama", plans=[[Action("ask_user", {"question": "Who?"}),
+                                            Action("send_message", {"to": "Sara", "text": "running late"}),
+                                            Action("click", {"app": "Messages", "path": "Send"})]], replans=[None])
+    asked = []
+    agent = Agent(router=None, planners={"ollama": llm}, registry=cli.make_registry(b, "normal"), mode="ollama",
+                  ask=lambda q: asked.append(q) or "Sara")
+    agent.handle("text him that I'm running late")
+    assert asked == ["Who?"]
