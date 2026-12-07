@@ -392,7 +392,7 @@ def test_session_log_shape(tmp_path):
     assert rt["clauses"][0] == {"text": "open zoom", "intent": "open_app", "confidence": 0.95,
                                 "slots": [{"label": "app", "value": "zoom", "start": -1, "end": -1}]}
     rec2 = json.loads(lines[1])
-    assert rec2["plan_source"] == "rules" and rec2["actions"] == [{"tool": "set_volume", "args": {"level": 0}}]
+    assert rec2["plan_source"] == "rules" and rec2["actions"] == [{"tool": "set_volume", "args": {"muted": True}}]
 
 
 def test_session_log_without_router(tmp_path):

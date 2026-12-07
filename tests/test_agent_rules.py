@@ -35,7 +35,7 @@ CASES = {
     "volume_set": ({"level": "twenty"}, [("set_volume", {"level": 20})]),
     "volume_up": ({}, [("set_volume", {"delta": 10})]),
     "volume_down": ({}, [("set_volume", {"delta": -10})]),
-    "mute": ({}, [("set_volume", {"level": 0})]),
+    "mute": ({}, [("set_volume", {"muted": True})]),
     "media_play": ({}, [("media", {"action": "play"})]),
     "media_pause": ({}, [("media", {"action": "pause"})]),
     "media_next": ({}, [("media", {"action": "next"})]),
@@ -422,3 +422,15 @@ def test_greeting_in_a_chain_is_skipped_and_play_at_volume_sets_both(rp):
     assert calls(p) == [("open_app", {"name": "Mail"}), ("media", {"action": "play"}), ("set_volume", {"level": 25})]
     with pytest.raises(Escalate):
         plan1(rp, "open_app", "good morning")
+
+
+@pytest.mark.parametrize("said,muted", [("mute", True), ("mute the sound", True), ("unmute", False),
+                                        ("unmute the sound", False), ("turn the sound back on", False)])
+def test_mute_and_unmute_are_the_mute_switch(rp, said, muted):
+    assert calls(plan1(rp, "mute", said)) == [("set_volume", {"muted": muted})]
+
+
+@pytest.mark.parametrize("body", ["the body ship the bench", "body: ship the bench", "the text ship the bench"])
+def test_a_note_body_without_the_word_body(rp, body):
+    p = plan1(rp, "create_note", "x", title="standup", text=body)
+    assert calls(p) == [("create_note", {"title": "standup", "body": "ship the bench"})]

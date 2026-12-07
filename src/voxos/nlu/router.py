@@ -189,6 +189,7 @@ class LocalRouter:
                     cur = (tag[2:], j)
             spans = [sp for sp in spans if not _all_filler(toks, sp)]
         clauses, spans = _url_guard(text, toks, clauses, spans)
+        clauses = _shared_verb(toks, clauses, spans)
         return build_result(text, toks, clauses, spans, latency_ms, norm=self.norm)
 
 
@@ -225,6 +226,27 @@ def _url_guard(text, toks, clauses, spans):
             out_c[ci] = (s, e, "open_app", conf)
             out_s[k] = (ci, "app", out_s[k][2], out_s[k][3])
     return out_c, out_s
+
+
+_APP_VERBS = ("open_app", "quit_app", "switch_app")
+
+
+def _shared_verb(toks, clauses, spans):
+    """'quit spotify and slack, open calendar': 'and slack' has no verb of its own, so it shares the one before it
+    (the model tagged it open_app). Only a clause that is joiners plus one app name, after another app clause."""
+    out = list(clauses)
+    for ci in range(1, len(out)):
+        s, e, intent, conf = out[ci]
+        prev = out[ci - 1][2]
+        if intent not in _APP_VERBS or prev not in _APP_VERBS or prev == intent:
+            continue
+        mine = [sp for sp in spans if sp[0] == ci]
+        if len(mine) != 1 or mine[0][1] != "app":
+            continue
+        rest = [t.text for k, t in enumerate(toks[s:e], start=s) if not mine[0][2] <= k < mine[0][3]]
+        if rest and all(is_punct(w) or w in _JOINER_WORDS for w in rest) and any(w == "and" for w in rest):
+            out[ci] = (s, e, prev, conf)
+    return out
 
 
 def _all_filler(toks, sp) -> bool:

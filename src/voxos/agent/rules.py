@@ -492,7 +492,10 @@ class RulePlanner:
                         else self.volume_step)
             return [A("set_volume", delta=step if i == "volume_up" else -step)]
         if i == "mute":
-            return [A("set_volume", level=0)]
+            # what was said: mute is the mute switch (the volume stays where it was), unmute turns it off again
+            off = re.search(r"\bun-?mute\b|\b(?:sound|audio|volume)\s+back\s+on\b|\bturn\s+(?:the\s+)?(?:sound|audio)"
+                            r"\s+(?:back\s+)?on\b", c.text, re.I)
+            return [A("set_volume", muted=not off)]
         if i == "media_previous":
             back = re.search(r"\b(?:go|switch|get|take me|flip|jump)\s+back\s+to\s+(.+?)[.!?]*$", c.text, re.I)
             if back and not re.search(r"\b(?:song|track|tune)\b", back.group(1), re.I):
@@ -556,6 +559,9 @@ class RulePlanner:
             return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
         if i == "create_note":
             body = c.slot("text")
+            if body:     # "with the body ship the bench": the word naming the field isn't part of what goes in it
+                body = re.sub(r"^(?:the\s+)?(?:body|text|content|contents)(?:\s+(?:is|of|saying|that says|reads))?[:,]?\s+",
+                              "", body, flags=re.I) or body
             titles = [s.value for s in c.slots if s.label == "title"]
             named = [t for t in titles if not is_reference(t) and t.lower().strip() not in _PLACEHOLDERS]
             title = named[-1] if named else None

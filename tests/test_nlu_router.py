@@ -257,3 +257,24 @@ def test_router_works_from_another_thread():
     t.start()
     t.join(30)
     assert out == ["open_app"]
+
+
+@needs_model
+@pytest.mark.parametrize("text,want", [
+    ("quit spotify and slack, open calendar, then search for flights to tokyo",
+     ["quit_app", "quit_app", "open_app", "web_search"]),
+    ("open notes and mail, then quit safari", ["open_app", "open_app", "quit_app"]),
+])
+def test_a_verbless_app_clause_shares_the_verb_before_it(router, text, want):
+    assert [c.intent for c in router.parse(text).clauses] == want
+
+
+def test_shared_verb_needs_and_plus_one_app_only():
+    from voxos.nlu.router import _shared_verb
+    from voxos.nlu.tokenizer import tokenize
+    toks = tokenize("quit spotify and slack")
+    clauses = [(0, 2, "quit_app", 1.0), (2, 4, "open_app", 1.0)]
+    assert _shared_verb(toks, clauses, [(0, "app", 1, 2), (1, "app", 3, 4)])[1][2] == "quit_app"
+    toks = tokenize("quit spotify and open slack")
+    clauses = [(0, 2, "quit_app", 1.0), (2, 5, "open_app", 1.0)]
+    assert _shared_verb(toks, clauses, [(0, "app", 1, 2), (1, "app", 4, 5)])[1][2] == "open_app"
