@@ -159,3 +159,59 @@ def form_steps(text: str) -> list[Action] | None:
             target = re.sub(r"^(?:the|an?)\s+|\s+button$", "", (n.group("x") or n.group("y")).strip(), flags=re.I)
             steps.append(Action("click_text", {"target": target}, why=sub))
     return steps
+
+
+# "reply saying sounds good and send it" with Mail in use: Reply, the body, and Send only if it was said
+_REPLY = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|so|then|please|and)[\s,]+)*(?:reply|respond|write back|answer)"
+    r"(?:\s+to\s+(?:it|that|this|the\s+(?:e-?mail|message)|him|her|them|[\w.+-]+@[\w.-]+|[a-z]+))?"
+    r"(?:\s+(?:saying|with|that says|and say|to say)\s+|\s*:\s*)(?P<body>.+?)"
+    r"(?P<send>\s*,?\s*(?:and|then|and then)\s+send\s+(?:it|that|the\s+reply)?)?[.!]*$", re.I)
+
+
+def reply_steps(text: str, mail_in_use: bool) -> list[Action] | None:
+    """Reply to the email that is open in Mail, with the user's words; Send (confirmed) only when they said send."""
+    if not mail_in_use:
+        return None
+    m = _REPLY.match((text or "").strip())
+    if not m:
+        return None
+    body = _clean(m.group("body"))
+    if not body:
+        return None
+    why = text.strip()
+    steps = [Action("open_app", {"name": "Mail"}, why=why),
+             Action("click", {"app": "Mail", "path": "Reply"}, why=why),
+             Action("wait", {"seconds": 1.0}, why="let the reply open"),
+             Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why)]
+    if m.group("send"):
+        steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))   # confirmed by the safety policy
+    return steps
+
+
+# "in notes, click new note, set the title to shopping list and the body to apples and pears": in that app, the
+# click said, then its fields by their labels
+_APP_FORM = re.compile(
+    r"^(?:please\s+)?(?:in|on|over in)\s+(?:the\s+)?(?P<app>[\w .-]+?)(?:\s+app)?\s*(?:,\s*|\s+)"
+    r"(?:click(?:\s+on)?\s+(?P<click>[^,]+?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+))?"
+    r"(?P<fill>(?:set|fill\s+in|fill\s+out|enter|put|type)\s+.+?)[.!]*$", re.I)
+
+
+def app_form_steps(text: str, installed) -> list[Action] | None:
+    m = _APP_FORM.match((text or "").strip())
+    if not m:
+        return None
+    apps = {a.lower(): a for a in installed or []}
+    app = apps.get(m.group("app").strip().lower())
+    fill = m.group("fill")
+    if app is None or not re.search(r"\b(?:the|my)\s+\w+(?:\s+\w+)?\s+(?:to|field|box|as)\b", fill, re.I) or \
+            re.search(r"\b(?:volume|brightness|timer|alarm|reminder)\b", fill, re.I):
+        return None
+    why = text.strip()
+    steps = [Action("open_app", {"name": app}, why=why), Action("wait", {"seconds": 1.0}, why="let it come forward")]
+    if m.group("click"):
+        target = re.sub(r"^(?:the|on)\s+|\s+button$", "", m.group("click").strip(), flags=re.I)
+        steps += [Action("click_text", {"target": target, "app": app}, why=why),
+                  Action("wait", {"seconds": 1.0}, why="let it open")]
+    steps.append(Action("fill_form", {"fields": fill, "app": app}, why=why))
+    return steps

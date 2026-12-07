@@ -298,6 +298,10 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
     return best
 
 
+_ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
+                          r"(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note[.!]*$", re.I)
+
+
 class RulePlanner:
     name = "rules"
 
@@ -404,6 +408,12 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
+        added = _ADD_TO_NOTE.match(c.text.strip())
+        if added:                       # "add bread to that note": the note there is, never a second one
+            title = (added.group("t") or "").strip() or ctx.last_note
+            if not title:
+                raise Escalate("which note?")
+            return [A("add_to_note", title=title, text=added.group("x").strip())]
         nav = browser_steps(c.text, ctx) or settings_steps(c.text)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
             return nav

@@ -60,3 +60,22 @@ def test_signup_end_to_end_on_rules():
                  "company Acme, then create the account")
     sub = b.snapshot()["forms"]["submitted"]
     assert sub and sub[-1]["values"] == {"Full name": "Jane Doe", "Email": "jane@example.com", "Company": "Acme"}
+
+
+def test_one_word_of_a_label():
+    assert match_fields("set the title to shopping list and the body to apples and pears", ["Title", "Note Body"]) == {
+        "Title": "shopping list", "Note Body": "apples and pears"}
+
+
+def test_a_word_inside_a_value_is_not_a_label():
+    assert match_fields("set the subject to lunch", ["To", "Subject", "Message Body"]) == {"Subject": "lunch"}
+
+
+def test_app_form_steps():
+    from voxos.agent.compose import app_form_steps
+    steps = app_form_steps("in notes, click new note, set the title to shopping list and the body to apples and pears",
+                           ["Notes", "Mail"])
+    assert [a.tool for a in steps] == ["open_app", "wait", "click_text", "wait", "fill_form"]
+    assert steps[2].args == {"target": "new note", "app": "Notes"} and steps[-1].args["app"] == "Notes"
+    assert app_form_steps("in notes, set the volume to 20", ["Notes"]) is None
+    assert app_form_steps("in zoom, set the title to x", ["Notes"]) is None

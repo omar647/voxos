@@ -57,7 +57,7 @@ MEDIA_SYNONYMS = {"play": "play", "resume": "play", "start": "play", "unpause": 
                   "last": "previous"}
 # words that name the kind of element, not its text ("the h100 index tab", "the markets link")
 _ROLE_WORDS = {"the", "a", "an", "tab", "page", "link", "button", "section", "menu", "card", "item", "option", "on",
-               "in", "of", "to", "entry", "row", "tile"}
+               "in", "of", "to", "entry", "row", "tile", "email", "result"}
 
 
 def _words(text: str) -> list[str]:

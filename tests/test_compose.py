@@ -95,3 +95,31 @@ def test_packed_fields_are_sent_back(tool, args):
 def test_one_field_with_a_colon_is_fine():
     assert Agent._packed_fields(Action("type_text", {"text": "Note: buy milk"})) is None
     assert Agent._packed_fields(Action("set_field", {"app": "Mail", "path": "Subject", "value": "Re: lunch"})) is None
+
+
+@pytest.mark.parametrize("said,body,send", [
+    ("reply saying sounds good and send it", "sounds good", True),
+    ("reply to it with see you then", "see you then", False),
+    ("reply to bob saying thursday works", "thursday works", False),
+])
+def test_reply_steps(said, body, send):
+    from voxos.agent.compose import reply_steps
+    steps = reply_steps(said, mail_in_use=True)
+    assert steps[1].args == {"app": "Mail", "path": "Reply"}
+    assert fields(steps) == {"Message Body": body}
+    assert (steps[-1].args.get("path") == "Send") is send
+    assert reply_steps(said, mail_in_use=False) is None       # Mail isn't what's in use: not this
+
+
+def test_reply_end_to_end_sends_only_once_confirmed():
+    from voxos.agent.rules import RulePlanner
+    for answer, sent in ((True, 1), (False, 0)):
+        b = SimBackend()
+        reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: answer)
+        agent = Agent(router=cli.make_router(), planners={"rules": RulePlanner(folders=[])}, registry=reg,
+                      mode="rules")
+        agent.handle("open mail")
+        agent.handle("reply saying sounds good and send it")
+        assert len(b.snapshot()["mail"]["sent"]) == sent
+        if sent:
+            assert "sounds good" in b.snapshot()["mail"]["sent"][0]["body"]

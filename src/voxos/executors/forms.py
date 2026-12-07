@@ -19,6 +19,9 @@ _HEAD = re.compile(r"^(?:\s*(?:,|;|\band\b|\bthen\b|\bfield\b|\bbox\b))+\s*", re
 _TAIL = re.compile(r"(?:\s*(?:,|;|\band\b|\bthe\b|\bmy\b|\bwith\b|\bin\b|\binto\b))+\s*$", re.I)
 _INTO = re.compile(r"\s+(?:in|into)\s+(?:the\s+|my\s+)?$", re.I)
 _FIELD = re.compile(r"^\s*(?:field|box)\b", re.I)
+# what comes right before a label the user is naming: the start, an article, a comma, "and", a fill verb
+_BEFORE = re.compile(r"(?:^\s*|\b(?:the|my|your|and|in|into)\s+|[,;:]\s*|^\s*(?:please\s+)?(?:fill\s+(?:in|out)|"
+                     r"put|set|enter|type|write|add|use)\s+)$", re.I)
 
 
 def _label_re(label: str) -> str:
@@ -44,8 +47,25 @@ def match_fields(text: str, labels: list[str]) -> dict[str, str]:
         for m in re.finditer(pat, t, re.I) if pat else ():
             if any(m.start() < e and s < m.end() for s, e, _ in found):
                 continue                       # inside a longer label ("name" in "full name")
+            if not _BEFORE.search(t[:m.start()]):
+                continue                       # "set the subject to lunch": that "to" is not the To field
             found.append((m.start(), m.end(), lab))
             break
+    # "the body ..." for a field labelled "Note Body": one word of a label, when no other label has it
+    words = {}
+    for lab in labels:
+        for w in set(re.findall(r"[a-z0-9]+", (lab or "").lower())):
+            words.setdefault(w, set()).add(lab)
+    for lab in labels:
+        if not lab or any(x[2] == lab for x in found):
+            continue
+        for w in re.findall(r"[a-z0-9]+", lab.lower()):
+            if len(w) < 4 or len(words[w]) > 1:
+                continue
+            m = re.search(r"(?<![\w@.])(?:the|my)\s+" + re.escape(w) + r"(?![\w@])", t, re.I)
+            if m and not any(m.start() < e and s < m.end() for s, e, _ in found):
+                found.append((m.start(), m.end(), lab))
+                break
     found.sort()
     out: dict[str, str] = {}
     prev_end = 0

@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import compose_steps, form_steps, split_compose
+from voxos.agent.compose import app_form_steps, compose_steps, form_steps, reply_steps, split_compose
 from voxos.agent.settings import settings_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
@@ -131,6 +131,10 @@ class CancelToken:
 
 _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
                      r"\bone of\b", re.I)
+_DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
+# buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
+_CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
+             "continue", "got it")
 _FIELD_LABEL = re.compile(r"(?:^|[\n,;]\s*|\s)(To|Cc|Bcc|From|Subject|Body|Message|Name|Full name|Email|E-mail|Title|"
                           r"Company|Phone|Address)\s*:", re.I)
 _ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd", "3rd", "top", "newest", "latest",
@@ -417,6 +421,12 @@ class Agent:
                          self._quits_for_one(action, text) or self._nav_unsaid(action, text)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
+                if not step.ok and not step.skipped and pname == "rules" and not token.cancelled:
+                    # a literal step blocked by a dialog ("Welcome to Mail"): answer it the way that carries on
+                    # without agreeing to anything, then the same step again, and the rest as said
+                    cleared = self._clear_dialog(step, steps)
+                    if cleared is not None:
+                        step = cleared
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
                 self._emit("step", step)
@@ -536,6 +546,24 @@ class Agent:
         return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
                 f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
                 f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
+
+    def _clear_dialog(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
+        m = _DIALOG.search(failed.error or "")
+        if not m:
+            return None
+        buttons = [a or b for a, b in re.findall(r"'([^']+)'|\"([^\"]+)\"", m.group("buttons"))]
+        pick = next((b for want in _CARRY_ON for b in buttons if b.lower() == want), None)
+        if pick is None:
+            return None
+        steps.append(failed)
+        self._emit("step", failed)
+        answer = self._execute(Action("click", {"app": m.group("app"), "path": pick},
+                                      why=f"answer {m.group('title')!r} so the request can go on"))
+        steps.append(answer)
+        self._emit("step", answer)
+        if not answer.ok:
+            return answer
+        return self._execute(failed.action)
 
     @staticmethod
     def _nav_unsaid(action: Action, text: str) -> str | None:
@@ -721,8 +749,9 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
+        mail = "Mail" in (self.context.frontmost, self.context.last_app)
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
-               settings_steps(text))
+               reply_steps(text, mail) or settings_steps(text))
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:
@@ -735,7 +764,7 @@ class Agent:
                 front = self.registry.backend.frontmost_app()
             except Exception:
                 front = None
-            steps = field_steps(text, installed, front)
+            steps = field_steps(text, installed, front) or app_form_steps(text, installed)
         return steps
 
     def _installed(self) -> list[str]:
