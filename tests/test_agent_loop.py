@@ -570,13 +570,13 @@ def test_a_volume_level_the_user_never_said_is_asked_for():
     llm = ScriptedPlanner("ollama", plans=[[A("set_volume", level=40), done()]],
                           replans=[[A("ask_user", question="What volume?")], [A("set_volume", level=30), done()]])
     agent, reg = make(None, {"ollama": llm}, ask=lambda q: "30")
-    res = agent.handle("set the volume")
+    res = agent.handle("make it a nice volume")
     assert [c.tool for c in reg.calls] == ["set_volume"] and reg.calls[0].args == {"level": 30}
     assert any(s.action.tool == "ask_user" for s in res.steps)
     llm3 = ScriptedPlanner("ollama", plans=[[A("set_volume", delta=-10), done()]],
                            replans=[[A("ask_user", question="What volume?")], [A("set_volume", level=30), done()]])
     agent3, reg3 = make(None, {"ollama": llm3}, ask=lambda q: "30")
-    agent3.handle("set the volume")
+    agent3.handle("make it a nice volume")
     assert [c.args for c in reg3.calls] == [{"level": 30}]
     llm2 = ScriptedPlanner("ollama", plans=[[A("set_volume", level=100), done()]])
     agent2, reg2 = make(None, {"ollama": llm2})

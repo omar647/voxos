@@ -48,6 +48,8 @@ _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\
                                r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
                                r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
+_NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
+                       r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$", re.I)
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
@@ -376,6 +378,20 @@ class Agent:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             if who:
                 text = who
+        if text and self.ask is not None:
+            m = _NO_LEVEL.match(text.strip())
+            if m:
+                # "set the volume": to what? One question, then the request with the answer in it
+                noun = m.group("what").lower()
+                try:
+                    answer = self.ask(f"What should I set the {noun} to?")
+                except Exception:
+                    answer = None
+                if not answer or _declines(answer) or is_cancel_phrase(answer):
+                    return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
+                level = re.sub(r"^(?:to\s+|set it to\s+|make it\s+|it's\s+)", "", strip_wake(answer).strip().rstrip(".!"),
+                               flags=re.I)
+                text = f"set the {noun} to {level}"
         if text:
             text = self._correct_last(text)
         found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
@@ -512,7 +528,8 @@ class Agent:
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
                          self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
-                         self._claude_unsaid(action, text) or
+                         self._claude_unsaid(action, text) or self._bare_terminal(action, text) or
+                         self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
@@ -812,6 +829,33 @@ class Agent:
         if not answer.ok:
             return answer
         return self._execute(failed.action)
+
+    @staticmethod
+    def _bare_terminal(action: Action, text: str) -> str | None:
+        """'show it in a terminal': a terminal that shows nothing isn't what was said (live: a bare new_terminal in
+        the folder, the file never shown)."""
+        if action.tool != "new_terminal" or (action.args or {}).get("command"):
+            return None
+        if not re.search(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin\s+(?:a|the|new|another)?\s*(?:new\s+)?"
+                         r"(?:terminal|shell)\b", text or "", re.I):
+            return None
+        return "new_terminal: the user asked to show something in it; give command 'cat <full path of the file>'"
+
+    def _folder_for_file(self, action: Action, text: str) -> str | None:
+        """'open my thesis chapter': the 7B opened the thesis folder. A folder is opened when the user said a folder;
+        otherwise look for what they named, and ask which if several fit."""
+        if action.tool != "open_file":
+            return None
+        path = str((action.args or {}).get("path") or "").rstrip("/")
+        if not path.startswith(("/", "~")) or \
+                re.search(r"\b(?:folder|directory|dir|project|repo|finder)\b", text or "", re.I):
+            return None
+        try:
+            self.registry.backend.resolve_dir(path)     # raises unless it's a folder
+        except Exception:
+            return None
+        return (f"open_file: {path} is a folder and the user didn't ask for a folder; find_files for what they named, "
+                "and ask_user which one if several fit")
 
     @staticmethod
     def _claude_unsaid(action: Action, text: str) -> str | None:

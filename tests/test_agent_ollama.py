@@ -274,3 +274,31 @@ def test_bracket_debris_after_the_actions_is_not_an_error():
     assert [a.tool for a in acts] == ["open_app"] and errors == []
     acts, done, errors = parse_plan('{"actions": ["open safari"], "done": true}')
     assert errors
+
+
+def test_a_missing_clause_is_sent_back_once_per_turn():
+    from voxos.agent.ollama import OllamaPlanner
+    from voxos.core.types import Clause, RouterResult, Span
+    rr = RouterResult("open safari and type github.com", (
+        Clause("open safari", "open_app", 0.99, (Span("app", "safari", 5, 11),)),
+        Clause("type github.com", "type_text", 0.99, (Span("text", "github.com", 5, 15),))), 1.0)
+    p = OllamaPlanner(client=None)
+    sent = []
+
+    def chat(messages):
+        sent.append(messages[-1]["content"])
+        return '{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}], "done": true}'
+    p._chat = chat
+    p._run("open safari and type github.com", None, "u", router=rr)
+    p._run("open safari and type github.com", None, "u", router=rr, history=[])
+    assert sum("leaves out part" in m for m in sent) == 1
+    p.new_turn()
+    p._run("open safari and type github.com", None, "u", router=rr)
+    assert sum("leaves out part" in m for m in sent) == 2
+
+
+def test_tool_call_debris_is_not_an_error():
+    from voxos.agent.ollama import parse_plan
+    acts, done, errors = parse_plan('{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
+                                    '"done\': false}]}<tool_call>\\n"], "done": true}')
+    assert [a.tool for a in acts] == ["open_app"] and errors == []

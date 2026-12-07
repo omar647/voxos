@@ -143,7 +143,7 @@ def loads_lenient(text: str) -> Any:
     raise PlannerError(f"could not parse JSON from model output: {text[:200]!r}")
 
 
-_DEBRIS = re.compile(r"[\s\W]*(?:(?:done|true|false|actions|tool|args|user|assistant)[\s\W]*)*")
+_DEBRIS = re.compile(r"[\s\W]*(?:(?:done|true|false|actions|tool_call|tool|args|user|assistant)[\s\W]*)*")
 
 
 def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
@@ -232,6 +232,10 @@ class OllamaPlanner:
         self.calls: list[dict] = []     # recent model calls: why, tokens in/out, time (bench --json, profiling)
         self.n_calls = 0
         self._why = "plan"
+        self._asked_missing: set[str] = set()
+
+    def new_turn(self) -> None:
+        self._asked_missing = set()     # a clause sent back once this turn isn't sent back again
 
     def available(self) -> bool:
         """Is the Ollama server up with our model? Cached for 30 s."""
@@ -393,8 +397,10 @@ class OllamaPlanner:
                 if not parsed:
                     raise
         actions = fixup(actions)
-        missing = self._missing(router, actions, history)
+        uncovered = self._missing(router, actions, history)
+        missing = [m for m in uncovered if m not in self._asked_missing]
         if missing:
+            self._asked_missing |= set(missing)   # live: "type github.com" sent back 4 times in one turn
             if self.calls:
                 self.calls[-1]["missing"] = missing[:4]
             # a dropped or merged part of a chained request: ask once more, with the parts it missed
@@ -406,7 +412,7 @@ class OllamaPlanner:
             try:
                 actions2, done2, errors2 = parse_plan(self._chat(messages))
                 actions2 = fixup(actions2)
-                if len(self._missing(router, actions2, history)) < len(missing) and not errors2:
+                if len(self._missing(router, actions2, history)) < len(uncovered) and not errors2:
                     actions, done, errors = actions2, done2, errors2
             except PlannerError:
                 pass

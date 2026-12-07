@@ -136,3 +136,26 @@ def test_the_planners_summary_doesnt_hide_a_declined_step():
     assert make_reply(steps[:1], done_summary="Filled out the contact form.") == "Filled in Name."
     read = [StepResult(Action("read_ui", {"app": "Safari"}), True, output="...")]
     assert make_reply(read, done_summary="The page says hello.") == "The page says hello."
+
+
+def test_set_the_volume_asks_to_what():
+    r = _run(next(t for t in TASKS if t.id == "h2-ask-volume"))
+    assert r["passed"], r["failed_checks"]
+    t = Task("v", ["set the volume"], answers=["never mind"], check=[{"path": "volume", "eq": 50},
+                                                                     {"path": "asked", "len": 1}], tags=["clarify"])
+    assert _run(t)["passed"]
+
+
+def test_guards_for_a_bare_terminal_and_a_folder_opened_for_a_file():
+    from voxos.agent.loop import Agent
+    from voxos.core.types import Action
+    assert Agent._bare_terminal(Action("new_terminal", {"cwd": "/x"}), "show it in a terminal")
+    assert Agent._bare_terminal(Action("new_terminal", {"cwd": "/x"}), "open a terminal in my voxos folder") is None
+    assert Agent._bare_terminal(Action("new_terminal", {"command": "cat /x/a"}), "show it in a terminal") is None
+    agent, backend = FACTORY(Task("f", ["x"], setup={"files": {"~/Documents/thesis/chapter1.md": "1"}},
+                                  check=[{"path": "volume", "eq": 1}], tags=["clarify"]))
+    folder = Action("open_file", {"path": "/Users/user/Documents/thesis"})
+    assert agent._folder_for_file(folder, "open my thesis chapter")
+    assert agent._folder_for_file(folder, "open my thesis folder") is None
+    assert agent._folder_for_file(Action("open_file", {"path": "/Users/user/Documents/thesis/chapter1.md"}),
+                                  "open my thesis chapter") is None

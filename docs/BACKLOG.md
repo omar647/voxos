@@ -18,9 +18,12 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set: 39/39 at da108f5** (qwen2.5:7b, seed 0; 34/39 at fc95e31 in 3 of 3 runs). It needs new, harder
-   tasks: from the weakest live behaviours (replies after a declined step, long chains under load, p95 23 s per
-   turn). Judge changes with `--repeat N` / `--baseline before.json` (docs/LLM_BAKEOFF.md).
+4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 34/41** (qwen2.5:7b, 2 of 2 runs). Never passes:
+   a note renamed by a correction ("no, call it shopping": there is no rename tool; needs a Sim + Mac tool), "open my
+   thesis chapter" with three chapters (the 7B opens the folder instead of asking which), "set the volume" (asks "up
+   or down?", then asks again after "30"), a 6-part chain whose "show it in a terminal" opens a bare terminal, a form
+   where the 7B fills the Name field with the email first, Mail reply chains in the LLM path (it searches the web
+   for "lunch email"). Rules on it: 16 -> 27/41.
 5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
    open the report / search for it with a question, create a file with text in a folder, a page read back) or is
    the pending "missing app -> website" decision (zoom).
@@ -32,9 +35,23 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    question is sent without a "?" ("text Will will you be home" -> "will you be home"), as the corpus has it;
    adding one is the user's call.
 
+8. **Speed, next.** Model calls are 80% of an LLM turn and generating the output is ~90% of a call (22 tok/s on
+   this Mac under load; the 3k-token prompt prefix is cached, ~0.3 s). What's left to cut: the "invalid" and
+   "missing" re-asks regenerate the whole plan (~15% of calls; calls now record why they asked again), and
+   executing a streamed plan's first steps while the rest is generated. Dropping "why" from the output was tried
+   and reverted (lost a dialog recovery, no faster on hard tasks).
+
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Hard set 2 (41 tasks: declines mid-chain, 6-8 step chains, corrections, "stop", turn 3 on turn 1, injection in a
+  chain, one question, refusals; harness: confirm lists, barge-in after N steps, replies in the snapshot, LLM calls
+  per turn). Replies name what wasn't done ("I didn't text Dad, since you said no."; "I won't run ...: it pipes a
+  download into sh"), "stop" says what was done so far, the planner's summary is said only when it answers; a
+  declined step isn't retried (a turn replanned the same declined fields 13 times, 100 s); corrections of the last
+  request said on their own ("no, to rome", "no, the second one", "actually make it 30"), a corrected recipient,
+  bodies that end where the next request starts, "run X in that terminal", start_claude only when Claude is said,
+  the injection guard no longer reads element path ids as screen text, a wall-clock deadline on model calls.
 - Clarify instead of guessing (hard set 34/39 -> 39/39): a required form field the user didn't give is
   asked for once and filled, then the form is sent (no answer: nothing sent); "text him ..." goes to the person
   texted last or asks "Who should I text?"; an email address said whole doesn't lend words to other fields; a
