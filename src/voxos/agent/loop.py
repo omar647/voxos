@@ -47,6 +47,7 @@ _WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorr
 _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\s,]+)*(?:run|type|enter|do)\s+(?P<cmd>.+?)"
                                r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
                                r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
+_SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$", re.I)
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
@@ -1018,6 +1019,8 @@ class Agent:
         for r in list(getattr(self.context, "history", []))[-3:]:
             said |= set(re.findall(r"[a-z0-9]+", (r.utterance or "").lower()))   # "that file" from a turn before
         known = {self.context.frontmost, self.context.last_app}
+        if any(a.tool == "set_toggle" for a in acts):
+            known.add("System Settings")    # where switches live: "turn on dark mode" names the switch, not the app
         for s in steps or []:            # apps this request already opened or read (a replan carries on there)
             if s.ok and not s.skipped:
                 g = s.action.args or {}
@@ -1034,6 +1037,14 @@ class Agent:
                 return False
             if a.tool in ("type_text", "set_field", "start_claude", "run_shell", "new_terminal", "send_message"):
                 payload = str(args.get("text") or args.get("value") or args.get("prompt") or args.get("command") or "")
+                if a.tool in ("run_shell", "new_terminal"):
+                    # a folder is said by its name: "/Users/user/code/dotfiles/notes.md" is "dotfiles notes.md", and
+                    # the shell's own words (printf, cat, >) aren't the user's
+                    payload = re.sub(r"(?:~|\$HOME|/Users/[^/\s'\"]+)/(?:[^/\s'\"]+/)*", " ", payload)
+                    payload = _SHELL_WORDS.sub(" ", payload)
+                    said |= {w for f in getattr(self.context, "known_folders", []) or []
+                             for w in re.findall(r"[a-z0-9]+", os.path.basename(f.rstrip("/")).lower())
+                             if w in said}
                 words = set(re.findall(r"[a-z0-9]+", payload.lower()))
                 if words and len(words & said) / len(words) < 0.5:
                     return False

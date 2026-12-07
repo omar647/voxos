@@ -49,7 +49,7 @@ def test_low_confidence_goes_to_llm():
     ollama = ScriptedPlanner("ollama", plans=[[A("open_app", name="Safari"), done("Safari is up.")]])
     agent, _ = make(r, {"ollama": ollama})
     res = agent.handle("open safari")
-    assert [p.source for p in res.plans] == ["ollama"] and res.success and res.spoken_reply == "Safari is up."
+    assert [p.source for p in res.plans] == ["ollama"] and res.success and res.spoken_reply == "Opened Safari."
 
 
 def test_complex_goes_to_llm_and_auto_prefers_claude():

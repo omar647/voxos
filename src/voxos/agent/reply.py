@@ -11,6 +11,7 @@ from voxos.core.types import Action, StepResult
 _MEDIA = {"play": "started playback", "pause": "paused", "next": "skipped to the next track",
           "previous": "went back a track"}
 _SILENT = ("say", "wait", "done", "ask_user", "notify")
+_OBSERVING = ("read_ui", "look", "find_files", "run_shell", "list_apps", "applescript")
 
 
 def describe(a: Action) -> str | None:
@@ -170,8 +171,15 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     if cancelled:
         done = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
         return "Okay, stopped." + (f" So far I {_plain_join(done)}." if done else "")
-    if done_summary:
+    if done_summary and not any(s.skipped for s in steps) and (
+            not any(s.ok and describe(s.action) for s in steps) or
+            any(s.ok and s.action.tool in _OBSERVING for s in steps) or
+            any(not s.ok and s.action.tool not in _SILENT for s in steps)):
         return done_summary.strip()
+    # The planner's own summary is said when it answers something (it read or looked first), explains a recovery
+    # (a step failed: "Zoom isn't installed, so I opened the website") or nothing ran. Otherwise
+    # the reply is what the steps did: live, the 7B said "Navigated to github.com" after typing the address without
+    # Return, and "Filled out the contact form" after the user said no to sending it.
     if error and not steps:
         return f"Sorry, I couldn't do that. {error}".strip()
     ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
