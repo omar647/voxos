@@ -97,6 +97,50 @@ def describe(a: Action) -> str | None:
     return f"ran {t}"
 
 
+_BASE = {"opened": "open", "switched": "switch", "searched": "search", "muted": "mute", "unmuted": "unmute",
+         "turned": "turn", "started": "start", "skipped": "skip", "went": "go", "paused": "pause", "made": "make",
+         "typed": "type", "pressed": "press", "ran": "run", "texted": "text", "took": "take", "looked": "look",
+         "clicked": "click", "filled": "fill", "closed": "close", "added": "add", "reloaded": "reload",
+         "checked": "check"}
+
+
+def not_done(a: Action) -> str:
+    """What a step would have done, said as a verb after "I didn't": 'text Dad', 'run rm old.txt', 'click Send'."""
+    g = a.args or {}
+    if a.tool in ("run_shell", "new_terminal") and g.get("command"):
+        return f"run {str(g['command'])[:60]}"
+    if a.tool == "send_message":
+        return f"text {g.get('to', 'them')}"
+    d = describe(a) or a.tool.replace("_", " ")
+    first, _, rest = d.partition(" ")
+    return (_BASE.get(first, first) + (" " + rest if rest else "")).strip()
+
+
+def _plain_join(parts: list[str]) -> str:
+    parts = list(dict.fromkeys(parts))
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]
+
+
+def _declined(s: StepResult) -> bool:
+    return "declined" in (s.error or "")
+
+
+def _skipped_tail(skipped: list[StepResult]) -> str:
+    """' I didn't text Dad, since you said no.' / ' I won't run curl ... | sh: it pipes a download into sh.'"""
+    out = ""
+    no = [s for s in skipped if _declined(s)]
+    blocked = [s for s in skipped if not _declined(s)]
+    if no:
+        out += f" I didn't {_plain_join([not_done(s.action) for s in no])}, since you said no."
+    if blocked:
+        why = re.sub(r"^(?:blocked(?: by safety policy)?|refused)\s*:\s*", "", blocked[0].error or "", flags=re.I).strip()
+        why = re.sub(r"^\w+\s*\(base risk\)$", "", why).rstrip(".")
+        out += f" I won't {_plain_join([not_done(s.action) for s in blocked])}" + (f": it {why}." if why and
+                                                                                    not why.startswith("it ")
+                                                                                    else f": {why}." if why else ".")
+    return out
+
+
 def _join(parts: list[str]) -> str:
     if len(parts) > 5:
         parts = parts[:4] + [f"{len(parts) - 4} more things"]
@@ -124,7 +168,8 @@ def _merge_fields(parts: list[str]) -> list[str]:
 def make_reply(steps: list[StepResult], done_summary: str | None = None, cancelled: bool = False,
                limit_hit: bool = False, error: str | None = None) -> str:
     if cancelled:
-        return "Okay, stopped."
+        done = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
+        return "Okay, stopped." + (f" So far I {_plain_join(done)}." if done else "")
     if done_summary:
         return done_summary.strip()
     if error and not steps:
@@ -132,9 +177,7 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
     skipped = [s for s in steps if s.skipped]
     last_real = next((s for s in reversed(steps) if s.action.tool not in _SILENT), None)
-    tail = ""
-    if skipped:
-        tail = " I didn't do the step you declined."
+    tail = _skipped_tail(skipped) if skipped else ""
     if last_real is not None and not last_real.ok and not last_real.skipped:
         err = (last_real.error or "it failed").rstrip(".")
         head = _join(ok) + " " if ok else ""
@@ -142,7 +185,7 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     if limit_hit:
         return (_join(ok) + " " if ok else "") + "I stopped after too many steps."
     if not ok:
-        return ("Okay, I didn't do that." if skipped else "Okay.") if not error else f"Sorry, {error}"
+        return (("Okay," + tail) if skipped else "Okay.") if not error else f"Sorry, {error}"
     seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
     return _join(ok) + tail + seen
 

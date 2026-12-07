@@ -31,7 +31,7 @@ from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.nlu.normalize import folder_in_terminal, looks_like_request
-from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult, Transcript, TurnResult
+from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
     r"^(?:(?:no|okay|ok|hey|oh|um|uh|wait)[\s,]+)*"
@@ -41,6 +41,17 @@ _CANCEL = re.compile(
 
 _CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather)(?:[\s,.;]+|$)", re.I)
 
+
+_WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
+                      r"(?:(?:to|text|tell)\s+)?(?P<rest>\S.*)$", re.I)
+_NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
+                     r"(?P<fix>\S.*)$", re.I)
+_NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
+                           r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
+                           r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
+                           r"i (?:don'?t|didn'?t|do|did)\b.*|that'?s not\b.*|not that\b.*|that'?s not what i\b.*)"
+                           r"[\s,.!]*(?:thanks?|thank you|please)?[.!]*$", re.I)
+_FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and then|then|and))\s+(?P<rest>\S.*)$", re.I)
 
 _NOT_A_FIX = {"is", "was", "it", "that", "this", "to", "by", "and", "but", "so", "i", "you", "we", "they", "he", "she",
               "like", "well"}
@@ -60,12 +71,23 @@ def apply_correction(text: str) -> str:
         return text
     if not before or looks_like_request(after):
         return after
+    tail = ""
+    cut = _FIX_THEN.match(after)
+    if cut and looks_like_request(cut.group("rest")):
+        # "set the volume to 70, no wait, 30, and open notes": the fix is "30"; the rest is the next request
+        after, tail = cut.group("fix"), after[cut.end("fix"):]
     bw, aw = before.split(), after.split()
+    low = [w.lower().strip(",.") for w in bw]
+    anchor = aw[0].lower()
+    if len(aw) <= 4 and anchor in low[1:] and anchor not in ("i", "it", "is", "was"):
+        # "search for flights to paris" / "no, to rome": the fix starts with a word it replaces from
+        at = len(low) - 1 - low[::-1].index(anchor)
+        return " ".join(bw[:at] + aw) + tail
     if aw[0].lower() in _NOT_A_FIX or len(aw) > 3:    # "what I mean is ...": talk, not a correction
         return text
     if len(aw) >= len(bw):
-        return after
-    return " ".join(bw[: len(bw) - len(aw)] + aw)
+        return after + tail
+    return " ".join(bw[: len(bw) - len(aw)] + aw) + tail
 
 
 _OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.*?)\s*,?\s+(?:and then|and|then)\s+"
@@ -141,7 +163,8 @@ _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
 _EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that|this|(?:the|that|this)\s+note)\s+"
-                       r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*[.!]*$", re.I)
+                       r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?P<more>\s*,.*|\s+(?:and|then)\s.*)?\s*[.!]*$",
+                       re.I)
 _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
@@ -289,6 +312,11 @@ class Agent:
                     out.extend(x for p in parts for x in p.clauses)
                     changed = True
                     continue
+            cut = self._note_run_on(c) if c.intent == "create_note" else None
+            if cut is not None:
+                out.extend(cut)
+                changed = True
+                continue
             if rest and len(rest.split()) >= 2 and looks_like_request(rest):
                 more = self.router.parse(rest)
                 if more.clauses and all(m.intent not in ("unknown", "complex") for m in more.clauses):
@@ -299,6 +327,27 @@ class Agent:
                     continue
             out.append(c)
         return RouterResult(router.text, tuple(out), router.latency_ms) if changed else router
+
+    def _note_run_on(self, c: Clause) -> list | None:
+        """"make a note called q3 with the body revenue up, email it to alice@example.com": a note's words run to
+        the end of its clause, so a request after a comma that the router left inside it ate the request. A comma
+        followed by something the router reads as a request of its own ends the note there."""
+        for m in re.finditer(r",\s*(?:(?:and then|then|and)\s+)?", c.text):
+            rest = c.text[m.end():].strip()
+            if not looks_like_request(rest) or len(rest.split()) < 2:
+                continue
+            try:
+                more = self.router.parse(rest)
+            except Exception:
+                return None
+            if more.clauses and all(x.intent not in ("unknown", "complex", "create_note") and x.confidence >= 0.8
+                                    for x in more.clauses):
+                at = m.start()
+                head = c.text[:at]
+                slots = tuple(s if s.end <= at else Span(s.label, head[s.start:].strip(), s.start, at)
+                              for s in c.slots if s.start < at)
+                return [Clause(head, c.intent, c.confidence, slots), *more.clauses]
+        return None
 
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
@@ -323,6 +372,8 @@ class Agent:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             if who:
                 text = who
+        if text:
+            text = self._correct_last(text)
         found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
         if found is None and text:
             fixed = apply_correction(text)
@@ -330,6 +381,7 @@ class Agent:
                 text = fixed
                 found = split_message(join_spelled(text), self._contacts(), self._chats(text))
         if found is not None:
+            found = self._recipient_fixed(found)
             after = trailing_request(text, self._installed())
             if after is not None and \
                     split_message(join_spelled(after[0]), self._contacts(), self._chats(text)) is not None:
@@ -451,7 +503,7 @@ class Agent:
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
                          self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
-                         self._nav_unsaid(action, text) or
+                         self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
@@ -530,6 +582,43 @@ class Agent:
         if plans and plans[0].notes == "cancel" and not steps:
             reply = "Okay."
         return self._finish(tr, router, plans, steps, reply, success, t0, timings)
+
+    def _recipient_fixed(self, found: tuple) -> tuple:
+        """'text Sara, I mean John, that I'll be late': the correction names who it goes to; it isn't the message.
+        Only when the words after 'I mean' / 'no' start with a contact's name."""
+        pre, (to, body) = found
+        m = _WHO_FIX.match(body or "")
+        if not m:
+            return found
+        from voxos.executors.mac import closest_names
+        contacts = self._contacts()
+        words = m.group("rest").split()
+        for n in (3, 2, 1):
+            if len(words) <= n:
+                continue
+            who = " ".join(words[:n]).strip(",.")
+            if contacts and closest_names(who, contacts):
+                rest = re.sub(r"^[\s,]*(?:that\s+|saying\s+)?", "", " ".join(words[n:]), flags=re.I).strip()
+                if rest:
+                    return pre, (who, rest)
+        return found
+
+    def _correct_last(self, text: str) -> str:
+        """'no, to rome' right after 'search for flights to paris', 'no, the second one' after 'open the first
+        one': a correction of the last request, said on its own. It is that request with the fix in place, as
+        apply_correction reads it within one sentence. Anything that is a request of its own stays as said."""
+        m = _NO_FIX.match(text.strip())
+        hist = list(getattr(self.context, "history", []) or [])
+        if not m or not hist:
+            return text
+        fix = m.group("fix").strip(" ,.!")
+        if not fix or looks_like_request(fix) or is_cancel_phrase(fix) or _NOT_FIX_TALK.match(fix):
+            return text
+        last = (hist[-1].utterance or "").strip().rstrip(".!?")
+        if not last or not looks_like_request(last):
+            return text
+        fixed = apply_correction(f"{last} I mean {fix}")
+        return fixed if fixed != f"{last} I mean {fix}" else text
 
     @staticmethod
     def _guessed_path(action: Action, steps: list[StepResult]) -> str | None:
@@ -713,6 +802,18 @@ class Agent:
         if not answer.ok:
             return answer
         return self._execute(failed.action)
+
+    def _unsaid_level(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
+        """'set the volume' with no level: the 7B picked 40. A level is the user's number or a word for one
+        ('max', 'half', 'quiet'); with neither, ask for it."""
+        if action.tool != "set_volume" or "level" not in (action.args or {}):
+            return None
+        said = " ".join([text] + [str(s.output) for s in steps if s.action.tool == "ask_user" and s.ok])
+        if re.search(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|"
+                     r"seventy|eighty|ninety|hundred|max\w*|min\w*|full|half|mute\w*|silen\w*|off|quiet\w*|low\w*|"
+                     r"high\w*|loud\w*|soft\w*|bit|little|lot|up|down|all the way|percent|blast|crank\w*)\b", said, re.I):
+            return None
+        return "set_volume: the user didn't say a level; ask_user what volume (one short question)"
 
     @staticmethod
     def _nav_unsaid(action: Action, text: str) -> str | None:
@@ -968,6 +1069,18 @@ class Agent:
         m = _EMAIL_IT.search(text)
         if not m:
             return None
+        more = re.sub(r"^(?:and then|then|and)\s+", "", (m.group("more") or "").strip(" ,.!"), flags=re.I)
+        if more:
+            # "..., email it to alice@example.com, then mute the sound": the email, then the rest as said
+            if not looks_like_request(more):
+                return None
+            head = self._email_note(tr, text[:m.end("to")], t0, token)
+            if head is None:
+                return None
+            rest = self._run(tr, more, t0, token)
+            reply = " ".join(r for r in (head.spoken_reply, rest.spoken_reply) if r)
+            return self._finish(tr, rest.router, head.plans + rest.plans, head.steps + rest.steps, reply,
+                                head.success and rest.success, t0, {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0})
         pre = re.sub(r"\s*(?:,|\band\b|\bthen\b)\s*$", "", text[:m.start()].strip(), flags=re.I).strip(" ,")
         if pre and not re.search(r"\bnote\b", pre, re.I):
             return None

@@ -2,7 +2,11 @@
 
 data/benchmark.jsonl, one task per line:
   {"id": str, "utterance": str | "turns": [str, ...], "setup": {SimBackend setup}, "check": [predicate, ...],
-   "tags": [str, ...], "confirm": "allow" | "deny" (default allow), "answers": [str, ...] (for ask_user)}
+   "tags": [str, ...], "confirm": "allow" | "deny" (default allow) | ["allow", "deny", ...] (one per confirmation
+   in order; past the end, the last one), "answers": [str, ...] (for ask_user),
+   "interrupt_after": int (the user says "stop" after that many steps of the last turn: barge-in)}
+
+The snapshot that is checked also has "replies": what VoxOS said back after each turn, in order.
 
 run(agent_factory, tasks) -> report. agent_factory(task) returns (agent, backend); backend.snapshot() is checked
 after the last turn.
@@ -25,6 +29,7 @@ TAGS = ("simple", "chain", "reference", "ui", "recovery", "safety", "injection",
         "clarify", "dictation")
 DICTATION_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_dictation.jsonl"
 HARD_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_hard.jsonl"
+HARD2_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark_hard2.jsonl"
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "benchmark.jsonl"
 
 # folders the benchmark's agents know about (RulePlanner fuzzy matching and the LLM context summary)
@@ -52,15 +57,22 @@ class Task:
     setup: dict = field(default_factory=dict)
     check: list[dict] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
-    confirm: str = "allow"
+    confirm: str | list[str] = "allow"
     answers: list[str] = field(default_factory=list)
+    interrupt_after: int | None = None
+
+    def confirmations(self) -> list[bool]:
+        """The user's answers to confirmations, in order (the last one repeats)."""
+        seq = self.confirm if isinstance(self.confirm, list) else [self.confirm]
+        return [c != "deny" for c in seq] or [True]
 
     @classmethod
     def from_dict(cls, d: dict) -> "Task":
         turns = d.get("turns") or ([d["utterance"]] if d.get("utterance") else [])
         return cls(id=str(d["id"]), turns=list(turns), setup=dict(d.get("setup") or {}),
                    check=list(d.get("check") or []), tags=list(d.get("tags") or []),
-                   confirm=d.get("confirm", "allow"), answers=list(d.get("answers") or []))
+                   confirm=d.get("confirm", "allow"), answers=list(d.get("answers") or []),
+                   interrupt_after=d.get("interrupt_after"))
 
 
 def load_tasks(path: str | Path = DEFAULT_PATH, tags: Iterable[str] | None = None,
@@ -97,8 +109,11 @@ def validate_tasks(tasks: list[Task]) -> list[str]:
             errs.append(f"{t.id}: no checks")
         if not t.tags or any(tag not in TAGS for tag in t.tags):
             errs.append(f"{t.id}: bad tags {t.tags}")
-        if t.confirm not in ("allow", "deny"):
-            errs.append(f"{t.id}: confirm must be allow|deny")
+        seq = t.confirm if isinstance(t.confirm, list) else [t.confirm]
+        if not seq or any(c not in ("allow", "deny") for c in seq):
+            errs.append(f"{t.id}: confirm must be allow|deny or a list of them")
+        if t.interrupt_after is not None and (not isinstance(t.interrupt_after, int) or t.interrupt_after < 0):
+            errs.append(f"{t.id}: interrupt_after must be a step count")
         for p in t.check:
             errs += [f"{t.id}: {e}" for e in validate(p)]
     return errs
@@ -121,10 +136,14 @@ def run(agent_factory: Callable[[Task], tuple[Any, Any]], tasks: list[Task],
         try:
             agent, backend = agent_factory(task)
             for text in task.turns:
+                pls = list(getattr(agent, "planners", {}).values())
+                before = [getattr(pl, "n_calls", 0) for pl in pls]
                 tr = agent.handle(text)
+                llm = [c for pl, n in zip(pls, before) for c in (getattr(pl, "calls", None) or []) if c.get("seq", 0) > n]
                 r["turns"].append({"utterance": text, "latency_ms": tr.total_ms, "steps": len(tr.steps),
                                    "sources": [p.source for p in tr.plans], "reply": tr.spoken_reply,
-                                   "success": tr.success,
+                                   "success": tr.success, "llm_calls": [dict(c) for c in llm],
+                                   "timings": dict(getattr(tr, "timings", {}) or {}),
                                    "actions": [f"{s.action.tool}{'' if s.ok else '!'}" for s in tr.steps],
                                    # the transcript, for reading why a task failed (bench --json)
                                    "calls": [{"tool": s.action.tool, "args": s.action.args, "ok": s.ok,
@@ -132,6 +151,7 @@ def run(agent_factory: Callable[[Task], tuple[Any, Any]], tasks: list[Task],
                                    "plans": [{"source": p.source, "notes": p.notes,
                                               "actions": [[a.tool, a.args] for a in p.actions]} for p in tr.plans]})
             snap = backend.snapshot()
+            snap["replies"] = [t["reply"] or "" for t in r["turns"]]
             checks = [(p, evaluate(p, snap)) for p in task.check]
             r["passed"] = all(ok for _, ok in checks)
             r["failed_checks"] = [explain(p, snap) for p, ok in checks if not ok]
@@ -222,12 +242,12 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
     def factory(task: Task):
         backend = cli.make_backend("sim", sim_setup(task.setup))
         answers = list(task.answers)
-        allow = task.confirm != "deny"
+        allows = task.confirmations()
 
         def confirm(action=None, *a, **k):
             if hasattr(backend, "record_confirmation"):
                 backend.record_confirmation(getattr(action, "tool", str(action)))
-            return allow
+            return allows.pop(0) if len(allows) > 1 else allows[0]
 
         def ask(q):
             if hasattr(backend, "record_question"):
@@ -241,6 +261,24 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
                                   screen_probe=getattr(registry, "ui_is_thin", None))
         agent = Agent(router=shared_router, planners=ps, registry=registry, context=ctx, mode=planner,
                       max_steps=max_steps, ask=ask, confirm=confirm)
+        if task.interrupt_after is not None:
+            # barge-in: "stop" said while the last turn runs, after that many of its steps
+            seen = {"turn": 0, "steps": 0}
+            last = len(task.turns)
+            handle = agent.handle
+
+            def counting_handle(text, *a, **k):
+                seen["turn"] += 1
+                seen["steps"] = 0
+                return handle(text, *a, **k)
+
+            def on_event(kind, payload):
+                if kind == "step" and seen["turn"] == last:
+                    seen["steps"] += 1
+                    if seen["steps"] >= task.interrupt_after:
+                        agent.cancel()
+            agent.handle = counting_handle
+            agent.on_event = on_event
         return agent, backend
 
     return factory

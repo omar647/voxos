@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import threading
 import time
 from typing import Any
 
@@ -215,11 +216,15 @@ class OllamaPlanner:
         self.model = model
         self.host = host.rstrip("/")
         self.client = client or httpx.Client(timeout=timeout)
+        self.timeout = timeout
         self.num_ctx = num_ctx
         self.keep_alive = keep_alive
         self.max_actions = max_actions
         self._available: tuple[float, bool] | None = None
         self.last_raw: str = ""
+        self.calls: list[dict] = []     # recent model calls: why, tokens in/out, time (bench --json, profiling)
+        self.n_calls = 0
+        self._why = "plan"
 
     def available(self) -> bool:
         """Is the Ollama server up with our model? Cached for 30 s."""
@@ -310,22 +315,53 @@ class OllamaPlanner:
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "seed": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
             body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
-        try:
-            r = self.client.post(f"{self.host}/api/chat", json=body)
-        except httpx.HTTPError as e:
-            raise PlannerError(f"ollama unreachable at {self.host}: {e}") from e
+        r = self._post_within(f"{self.host}/api/chat", body, self.timeout + 15)
         if r.status_code != 200:
             raise PlannerError(f"ollama HTTP {r.status_code}: {r.text[:200]}")
         try:
-            content = r.json()["message"]["content"]
+            data = r.json()
+            content = data["message"]["content"]
         except (ValueError, KeyError, TypeError) as e:
             raise PlannerError(f"unexpected ollama response: {r.text[:200]}") from e
         self.last_raw = content
+        ns = 1e-6
+        self.n_calls += 1
+        del self.calls[:-100]
+        self.calls.append({"seq": self.n_calls, "why": self._why, "prompt_tokens": data.get("prompt_eval_count"),
+                           "out_tokens": data.get("eval_count"),
+                           "total_ms": (data.get("total_duration") or 0) * ns,
+                           "load_ms": (data.get("load_duration") or 0) * ns,
+                           "prompt_ms": (data.get("prompt_eval_duration") or 0) * ns,
+                           "eval_ms": (data.get("eval_duration") or 0) * ns,
+                           "chars": sum(len(m.get("content") or "") for m in messages)})
         return content
+
+    def _post_within(self, url: str, body: dict, deadline: float):
+        """POST with a deadline on the whole call. httpx's timeout is per read, and a planning call in the bench
+        once sat on an open socket for over an hour (Ollama busy with another client): a turn must end."""
+        box: dict = {}
+
+        def call() -> None:
+            try:
+                box["r"] = self.client.post(url, json=body)
+            except Exception as e:         # handed to the caller below
+                box["e"] = e
+        th = threading.Thread(target=call, daemon=True)
+        th.start()
+        th.join(deadline)
+        if th.is_alive():
+            raise PlannerError(f"ollama didn't answer within {deadline:.0f} s")
+        e = box.get("e")
+        if isinstance(e, httpx.HTTPError):
+            raise PlannerError(f"ollama unreachable at {self.host}: {e}") from e
+        if e is not None:
+            raise e
+        return box["r"]
 
     def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
              history: list[StepResult] | None = None) -> Plan:
         messages = [{"role": "system", "content": system_prompt(tools)}, {"role": "user", "content": user}]
+        self._why = "replan" if history else "plan"
         content = self._chat(messages)
         try:
             actions, done, errors = parse_plan(content)
@@ -339,6 +375,7 @@ class OllamaPlanner:
                          {"role": "user", "content": "Your answer had problems:\n- " + "\n- ".join(errors[:8]) +
                           "\nReply again with the corrected JSON object only, using only the listed tools and "
                           "argument names."}]
+            self._why = "invalid"
             content2 = self._chat(messages)
             try:
                 actions2, done2, errors2 = parse_plan(content2)
@@ -354,6 +391,7 @@ class OllamaPlanner:
                          {"role": "user", "content": "Your plan leaves out part of the request. Not done yet:\n- " +
                           "\n- ".join(f'"{m}"' for m in missing[:6]) + "\nReply with the complete JSON object: every "
                           "remaining step of the request, in the order said, one action per part."}]
+            self._why = "missing"
             try:
                 actions2, done2, errors2 = parse_plan(self._chat(messages))
                 actions2 = fixup(actions2)

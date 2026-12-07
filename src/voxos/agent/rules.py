@@ -551,6 +551,14 @@ class RulePlanner:
             if not cmd:
                 raise Escalate("no command")
             cmd = _full_command(cmd, c.text)
+            that = re.compile(r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|my)\s+"
+                              r"(?:terminal|shell)(?:\s+window)?\s*$", re.I)
+            if that.search(cmd) or that.search(c.text):
+                # "run git status in that terminal": typed into the terminal that's open, where the user sees it
+                cmd = that.sub("", cmd).strip()
+                if cmd and any(e.kind == "terminal" for e in getattr(ctx, "entities", []) or []):
+                    return [A("focus_app", name="Terminal"), A("type_text", text=cmd), A("press_keys", keys="return")]
+                return [A("new_terminal", command=cmd, cwd=self._path_from_text(c, ctx, required=False))]
             cwd = self._path_from_text(c, ctx, required=False)
             if re.search(r"\b(?:in|into|inside)\s+(?:a|an|the|another|my)?\s*(?:new\s+)?(?:terminal|shell)\b", c.text, re.I):
                 return [A("new_terminal", command=cmd, cwd=cwd)]

@@ -239,3 +239,29 @@ def test_words_that_contain_references_are_fine():
     from voxos.agent.prompting import validate_action
     assert validate_action("web_search", {"query": "is it raining"})[0] is not None
     assert validate_action("click", {"app": "Safari", "path": "0/1"})[0] is not None
+
+
+def test_a_model_call_that_never_answers_ends_at_the_deadline():
+    import threading
+    import time
+    from voxos.agent.ollama import OllamaPlanner
+    from voxos.agent.prompting import PlannerError
+    gate = threading.Event()
+
+    class Hung:
+        def post(self, *a, **k):
+            gate.wait(5)
+            raise RuntimeError("never")
+
+        def get(self, *a, **k):
+            raise RuntimeError("no server")
+    p = OllamaPlanner(client=Hung(), timeout=0.05)
+    t = time.monotonic()
+    try:
+        p._post_within("http://x/api/chat", {}, 0.2)
+    except PlannerError as e:
+        assert "didn't answer" in str(e)
+    else:
+        raise AssertionError("no deadline")
+    assert time.monotonic() - t < 2
+    gate.set()

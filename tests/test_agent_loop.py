@@ -238,7 +238,7 @@ def test_cancellation_mid_plan():
     holder["agent"] = agent
     res = agent.handle("open three apps")
     assert [a.args["name"] for a in reg.calls] == ["Safari", "Notes"]
-    assert not res.success and res.spoken_reply == "Okay, stopped."
+    assert not res.success and res.spoken_reply == "Okay, stopped. So far I opened Safari and opened Notes."
 
 
 def test_cancel_from_another_thread_and_stop_phrase():
@@ -258,7 +258,7 @@ def test_cancel_from_another_thread_and_stop_phrase():
     assert stop.spoken_reply == "Okay, stopped." and stop.success
     release.set()
     t.join(2)
-    assert len(reg.calls) == 1 and out["r"].spoken_reply == "Okay, stopped." and not agent.busy
+    assert len(reg.calls) == 1 and out["r"].spoken_reply == "Okay, stopped. So far I opened Safari." and not agent.busy
 
 
 def test_external_cancel_token():
@@ -564,3 +564,16 @@ def test_a_file_the_user_named_or_counted_is_opened():
     assert agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the q4 report", hits) is None
     assert agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the second one", hits) is None
     assert "ask_user" in agent._ambiguous_pick(A("open_file", path="/u/report-q4.pdf"), "open the report", hits)
+
+
+def test_a_volume_level_the_user_never_said_is_asked_for():
+    llm = ScriptedPlanner("ollama", plans=[[A("set_volume", level=40), done()]],
+                          replans=[[A("ask_user", question="What volume?")], [A("set_volume", level=30), done()]])
+    agent, reg = make(None, {"ollama": llm}, ask=lambda q: "30")
+    res = agent.handle("set the volume")
+    assert [c.tool for c in reg.calls] == ["set_volume"] and reg.calls[0].args == {"level": 30}
+    assert any(s.action.tool == "ask_user" for s in res.steps)
+    llm2 = ScriptedPlanner("ollama", plans=[[A("set_volume", level=100), done()]])
+    agent2, reg2 = make(None, {"ollama": llm2})
+    agent2.handle("turn the volume all the way up")
+    assert reg2.calls[0].args == {"level": 100}

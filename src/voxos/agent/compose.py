@@ -23,8 +23,9 @@ _START = re.compile(
     r"\b(?P<verb>write|start|compose|draft|create|make|send|begin|open|do)\s+(?:me\s+|up\s+)?(?:a\s+|an\s+)?"
     rf"(?:(?:new\s+)?(?P<noun>{_NOUN})\s+)?(?:in\s+mail\s+)?to\s+", re.I)
 # where the email ends and the next request starts: ", then ...", " and then ...", a sentence break
-_END = re.compile(r"\s*(?:,\s*(?:and\s+)?then\b|\s+and\s+then\b|[.;]\s+(?:then\s+)?|,\s*and\s+(?=(?:go|open|set|turn|"
-                  r"play|search|mute|close|quit|make|start)\b))\s*", re.I)
+# (", open calendar": after a comma, a request verb with its object starts the next request too)
+_END = re.compile(r"\s*(?:,\s*(?:and\s+)?then\b|\s+and\s+then\b|[.;]\s+(?:then\s+)?|,\s*(?:and\s+)?(?=(?:go|open|set|turn|"
+                  r"play|search|mute|unmute|close|quit|make|start|take|launch)\b\s+\w))\s*", re.I)
 _SUBJECT = re.compile(r"(?:,?\s*(?:and\s+)?(?:with\s+)?(?:the\s+|a\s+)?subject(?:\s+line)?(?:\s+of|\s+is|\s*:)?\s+"
                       r"|,?\s+(?:titled|called|entitled)\s+)", re.I)
 _BODY = re.compile(r"(?:,?\s*(?:and\s+)?(?:with\s+)?(?:the\s+|a\s+)?(?:message\s+)?(?:body|text)(?:\s+of|\s+is|\s*:)?\s+"

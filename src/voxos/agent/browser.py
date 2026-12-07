@@ -129,6 +129,8 @@ def _browser_step(text: str, ctx: Context | None) -> list[Action] | None:
         if pos:
             return [Action("switch_tab", {"query": pos.lower()}, why=why)]
         name = re.sub(r"^(?:the|my)\s+", "", (m.group("name") or "").strip(), flags=re.I)
+        if re.search(r"\b(?:and|then)\s+\w", name, re.I):
+            return None                    # "go back to the browser and open youtube.com in a new tab": two requests
         if name and name.lower() not in ("new", "a new", "another", "a"):
             return [Action("switch_tab", {"query": name}, why=why)]
         return None

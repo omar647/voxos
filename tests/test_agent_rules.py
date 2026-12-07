@@ -370,6 +370,8 @@ def test_close_it_or_quit_it_after_an_app_quits_that_app(rp):
     ("open safari, never mind, open notes", "open notes"), ("set the volume to 20 I mean 30", "set the volume to 30"),
     ("never mind", "never mind"), ("what I mean is nothing", "what I mean is nothing"),
     ("tell him I mean it", "tell him I mean it"), ("open Safari", "open Safari"),
+    ("set the volume to 70, no wait, 30, and open notes", "set the volume to 30, and open notes"),
+    ("quit slack I mean spotify and then open mail", "quit spotify and then open mail"),
 ])
 def test_spoken_corrections(said, meant):
     from voxos.agent.loop import apply_correction
