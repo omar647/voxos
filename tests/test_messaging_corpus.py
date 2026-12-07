@@ -24,7 +24,7 @@ CORPUS = [
     ("ask Sara if she's home yet", ("Sara", "Are you home yet?")),
     ("ask John if he wants to get lunch", ("John", "Do you want to get lunch?")),
     ("ask John if he'll be there", ("John", "Will you be there?")),
-    ("ask Will if I left my jacket at his place", ("Will", "Did I leave my jacket at your place?")),
+    ("ask Will if I left my jacket at his place", ("Will", "Did I leave my jacket at his place?")),  # first person: as said
     ("ask Sara if the meeting is still on", ("Sara", "Is the meeting still on?")),
     ("ask Will if we're still on for tonight", ("Will", "Are we still on for tonight?")),
     ("ask Rose if they're coming", ("Rose", "Are they coming?")),
@@ -78,9 +78,19 @@ CORPUS = [
     ("text Will that he's late", ("Will", "You're late")),
     ("tell Will he's late", ("Will", "You're late")),
     ("text Rose saying I love her", ("Rose", "I love her")),
-    ("tell Rose I love her", ("Rose", "I love you")),
-    ("tell John I'll call him later", ("John", "I'll call you later")),
-    ("tell Sara I have her keys", ("Sara", "I have your keys")),
+    ("tell Rose I love her", ("Rose", "I love her")),                       # first person: pronouns as said
+    ("tell John I'll call him later", ("John", "I'll call him later")),
+    ("tell Sara I have her keys", ("Sara", "I have her keys")),
+    ("tell Sara I saw him at the gym", ("Sara", "I saw him at the gym")),
+    ("tell John I saw her", ("John", "I saw her")),
+    ("text Arsalan I miss him", ("Arsalan", "I miss him")),
+    ("tell Will we met her yesterday", ("Will", "We met her yesterday")),
+    ("tell Mark he left his keys", ("Mark", "You left your keys")),        # about the recipient: "his" is theirs
+    ("tell Mark that he left his keys at my place", ("Mark", "You left your keys at my place")),
+    ("ask Will if he left his jacket here", ("Will", "Did you leave your jacket here?")),
+    ("ask Sara if I can borrow his car", ("Sara", "Can I borrow his car?")),
+    ("remind Sara that I need his car back", ("Sara", "Reminder: I need his car back")),
+    ("tell mom she should call her sister", ("mom", "You should call your sister")),
     ("tell dad I saw her yesterday", ("dad", "I saw her yesterday")),         # dad + "her": someone else
     ("tell mom I miss him", ("mom", "I miss him")),
     ("send Mark a text saying see you soon", ("Mark", "see you soon")),

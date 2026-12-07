@@ -145,7 +145,9 @@ def _object_genders(to: str, subject: str | None = None) -> set[str]:
 
 
 def objects_to_you(text: str, genders: set[str]) -> str:
-    """'I'll call him later' -> "I'll call you later"; 'I have her keys' -> 'I have your keys'."""
+    """'he left his keys' -> 'he left your keys' (used once the recipient is the subject: 'You left your keys');
+    'pick her up' -> 'pick you up'. Only for messages about the recipient: a first-person message keeps its
+    third-person pronouns ('tell Sara I saw him' -> 'I saw him': "him" is someone else)."""
     if "m" in genders:
         text = re.sub(r"\bhimself\b", "yourself", text, flags=re.I)
         text = re.sub(r"\bhis\b", "your", text, flags=re.I)
@@ -264,7 +266,9 @@ def _invert(clause: str, to: str) -> str | None:
         subj = "I"
     if subj.lower() in _SUBJECTS:          # "the keys are" keeps its own agreement
         aux = _agree(aux, subj)
-    tail = objects_to_you(" ".join(rest), _object_genders(to, mapped))
+    tail = " ".join(rest)
+    if mapped:                             # "if he left his keys": the recipient is the subject
+        tail = objects_to_you(tail, _object_genders(to, mapped))
     return " ".join(x for x in (aux, subj, tail) if x)
 
 
@@ -294,7 +298,7 @@ def _question(body: str, to: str) -> str:
         tail = objects_to_you(" ".join(toks[2:]), _object_genders(to, toks[1].lower()))
         out = " ".join(x for x in (_agree(lead, "you"), "you", tail) if x)
     if out is None:
-        out = objects_to_you(body, _object_genders(to))
+        out = body
     return _cap(out.rstrip("?. ")) + "?"
 
 
@@ -316,7 +320,7 @@ def _reported(body: str, to: str) -> str:
         out = to_second_person(body, to)
         if out != body:
             return out
-    return _cap(objects_to_you(body, _object_genders(to)))
+    return _cap(body)                      # "I saw him at the gym": as said, "him" is someone else
 
 
 def _reminder(body: str, to: str, sep: str) -> str:
@@ -330,8 +334,6 @@ def _reminder(body: str, to: str, sep: str) -> str:
     said = to_second_person(body, to) if about_recipient(to, body) else body
     if said != body:
         said = said[:1].lower() + said[1:]
-    else:
-        said = objects_to_you(body, _object_genders(to))
     return "Reminder: " + said
 
 
