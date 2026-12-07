@@ -18,20 +18,35 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set, what's left (39 tasks, qwen2.5:7b; `bench --planner ollama --file data/benchmark_hard.jsonl`):**
-   a contact form missing a required field (the 7B fills it from another value instead of asking: a guard for an
-   email address put into a field not labelled for one would help), "open my project" with several projects
-   (picks one instead of asking), clarify turns that end with "no answer" / a declined read-back under load, and
-   "open the second one" after a find whose question went unanswered. Run-to-run spread is about 3 tasks.
-5. **"go to X" with the browser open opens a new tab** (Sim and `open URL` on the Mac), so "go back" after it has
+4. **Hard set: 39/39 at da108f5** (qwen2.5:7b, seed 0; 34/39 at fc95e31 in 3 of 3 runs). It needs new, harder
+   tasks: from the weakest live behaviours (replies after a declined step, long chains under load, p95 23 s per
+   turn). Judge changes with `--repeat N` / `--baseline before.json` (docs/LLM_BAKEOFF.md).
+5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
+   open the report / search for it with a question, create a file with text in a folder, a page read back) or is
+   the pending "missing app -> website" decision (zoom).
+6. **"go to X" with the browser open opens a new tab** (Sim and `open URL` on the Mac), so "go back" after it has
    no page to go back to. A person would type X into the current tab's address bar. Doing that changes what
    "go to" does everywhere: the user's call.
-6. **Messaging, the rest.** "ask X for Y", "tell X about Y", questions with noun subjects and regular past tense
-   ("ask X if the package arrived"); group chats named without "group"/"chat".
+7. **Messaging, the rest.** Phrasings not in tests/test_messaging_corpus.py yet: collect them from session logs
+   and the voice harness ("ask X for Y" now sends "Can I get Y?": check it reads right to the user). A spoken
+   question is sent without a "?" ("text Will will you be home" -> "will you be home"), as the corpus has it;
+   adding one is the user's call.
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Clarify instead of guessing (hard set 34/39 -> 39/39): a required form field the user didn't give is
+  asked for once and filled, then the form is sent (no answer: nothing sent); "text him ..." goes to the person
+  texted last or asks "Who should I text?"; an email address said whole doesn't lend words to other fields; a
+  folder isn't named by "terminal"; "q4 report" finds report-q4.pdf; a known folder with a made-up parent.
+- `bench --repeat N` / `--baseline` and seed 0: per-task pass counts; the hard set is now the same every run.
+- Replies name fields and buttons ("clicked New Message and filled in To, Subject and Message Body").
+- LLM guard: a tab never said isn't closed ("close it" after "open safari" quits Safari).
+- Rules as said: mute / unmute are the mute switch, "quit X and Y" quits both, a note's body without "the body" and
+  to the end of its clause, an email address is never opened as a page, misrouted clauses (start_claude without
+  "claude", "create a file" as find) go to the LLM, "email it to X" after a note.
+- Messaging: "ask X for Y", "ask X if the package arrived" (has / have), "tell X about Y" asks what to say, group
+  chats said by their name ("text the family ...").
 - Browser references: tabs by position ("close the first one", "the other tab", "the second tab", "that tab",
   "the youtube tab"), Back / Forward / Reload (browser_nav), "open the wikipedia result"; closing a tab never quits
   the browser (rules, literal pre-pass, and a guard on LLM quit_app). 4 hard-set tasks added.

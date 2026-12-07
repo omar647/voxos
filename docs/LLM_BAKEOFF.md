@@ -19,3 +19,21 @@ Update 2026-12-06: after plan coverage against the router's clauses, terminal co
 references resolved in the context, refused guessed click paths and a 45 s timeout, qwen2.5:7b passes 61/61 on the
 same tasks (chain 26/26, reference 16/16, recovery 10/10, ui 9/9; mean 6.1 s, p95 14.7 s per turn). Before:
 52/61 on 2026-12-06 (chain 20/26).
+
+## Judging a change (bench --repeat)
+
+The planner runs at temperature 0 with seed 0. One run can still differ from another when a planning call times
+out under memory pressure, so judge LLM changes on per-task pass counts, not one total:
+
+    ./voxos bench --planner ollama --file data/benchmark_hard.jsonl --repeat 3 --no-write --json before.json
+    # ... the change ...
+    ./voxos bench --planner ollama --file data/benchmark_hard.jsonl --repeat 3 --no-write --baseline before.json
+
+`--repeat N` reports the passes per run and the tasks passed every run / never / in some runs; `--baseline`
+lists the tasks whose pass rate moved. With seed 0 the hard set at fc95e31 passed 34, 34, 34 (the same five tasks
+failed in every run), so the earlier ~3-task spread came from timeouts, not sampling. After the clarify fixes (2209491, da108f5):
+37/39 in 2 of 2 runs, then 39/39; `--baseline` named the five tasks that moved, and nothing else.
+
+Update 2026-12-07: the 61 LLM-only tasks at 09d3570 were 59/61 (chain-flagship: a planning timeout under memory
+pressure; ref-close-it: close_tab for "close it" after "open safari"); at 024860f 61/61 (mean 4.8 s, p95 13.6 s
+per turn).
