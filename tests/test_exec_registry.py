@@ -735,3 +735,35 @@ def test_closest_labels_rank_by_shared_words():
     labels = ["H100 news", "B200 index", "H100 80GB SXM5 NEOCLOUD on-demand index", "Pricing"]
     assert _closest_labels("h100 index tab", labels) == ["H100 80GB SXM5 NEOCLOUD on-demand index", "H100 news",
                                                           "B200 index"]
+
+
+# ------------------------------------------------------------------ Mac review: paths the simulator forgave
+def test_open_file_spells_out_home_for_a_real_shell():
+    r, b = reg()
+    sent = []
+    b.run_shell = lambda cmd, cwd=None, timeout_s=30: (sent.append(cmd), __import__(
+        "voxos.executors.base", fromlist=["ShellResult"]).ShellResult(cmd, 0, "", ""))[1]
+    assert run(r, "open_file", path="~/Documents/my plan.pdf").ok
+    assert run(r, "open_file", path="-a Calculator").ok
+    assert sent == [f"open '{H}/Documents/my plan.pdf'", "open './-a Calculator'"]
+
+
+def test_opening_a_program_without_an_extension_is_confirmed():
+    r, b = reg(confirm=lambda *a: False)
+    b.files[f"{H}/bin/tool"] = "x"
+    b.is_executable = lambda p: p == f"{H}/bin/tool"
+    assert run(r, "open_file", path="~/bin/tool").skipped
+    for ext in ("dmg", "mobileconfig", "webloc"):
+        b.files[f"{H}/Downloads/x.{ext}"] = "x"
+        assert run(r, "open_file", path=f"{H}/Downloads/x.{ext}").skipped
+
+
+def test_browser_nav_never_presses_keys_when_the_browser_stays_behind():
+    r, b = reg()
+    b.open_url("https://github.com")
+    b.open_app("Notes")
+    b.focus_app = lambda name: None                 # the browser doesn't come forward
+    before = list(b.snapshot().get("keys", []))
+    res = run(r, "browser_nav", action="reload")
+    assert not res.ok and "didn't come to the front" in res.error
+    assert b.snapshot().get("keys", []) == before and b.snapshot()["browser"]["reloads"] == 0

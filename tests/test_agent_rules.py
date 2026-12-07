@@ -326,6 +326,9 @@ def test_mac_close_tab_uses_the_browser_not_keys():
         def running_apps(self):
             return ["Antigravity IDE", "Google Chrome", "Safari"]      # the editor is in front
 
+        def frontmost_app(self):
+            return "Antigravity IDE"
+
         def _resolve(self, name):
             return name
 

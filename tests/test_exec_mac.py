@@ -572,3 +572,74 @@ def test_switch_tab_by_address_picks_that_tab_in_its_window():
     assert "set active tab index of window 1 to 3" in sent[-1]
     with pytest.raises(BackendError):
         m.switch_tab("youtube")
+
+
+# ------------------------------------------------------------------ review of the Mac paths only tested on Sim
+def _mac_tree(*children):
+    m, _, _ = make_mac()
+    m.ax.root = El("AXApplication", "Mail", children=[El("AXWindow", "Main", children=list(children))])
+    return m
+
+
+def test_untitled_switches_fields_and_rows_take_the_text_beside_them():
+    caption = El("AXStaticText", "", "Bluetooth")
+    field = El("AXTextField", "")
+    field.attrs["AXTitleUIElement"] = caption
+    m = _mac_tree(El("AXGroup", "", children=[El("AXStaticText", "", "Wi-Fi"), El("AXCheckBox", "", 1,
+                                                                                    subrole="AXSwitch")]),
+                  El("AXRow", "", children=[El("AXCell", "", children=[El("AXStaticText", "", "Appearance")])]),
+                  field)
+    win = m.ui_tree("Mail").children[0]
+    assert win.children[0].children[1].label == "Wi-Fi" and win.children[0].children[1].value == "1"
+    assert win.children[1].label == "Appearance"
+    assert win.children[2].label == "Bluetooth"
+
+
+def test_a_group_with_several_texts_names_nothing():
+    m = _mac_tree(El("AXGroup", "", children=[El("AXStaticText", "", "a"), El("AXStaticText", "", "b"),
+                                              El("AXCheckBox", "", 0)]))
+    assert m.ui_tree("Mail").children[0].children[0].children[2].label == ""
+
+
+def test_a_sheet_over_the_window_is_reported_and_its_own_buttons_still_press():
+    m = _mac_tree(El("AXButton", "Send"),
+                  El("AXSheet", "", children=[El("AXStaticText", "", "Save changes?"), El("AXButton", "Cancel"),
+                                              El("AXButton", "Don't Save")]))
+    m.ui_tree("Mail")
+    with pytest.raises(BackendError, match=r"^Mail has a dialog open: 'Save changes\?' with buttons 'Cancel', "
+                                           r"\"Don't Save\"; answer it first"):
+        m.press("Mail", "0/0")
+    m.press("Mail", "0/1/1")                      # Cancel, in the sheet
+    from voxos.agent.loop import _DIALOG
+    try:
+        m.ui_tree("Mail")
+        m.set_value("Mail", "0/0", "x")
+    except BackendError as e:
+        assert _DIALOG.search(str(e)).group("app") == "Mail"     # the agent's cautious answer reads it
+
+
+def test_a_row_that_cant_be_pressed_is_selected_not_just_focused():
+    m = _mac_tree(El("AXRow", "Wi-Fi"))
+    m.ui_tree("Mail")
+    m.ax.AXUIElementPerformAction = lambda el, a: -25205
+    m.press("Mail", "0/0")
+    row = m.ax.root.attrs["AXChildren"][0].attrs["AXChildren"][0]
+    assert row.set == {"AXSelected": True}
+
+
+def test_close_tab_closes_in_the_browser_in_front():
+    m, sent = _tab_mac({"Safari": "", "Google Chrome": ""}, front="Google Chrome")
+    m.close_tab()
+    assert sent[-1] == 'tell application "Google Chrome" to close active tab of front window'
+
+
+def test_note_scripts_skip_recently_deleted_and_mute_says_muted():
+    from voxos.executors.mac import add_to_note_script, rename_note_script
+    for s in (add_to_note_script("a", "b"), rename_note_script("a", "b")):
+        assert 'name of container of x is not "Recently Deleted"' in s and "item 1 of found" not in s
+    m, _, _ = make_mac()
+    seen = []
+    m.run_applescript = seen.append
+    m.set_muted(True)
+    m.set_muted(False)
+    assert seen == ["set volume with output muted", "set volume without output muted"]

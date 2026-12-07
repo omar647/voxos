@@ -131,6 +131,22 @@ arithmetic expressions only). Unknown commands exit 127; `cd` does not persist b
 - `run_shell`: `/bin/zsh -c` with cwd and timeout. `screencapture -x`, `mdfind -name`, `say -f -` (text on stdin,
   so a leading `-` is never an option), `open <url>`. Every subprocess has a timeout; failures raise BackendError.
 
+- Labels: an untitled field / switch takes its `AXTitleUIElement` text, or the one text beside it in its group
+  (System Settings switch rows); an untitled row or cell takes its first text (the Settings sidebar). A row that
+  can't be pressed is selected (`AXSelected`) before it is focused. A sheet over the window makes `press` /
+  `set_value` behind it raise "<app> has a dialog open: ... with buttons ...; answer it first", as the Sim does.
+- Tabs: `list_tabs` asks each running browser (Safari, Chromium family) for window, index, URL, title;
+  `switch_tab` picks from it (an exact address first, then all words), `close_tab` without an app closes in the
+  browser in front. `browser_nav` (Cmd+[ / Cmd+] / Cmd+R) presses nothing if the browser didn't come forward.
+- `open_file` spells out `~` (a quoted `~` isn't expanded by zsh), never passes a path that reads as an option,
+  and opening a program (an executable file, .app/.command/.dmg/.mobileconfig/...) is confirmed.
+
+**Only verifiable live** (compile-checked, unit-tested on generated scripts, never run): whether System Settings
+switches (Wi-Fi, Bluetooth) and Appearance options expose labels the above finds and react to AXPress; whether
+selecting a sidebar row opens its pane; whether AXValue on web form fields reaches React-style pages (`fill_form`);
+Cmd+[ inside a focused web text field (it may indent instead of going back); Notes `set name of` for a title the
+`<h1>` swap didn't find; Safari's `set index of window` bringing that window to `front window` before close_tab.
+
 ### macOS permissions
 
 | Permission | Needed for | Where |

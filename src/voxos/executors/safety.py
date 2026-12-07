@@ -739,8 +739,12 @@ class SafetyPolicy:
         if t == "open_file":
             p = str(a.get("path", "")).rstrip("/")
             if re.search(r"\.(?:app|command|sh|zsh|bash|tool|pkg|mpkg|terminal|workflow|scpt|applescript|"
-                         r"jar|py|rb|pl)$", p, re.I):
+                         r"jar|py|rb|pl|scptd|action|dmg|mobileconfig|configprofile|prefpane|kext|osax|saver|"
+                         r"webloc|inetloc|fileloc)$", p, re.I):
                 return _mx(base, (Risk.DANGEROUS, f"opening {p.rsplit('/', 1)[-1]} runs code"))
+            if hint.get("executable"):
+                # a program without a telling extension: "open" runs it in Terminal
+                return _mx(base, (Risk.DANGEROUS, f"{p.rsplit('/', 1)[-1]} is a program; opening it runs it"))
             return base
         if t == "click":
             label = str(hint.get("label") or "")

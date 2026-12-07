@@ -56,6 +56,29 @@ AX_ROLES = {
     "AXBrowser": "browser", "AXLayoutArea": "layout_area", "AXLayoutItem": "layout_item", "AXUnknown": "unknown",
 }
 
+# roles whose name is often a text beside them rather than their own title
+_LABELLED_BY = frozenset({"text_field", "text_area", "combo_box", "secure_text_field", "checkbox", "radio", "popup",
+                          "slider"})
+
+
+def _label_from_text(node: UINode) -> None:
+    """Names from the text a person reads: a sidebar row / cell without a title is named by its first text (System
+    Settings' "Wi-Fi" row), and the one untitled switch or field in a group with one text is named by that text
+    (a System Settings switch row: [text "Wi-Fi", switch])."""
+    if not node.label and node.role in ("row", "cell", "layout_item"):
+        stack = list(node.children)
+        while stack:
+            k = stack.pop(0)
+            if k.role == "static_text" and (k.value or k.label).strip():
+                node.label = (k.value or k.label).strip()[:200]
+                break
+            stack[:0] = k.children
+    texts = [k for k in node.children if k.role == "static_text" and (k.value or k.label).strip()]
+    bare = [k for k in node.children if k.role in _LABELLED_BY and not k.label]
+    if len(texts) == 1 and len(bare) == 1:
+        bare[0].label = (texts[0].value or texts[0].label).strip()[:200]
+
+
 MEDIA_VERBS = {"play": "play", "pause": "pause", "next": "next track", "previous": "previous track"}
 PROJECT_ROOTS = ("", "Desktop", "Documents", "Projects", "projects", "code", "Code", "src", "dev", "Developer",
                  "repos", "git", "work")
@@ -121,13 +144,23 @@ def note_script(title: str, body: str) -> str:
             "end tell")
 
 
+# the first of the notes found that isn't in Recently Deleted ("notes whose name is" lists those too)
+_LIVE_NOTE = ('    set n to missing value\n'
+              '    repeat with x in found\n'
+              '        if name of container of x is not "Recently Deleted" then\n'
+              '            set n to contents of x\n'
+              '            exit repeat\n'
+              '        end if\n'
+              '    end repeat\n'
+              '    if n is missing value then return "missing"\n')
+
+
 def add_to_note_script(title: str, text: str) -> str:
     """Append lines to the newest note named title (the HTML body keeps one <div> per line)."""
     extra = "".join(f"<div>{html.escape(line) or '<br>'}</div>" for line in text.split("\n"))
     return ('tell application "Notes"\n'
             f"    set found to (notes whose name is {applescript_quote(title)})\n"
-            '    if (count of found) is 0 then return "missing"\n'
-            "    set n to item 1 of found\n"
+            + _LIVE_NOTE +
             f"    set body of n to (body of n) & {applescript_quote(extra)}\n"
             '    return "ok"\n'
             "end tell")
@@ -140,8 +173,7 @@ def rename_note_script(title: str, new_title: str) -> str:
     new_h1 = "<h1>" + html.escape(new_title) + "</h1>"
     return ('tell application "Notes"\n'
             f"    set found to (notes whose name is {applescript_quote(title)})\n"
-            '    if (count of found) is 0 then return "missing"\n'
-            "    set n to item 1 of found\n"
+            + _LIVE_NOTE +
             "    set b to body of n\n"
             f"    if b contains {applescript_quote(old_h1)} then\n"
             "        set AppleScript's text item delimiters to " + applescript_quote(old_h1) + "\n"
@@ -285,6 +317,7 @@ class MacBackend:
         self._installed: list[str] | None = None
         self._app_paths: dict[str, str] = {}
         self._cache: dict[str, dict[str, Any]] = {}     # app -> {path: AXUIElement}
+        self._roots: dict[str, UINode] = {}              # app -> the tree those paths came from
 
     def _expand(self, p: str) -> str:
         p = str(p)
@@ -485,6 +518,11 @@ class MacBackend:
                 if v:
                     label = str(v)
                     break
+            if not label and role in _LABELLED_BY:
+                # a field or switch named by a text beside it (System Settings, web forms): AXTitleUIElement
+                t = self._attr(el, "AXTitleUIElement")
+                if t is not None:
+                    label = str(self._attr(t, "AXValue") or self._attr(t, "AXTitle") or "")
             value = self._attr(el, "AXValue")
             value = "" if value is None or role == "secure_text_field" else str(value)
             enabled = self._attr(el, "AXEnabled")
@@ -497,11 +535,13 @@ class MacBackend:
                     if count[0] >= MAX_AX_NODES:
                         break
                     node.children.append(build(k, f"{path}/{i}" if path else str(i), depth + 1))
+            _label_from_text(node)
             return node
 
         tree = build(root_el, "", 0)
         tree.label = tree.label or name
         self._cache[name] = mapping
+        self._roots[name] = tree
         return tree
 
     def _element(self, app: str, path: str):
@@ -534,8 +574,28 @@ class MacBackend:
             pass
         return None
 
+    def _dialog_in_the_way(self, app: str, path: str) -> None:
+        """A sheet open over the window (Save?, "Welcome to Mail"): pressing or typing behind it does nothing or
+        the wrong thing. Raise the error the agent answers cautiously ("<app> has a dialog open: ... with buttons
+        ...; answer it first"), unless the element is in that sheet."""
+        name = self._resolve(app)
+        root = self._roots.get(name)
+        if root is None:
+            return
+        for sheet in (n for n in root.walk() if n.role in ("sheet", "dialog") and n.path):
+            if str(path) == sheet.path or str(path).startswith(sheet.path + "/"):
+                return
+            buttons = [n.label for n in sheet.walk() if n.role == "button" and n.label]
+            if not buttons:
+                continue
+            title = sheet.label or next((n.value or n.label for n in sheet.walk()
+                                         if n.role == "static_text" and (n.value or n.label)), "")
+            raise BackendError(f"{name} has a dialog open: {title!r} with buttons "
+                               f"{', '.join(repr(b) for b in dict.fromkeys(buttons))}; answer it first")
+
     def press(self, app: str, path: str) -> None:
         el = self._element(app, path)
+        self._dialog_in_the_way(app, path)
         actions = self._actions(el)
         if actions and "AXPress" not in actions:
             # Chrome's web links offer only AXShowMenu / AXScrollToVisible, and "pressing" them anyway reports success
@@ -552,14 +612,17 @@ class MacBackend:
             return
         err = self.ax.AXUIElementPerformAction(el, "AXPress")
         if err != 0:
-            # text fields and rows often don't support AXPress: focus / select them instead
-            if self.ax.AXUIElementSetAttributeValue(el, "AXFocused", True) != 0 and \
-                    self.ax.AXUIElementSetAttributeValue(el, "AXSelected", True) != 0:
+            # text fields and rows often don't support AXPress: focus / select them instead. A row (System
+            # Settings' sidebar) is selected first: focusing it "works" and leaves the pane as it was.
+            order = ("AXSelected", "AXFocused") if str(self._attr(el, "AXRole") or "") in (
+                "AXRow", "AXCell", "AXOutlineRow") else ("AXFocused", "AXSelected")
+            if all(self.ax.AXUIElementSetAttributeValue(el, a, True) != 0 for a in order):
                 raise BackendError(f"could not press element {path!r} (AX error {err})")
         self._cache.pop(self._resolve(app), None)
 
     def set_value(self, app: str, path: str, value: str) -> None:
         el = self._element(app, path)
+        self._dialog_in_the_way(app, path)
         self.ax.AXUIElementSetAttributeValue(el, "AXFocused", True)
         err = self.ax.AXUIElementSetAttributeValue(el, "AXValue", str(value))
         if err != 0:
@@ -805,7 +868,10 @@ class MacBackend:
         """Close only the active tab of the browser (named, else the one used most recently). Live bug: Cmd+W went
         to whatever app was in front (the editor), not the browser that had the tab."""
         browsers = (*self._TAB_SCRIPTS, *self._CHROMIUM)
-        target = self._resolve(app) if app else next((a for a in self.running_apps() if a in browsers), None)
+        front = None if app else self.frontmost_app()
+        # the browser in front ("close this tab" in Chrome with Safari open too), else the first one running
+        target = self._resolve(app) if app else front if front in browsers else next(
+            (a for a in self.running_apps() if a in browsers), None)
         if target is None:
             raise BackendError("no browser is open")
         if target in self._TAB_SCRIPTS:
@@ -893,6 +959,11 @@ class MacBackend:
         if not os.path.isabs(p):
             p = os.path.join(self._expand(cwd) if cwd else self.home, p)
         return self._exists(p)
+
+    def is_executable(self, path: str) -> bool:
+        """A file (not a folder) the user may run: "open" on it runs it in Terminal instead of showing it."""
+        p = self._expand(path)
+        return os.path.isfile(p) and os.access(p, os.X_OK)
 
     def resolve_dir(self, path: str | None) -> str:
         if not path:

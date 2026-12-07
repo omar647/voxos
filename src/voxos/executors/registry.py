@@ -411,6 +411,13 @@ class ToolRegistry:
                 hint.update(focused_role=fe.role, focused_label=fe.label, pending_input=fe.value)
                 if fe.role == "secure_text_field":
                     hint["secret"] = True
+        elif tool == "open_file" and not self.dry_run:
+            check = getattr(b, "is_executable", None)
+            if check is not None:
+                try:
+                    hint["executable"] = bool(check(self._home_path(args["path"])))
+                except Exception:
+                    pass
         elif tool == "click_text":
             hint.update(label=args["target"], role="screen target")
             if not self.dry_run:
@@ -708,6 +715,10 @@ class ToolRegistry:
         browsers = [a for a in running if a in BROWSER_APPS]
         turn = getattr(self, "_turn_app", None)
         front = b.frontmost_app()
+        if app:     # "chrome" is Google Chrome: the name the frontmost check sees
+            low = str(app).strip().lower()
+            app = next((a for a in browsers if a.lower() == low), None) or \
+                next((a for a in browsers if low in a.lower()), None) or app
         browser = (app if app else turn if turn in browsers else front if front in browsers
                    else browsers[0] if browsers else None)
         if browser is None:
@@ -718,6 +729,9 @@ class ToolRegistry:
                 if b.frontmost_app() == browser:
                     break
                 time.sleep(0.1)
+            else:
+                # the keys go to whatever is in front: never into another app (Cmd+R reloads an editor's file)
+                raise BackendError(f"{browser} didn't come to the front, so I didn't press {act}")
         self._turn_app = browser
         b.key_combo(keys)
         return f"{'reloaded the page' if act == 'reload' else 'went ' + act} in {browser}"
@@ -784,8 +798,21 @@ class ToolRegistry:
         who = self._need("send_message")(str(to), str(text))
         return f"sent {text!r} to {who}"
 
+    def _home_path(self, path: str) -> str:
+        """~ and $HOME spelled out: a quoted '~/x' isn't expanded by a real shell (the simulator expanded it, so
+        open_file '~/Documents/x.pdf' worked there and failed on the Mac)."""
+        p, home = str(path).strip(), getattr(self.backend, "home", None)
+        if home and (p == "~" or p.startswith("~/")):
+            p = home + p[1:]
+        if home:
+            p = p.replace("${HOME}", home).replace("$HOME", home)
+        return p
+
     def _t_open_file(self, path: str) -> str:
-        r = self.backend.run_shell("open " + shlex.quote(str(path)), timeout_s=self.shell_timeout_s)
+        p = self._home_path(path)
+        if p.startswith("-"):
+            p = "./" + p                    # never read as an option of open
+        r = self.backend.run_shell("open " + shlex.quote(p), timeout_s=self.shell_timeout_s)
         if r.exit_code != 0:
             raise BackendError((r.stderr or r.stdout).strip() or f"could not open {path}")
         return f"opened {path}"
