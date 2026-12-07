@@ -75,3 +75,20 @@ def test_read_only_turn_still_reads_and_answers():
 ])
 def test_read_only_detection(u, ro):
     assert is_read_only_request(u) is ro
+
+
+def test_an_element_path_id_from_read_ui_is_not_screen_text():
+    from voxos.core.types import Action, StepResult
+    from voxos.learn.guard import InjectionGuard
+    g = InjectionGuard()
+    g.start_turn("go to example.com/contact and put Jane in the name field")
+    g.observe(StepResult(Action("read_ui", {"app": "Safari"}), True, output="[0/2/1] text_field 'Name'\n[0/2/2] text_field"))
+    assert g.check(Action("set_field", {"app": "Safari", "path": "0/2/1", "value": "Jane"})).decision == "allow"
+    assert g.check(Action("set_field", {"app": "Safari", "path": "0/2/1", "value": "0/2/2"})).decision == "confirm"
+
+
+def test_read_then_go_somewhere_is_not_a_read_only_turn():
+    from voxos.learn.guard import is_read_only_request
+    assert not is_read_only_request("read what's in notes and then go to github.com")
+    assert not is_read_only_request("check my mail, then search for flights")
+    assert is_read_only_request("read what's in notes")

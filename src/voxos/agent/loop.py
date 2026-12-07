@@ -44,6 +44,9 @@ _CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|s
 
 _WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
                       r"(?:(?:to|text|tell)\s+)?(?P<rest>\S.*)$", re.I)
+_IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\s,]+)*(?:run|type|enter|do)\s+(?P<cmd>.+?)"
+                               r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
+                               r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$", re.I)
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
@@ -438,6 +441,7 @@ class Agent:
         done_summary: str | None = None
         cancelled = limit_hit = stuck = False
         done_sigs: set = set()
+        refused: set = set()                # steps the user declined or the policy refused, this turn
         asked: dict[str, int] = {}
         failures: dict[str, int] = {}
         observed: dict[str, int] = {}       # observing step -> when it last ran (a step count)
@@ -483,6 +487,9 @@ class Agent:
                     stuck = True
                     break
                 spec = TOOLS.get(action.tool)
+                if sig in refused:
+                    repeats += 1                   # declined or refused once this turn: never asked again (live:
+                    continue                       # the same four declined set_fields replanned 13 times, 100 s)
                 if sig in prior_sigs and not (spec is not None and spec.observes):
                     repeats += 1                   # an earlier plan already did exactly this: skip it
                     continue
@@ -504,6 +511,7 @@ class Agent:
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
                          self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
+                         self._claude_unsaid(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
                 step = StepResult(action, False, error=guess) if guess else self._execute(action)
@@ -526,6 +534,7 @@ class Agent:
                     done_summary, finished = getattr(self, "_unsent", None) or "Okay, never mind.", True
                     break
                 if step.skipped:
+                    refused.add(sig)
                     continue
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
@@ -803,11 +812,27 @@ class Agent:
             return answer
         return self._execute(failed.action)
 
+    @staticmethod
+    def _claude_unsaid(action: Action, text: str) -> str | None:
+        """A Claude Code session the user never asked for: live in the bench, 'commit everything and push it' went to
+        start_claude with that as the prompt, so the push happened out of sight and was never confirmed."""
+        if action.tool != "start_claude" or re.search(r"\b(?:claude|cloud|clawed|clod|claud)\b", text or "", re.I):
+            return None
+        return ("start_claude: the user didn't ask for Claude; do what they said yourself, step by step (run_shell or "
+                "new_terminal with the command, e.g. git commit / git push)")
+
     def _unsaid_level(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """'set the volume' with no level: the 7B picked 40. A level is the user's number or a word for one
         ('max', 'half', 'quiet'); with neither, ask for it."""
-        if action.tool != "set_volume" or "level" not in (action.args or {}):
+        g = action.args or {}
+        if action.tool != "set_volume" or ("level" not in g and "delta" not in g):
             return None
+        if "delta" in g and "level" not in g:
+            said = " ".join([text] + [str(s.output) for s in steps if s.action.tool == "ask_user" and s.ok])
+            if re.search(r"\b(?:up|down|louder|quieter|softer|lower|raise|increase|decrease|reduce|bump|boost|crank\w*|"
+                         r"turn\w*|more|less|bit|little|lot|too)\b|\d", said, re.I):
+                return None
+            return "set_volume: the user didn't say up or down; ask_user what volume (one short question)"
         said = " ".join([text] + [str(s.output) for s in steps if s.action.tool == "ask_user" and s.ok])
         if re.search(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|"
                      r"seventy|eighty|ninety|hundred|max\w*|min\w*|full|half|mute\w*|silen\w*|off|quiet\w*|low\w*|"
@@ -1031,6 +1056,13 @@ class Agent:
                     -len(self.context.last_list) <= n < len(self.context.last_list):
                 # "open the second one" after a find: that file, from the list the user was given
                 return [Action("open_file", {"path": self.context.last_list[n]}, why=text.strip())]
+        typed = _IN_THAT_TERMINAL.match(text.strip())
+        if typed and any(e.kind == "terminal" for e in getattr(self.context, "entities", []) or []):
+            # "run git status in that terminal": typed into the terminal that's open, where the user sees it
+            cmd = typed.group("cmd").strip().strip('"')
+            return [Action("focus_app", {"name": "Terminal"}, why=text.strip()),
+                    Action("type_text", {"text": cmd}, why=text.strip()),
+                    Action("press_keys", {"keys": "return"}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
                reply_steps(text, mail) or settings_steps(text))
         if nav is not None:

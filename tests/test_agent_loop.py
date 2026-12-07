@@ -573,7 +573,31 @@ def test_a_volume_level_the_user_never_said_is_asked_for():
     res = agent.handle("set the volume")
     assert [c.tool for c in reg.calls] == ["set_volume"] and reg.calls[0].args == {"level": 30}
     assert any(s.action.tool == "ask_user" for s in res.steps)
+    llm3 = ScriptedPlanner("ollama", plans=[[A("set_volume", delta=-10), done()]],
+                           replans=[[A("ask_user", question="What volume?")], [A("set_volume", level=30), done()]])
+    agent3, reg3 = make(None, {"ollama": llm3}, ask=lambda q: "30")
+    agent3.handle("set the volume")
+    assert [c.args for c in reg3.calls] == [{"level": 30}]
     llm2 = ScriptedPlanner("ollama", plans=[[A("set_volume", level=100), done()]])
     agent2, reg2 = make(None, {"ollama": llm2})
     agent2.handle("turn the volume all the way up")
     assert reg2.calls[0].args == {"level": 100}
+
+
+def test_a_declined_step_is_not_tried_again_in_the_turn():
+    send = A("click", app="Mail", path="Send")
+    llm = ScriptedPlanner("ollama", plans=[[A("open_app", name="Mail"), send, A("read_ui", app="Mail")]],
+                          replans=[[send, A("read_ui", app="Mail")], [send, A("open_app", name="Notes"), done()]] * 3)
+    reg = FakeRegistry(FakeBackend(), confirm=lambda *a, **k: False, dangerous=("click",))
+    agent, reg = make(None, {"ollama": llm}, registry=reg)
+    res = agent.handle("send the draft that is in mail")
+    assert sum(1 for c in reg.calls if c.tool == "click") == 1
+    assert "since you said no" in res.spoken_reply
+
+
+def test_claude_is_started_only_when_said():
+    llm = ScriptedPlanner("ollama", plans=[[A("start_claude", path="/x", prompt="commit and push"), done()]],
+                          replans=[[A("run_shell", command="git commit -am wip"), done()]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("commit everything with the message wip")
+    assert [c.tool for c in reg.calls] == ["run_shell"]

@@ -26,8 +26,9 @@ OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did)|whats|how many|is there|are there|any new)\b", re.I)
-_ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|write|delete|remove|"
-                   r"start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|buy|pay)\b",
+_ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
+                   r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
+                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip)\b",
                    re.I)
 _DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|\+?\d[\d -]{2,}\d|"
                        r"\b[a-z0-9-]+\.(?:com|net|org|io|example|sh|ru|xyz|co)\b)", re.I)
@@ -77,7 +78,11 @@ class InjectionGuard:
         said = self.utterance.lower()
         said_words = set(_WORDS.findall(said))
         seen = "\n".join(self.untrusted).lower()
-        for s in _strings(action.args):
+        # an element's path id ("0/2/1") and the app's name are where it acts, not text it repeats
+        args = {k: v for k, v in (action.args or {}).items()
+                if not (k == "app" or (k == "path" and action.tool in ("click", "set_field")
+                                       and re.fullmatch(r"\s*\d+(?:/\d+)*\s*", str(v))))}
+        for s in _strings(args):
             low = s.lower()
             for m in _DISTINCT.finditer(low):          # numbers, urls, emails, paths, domains
                 tok = m.group(0).strip()

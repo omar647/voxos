@@ -265,3 +265,12 @@ def test_a_model_call_that_never_answers_ends_at_the_deadline():
         raise AssertionError("no deadline")
     assert time.monotonic() - t < 2
     gate.set()
+
+
+def test_bracket_debris_after_the_actions_is_not_an_error():
+    from voxos.agent.ollama import parse_plan
+    acts, done, errors = parse_plan('{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}, '
+                                    '"done]: true}}]\'}{"], "done": true}')
+    assert [a.tool for a in acts] == ["open_app"] and errors == []
+    acts, done, errors = parse_plan('{"actions": ["open safari"], "done": true}')
+    assert errors

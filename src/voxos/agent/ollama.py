@@ -1,6 +1,8 @@
 """OllamaPlanner: a local LLM (qwen2.5:7b by default) planning in JSON. Fully offline.
 
-The model gets the tool catalogue in the system prompt and answers {"actions":[{"tool","args","why"}], "done": bool}.
+The model gets the tool catalogue in the system prompt and answers {"actions":[{"tool","args"}], "done": bool}.
+(No "why" per action: on a 7-step chain it was a fifth of the output tokens, and output is most of a call's time.
+An action's why is the user's request.)
 Output is parsed defensively (code fences, trailing commas, single quotes, alternative key names), validated against
 core/tools.py, and on problems retried once with the validation errors.
 """
@@ -23,7 +25,7 @@ from voxos.core.types import Action, Plan, RouterResult, StepResult
 
 OUTPUT_FORMAT = """\
 Answer with ONE JSON object and nothing else:
-{"actions": [{"tool": "<tool name>", "args": {...}, "why": "<short reason>"}], "done": <true|false>}
+{"actions": [{"tool": "<tool name>", "args": {...}}], "done": <true|false>}
 - "actions" are run in order. Use only the tools listed, with their argument names.
 - Set "done": true when these actions finish the whole request (no need to see their results first).
 - Set "done": false when you need to see a result first (read_ui, look, run_shell, find_files, list_apps,
@@ -34,10 +36,10 @@ Answer with ONE JSON object and nothing else:
 EXAMPLE = """\
 Example. Request: "open a terminal in my voxos folder, start claude there to fix the tests, then search for mlx docs
 and turn it down a bit"
-{"actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/me/code/voxos"}, "why": "terminal in voxos"},
- {"tool": "start_claude", "args": {"path": "/Users/me/code/voxos", "prompt": "fix the tests"}, "why": "claude in voxos"},
- {"tool": "web_search", "args": {"query": "mlx docs"}, "why": "search"},
- {"tool": "set_volume", "args": {"delta": -10}, "why": "turn it down"}], "done": true}
+{"actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/me/code/voxos"}},
+ {"tool": "start_claude", "args": {"path": "/Users/me/code/voxos", "prompt": "fix the tests"}},
+ {"tool": "web_search", "args": {"query": "mlx docs"}},
+ {"tool": "set_volume", "args": {"delta": -10}}], "done": true}
 
 Notes:
 - start_claude opens its own Terminal window; always give it the folder as "path" when the user names one, and
@@ -141,6 +143,9 @@ def loads_lenient(text: str) -> Any:
     raise PlannerError(f"could not parse JSON from model output: {text[:200]!r}")
 
 
+_DEBRIS = re.compile(r"[\s\W]*(?:(?:done|true|false|actions|tool|args|user|assistant)[\s\W]*)*")
+
+
 def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
     """-> (valid actions, done flag, validation errors). Raises PlannerError when there is no JSON at all."""
     data = loads_lenient(text)
@@ -161,6 +166,8 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
     actions, errors = [], []
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
+            if isinstance(item, str) and _DEBRIS.fullmatch(item):
+                continue            # bracket debris after the last action ('done]: true}}]'): not an action at all
             errors.append(f"action {item!r} is not an object")
             continue
         if "function" in item and isinstance(item["function"], dict):   # openai-style tool call
@@ -399,6 +406,7 @@ class OllamaPlanner:
                     actions, done, errors = actions2, done2, errors2
             except PlannerError:
                 pass
+        actions = [a if a.why else Action(a.tool, a.args, why=utterance[:200], id=a.id) for a in actions]
         actions = actions[: self.max_actions]
         if done and not any(a.tool == "done" for a in actions):
             actions.append(Action("done", {"summary": ""}, why="model marked the plan done"))

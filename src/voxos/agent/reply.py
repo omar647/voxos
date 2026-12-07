@@ -135,9 +135,9 @@ def _skipped_tail(skipped: list[StepResult]) -> str:
     if blocked:
         why = re.sub(r"^(?:blocked(?: by safety policy)?|refused)\s*:\s*", "", blocked[0].error or "", flags=re.I).strip()
         why = re.sub(r"^\w+\s*\(base risk\)$", "", why).rstrip(".")
-        out += f" I won't {_plain_join([not_done(s.action) for s in blocked])}" + (f": it {why}." if why and
-                                                                                    not why.startswith("it ")
-                                                                                    else f": {why}." if why else ".")
+        verb = re.match(r"[a-z]+s\b", why) and not re.match(r"(?:its|this|is|was|has)\b", why)
+        out += f" I won't {_plain_join([not_done(s.action) for s in blocked])}" + (
+            f": it {why}." if why and verb else f": {why}." if why else ".")
     return out
 
 
