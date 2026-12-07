@@ -432,15 +432,35 @@ def cmd_bench(args) -> int:
         why = "" if r["passed"] else " " + (r["error"] or "; ".join(r["failed_checks"]))[:160]
         pr.p(f"{mark} {task.id}{c(why, 'dim', pr.color)}")
 
-    report = run(sim_agent_factory(args.planner, args.policy, max_steps=args.max_steps), tasks, progress)
+    factory = sim_agent_factory(args.planner, args.policy, max_steps=args.max_steps)
+    repeat = max(1, getattr(args, "repeat", 1) or 1)
+    reports = []
+    for i in range(repeat):
+        if repeat > 1:
+            pr.p(c(f"-- run {i + 1}/{repeat}", "dim", pr.color))
+        reports.append(run(factory, tasks, progress))
+    report = reports[-1]
     pr.p()
-    pr.p(format_table(report, f"Planner: {args.planner}"))
-    if not args.no_write:
+    out: dict = report
+    if repeat == 1:
+        pr.p(format_table(report, f"Planner: {args.planner}"))
+    else:
+        from voxos.eval.benchmark import combine_runs, format_repeat
+        out = combine_runs(reports)
+        out["reports"] = reports
+        pr.p(format_repeat(out))
+    if getattr(args, "baseline", None):
+        from voxos.eval.benchmark import compare_runs
+        with open(args.baseline, encoding="utf-8") as f:
+            moved = compare_runs(json.load(f), out)
+        pr.p(f"against {args.baseline}: " + ("no task moved" if not moved else
+             ", ".join(f"{i} {a:.0%}->{b:.0%}" for i, a, b in moved)))
+    if not args.no_write and repeat == 1:
         p = write_results(report, args.planner, args.results)
         pr.p(f"wrote {p}")
     if args.json:
         with open(args.json, "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=2, default=str)
+            json.dump(out, f, indent=2, default=str)
     return 0
 
 
@@ -600,6 +620,10 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--results", default="docs/RESULTS.md")
     b.add_argument("--no-write", action="store_true")
     b.add_argument("--json", default=None, help="write the full report as JSON")
+    b.add_argument("--repeat", type=int, default=1,
+                   help="run the tasks N times and report per-task pass counts (the LLM varies between runs)")
+    b.add_argument("--baseline", default=None,
+                   help="a --json report from before a change: list the tasks whose pass rate moved")
     sub.add_parser("doctor", help="check the environment")
     sub.add_parser("mic-test", help="read a few commands aloud; picks the most accurate speech model for your voice")
     rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")

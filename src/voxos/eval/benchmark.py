@@ -244,3 +244,59 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
         return agent, backend
 
     return factory
+
+
+# -- judging a change across noisy runs -------------------------------------------------------------------------------
+# The LLM planner at temperature 0 still varies between runs (planning timeouts under memory pressure, Ollama's
+# batching), by about 3 tasks on the hard set. One run can't tell a change from that noise; per-task pass counts over
+# several runs can: a task that went from 3/3 to 0/3 moved, one that went 2/3 -> 1/3 didn't (necessarily).
+
+def combine_runs(reports: list[dict]) -> dict:
+    """Per-task pass counts over repeated runs of the same tasks. Stable = passed every run / failed every run."""
+    runs = len(reports)
+    order: list[str] = []
+    counts: dict[str, int] = {}
+    tags: dict[str, list[str]] = {}
+    for rep in reports:
+        for r in rep["results"]:
+            if r["id"] not in counts:
+                order.append(r["id"])
+                counts[r["id"]] = 0
+                tags[r["id"]] = r["tags"]
+            counts[r["id"]] += bool(r["passed"])
+    totals = [rep["passed"] for rep in reports]
+    return {
+        "runs": runs,
+        "n": len(order),
+        "per_task": {i: counts[i] for i in order},
+        "tags": tags,
+        "passed_per_run": totals,
+        "mean": statistics.fmean(totals) if totals else 0.0,
+        "min": min(totals) if totals else 0,
+        "max": max(totals) if totals else 0,
+        "stable_pass": [i for i in order if counts[i] == runs],
+        "stable_fail": [i for i in order if counts[i] == 0],
+        "flaky": [i for i in order if 0 < counts[i] < runs],
+    }
+
+
+def format_repeat(combined: dict) -> str:
+    runs = combined["runs"]
+    lines = [f"Runs: {runs}; passed per run {combined['passed_per_run']} (mean {combined['mean']:.1f}/"
+             f"{combined['n']}, min {combined['min']}, max {combined['max']}); every run {len(combined['stable_pass'])}, "
+             f"never {len(combined['stable_fail'])}, some runs {len(combined['flaky'])}."]
+    for label, key in (("some runs", "flaky"), ("never", "stable_fail")):
+        if combined[key]:
+            lines.append(f"{label}: " + ", ".join(f"{i} {combined['per_task'][i]}/{runs}" for i in combined[key]))
+    return "\n".join(lines) + "\n"
+
+
+def compare_runs(before: dict, after: dict) -> list[tuple[str, float, float]]:
+    """Tasks whose pass rate moved between two combined reports (or single reports), as (id, before, after) rates.
+    A single run counts as runs=1."""
+    def rates(rep: dict) -> dict[str, float]:
+        if "per_task" in rep:
+            return {i: c / rep["runs"] for i, c in rep["per_task"].items()}
+        return {r["id"]: float(bool(r["passed"])) for r in rep["results"]}
+    a, b = rates(before), rates(after)
+    return [(i, a.get(i, 0.0), b[i]) for i in b if abs(b[i] - a.get(i, 0.0)) > 1e-9]

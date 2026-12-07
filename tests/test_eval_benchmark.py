@@ -197,3 +197,46 @@ def test_dictation_set_is_valid_and_spoken_in_one_breath():
     tasks = bm.load_tasks(bm.DICTATION_PATH)
     assert len(tasks) >= 15 and bm.validate_tasks(tasks) == []
     assert len(voice_tasks(tasks)) == len(tasks)
+
+
+def _rep(passed: dict[str, bool]) -> dict:
+    return {"passed": sum(passed.values()),
+            "results": [{"id": i, "tags": ["chain"], "passed": p} for i, p in passed.items()]}
+
+
+def test_combine_runs_counts_each_task():
+    reps = [_rep({"a": True, "b": False, "c": True}), _rep({"a": True, "b": False, "c": False}),
+            _rep({"a": True, "b": False, "c": True})]
+    c = bm.combine_runs(reps)
+    assert c["runs"] == 3 and c["n"] == 3
+    assert c["per_task"] == {"a": 3, "b": 0, "c": 2}
+    assert c["stable_pass"] == ["a"] and c["stable_fail"] == ["b"] and c["flaky"] == ["c"]
+    assert c["passed_per_run"] == [2, 1, 2] and c["min"] == 1 and c["max"] == 2
+    text = bm.format_repeat(c)
+    assert "c 2/3" in text and "b 0/3" in text
+
+
+def test_compare_runs_lists_only_moved_tasks():
+    before = bm.combine_runs([_rep({"a": True, "b": False}), _rep({"a": True, "b": False})])
+    after = bm.combine_runs([_rep({"a": True, "b": True}), _rep({"a": True, "b": False})])
+    assert bm.compare_runs(before, after) == [("b", 0.0, 0.5)]
+    # a single-run report as the baseline
+    assert bm.compare_runs(_rep({"a": False, "b": False}), after) == [("a", 0.0, 1.0), ("b", 0.0, 0.5)]
+
+
+def test_bench_cli_repeat_writes_combined_json(tmp_path, monkeypatch):
+    from voxos import cli
+    from voxos.eval import benchmark
+    calls = []
+
+    def fake_run(factory, tasks, progress=None):
+        calls.append(1)
+        return _rep({t.id: len(calls) % 2 == 1 for t in tasks})
+    monkeypatch.setattr(benchmark, "run", fake_run)
+    monkeypatch.setattr(benchmark, "sim_agent_factory", lambda *a, **k: None)
+    out = tmp_path / "r.json"
+    assert cli.main(["bench", "--planner", "rules", "--limit", "2", "--repeat", "3", "--no-write",
+                     "--json", str(out)]) == 0
+    data = json.loads(out.read_text())
+    assert len(calls) == 3 and data["runs"] == 3 and len(data["reports"]) == 3
+    assert set(data["per_task"].values()) == {2}
