@@ -217,6 +217,8 @@ _COVER_TOOLS: dict[str, tuple[str, ...]] = {
     "create_note": ("create_note",),
     "find_file": ("find_files",),
 }
+_MEDIA_OF = {"play": "play", "resume": "play", "start": "play", "pause": "pause", "stop": "pause", "next": "next",
+             "skip": "next", "previous": "previous", "prev": "previous", "back": "previous"}
 _SLOT_FOR = {"open_app": "app", "switch_app": "app", "quit_app": "app", "open_url": "url", "web_search": "query",
              "run_command": "command", "type_text": "text"}
 _STOP = {"the", "a", "an", "for", "to", "of", "in", "on", "and", "my", "some", "app", "com", "www", "http", "https"}
@@ -245,12 +247,17 @@ def uncovered_clauses(router: RouterResult | None, actions: list[Action], min_co
             continue
         slot = c.slot(_SLOT_FOR.get(c.intent, "")) if c.intent in _SLOT_FOR else None
         fitting = [a for a in acts if a.tool in tools]
+        if c.intent.startswith("media_"):     # "play music, skip to the next song": a play and a next, not two media
+            want_media = _MEDIA_OF.get(c.intent[6:], c.intent[6:])
+            fitting = [a for a in fitting if a.tool != "media" or
+                       _MEDIA_OF.get(str((a.args or {}).get("action", "")).lower(), "") == want_media]
         if slot:
             want = _words(slot)
             if want and not any(want & _words(_action_text(a)) for a in fitting):
                 missing.append(c.text)
             continue
-        need[tools] = need.get(tools, 0) + 1
-        if len(fitting) < need[tools]:
+        key = (tools, c.intent if c.intent.startswith("media_") else "")
+        need[key] = need.get(key, 0) + 1
+        if len(fitting) < need[key]:
             missing.append(c.text)
     return missing

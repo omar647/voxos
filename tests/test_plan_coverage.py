@@ -62,3 +62,10 @@ def test_default_browser_argument_is_dropped():
     assert err is None and a.args == {"url": "https://spotify.com"}
     a, _ = validate_action("open_url", {"url": "https://x.com", "browser": "Safari"})
     assert a.args["browser"] == "Safari"
+
+
+def test_the_media_step_left_out_is_the_one_named():
+    r = R.parse("play music, skip to the next song, turn it up a bit, take a screenshot, and then open slack")
+    acts = [A("media", action="next"), A("set_volume", delta=10), A("screenshot"), A("open_app", name="Slack")]
+    assert uncovered_clauses(r, acts) == ["play music"]
+    assert not uncovered_clauses(r, [A("media", action="play")] + acts)
