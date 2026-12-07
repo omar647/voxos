@@ -10,24 +10,18 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 
 ## Queue (top first)
 
-1. **Rules benchmark, what's left (139/150):** 9 recovery tasks (an app that isn't installed -> its website or
-   another app; the LLM planner does these, 10/10 in auto; doing it in rules would substitute what was said, so it
-   needs the user's call), `ref-website-npm` ("open the same folder in a new terminal and run npm install", router
-   says complex), `ui-mail-compose-to` (complex).
-2. **Auto benchmark (qwen2.5:7b, 51/61):** chain tasks are the weakest (19/26). Analyze the transcripts; improve
-   prompting, plan validation and recovery in general ways.
-3. **Messaging phrasing corpus.** Build a broad test set: "ask X if he's coming" -> "Are you coming?",
-   "tell X I said hi", "let X know I'm late", "text X and Y ...", quoted vs reported speech, names that are
-   also words. Fix what fails.
-4. **Literal-steps coverage.** "open youtube and search for X", "go to X and click Y", "in notes type X",
-   "open X then Y then Z". Test set, then general fixes.
-5. **Dictation quality.** Bias toward contact names and app names, number words, spelled names, punctuation
-   for dictated text. Measure with the harness's WER.
-6. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
+1. **Rules benchmark, what's left (141/150):** the 9 recovery tasks (an app that isn't installed -> its website or
+   another app). The LLM planner does these (10/10); doing it in rules would substitute what was said, so it needs
+   the user's call.
+2. **Dictation quality.** Bias toward contact names and app names, number words, spelled names, punctuation
+   for dictated text. Measure with the harness's WER (scripts/voice_e2e.py).
+3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-7. **Safety regression suite.** Every DANGEROUS path is confirmed; injection text in pages/messages never
-    becomes an action.
+4. **Harder LLM benchmark.** The 61 LLM tasks now pass 61/61 with qwen2.5:7b, so they no longer show what is weak.
+   Add longer chains, chains with a failure in the middle, multi-turn references across apps, and form filling.
+5. **Messaging, the rest.** "ask X for Y", "tell X about Y", questions with noun subjects and regular past tense
+   ("ask X if the package arrived"); group chats named without "group"/"chat".
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
@@ -48,3 +42,14 @@ When the queue runs low, refill it from what the harness and the benchmarks show
 - Wake word under chatter: sound-alikes (learned across voices + a near-"Vox" neighbourhood) only before a request,
   a second listen when the trim cut "Vox" off ("Vox, ..." chatter 29/72 -> 38/72, clean 58 -> 62, quiet 57 -> 60;
   room false wakes 6/24 -> 1/24). See docs/VOICE_E2E.md.
+- Messaging phrasing corpus (tests/test_messaging_corpus.py, 123 cases): ask X if/whether/wh -> a direct question,
+  tell X I said hi -> "Hi", let X know, tell/ask X to -> "Can you ...?", remind X to/that/about, say hi to X, wish X,
+  object pronouns about the recipient, named group chats, several recipients (one confirmed message each).
+- LLM chains (qwen2.5:7b, LLM-only on the 61 reasoning tasks: 52/61 -> 61/61; chains 20/26 -> 26/26; auto
+  147/150 -> 150/150): plan coverage against the router's clauses (a dropped or merged part is sent back once),
+  "open a terminal and run X" runs X in that terminal, references resolved in the context, clicks on paths never
+  read are refused, 45 s planning timeout for long chains on a cold prompt cache.
+- Literal steps (tests/test_literal_coverage.py): search on the site named, "in <app>, ..." happens in that app,
+  "go to X and click Y", fields by their labels ("put X in the to field"), "open <folder> in a terminal".
+- Safety regression suite (tests/test_safety_regression.py); a typed line break in a chat app is confirmed like
+  Return.

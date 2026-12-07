@@ -14,3 +14,8 @@ against 4.5 minutes for the 7B, and many turns hit the 25 s planner timeout. It 
 (85%) but lost elsewhere. qwen3:8b was slower and less accurate in this JSON tool-planning format. The 7B stays the
 default. A larger local model needs 32 GB or more; for planning quality on this Mac, set ANTHROPIC_API_KEY to use
 Claude. Reproduce: `VOXOS_OLLAMA_MODEL=<model> ./voxos bench --planner ollama --tags chain reference recovery ui`.
+
+Update 2026-12-06: after plan coverage against the router's clauses, terminal commands run in the terminal,
+references resolved in the context, refused guessed click paths and a 45 s timeout, qwen2.5:7b passes 61/61 on the
+same tasks (chain 26/26, reference 16/16, recovery 10/10, ui 9/9; mean 6.1 s, p95 14.7 s per turn). Before:
+52/61 on 2026-12-06 (chain 20/26).
