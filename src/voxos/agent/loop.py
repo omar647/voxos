@@ -140,6 +140,9 @@ _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login
                           r"search|\bid\b", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
+_EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that|this|(?:the|that|this)\s+note)\s+"
+                       r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\s*[.!]*$", re.I)
+_REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
 _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop documents downloads src the a".split())
@@ -344,6 +347,9 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
+        mailed = self._email_note(tr, text, t0, token) if text else None
+        if mailed is not None:
+            return mailed
         parts = split_compose(text) if text else None
         if parts is not None:
             # "open mail, write a new message to bob ... and the body see you at noon, then go to maps": the email
@@ -954,6 +960,38 @@ class Agent:
             return list(fn()) if callable(fn) else []
         except Exception:
             return []
+
+    def _email_note(self, tr, text: str, t0: float, token) -> TurnResult | None:
+        """'make a note called q3 with the body ..., then email it to alice@example.com': the note, then an email of
+        it (its title as the subject, its words as the body) sent through Mail, field by field; the send is
+        confirmed like any send. 'it' must be a note VoxOS wrote, this request or before; otherwise None."""
+        m = _EMAIL_IT.search(text)
+        if not m:
+            return None
+        pre = re.sub(r"\s*(?:,|\band\b|\bthen\b)\s*$", "", text[:m.start()].strip(), flags=re.I).strip(" ,")
+        if pre and not re.search(r"\bnote\b", pre, re.I):
+            return None
+        if not pre:
+            top = next((e for e in reversed(self.context.entities) if e.kind in _REFERABLE_KINDS), None)
+            if top is None or top.kind != "note" or top.value not in self.context.note_text:
+                return None
+        first = self._run(tr, pre, t0, token) if pre else None
+        if first is not None:
+            made = [s.action.args for s in first.steps if s.ok and s.action.tool in ("create_note", "add_to_note")]
+            if not made:
+                return first
+            title = str(made[-1].get("title") or "")
+            body = str(made[-1].get("body") or made[-1].get("text") or "")
+        else:
+            title = top.value
+            body = self.context.note_text.get(title, "")
+        words = f"send an email to {m.group('to')} with the subject {title}" + (f" and the body {body}" if body else "")
+        sent = self._run(tr, words, t0, token)
+        if first is None:
+            return sent
+        reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
+        return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
+                            first.success and sent.success, t0, {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0})
 
     def _pronoun_recipient(self, text: str) -> str | bool | None:
         """'text him that I'm running late': who 'him' is. The person texted last, or else ask (one question).

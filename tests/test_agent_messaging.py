@@ -321,3 +321,39 @@ def test_text_him_unanswered_sends_nothing(answer):
     agent.ask = lambda q: answer
     r = agent.handle("text him that I'm running late")
     assert not r.success and b.snapshot()["messages"]["sent"] == []
+
+
+def _mail_agent(b, allow):
+    from voxos import cli
+    from voxos.agent.rules import RulePlanner
+    asked = []
+    reg = cli.make_registry(b, "normal", confirm=lambda a, *r: asked.append(a) or allow)
+    return Agent(router=cli.make_router(), planners={"rules": RulePlanner(folders=[])}, registry=reg, mode="rules",
+                 confirm=lambda *a, **k: allow), asked
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_email_the_note_just_made(allow):
+    b = SimBackend()
+    agent, asked = _mail_agent(b, allow)
+    agent.handle("make a note called q3 with the body revenue up ten percent, then email it to alice@example.com")
+    snap = b.snapshot()
+    assert any(n["title"] == "q3" for n in snap["notes"])
+    mails = snap["mail"]["sent"] if allow else snap["mail"]["drafts"]
+    assert any(m["to"] == "alice@example.com" and m["subject"] == "q3" and "ten percent" in m["body"] for m in mails)
+    if not allow:
+        assert snap["mail"]["sent"] == []
+
+
+def test_email_it_later_is_the_note_from_before_and_nothing_else():
+    b = SimBackend()
+    agent, _ = _mail_agent(b, True)
+    agent.handle("make a note called groceries with milk and eggs")
+    agent.handle("email it to bob@example.com")
+    assert any(m["to"] == "bob@example.com" and m["subject"] == "groceries" and "milk" in m["body"]
+               for m in b.snapshot()["mail"]["sent"])
+    b2 = SimBackend()
+    agent2, _ = _mail_agent(b2, True)
+    agent2.handle("open safari")
+    agent2.handle("email it to bob@example.com")         # 'it' is Safari, not a note: not this path
+    assert b2.snapshot()["mail"]["sent"] == []

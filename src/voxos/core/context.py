@@ -121,6 +121,7 @@ class Context:
         self.turn = 0
         self.frontmost = frontmost
         self.last_list: list[str] = []         # the latest list of files found, in order ("open the second one")
+        self.note_text: dict[str, str] = {}    # what VoxOS wrote in each note, by title ("email it to ...")
 
     # -- memory -------------------------------------------------------------------------------------------------
     def push(self, kind: str, value: Any) -> None:
@@ -187,6 +188,8 @@ class Context:
         elif t == "create_note":
             self.push("app", "Notes")
             self.push("note", a.get("title"))
+            if a.get("title"):
+                self.note_text[str(a["title"])] = str(a.get("body") or "")
         elif t == "type_text":
             self.push("text", a.get("text"))
         elif t == "send_message":
@@ -204,6 +207,9 @@ class Context:
             self.push("file", a.get("path"))
         elif t == "add_to_note":
             self.push("note", a.get("title"))
+            if a.get("title") in self.note_text:
+                self.note_text[a["title"]] = "\n".join(x for x in (self.note_text[a["title"]], str(a.get("text") or ""))
+                                                       if x)
 
     def observe_step(self, step: StepResult) -> None:
         if not step.skipped:
