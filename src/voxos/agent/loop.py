@@ -233,6 +233,9 @@ _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:
                        r"(?:is|are)\s+(?:a\s+)?required\b", re.I)
 _DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
 # buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
+# a step that found several things fitting the words (executors/registry.py words these)
+_SEVERAL_LABELS = re.compile(r"several (?:elements|text fields|switches) match .+? in .+?: (?P<opts>.+)$")
+_SEVERAL_ON_PAGE = re.compile(r"\d+ things on the page match .+?: (?P<opts>.+?)\. Which one\? I didn't click")
 _CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
              "continue", "got it")
 _FIELD_LABEL = re.compile(r"(?:^|[\n,;]\s*|\s)(To|Cc|Bcc|From|Subject|Body|Message|Name|Full name|Email|E-mail|Title|"
@@ -636,6 +639,11 @@ class Agent:
                     cleared = self._clear_dialog(step, steps)
                     if cleared is not None:
                         step = cleared
+                if not step.ok and not step.skipped and not token.cancelled and self.ask is not None:
+                    # several buttons / links / switches fit the words: which one, by their labels, then that one
+                    picked = self._ask_which_label(step, steps)
+                    if picked is not None:
+                        step = picked
                 if not step.ok and not step.skipped and not token.cancelled:
                     # a form refused for a required field the user didn't give: ask for it, fill it, send again
                     filled = self._fill_required(step, steps)
@@ -1133,6 +1141,47 @@ class Agent:
         if action.tool == "close_tab" and tabs[k].get("browser"):
             args["app"] = tabs[k]["browser"]
         return self._execute(Action(action.tool, args, why=f"the tab the user picked: {answer}", id=action.id))
+
+    def _ask_which_label(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
+        """A click / set_field / set_toggle refused because several things on screen fit the words ("2 things on
+        the page match 'h100 index': H100 SXM5 index; H100 PCIe index"): one question naming them, then the same
+        step on the label picked. None when the error isn't that, or the labels don't tell them apart."""
+        a = failed.action
+        if a.tool not in ("click", "click_text", "set_field", "set_toggle"):
+            return None
+        err = failed.error or ""
+        m = _SEVERAL_LABELS.search(err)
+        if m:
+            labels = [x or y for x, y in re.findall(r"'([^']+)'|\"([^\"]+)\"", m.group("opts"))]
+        else:
+            m = _SEVERAL_ON_PAGE.search(err)
+            labels = [x.strip() for x in m.group("opts").split("; ")] if m else []
+        labels = list(dict.fromkeys(x for x in labels if x))[:6]
+        if len(labels) < 2 or len({x.lower() for x in labels}) < len(labels):
+            return None
+        key = {"click": "path", "set_field": "path", "click_text": "target", "set_toggle": "label"}[a.tool]
+        if (a.args or {}).get(key) is None or re.fullmatch(r"\d+(?:/\d+)*", str(a.args.get(key))):
+            return None
+        steps.append(failed)
+        self._emit("step", failed)
+        listed = ", ".join(labels[:-1]) + " or " + labels[-1]
+        ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
+                                   why="several things fit and the user didn't say which"))
+        answer = str(ask.output or "").strip() if ask.ok else ""
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            self._unsent = {"set_field": "Okay, I didn't fill in any of them.",
+                            "set_toggle": "Okay, I didn't change any of them."}.get(a.tool,
+                                                                                    "Okay, I didn't click any of them.")
+            return ask
+        steps.append(ask)
+        self._emit("step", ask)
+        k = pick_option(answer, labels, paths=False)
+        if k is None:
+            return StepResult(a, False, error=f"{a.tool}: the user answered {answer!r} to which of "
+                                              f"{'; '.join(labels)}; use the one they named")
+        pick = labels[k].removesuffix("...").strip()
+        return self._execute(Action(a.tool, {**a.args, key: pick}, why=f"the one the user picked: {answer}",
+                                    id=a.id))
 
     def _folder_for_file(self, action: Action, text: str) -> str | None:
         """'open my thesis chapter': the 7B opened the thesis folder. A folder is opened when the user said a folder;

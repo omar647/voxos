@@ -45,6 +45,9 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- One question for several buttons / links / switches: a click, click_text, set_field or set_toggle refused because
+  several labels fit ("2 things on the page match 'h100 index'", "several elements match 'reply'") asks "Which one:
+  ...?" and runs the step on the label picked; no answer: nothing clicked.
 - One question for several tabs: "close the github tab" / "switch to the github tab" with two GitHub pages open asks
   "Which one: GitHub - omar/voxos or GitHub - omar/opengrid?" (titles; addresses when titles match) and acts on the
   pick by its address; no answer: nothing closed. `list_tabs` on both backends (Mac: the AppleScript switch_tab used,

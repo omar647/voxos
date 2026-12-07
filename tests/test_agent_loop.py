@@ -620,3 +620,45 @@ def test_a_question_about_several_found_files_names_them():
     assert q.args["question"] == "Which chapter do you want to open: chapter1.md or chapter2.md?"
     same = A("ask_user", question="chapter1.md or chapter2.md?")
     assert Agent._options_named(same, steps) is same
+
+
+# -- several things on screen fit the words: one question naming them, then that one ---------------------------------
+from voxos.core.types import StepResult  # noqa: E402
+
+
+class _TwoCards(FakeRegistry):
+    def execute(self, action):
+        if action.tool == "click_text":
+            self.calls.append(action)
+            if action.args["target"] in ("H100 SXM5 index", "H100 PCIe index"):
+                return StepResult(action, True, output=f"clicked {action.args['target']!r}")
+            return StepResult(action, False, error="2 things on the page match 'h100 index': H100 SXM5 index; "
+                                                   "H100 PCIe index. Which one? I didn't click")
+        if action.tool == "click":
+            self.calls.append(action)
+            if action.args["path"] in ("Reply", "Reply All"):
+                return StepResult(action, True, output="clicked")
+            return StepResult(action, False, error="several elements match 'reply' in Mail: 'Reply', 'Reply All'")
+        return super().execute(action)
+
+
+@pytest.mark.parametrize("answer,want", [("the pcie one", "H100 PCIe index"), ("first", "H100 SXM5 index")])
+def test_several_labels_fit_asks_which_and_clicks_the_pick(answer, want):
+    asked = []
+    llm = ScriptedPlanner("ollama", plans=[[A("click_text", target="h100 index"), done()]], replans=[None] * 3)
+    agent, reg = make(None, {"ollama": llm}, registry=_TwoCards(FakeBackend()),
+                      ask=lambda q: asked.append(q) or answer)
+    agent.handle("click the h100 index")
+    assert asked == ["Which one: H100 SXM5 index or H100 PCIe index?"]
+    assert [a.args["target"] for a in reg.calls if a.tool == "click_text"] == ["h100 index", want]
+
+
+def test_several_buttons_by_label_and_no_answer_clicks_nothing():
+    llm = ScriptedPlanner("ollama", plans=[[A("click", app="Mail", path="reply"), done()]], replans=[None] * 3)
+    agent, reg = make(None, {"ollama": llm}, registry=_TwoCards(FakeBackend()), ask=lambda q: None)
+    res = agent.handle("click reply")
+    assert [a.args["path"] for a in reg.calls if a.tool == "click"] == ["reply"] and res.spoken_reply == "Okay, I didn't click any of them."
+    llm = ScriptedPlanner("ollama", plans=[[A("click", app="Mail", path="reply"), done()]], replans=[None] * 3)
+    agent, reg = make(None, {"ollama": llm}, registry=_TwoCards(FakeBackend()), ask=lambda q: "reply all")
+    agent.handle("click reply")
+    assert [a.args["path"] for a in reg.calls if a.tool == "click"] == ["reply", "Reply All"]
