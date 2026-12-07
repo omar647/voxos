@@ -161,6 +161,19 @@ def test_guards_for_a_bare_terminal_and_a_folder_opened_for_a_file():
                                   "open my thesis chapter") is None
 
 
+def test_a_command_the_user_asked_to_see_runs_in_a_terminal():
+    from voxos.agent.loop import Agent
+    from voxos.core.types import Action, StepResult
+    cat = Action("run_shell", {"command": "cat /x/ideas.txt", "cwd": "/x"})
+    shown = Agent._shown_in_terminal(cat, "show that file in a terminal", [])
+    assert (shown.tool, shown.args) == ("new_terminal", {"command": "cat /x/ideas.txt", "cwd": "/x"})
+    assert Agent._shown_in_terminal(cat, "how many lines does that file have", []) is cat
+    done = [StepResult(Action("new_terminal", {"command": "cat /x/ideas.txt"}), True)]
+    assert Agent._shown_in_terminal(cat, "show that file in a terminal", done) is cat   # already shown
+    assert Agent._shown_in_terminal(Action("run_shell", {"command": ""}), "show it in a terminal", []).tool == \
+        "run_shell"
+
+
 @pytest.mark.parametrize("turns,title", [
     (["make a note called groceries", "no, call it shopping"], "shopping"),
     (["make a note called groceries with milk", "rename the groceries note to weekly shop"], "weekly shop"),

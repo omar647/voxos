@@ -18,12 +18,10 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 34/41** (qwen2.5:7b, 2 of 2 runs). Never passes:
-   a note renamed by a correction ("no, call it shopping": there is no rename tool; needs a Sim + Mac tool), "open my
-   thesis chapter" with three chapters (the 7B opens the folder instead of asking which), "set the volume" (asks "up
-   or down?", then asks again after "30"), a 6-part chain whose "show it in a terminal" opens a bare terminal, a form
-   where the 7B fills the Name field with the email first, Mail reply chains in the LLM path (it searches the web
-   for "lunch email"). Rules on it: 16 -> 27/41.
+4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 39/41** (qwen2.5:7b at c425b72, 2 of 2 runs).
+   Never passes: "open my thesis chapter" with three chapters (the 7B opens the folder, then a chapter, instead of
+   asking which), and "show that file in a terminal" (the 7B ran `cat` out of sight; now rewritten to a visible
+   terminal, not yet re-measured). Rules on it: 16 -> 27/41.
 5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
    open the report / search for it with a question, create a file with text in a folder, a page read back) or is
    the pending "missing app -> website" decision (zoom).
@@ -39,7 +37,9 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    this Mac under load; the 3k-token prompt prefix is cached, ~0.3 s). What's left to cut: the "invalid" and
    "missing" re-asks regenerate the whole plan (~15% of calls; calls now record why they asked again), and
    executing a streamed plan's first steps while the rest is generated. Dropping "why" from the output was tried
-   and reverted (lost a dialog recovery, no faster on hard tasks).
+   and reverted (lost a dialog recovery, no faster on hard tasks). Done so far: a declined step isn't retried and a
+   missing clause is sent back once per turn (hard set 2 all turns p95 45.0 -> 25.6 s, median 3.2 -> 2.9 s; re-asks
+   24 -> 6 per run; hard set p95 ~23 -> 17.6-24 s, depending on memory pressure).
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 

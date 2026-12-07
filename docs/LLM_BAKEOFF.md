@@ -37,3 +37,8 @@ failed in every run), so the earlier ~3-task spread came from timeouts, not samp
 Update 2026-12-07: the 61 LLM-only tasks at 09d3570 were 59/61 (chain-flagship: a planning timeout under memory
 pressure; ref-close-it: close_tab for "close it" after "open safari"); at 024860f 61/61 (mean 4.8 s, p95 13.6 s
 per turn).
+
+Update 2026-12-07 (hard set 2): the second hard set (data/benchmark_hard2.jsonl, 41 tasks) went from 24/41 to
+39/41 in 2 of 2 runs at c425b72 (all turns median 2.9 s, p95 25.6 s; 1.8 model calls per LLM turn). The hard set
+there was 38/39 (the one failure was a 47 s Ollama timeout under memory pressure, with no plan returned; 39/39 at
+6db8d4c, p95 17.6 s). The 61 LLM-only tasks were 61/61 at 926a895 (mean 4.5 s, p95 13.4 s).

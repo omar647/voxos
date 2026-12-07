@@ -146,6 +146,10 @@ def is_cancel_phrase(text: str | None) -> bool:
     return bool(_CANCEL.match(t))
 
 
+# "show / print / cat ... in a (new) terminal": something the user wants to see in a Terminal window
+_SHOW_IN_TERMINAL = re.compile(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin\s+(?:a|the|new|another)?\s*"
+                               r"(?:new\s+)?(?:terminal|shell)\b", re.I)
+
 class CancelToken:
     def __init__(self) -> None:
         self._ev = threading.Event()
@@ -540,6 +544,7 @@ class Agent:
                 t = self.clock()
                 if pname not in ("rules", "replay", "game"):
                     action = self._known_folder(action)
+                    action = self._shown_in_terminal(action, text, steps)
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
@@ -848,13 +853,24 @@ class Agent:
         return self._execute(failed.action)
 
     @staticmethod
+    def _shown_in_terminal(action: Action, text: str, steps: list[StepResult]) -> Action:
+        """'show that file in a terminal': the command runs where the user can see it. The 7B ran 'cat <file>' with
+        run_shell, out of sight, after its bare terminal was refused. Once a terminal has shown a command this turn,
+        later commands are the agent's own reads and stay as written."""
+        if action.tool != "run_shell" or not _SHOW_IN_TERMINAL.search(text or "") or \
+                not str((action.args or {}).get("command") or "").strip():
+            return action
+        if any(s.ok and s.action.tool == "new_terminal" and (s.action.args or {}).get("command") for s in steps):
+            return action
+        return Action("new_terminal", dict(action.args), why=action.why, id=action.id)
+
+    @staticmethod
     def _bare_terminal(action: Action, text: str) -> str | None:
         """'show it in a terminal': a terminal that shows nothing isn't what was said (live: a bare new_terminal in
         the folder, the file never shown)."""
         if action.tool != "new_terminal" or (action.args or {}).get("command"):
             return None
-        if not re.search(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin\s+(?:a|the|new|another)?\s*(?:new\s+)?"
-                         r"(?:terminal|shell)\b", text or "", re.I):
+        if not _SHOW_IN_TERMINAL.search(text or ""):
             return None
         return "new_terminal: the user asked to show something in it; give command 'cat <full path of the file>'"
 
