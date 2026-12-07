@@ -267,3 +267,19 @@ def test_a_command_the_new_terminal_ran_is_not_typed_again():
     r = run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
     assert r["passed"], r["failed_checks"]
     assert [c["tool"] for c in r["turns"][-1]["calls"]] == ["new_terminal"]
+
+
+def test_an_app_that_is_really_the_users_files_asks_which_file():
+    r = _chapter_task(["chapter 2"], [[_A("open_app", name="Thesis Chapter")]])
+    assert r["passed"], r["failed_checks"]
+    assert [c["tool"] for c in r["turns"][0]["calls"]] == ["ask_user", "open_file"]
+    assert r["turns"][0]["reply"] == "Opened chapter2.md."
+
+
+def test_a_real_app_that_isnt_installed_is_not_a_file():
+    from voxos.agent.testing import ScriptedPlanner
+    t = Task("z", ["open zoom"], setup={"files": {"~/Documents/zoom notes.txt": "x"}},
+             check=[{"path": "opened", "len": 0}], tags=["recovery"])
+    llm = ScriptedPlanner("ollama", plans=[[_A("open_app", name="Zoom")]], replans=[None] * 3)
+    r = run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
+    assert r["passed"], r["failed_checks"]

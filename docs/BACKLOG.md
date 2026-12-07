@@ -19,8 +19,9 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
 4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 41/41** (qwen2.5:7b, 2026-12-07). "open my
-   thesis chapter" now asks "Which one: chapter1.md, chapter2.md or chapter3.md?" and opens the pick. Left: the 7B
-   still tries open_app "Thesis Chapter" first (a wasted step, said in the reply). Rules on it: 16 -> 27/41.
+   thesis chapter" now asks "Which one: chapter1.md, chapter2.md or chapter3.md?" and opens the pick. The 7B's
+   open_app "Thesis Chapter" (no such app anywhere, but files with those words) is now that question too (1.8 s
+   turn). Rules on it: 16 -> 27/41.
 5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
    open the report / search for it with a question, create a file with text in a folder, a page read back) or is
    the pending "missing app -> website" decision (zoom).

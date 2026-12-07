@@ -614,6 +614,10 @@ class Agent:
                          ) if pname not in ("rules", "replay", "game") else None
                 options = self._several_fit(action, text, steps) if guess and self.ask is not None and \
                     guess.startswith("open_file:") and not token.cancelled else None
+                if not guess and pname not in ("rules", "replay", "game"):
+                    options = self._files_not_app(action) or options
+                    if options:
+                        action = Action("open_file", {"path": options[0]}, why=action.why, id=action.id)
                 if options:
                     # several files fit what was said equally well: one question naming them, then the one picked
                     step = self._ask_which(action, options, steps)
@@ -946,6 +950,29 @@ class Agent:
         if not _SHOW_IN_TERMINAL.search(text or ""):
             return None
         return "new_terminal: the user asked to show something in it; give command 'cat <full path of the file>'"
+
+    def _files_not_app(self, action: Action) -> list[str]:
+        """'open my thesis chapter' planned as open_app 'Thesis Chapter': no such app, and no app by that name
+        anywhere, but the user's files have those words. They are what was meant (one opened, several asked
+        about). [] for a real app that isn't installed: that is a missing app, handled as one."""
+        if action.tool != "open_app" or self.ask is None:
+            return []
+        name = str((action.args or {}).get("name") or "").strip()
+        installed = {a.lower() for a in self._installed()}
+        if not name or name.lower() in installed or not installed:
+            return []
+        from voxos.agent.rules import APP_ALIASES
+        if name.lower() in APP_ALIASES or name.lower() in {v.lower() for v in APP_ALIASES.values()}:
+            return []
+        stems = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in _pieces(name) if len(w) >= 3]
+        if not stems:
+            return []
+        try:
+            pool = list(self.registry.backend.find_files(max(stems, key=len)))
+        except Exception:
+            return []
+        hits = sorted(p for p in pool if all(s in p.lower() for s in stems) and "." in os.path.basename(p))
+        return hits[:6]
 
     @staticmethod
     def _typed_again(action: Action, steps: list[StepResult], after_skip: bool) -> bool:
