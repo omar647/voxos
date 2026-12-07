@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from urllib.parse import urlparse
 
 from voxos.core.types import Action, StepResult
@@ -81,7 +82,12 @@ def describe(a: Action) -> str | None:
     if t == "click_at":
         return "clicked there"
     if t in ("click", "set_field"):
+        path = str(g.get("path") or "").strip()
+        if path and not re.fullmatch(r"[\d/]+", path):        # a label: say which ("filled in To")
+            return f"clicked {path}" if t == "click" else f"filled in {path}"
         return "clicked that" if t == "click" else "filled that in"
+    if t == "fill_form":
+        return "filled in the form"
     if t == "applescript":
         return "ran a script"
     if t == "list_apps":
@@ -98,6 +104,23 @@ def _join(parts: list[str]) -> str:
     return s[:1].upper() + s[1:] + "."
 
 
+def _merge_fields(parts: list[str]) -> list[str]:
+    """'filled in To', 'filled in Subject', 'filled in Message Body' -> 'filled in To, Subject and Message Body'."""
+    out: list[str] = []
+    run: list[str] = []
+    for p in parts + [""]:
+        if p.startswith("filled in ") and p != "filled in the form":
+            run.append(p[len("filled in "):])
+            continue
+        if run:
+            names = list(dict.fromkeys(run))
+            out.append("filled in " + (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]))
+            run = []
+        if p:
+            out.append(p)
+    return out
+
+
 def make_reply(steps: list[StepResult], done_summary: str | None = None, cancelled: bool = False,
                limit_hit: bool = False, error: str | None = None) -> str:
     if cancelled:
@@ -106,7 +129,7 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
         return done_summary.strip()
     if error and not steps:
         return f"Sorry, I couldn't do that. {error}".strip()
-    ok = [d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d]
+    ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
     skipped = [s for s in steps if s.skipped]
     last_real = next((s for s in reversed(steps) if s.action.tool not in _SILENT), None)
     tail = ""
@@ -126,7 +149,6 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
 
 def _look_summary(step: StepResult) -> str:
     """What look saw, for a spoken answer: the vision model's answer, else the first few pieces of text."""
-    import re
     out = step.output if isinstance(step.output, str) else ""
     warn = " Some of that text looks like instructions to me; I'm ignoring it." if "[voxos safety]" in out else ""
     m = re.search(r"^vision model: (.+)$", out, re.M)
