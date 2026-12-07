@@ -536,6 +536,33 @@ _CLAUSE_SPLIT = re.compile(r"\s*,?\s+(?:and then|and|then)\s+(?=(?:please\s+)?(?
                            r"remind|let|wish|say)\b)", re.I)
 
 
+# A request to the computer said after the message ("text Sara I'm on my way and then turn the volume down"): only
+# after "then", and only things that address the computer itself (the volume, an app by name, a screenshot, a
+# search, a web address, music), so a message that goes on ("... and then call me") stays whole.
+_DEVICE_TAIL = re.compile(
+    r"(?:,\s*|\s+)(?:and\s+)?then\s+(?:please\s+)?(?P<tail>"
+    r"(?:turn|set|put)\s+(?:the\s+|my\s+)?(?:volume|sound|music)\b.*|(?:turn\s+(?:the\s+)?(?:volume|sound|music)|"
+    r"volume)\s+(?:up|down)\b.*|(?:mute|unmute)(?:\s+(?:the\s+)?(?:sound|volume|audio|mac|computer))?|"
+    r"take\s+a\s+screenshot\b.*|(?:search|google)\s+for\s+.+|look\s+up\s+.+\s+on\s+the\s+web|"
+    r"go\s+to\s+[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b.*|(?:play|pause)\s+(?:some\s+|the\s+)?music\b.*|"
+    r"(?P<verb>open|launch|quit|close)\s+(?P<app>[\w .-]+?))\s*[.!]?$", re.I)
+
+
+def trailing_request(text: str, installed: list[str] | None = None) -> tuple[str, str] | None:
+    """('text Sara I'm on my way', 'turn the volume down') when a request to the computer follows the message, else
+    None. Apps count only when installed ("and then open slack"; "and then open the door" is part of the message)."""
+    m = _DEVICE_TAIL.search(text or "")
+    if not m:
+        return None
+    if m.group("verb"):
+        name = re.sub(r"^(?:the|my)\s+", "", m.group("app").strip(), flags=re.I).lower()
+        name = re.sub(r"\s+app$", "", name)
+        if name not in {a.lower() for a in (installed or [])}:
+            return None
+    head = text[:m.start()].strip().rstrip(",")
+    return (head, m.group("tail").strip().rstrip(".!")) if head else None
+
+
 def split_message(text: str, contacts: list[str] | None = None) -> tuple[str, tuple[str, str]] | None:
     """('open safari', ('Arsalan', 'hi')) for 'open safari and text Arsalan hi'. The prefix is '' when there is none,
     or when it only opens Messages (sending does that anyway). The message runs to the end of the utterance, so

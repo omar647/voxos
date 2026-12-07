@@ -18,7 +18,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import recipients, split_message
+from voxos.agent.messaging import recipients, split_message, trailing_request
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -289,6 +289,14 @@ class Agent:
                 text = fixed
                 found = split_message(join_spelled(text), self._contacts())
         if found is not None:
+            after = trailing_request(text, self._installed())
+            if after is not None and split_message(join_spelled(after[0]), self._contacts()) is not None:
+                # "text Sara I'm on my way and then turn the volume down": the message, then the rest as said
+                sent = self._run(tr, after[0], t0, token)
+                rest = self._run(tr, after[1], t0, token)
+                reply = " ".join(r for r in (sent.spoken_reply, rest.spoken_reply) if r)
+                return self._finish(tr, rest.router, sent.plans + rest.plans, sent.steps + rest.steps, reply,
+                                    sent.success and rest.success, t0, timings)
             pre, msg = found
             if not pre:
                 return self._text_someone(tr, text, msg, t0, timings)
@@ -591,6 +599,13 @@ class Agent:
             ok = len(done) == len(steps) and all(s.ok for s in done)
             return self._finish(tr, None, [plan], done, make_reply(done), ok, t0, timings)
         return run
+
+    def _installed(self) -> list[str]:
+        fn = getattr(getattr(self.registry, "backend", None), "installed_apps", None)
+        try:
+            return list(fn()) if callable(fn) else []
+        except Exception:
+            return []
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)

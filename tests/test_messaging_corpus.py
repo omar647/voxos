@@ -204,3 +204,40 @@ def test_declining_one_recipient_still_asks_about_the_next():
     r = Agent(router=None, planners={}, registry=reg, mode="rules").handle("text Will and Mark hi")
     assert b.snapshot()["messages"]["sent"] == [{"to": "Mark Lee (+2)", "text": "hi"}]
     assert not r.success
+
+
+@pytest.mark.parametrize("said,want", [
+    ("text Sara I'm on my way and then turn the volume down", ("text Sara I'm on my way", "turn the volume down")),
+    ("tell Will I'm home, then open slack", ("tell Will I'm home", "open slack")),
+    ("text mom happy birthday and then take a screenshot", ("text mom happy birthday", "take a screenshot")),
+    ("text John see you soon then search for tacos near me", ("text John see you soon", "search for tacos near me")),
+    ("text mom I'm home and then mute", ("text mom I'm home", "mute")),
+])
+def test_a_request_after_the_message(said, want):
+    from voxos.agent.messaging import trailing_request
+    assert trailing_request(said, ["Slack", "Safari"]) == want
+
+
+@pytest.mark.parametrize("said", [
+    "text mom I'm home and then I'll call you", "tell John to come over and then call me",
+    "text Sara I'll stop by and then open the door for you", "text mom I'm home and turn the volume down",
+    "text Will we ate and then played music",
+])
+def test_the_message_goes_on(said):
+    from voxos.agent.messaging import trailing_request
+    assert trailing_request(said, ["Slack", "Safari"]) is None
+
+
+def test_message_then_a_request_runs_both():
+    from voxos.agent.loop import Agent
+    from voxos.executors.registry import ToolRegistry
+    from voxos.executors.safety import SafetyPolicy
+    from voxos.executors.sim import SimBackend
+    from voxos.agent.rules import RulePlanner
+    b = SimBackend({"contacts": {"Sara Kim": "+1"}, "volume": 50})
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda a, *r: True, sleep=lambda s: None)
+    from voxos import cli
+    agent = Agent(router=cli.make_router(), planners={"rules": RulePlanner()}, registry=reg, mode="rules")
+    r = agent.handle("text Sara I'm on my way and then turn the volume down")
+    assert b.snapshot()["messages"]["sent"] == [{"to": "Sara Kim (+1)", "text": "I'm on my way"}]
+    assert b.snapshot()["volume"] < 50 and r.success
