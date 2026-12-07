@@ -196,3 +196,60 @@ def test_rename_note_script_quotes_the_titles():
     from voxos.executors.mac import rename_note_script
     s = rename_note_script('a "b"', "c")
     assert 'notes whose name is "a \\"b\\""' in s and "<h1>c</h1>" in s
+
+
+# -- several files fit equally well: one question naming them, then the one picked ------------------------------
+def _chapter_task(answers, plans, replans=()):
+    from voxos.agent.testing import ScriptedPlanner
+    t = next(x for x in TASKS if x.id == "h2-ask-chapter")
+    t = Task(t.id, t.turns, setup=t.setup, check=t.check, tags=t.tags, answers=list(answers))
+    llm = ScriptedPlanner("ollama", plans=plans, replans=list(replans) + [None] * 4)
+    return run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
+
+
+def _A(tool, **args):
+    from voxos.core.types import Action
+    return Action(tool, args)
+
+
+@pytest.mark.parametrize("answer", ["chapter 2", "the second one", "chapter two", "2"])
+def test_a_folder_opened_for_a_file_asks_which_file_and_opens_the_pick(answer):
+    r = _chapter_task([answer], [[_A("open_file", path="~/Documents/thesis")]])
+    assert r["passed"], r["failed_checks"]
+    asks = [c for t in r["turns"] for c in t["calls"] if c["tool"] == "ask_user"]
+    assert len(asks) == 1 and asks[0]["args"]["question"] == "Which one: chapter1.md, chapter2.md or chapter3.md?"
+
+
+def test_one_of_several_found_files_asks_which_and_opens_the_pick():
+    r = _chapter_task(["chapter 2"], [[_A("find_files", query="thesis chapter")]],
+                      [[_A("open_file", path="/Users/user/Documents/thesis/chapter1.md")]])
+    assert r["passed"], r["failed_checks"]
+
+
+def test_no_answer_to_which_one_opens_nothing():
+    r = _chapter_task([], [[_A("open_file", path="~/Documents/thesis")]])
+    assert not any(c["tool"] == "open_file" and c["ok"] for t in r["turns"] for c in t["calls"])
+    assert r["turns"][-1]["reply"] == "Okay, I didn't open any of them."
+
+
+def test_pick_option_by_name_or_position():
+    from voxos.agent.loop import pick_option
+    opts = ["/u/report-q3.pdf", "/u/report-q4.pdf"]
+    assert pick_option("the q4 one", opts) == 1 and pick_option("q3", opts) == 0
+    assert pick_option("the last one", opts) == 1 and pick_option("first", opts) == 0
+    assert pick_option("whichever", opts) is None
+    assert pick_option("chapter three", ["/t/chapter1.md", "/t/chapter2.md", "/t/chapter3.md"]) == 2
+
+
+def test_show_that_file_in_a_terminal_only_shows_it_there():
+    from voxos.agent.testing import ScriptedPlanner
+    t = next(x for x in TASKS if x.id == "h2-mt-that-file")
+    llm = ScriptedPlanner("ollama", plans=[
+        [_A("run_shell", command="echo 'one' > /Users/user/Downloads/ideas.txt")],
+        [_A("open_app", name="Calendar")],
+        [_A("open_file", path="/Users/user/Downloads/ideas.txt"), _A("new_terminal", cwd="/Users/user/Downloads")]],
+        replans=[None] * 6)
+    r = run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
+    assert r["passed"], r["failed_checks"]
+    last = [(c["tool"], c["ok"]) for c in r["turns"][-1]["calls"]]
+    assert last == [("new_terminal", True)]

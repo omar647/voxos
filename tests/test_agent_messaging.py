@@ -357,3 +357,17 @@ def test_email_it_later_is_the_note_from_before_and_nothing_else():
     agent2.handle("open safari")
     agent2.handle("email it to bob@example.com")         # 'it' is Safari, not a note: not this path
     assert b2.snapshot()["mail"]["sent"] == []
+
+
+def test_several_contacts_that_fit_ask_which_one_then_send_to_the_pick():
+    b = SimBackend({"contacts": {"Sara Lee": "+1555000111", "Sara Kim": "+1555000222"}})
+    asked = []
+    reg = ToolRegistry(b, SafetyPolicy("normal"), confirm=lambda a, *r: True, sleep=lambda s: None)
+    agent = Agent(router=None, planners={}, registry=reg, mode="rules", ask=lambda q: asked.append(q) or "Kim")
+    r = agent.handle("text Sara hi")
+    assert asked == ["Which Sara: Sara Lee or Sara Kim?"]
+    sent = b.snapshot()["messages"]["sent"]
+    assert r.success and len(sent) == 1 and sent[0]["to"].startswith("Sara Kim")
+    agent = Agent(router=None, planners={}, registry=reg, mode="rules", ask=lambda q: None)
+    r = agent.handle("text Sara see you")
+    assert not r.success and r.spoken_reply == "Okay, I didn't text Sara."

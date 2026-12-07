@@ -18,10 +18,9 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
    word that isn't a word at all would help ("Hey Vox" / a two-syllable name: user's call). Commands split by a
    pause after a whole clause ("Open Safari." / "and go to github.com", docs/VOICE_E2E.md).
-4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 39/41** (qwen2.5:7b at c425b72, 2 of 2 runs).
-   Never passes: "open my thesis chapter" with three chapters (the 7B opens the folder, then a chapter, instead of
-   asking which), and "show that file in a terminal" (the 7B ran `cat` out of sight; now rewritten to a visible
-   terminal, not yet re-measured). Rules on it: 16 -> 27/41.
+4. **Hard set 2 (data/benchmark_hard2.jsonl, 41 tasks): 24/41 -> 41/41** (qwen2.5:7b, 2026-12-07). "open my
+   thesis chapter" now asks "Which one: chapter1.md, chapter2.md or chapter3.md?" and opens the pick. Left: the 7B
+   still tries open_app "Thesis Chapter" first (a wasted step, said in the reply). Rules on it: 16 -> 27/41.
 5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
    open the report / search for it with a question, create a file with text in a folder, a page read back) or is
    the pending "missing app -> website" decision (zoom).
@@ -34,16 +33,21 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    adding one is the user's call.
 
 8. **Speed, next.** Model calls are 80% of an LLM turn and generating the output is ~90% of a call (22 tok/s on
-   this Mac under load; the 3k-token prompt prefix is cached, ~0.3 s). What's left to cut: the "invalid" and
-   "missing" re-asks regenerate the whole plan (~15% of calls; calls now record why they asked again), and
-   executing a streamed plan's first steps while the rest is generated. Dropping "why" from the output was tried
-   and reverted (lost a dialog recovery, no faster on hard tasks). Done so far: a declined step isn't retried and a
-   missing clause is sent back once per turn (hard set 2 all turns p95 45.0 -> 25.6 s, median 3.2 -> 2.9 s; re-asks
-   24 -> 6 per run; hard set p95 ~23 -> 17.6-24 s, depending on memory pressure).
+   this Mac under load). Done: a missing clause is asked for on its own and spliced in (re-ask output tokens about
+   -40%); a declined step isn't retried; a missing clause is sent back once per turn. Not done: running a streamed
+   plan's first step before the rest arrives. Every LLM plan of 3+ steps that drives apps can be read back and
+   confirmed as a whole, and coverage / fixup need the whole plan, so a step run early could be one the user then
+   declines; and on SimBackend steps take ~0 ms, so the bench can't show a gain. Needs the user's call on running a
+   SAFE first step (open an app the user named) before the read-back. The "invalid" re-ask still regenerates the
+   whole plan (1-2 calls per set).
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- One question when several things fit equally well: "open my thesis chapter" with three chapters asks "Which one:
+  chapter1.md, chapter2.md or chapter3.md?" and opens the one picked (by its words, "chapter two", or position);
+  a question the 7B asks after a search names the options; "text Sara hi" with two Saras asks which one. No answer:
+  nothing is opened or sent. "show that file in a terminal" shows it there only (not also in its app).
 - Hard set 2 (41 tasks: declines mid-chain, 6-8 step chains, corrections, "stop", turn 3 on turn 1, injection in a
   chain, one question, refusals; harness: confirm lists, barge-in after N steps, replies in the snapshot, LLM calls
   per turn). Replies name what wasn't done ("I didn't text Dad, since you said no."; "I won't run ...: it pipes a

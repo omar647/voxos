@@ -42,3 +42,10 @@ Update 2026-12-07 (hard set 2): the second hard set (data/benchmark_hard2.jsonl,
 39/41 in 2 of 2 runs at c425b72 (all turns median 2.9 s, p95 25.6 s; 1.8 model calls per LLM turn). The hard set
 there was 38/39 (the one failure was a 47 s Ollama timeout under memory pressure, with no plan returned; 39/39 at
 6db8d4c, p95 17.6 s). The 61 LLM-only tasks were 61/61 at 926a895 (mean 4.5 s, p95 13.4 s).
+
+Update 2026-12-07 (at 72df18d -> after the missing-part re-ask and the "which one?" question): the 61 LLM-only
+tasks 61/61 -> 61/61 (all turns median 2.6 -> 2.8 s, p95 10.6 -> 7.8 s), the hard set 39/39 -> 39/39 (median
+2.4 -> 2.5 s, p95 12.5 -> 18.4 s: one single-call turn took 14 s instead of 7 under load), hard set 2 40/41 -> 41/41
+(median 2.8 -> 2.9 s, p95 27.2 -> 12.9 s). A missing clause is now asked for on its own (output tokens of those
+re-asks 471 -> 267 on the 61 set, 445 -> 295 on the hard set); "show that file in a terminal" passes at 72df18d.
+

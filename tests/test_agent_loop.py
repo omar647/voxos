@@ -601,3 +601,22 @@ def test_claude_is_started_only_when_said():
     agent, reg = make(None, {"ollama": llm})
     agent.handle("commit everything with the message wip")
     assert [c.tool for c in reg.calls] == ["run_shell"]
+
+
+def test_an_answer_with_a_number_names_the_file():
+    from voxos.core.types import StepResult
+    agent, reg = make(None, {})
+    hits = [StepResult(A("find_files", query="chapter"), True, output=["/t/chapter1.md", "/t/chapter2.md"]),
+            StepResult(A("ask_user", question="Which chapter?"), True, output="chapter 2")]
+    assert agent._ambiguous_pick(A("open_file", path="/t/chapter2.md"), "open my thesis chapter", hits) is None
+    hits[1] = StepResult(A("ask_user", question="Which chapter?"), True, output="chapter two")
+    assert agent._ambiguous_pick(A("open_file", path="/t/chapter2.md"), "open my thesis chapter", hits) is None
+
+
+def test_a_question_about_several_found_files_names_them():
+    from voxos.core.types import StepResult
+    steps = [StepResult(A("find_files", query="chapter"), True, output=["/t/chapter1.md", "/t/chapter2.md"])]
+    q = Agent._options_named(A("ask_user", question="Which chapter do you want to open? Please say the number."), steps)
+    assert q.args["question"] == "Which chapter do you want to open: chapter1.md or chapter2.md?"
+    same = A("ask_user", question="chapter1.md or chapter2.md?")
+    assert Agent._options_named(same, steps) is same

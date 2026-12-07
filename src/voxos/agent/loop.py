@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import threading
 import time
 from typing import Any, Callable
@@ -169,6 +170,43 @@ _PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just)[\s,]+)*(?:ope
                    r"(?:\s+(?:one|file|result|match))?[.!]*$", re.I)
 _PICK_N = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
            "5th": 4, "last": -1}
+_NUM_WORD = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
+             "nine": "9", "ten": "10"}
+
+
+def _pieces(t: str) -> list[str]:
+    """Words and numbers apart, number words as digits: 'chapter2.md' and 'chapter two' are both chapter, 2."""
+    out = []
+    for w in re.findall(r"[a-z]+|\d+", t.lower()):
+        out.append(_NUM_WORD.get(w, w))
+    return out
+
+
+def pick_option(answer: str, options: list[str]) -> int | None:
+    """Which of the options (file paths or names) an answer to "which one?" names: by the words that tell them
+    apart ("chapter 2", "the q4 one"), else by position ("the second", "2", "the last one"). None: no single one."""
+    if not answer or not options:
+        return None
+    words = re.findall(r"[a-z]+|\d+", answer.lower())
+    for w in words:                     # "the second one", "the last": by position ("one" isn't a number there)
+        k = _PICK_N.get(w)
+        if k is not None and -len(options) <= k < len(options):
+            return k % len(options)
+    said = _pieces(answer)
+    names = [_pieces(os.path.basename(o.rstrip("/"))) for o in options]
+    common = set.intersection(*(set(n) for n in names)) if names else set()
+    score = [len((set(n) - common) & set(said)) for n in names]
+    best = max(score)
+    if best and score.count(best) == 1:
+        return score.index(best)
+    nums = [w for w in said if w.isdigit()]
+    if best == 0 and len(nums) == 1 and 1 <= int(nums[0]) <= len(options):
+        return int(nums[0]) - 1         # "number 2", "two": the second one listed
+    return None
+
+
+_NOT_A_NAME = frozenset("open show pull find get bring display view launch start please can could you would the my a an "
+                        "me up file files document doc one that this for and then now just".split())
 _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
                           r"search|\bid\b", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
@@ -525,6 +563,12 @@ class Agent:
                     stuck = True
                     break
                 spec = TOOLS.get(action.tool)
+                if action.tool == "new_terminal" and not (action.args or {}).get("command") and \
+                        _SHOW_IN_TERMINAL.search(text or "") and pname not in ("rules", "replay", "game") and \
+                        any(s.ok and s.action.tool == "new_terminal" and (s.action.args or {}).get("command")
+                            for s in steps):
+                    repeats += 1                   # the terminal that shows it is already open
+                    continue
                 if sig in refused:
                     repeats += 1                   # declined or refused once this turn: never asked again (live:
                     continue                       # the same four declined set_fields replanned 13 times, 100 s)
@@ -545,6 +589,7 @@ class Agent:
                 if pname not in ("rules", "replay", "game"):
                     action = self._known_folder(action)
                     action = self._shown_in_terminal(action, text, steps)
+                    action = self._options_named(action, steps)
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
@@ -554,7 +599,13 @@ class Agent:
                          self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
-                step = StepResult(action, False, error=guess) if guess else self._execute(action)
+                options = self._several_fit(action, text, steps) if guess and self.ask is not None and \
+                    guess.startswith("open_file:") and not token.cancelled else None
+                if options:
+                    # several files fit what was said equally well: one question naming them, then the one picked
+                    step = self._ask_which(action, options, steps)
+                else:
+                    step = StepResult(action, False, error=guess) if guess else self._execute(action)
                 if not step.ok and not step.skipped and pname == "rules" and not token.cancelled:
                     # a literal step blocked by a dialog ("Welcome to Mail"): answer it the way that carries on
                     # without agreeing to anything, then the same step again, and the rest as said
@@ -572,6 +623,7 @@ class Agent:
                 if step.action.tool == "ask_user" and step.action is not action:
                     # the required-field question went unanswered or was declined: nothing is sent, and it ends here
                     done_summary, finished = getattr(self, "_unsent", None) or "Okay, never mind.", True
+                    self._unsent = None
                     break
                 if step.skipped:
                     refused.add(sig)
@@ -857,10 +909,18 @@ class Agent:
         """'show that file in a terminal': the command runs where the user can see it. The 7B ran 'cat <file>' with
         run_shell, out of sight, after its bare terminal was refused. Once a terminal has shown a command this turn,
         later commands are the agent's own reads and stay as written."""
-        if action.tool != "run_shell" or not _SHOW_IN_TERMINAL.search(text or "") or \
-                not str((action.args or {}).get("command") or "").strip():
+        if action.tool not in ("run_shell", "open_file") or not _SHOW_IN_TERMINAL.search(text or ""):
             return action
         if any(s.ok and s.action.tool == "new_terminal" and (s.action.args or {}).get("command") for s in steps):
+            return action
+        if action.tool == "open_file":
+            # "show that file in a terminal": in a terminal, not opened in its app as well (live: TextEdit too)
+            path = str((action.args or {}).get("path") or "").strip()
+            if not path or path.endswith("/") or not os.path.splitext(path)[1]:
+                return action           # a folder: "open X in a terminal" is folder_in_terminal's
+            return Action("new_terminal", {"command": f"cat {shlex.quote(path)}", "cwd": os.path.dirname(path)},
+                          why=action.why, id=action.id)
+        if not str((action.args or {}).get("command") or "").strip():
             return action
         return Action("new_terminal", dict(action.args), why=action.why, id=action.id)
 
@@ -873,6 +933,84 @@ class Agent:
         if not _SHOW_IN_TERMINAL.search(text or ""):
             return None
         return "new_terminal: the user asked to show something in it; give command 'cat <full path of the file>'"
+
+    @staticmethod
+    def _options_named(action: Action, steps: list[StepResult]) -> Action:
+        """'Which chapter do you want?' after a search found three: the question names them, so the user can pick
+        (one question, with the options in it)."""
+        if action.tool != "ask_user" or not steps:
+            return action
+        last = steps[-1]
+        hits = next((s.output for s in reversed(steps) if s.action.tool == "find_files" and s.ok), None)
+        if not isinstance(hits, list) or not 2 <= len(hits) <= 6 or \
+                not any(s.action.tool == "find_files" for s in steps[-3:]) or last.action.tool == "ask_user":
+            return action
+        q = str((action.args or {}).get("question") or "").strip()
+        names = [os.path.basename(str(h).rstrip("/")) for h in hits]
+        if not q or any(n.lower() in q.lower() for n in names):
+            return action
+        listed = ", ".join(names[:-1]) + " or " + names[-1]
+        q = re.sub(r"\s*(?:please\b.*)?$", "", q.rstrip("?. "), flags=re.I).rstrip("?. ,")
+        return Action("ask_user", {**action.args, "question": f"{q}: {listed}?"}, why=action.why, id=action.id)
+
+    def _several_fit(self, action: Action, text: str, steps: list[StepResult]) -> list[str]:
+        """The files an open_file the guards held back could mean, when several fit what the user said equally well:
+        the hits of this turn's search that nothing said tells apart, or the files in a folder opened for a file
+        ('open my thesis chapter' -> thesis/chapter1.md, chapter2.md, chapter3.md). [] when it isn't that."""
+        if self._ambiguous_pick(action, text, steps):
+            hits = next((s.output for s in reversed(steps) if s.action.tool == "find_files" and s.ok
+                         and isinstance(s.output, list)), None) or []
+            return [h for h in hits if isinstance(h, str)][:6]
+        if not self._folder_for_file(action, text):
+            return []
+        folder = str((action.args or {}).get("path") or "").rstrip("/")
+        try:
+            folder = self.registry.backend.resolve_dir(folder) or folder
+        except Exception:
+            return []
+        folder = str(folder).rstrip("/")
+        inside = set(_pieces(folder))
+        words = [w for w in _pieces(text) if w not in inside and w not in _NOT_A_NAME and len(w) >= 3]
+        words = list(dict.fromkeys(w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words))
+        if not words:
+            return []
+        found: dict[str, int] = {}
+        for w in words:
+            try:
+                hits = list(self.registry.backend.find_files(w))
+            except Exception:
+                continue
+            for h in hits:
+                if h.startswith(folder + "/") and w in os.path.basename(h).lower():
+                    found[h] = found.get(h, 0) + 1
+        if not found:
+            return []
+        best = max(found.values())
+        top = sorted(h for h, n in found.items() if n == best)
+        if len(top) == 1:
+            return top          # one file fits: it is the one meant (asked about only if it's one of several)
+        return top[:6]
+
+    def _ask_which(self, action: Action, options: list[str], steps: list[StepResult]) -> StepResult:
+        """One question naming the options; the one the user picks is opened. One option: opened without asking.
+        No answer or "never mind": nothing is opened and the turn ends there."""
+        if len(options) == 1:
+            return self._execute(Action("open_file", {"path": options[0]}, why=action.why, id=action.id))
+        names = [os.path.basename(o.rstrip("/")) for o in options]
+        listed = ", ".join(names[:-1]) + " or " + names[-1]
+        ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
+                                   why="several files fit and the user didn't say which"))
+        answer = str(ask.output or "").strip() if ask.ok else ""
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            self._unsent = "Okay, I didn't open any of them."
+            return ask
+        steps.append(ask)
+        self._emit("step", ask)
+        k = pick_option(answer, options)
+        if k is None:
+            return StepResult(action, False, error=f"open_file: the user answered {answer!r} to which of "
+                                                   f"{', '.join(names)}; open the one they named")
+        return self._execute(Action("open_file", {"path": options[k]}, why=f"the one the user picked: {answer}"))
 
     def _folder_for_file(self, action: Action, text: str) -> str | None:
         """'open my thesis chapter': the 7B opened the thesis folder. A folder is opened when the user said a folder;
@@ -982,7 +1120,8 @@ class Agent:
         said = self._said_words(text, steps)
         if said & _ORDINALS:
             return None                  # "open the second one": the user picked by position
-        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p.rstrip("/")).lower()))  # noqa: E731
+        said = {p for w in said for p in _pieces(w)} | said      # "chapter 2" / "chapter two" name chapter2.md
+        tok = lambda p: set(_pieces(os.path.basename(p.rstrip("/"))))  # noqa: E731
         common = set.intersection(*(tok(h) for h in hits))
         if (tok(path) - common) & said:
             return None
@@ -1292,7 +1431,20 @@ class Agent:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
         to, body = self._rejoin_recipient(to, body)
-        names = [to] if to in self._contacts() else recipients(to) or [to]
+        contacts = self._contacts()
+        names = [to] if to in contacts else recipients(to) or [to]
+        if self.ask is not None:
+            for i, n in enumerate(names):
+                hits = [c for c in contacts if n.lower() in c.lower()]
+                if len(hits) < 2 or any(c.lower() == n.lower() for c in hits):
+                    continue
+                # "text Sara hi" with Sara Lee and Sara Kim: one question naming them, then the one picked
+                listed = ", ".join(hits[:5][:-1]) + " or " + hits[:5][-1]
+                answer = self.ask(f"Which {n}: {listed}?")
+                k = pick_option(str(answer or ""), hits[:5]) if answer and not _declines(answer) else None
+                if k is None:
+                    return self._finish(tr, None, [], [], f"Okay, I didn't text {n}.", False, t0, timings)
+                names[i] = hits[k]
         # several people ("text mom and dad ..."): one message each, each confirmed on its own
         actions = [Action("send_message", {"to": n, "text": body}, why=f'"{body}" to {n}') for n in names]
         plan = Plan(actions, "rules", text, notes="messaging")
