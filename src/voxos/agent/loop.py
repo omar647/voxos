@@ -182,6 +182,13 @@ def _pieces(t: str) -> list[str]:
     return out
 
 
+def shlex_split(c: str) -> list[str]:
+    try:
+        return shlex.split(c)
+    except ValueError:
+        return c.split()
+
+
 def pick_option(answer: str, options: list[str]) -> int | None:
     """Which of the options (file paths or names) an answer to "which one?" names: by the words that tell them
     apart ("chapter 2", "the q4 one"), else by position ("the second", "2", "the last one"). None: no single one."""
@@ -546,6 +553,7 @@ class Agent:
             self._emit("plan", plan)
             need_replan = finished = False
             prior_sigs = set(done_sigs)     # repeats inside one plan are fine ("tab, tab"); across plans they loop
+            typed_again = False
             repeats = 0
             for action in plan.actions:
                 if token.cancelled:
@@ -563,6 +571,11 @@ class Agent:
                     stuck = True
                     break
                 spec = TOOLS.get(action.tool)
+                if pname not in ("rules", "replay", "game") and self._typed_again(action, steps, typed_again):
+                    typed_again = action.tool == "type_text"
+                    repeats += 1                   # the terminal just ran that command: typing it again repeats it
+                    continue
+                typed_again = False
                 if action.tool == "new_terminal" and not (action.args or {}).get("command") and \
                         _SHOW_IN_TERMINAL.search(text or "") and pname not in ("rules", "replay", "game") and \
                         any(s.ok and s.action.tool == "new_terminal" and (s.action.args or {}).get("command")
@@ -933,6 +946,22 @@ class Agent:
         if not _SHOW_IN_TERMINAL.search(text or ""):
             return None
         return "new_terminal: the user asked to show something in it; give command 'cat <full path of the file>'"
+
+    @staticmethod
+    def _typed_again(action: Action, steps: list[StepResult], after_skip: bool) -> bool:
+        """A command typed into the terminal that the step just before opened to run that same command (live in the
+        bench: new_terminal 'cat ~/Downloads/ideas.txt', then type 'cat ideas.txt' and Return: it ran twice). The
+        Return after such a skipped line goes with it."""
+        if action.tool == "press_keys":
+            return after_skip and str((action.args or {}).get("keys", "")).strip().lower() in ("return", "enter")
+        if action.tool != "type_text" or not steps:
+            return False
+        last = steps[-1]
+        cmd = str((last.action.args or {}).get("command") or "")
+        if not (last.ok and last.action.tool == "new_terminal" and cmd):
+            return False
+        norm = lambda c: [os.path.basename(w.rstrip("/")) or w for w in shlex_split(c)]  # noqa: E731
+        return norm(str((action.args or {}).get("text") or "").strip()) == norm(cmd.strip())
 
     @staticmethod
     def _options_named(action: Action, steps: list[StepResult]) -> Action:

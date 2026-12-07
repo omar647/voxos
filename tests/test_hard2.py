@@ -253,3 +253,17 @@ def test_show_that_file_in_a_terminal_only_shows_it_there():
     assert r["passed"], r["failed_checks"]
     last = [(c["tool"], c["ok"]) for c in r["turns"][-1]["calls"]]
     assert last == [("new_terminal", True)]
+
+
+def test_a_command_the_new_terminal_ran_is_not_typed_again():
+    from voxos.agent.testing import ScriptedPlanner
+    t = next(x for x in TASKS if x.id == "h2-mt-that-file")
+    llm = ScriptedPlanner("ollama", plans=[
+        [_A("run_shell", command="echo 'one' > /Users/user/Downloads/ideas.txt")],
+        [_A("open_app", name="Calendar")],
+        [_A("new_terminal", command="cat /Users/user/Downloads/ideas.txt", cwd="/Users/user/Downloads"),
+         _A("type_text", text="cat ideas.txt"), _A("press_keys", keys="return")]],
+        replans=[None] * 6)
+    r = run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
+    assert r["passed"], r["failed_checks"]
+    assert [c["tool"] for c in r["turns"][-1]["calls"]] == ["new_terminal"]
