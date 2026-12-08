@@ -161,3 +161,43 @@ def test_a_compose_window_filled_field_by_field(turns):
         agent.handle(t)
     sent = b.snapshot()["mail"]["sent"]
     assert sent and "dinner" in sent[-1]["subject"].lower() and "eight" in sent[-1]["body"].lower(), (turns, sent)
+
+
+def _rules_agent(setup=None):
+    from voxos import cli
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner
+    from voxos.executors.sim import SimBackend
+    b = SimBackend(setup or {})
+    agent = Agent(router=cli.make_router(), planners={"rules": RulePlanner(folders=[])},
+                  registry=cli.make_registry(b, "normal", confirm=lambda *a, **k: True), mode="rules",
+                  confirm=lambda *a, **k: True)
+    return agent, b
+
+
+@pytest.mark.parametrize("said", [
+    "make a note called errands and then add milk to it",
+    "create a note named errands, then put milk in it",
+    "start a note called errands, then throw milk in there",
+    "new note called errands then add milk to that note",
+    "make a note called errands, and then jot down milk on it",
+])
+def test_a_chain_whose_parts_refer_back(said):
+    agent, b = _rules_agent()
+    agent.handle(said)
+    notes = [n for n in b.snapshot()["notes"] if "errands" in n["title"].lower()]
+    assert len(notes) == 1 and "milk" in notes[0]["body"].lower(), (said, b.snapshot()["notes"])
+
+
+@pytest.mark.parametrize("said,gone,kept", [
+    ("open notes, then open mail, then quit the first one", "Notes", "Mail"),
+    ("open spotify, then open notes, then close the first app", "Spotify", "Notes"),
+    ("launch mail, then open spotify, then quit the second one", "Spotify", "Mail"),
+    ("open notes, then open spotify and then quit the other one", "Notes", "Spotify"),
+    ("open mail then open notes then kill the first one", "Mail", "Notes"),
+])
+def test_a_chain_with_apps_by_order(said, gone, kept):
+    agent, b = _rules_agent()
+    agent.handle(said)
+    running = b.snapshot()["running"]
+    assert gone not in running and kept in running, (said, running)

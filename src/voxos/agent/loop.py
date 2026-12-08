@@ -511,7 +511,17 @@ class Agent:
             if not pre:
                 return self._text_someone(tr, text, msg, t0, timings)
             first = self._run(tr, pre, t0, token)           # "open safari and text Arsalan hi": the rest first
-            sent = self._text_someone(tr, text, msg, t0, timings)
+            for s in first.steps:
+                self.context.observe_step(s)
+            done = [s.action for s in first.steps if s.ok and not s.skipped and
+                    s.action.tool not in ("done", "ask_user", "say")]
+            if done:
+                self.context.last_actions = done
+            i = text.find(pre)
+            tail = re.sub(r"^[\s,]*(?:(?:and|then)\s+)*", "", text[i + len(pre):] if i >= 0 else "", flags=re.I)
+            fu = followup(tail, self.context, self._contacts()) if tail else None
+            # "start a note called gift ideas, then text mom the title of it": the title, now that the note exists
+            sent = self._run(tr, fu, t0, token) if fu else self._text_someone(tr, text, msg, t0, timings)
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
@@ -532,18 +542,7 @@ class Agent:
         if pieces is not None:
             # "open the lunch email in mail, reply saying sounds good and send it, then open calendar": parts that
             # are each done step by step as said, one after another; what a part did is known to the next
-            results = []
-            for piece in pieces:
-                r = self._run(tr, piece, t0, token)
-                results.append(r)
-                for s in r.steps:
-                    self.context.observe_step(s)
-                if token.cancelled:
-                    break
-            reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
-            return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
-                                [s for r in results for s in r.steps], reply, all(r.success for r in results),
-                                t0, timings)
+            return self._run_parts(tr, pieces, t0, token, timings)
         staged = page_and_rest(text) if text and literal is None and pieces is None else None
         if staged is not None:
             # "go to clinic.com/appointment and request an appointment for Sam Ortiz on tuesday": the page as said,
@@ -576,6 +575,12 @@ class Agent:
         learned = self._learning(tr, text, router, t0, timings) if literal is None else None
         if learned is not None:
             return learned
+        parts = self._understood_parts(text, router) if literal is None and text else None
+        if parts is not None:
+            # "make a note called errands and then add milk to it": a chain the rules can't take whole, but whose
+            # every part they understand, one after the other: each part done as said, with what the one before did
+            # known to it ("it" is the note just made)
+            return self._run_parts(tr, parts, t0, token, timings)
 
         plans: list[Plan] = []
         steps: list[StepResult] = []
@@ -1567,6 +1572,72 @@ class Agent:
             if a.tool in ("open_url", "web_search"):
                 known |= _BROWSERS      # the page opens in a browser: filling it in there is the same request
         return True
+
+    def _run_parts(self, tr, parts: list[str], t0: float, token, timings) -> TurnResult:
+        results = []
+        for piece in parts:
+            r = self._run(tr, piece, t0, token)
+            results.append(r)
+            for s in r.steps:
+                self.context.observe_step(s)
+            done = [s.action for s in r.steps if s.ok and not s.skipped and
+                    s.action.tool not in ("done", "ask_user", "say")]
+            if done:
+                self.context.last_actions = done        # what "it" / "the first one" in the next part refers to
+            if token.cancelled:
+                break
+        reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
+        return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
+                            [s for r in results for s in r.steps], reply, all(r.success for r in results),
+                            t0, timings)
+
+    def _understood_parts(self, text: str, router) -> list[str] | None:
+        """The parts of a chain ("..., then ...") when the planner would not take it whole with the rules, but the
+        rules understand every part on its own, read in order against what the parts before it do; else None."""
+        from voxos.agent.followup import strip_lead
+        rules = self.planners.get("rules")
+        if rules is None or self.router is None:
+            return None
+        parts = [p.strip(" ,.") for p in _PARTS.split(text.strip()) if p and p.strip(" ,.")]
+        if not 2 <= len(parts) <= 8:
+            return None
+        whole = self._chain(router)
+        taken = False                        # the rules would take it whole
+        if whole and whole[0] == "rules":
+            taken = self.mode != "rules"
+            if not taken:
+                try:
+                    taken = rules.plan(text, router, self.context, self.tools) is not None
+                except Exception:
+                    taken = False
+        ctx = self.context.fork()
+        contacts = self._contacts()
+        refers = False                       # a later part refers to what an earlier one did
+        for i, p in enumerate(parts):
+            q = followup(p, ctx, contacts) if i else None
+            refers = refers or q is not None
+            q = q or p
+            if not looks_like_request(strip_lead(q)):
+                return None
+            try:
+                rr = self.router.parse(q)
+            except Exception:
+                return None
+            if rr is None or not rr.clauses or any(c.intent in ("unknown", "complex", "cancel", "confirm")
+                                                    for c in rr.clauses):
+                return None
+            if self.mode != "rules" and not (rr.is_simple and rr.confidence >= self.threshold):
+                return None
+            try:
+                plan = rules.plan(q, rr, ctx, self.tools)
+            except Exception:
+                return None
+            if plan is None or not plan.actions:
+                return None
+            for a in plan.actions:
+                ctx.observe(a)
+            ctx.last_actions = list(plan.actions)
+        return None if taken and not refers else parts
 
     def _literal_chain(self, text: str) -> list[str] | None:
         """A request said as parts (commas, "then") where some part has literal steps and the whole doesn't: the
