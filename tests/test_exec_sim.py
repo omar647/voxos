@@ -8,7 +8,7 @@ H = SIM_HOME
 SNAPSHOT_KEYS = {"running", "frontmost", "volume", "muted", "media", "browser", "terminal", "claude_sessions",
                  "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications",
                  "spoken", "clicks", "screen", "messages", "opened", "settings", "dialogs", "forms", "asked",
-                 "confirmed"}
+                 "confirmed", "clipboard"}
 
 
 def find(tree: UINode, role=None, label=None, startswith=None) -> UINode:

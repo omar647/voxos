@@ -50,6 +50,16 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
                         + _BROWSER + r"(?:\s+(?:too|instead|as\s+well))?$", re.I)
 
 
+_DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
+                      r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
+                      r"(?P<p2>for|to|with|in)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
+_OPEN_LINK = re.compile(r"^(?:open|pull\s+up|load|show)\s+(?:it|that|the\s+link|that\s+link|the\s+page|that\s+page)"
+                        r"(?:\s+(?:for\s+me|here|on\s+my\s+(?:mac|computer)))?(?:\s+(?:too|as\s+well|also))?$", re.I)
+_READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|that|that\s+file|the\s+file|what\s+it\s+says)"
+                      r"(?:\s+(?:to|for)\s+me)?(?:\s+out(?:\s+loud)?)?$|^what\s+does\s+(?:it|that|the\s+file)\s+say$", re.I)
+_URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
+
+
 def strip_lead(text: str) -> str:
     """The words without the talk before the request ("ok now ...", "and ...")."""
     return _LEAD.sub("", (text or "").strip()).strip()
@@ -121,6 +131,29 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                      r"to\s+(?P<to>.+?)(?:\s+(?:too|as\s+well|also))?$", t, re.I)
         if m:
             return f"send the same to {m.group('to')}"
+    if _READ_IT.match(t) and last is not None and last.tool in ("find_files", "screenshot", "open_file"):
+        # "look for list.md and read it to me": the file just found, printed
+        f = ctx.last("file") if hasattr(ctx, "last") else None
+        if f and re.search(r"\.[a-z0-9]{1,5}$", f, re.I):
+            return f"read {f}"
+    m = _DO_SAME.match(t)
+    if m and last is not None:
+        # "do the same for mom" after a text, "do the same in website" after a command: the last request again,
+        # for the one named now
+        who = (m.group("x") or m.group("x2")).strip()
+        prep = (m.group("p") or m.group("p2")).lower()
+        g = last.args or {}
+        if last.tool == "send_message" and g.get("text") and prep != "in":
+            return f"send the same to {who}"
+        if last.tool in ("run_shell", "new_terminal") and g.get("command") and prep in ("in", "for"):
+            return f"run {g['command']} in the {re.sub(r'^(?:the|my)\s+', '', who, flags=re.I)} folder"
+    m = _OPEN_LINK.match(t)
+    if m and last is not None:
+        # "text jordan the link github.com/voxos and open it for me too": the address that request carried
+        words = " ".join(str(v) for v in (last.args or {}).values() if isinstance(v, str))
+        u = _URL_IN.search(words)
+        if u and last.tool in ("send_message", "create_note", "add_to_note", "type_text", "set_field"):
+            return f"open {u.group(0).rstrip('.,')}"
     if last is not None and last.tool == "web_search":
         m = _SEARCH_MORE.match(t)
         x = (m.group("x") or m.group("x2") or m.group("x3")) if m else None

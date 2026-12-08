@@ -337,6 +337,10 @@ def _found(s: StepResult) -> str | None:
     anything called tax return'. None for other steps."""
     if s.action.tool == "run_shell":
         return _printed(s)
+    if s.action.tool == "screenshot" and isinstance(s.output, str) and s.output.startswith(("/", "~")):
+        # where it went, so "...and tell me where you saved it" is answered and the file can be found
+        where = re.sub(r"^/Users/[^/]+/", "~/", s.output)
+        return f"took a screenshot ({where})"
     if s.action.tool != "find_files":
         return None
     q = (s.action.args or {}).get("query")

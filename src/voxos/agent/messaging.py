@@ -748,3 +748,66 @@ def several_messages(text: str, contacts: list[str] | None = None,
             continue
         return head, tail
     return None
+
+
+# A request said after dictated words (a text, an email, a note's body): "email leo ... saying the check is in the
+# mail, and then open slack", "create a note called packing with sunscreen, once that's done text alex ...", "text
+# dad happy birthday then do the same for mom". The words of a message run to the end of what was said, so a
+# request after them is cut off only where the user marked a new step ("then", "after that", "once that's done", a
+# comma) and what follows is plainly a request to the computer. A bare "and" cuts only before the plainest ones.
+_DICTATION_HEAD = re.compile(r"^(?:(?:please|ok(?:ay)?|so|now|and|also|can\s+you|could\s+you)\s+)*(?:text|txt|message|"
+                             r"imessage|tell|ask|e-?mail|mail|send|reply|respond|answer|write|remind|jot|draft|compose|"
+                             r"(?:make|create|start|add|new)\s+(?:a\s+|another\s+)?(?:new\s+)?note)\b", re.I)
+_STEP = (r"\s*,\s*(?:and\s+)?(?:then|after\s+that|afterwards|next|once\s+(?:that'?s|that\s+is|it'?s|you'?re)\s+done|"
+         r"when\s+(?:that'?s|you'?re|it'?s)\s+done)\s*,?\s+|\s*,\s*(?:and\s+)?|\s+(?:and\s+)?then\s+|"
+         r"\s+(?:and\s+)?after\s+that\s+|\s+and\s+also\s+|\s+once\s+(?:that'?s|that\s+is)\s+done\s*,?\s+|\s+and\s+")
+_STEP_RE = re.compile(_STEP, re.I)
+_PRON = r"(?:him|her|them|it|that|this|the\s+same(?:\s+thing)?)"
+_PLAIN_TAIL = (r"(?:make|create|start)\s+(?:a\s+|another\s+)?(?:new\s+)?note\b|take\s+a\s+screenshot\b|"
+               r"(?:mute|unmute)\b(?!\s+(?:me|you|us|him|her|them)\b)|"
+               r"(?:set|turn|put)\s+(?:the\s+|my\s+)?(?:volume|sound|brightness|wi-?fi|bluetooth|dark\s+mode|"
+               r"light\s+mode)\b|turn\s+(?:on|off|up|down)\s+(?:the\s+|my\s+)?(?:volume|sound|brightness|wi-?fi|"
+               r"bluetooth|dark\s+mode|music)\b|open\s+(?:it|that|them)\b")
+_STEP_TAIL = re.compile(
+    rf"^(?:please\s+)?(?:{_PLAIN_TAIL}|"
+    r"(?:e-?mail|text|txt|message|imessage)\s+(?!(?:me|you|us)\b)\S|send\s+(?:it|that|this|the\s+same)\b|"
+    r"do\s+the\s+same\b|add\s+.+\s+to\s+(?:it|that|the\s+.+|my\s+.+)$|"
+    r"(?:play|pause|resume)\s+(?:some\s+|the\s+|my\s+)?(?:music|song|track|playlist)\b|"
+    r"(?:skip|go)\s+to\s+the\s+next\s+(?:song|track)\b|(?:next|previous)\s+(?:song|track)\b|"
+    r"(?:search|google)\s+(?:the\s+web\s+)?for\s+\S|look\s+up\s+\S|go\s+to\s+[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|"
+    r"(?:open|launch|start|quit|close)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?(?:terminal|tab|window|claude)\b|"
+    r"start\s+claude\b|run\s+(?:the\s+tests|git|npm|python3?|pytest|make|ls|pwd)\b|"
+    r"(?:save|put|copy)\s+(?:it|that|this|the\s+\w+)\s+(?:in|into|to)\s+\S|(?:rename|delete)\s+(?:the\s+)?\S+.*\bnote\b)",
+    re.I)
+_APP_TAIL = re.compile(r"^(?:please\s+)?(?:open|launch|quit|close|switch\s+to)\s+(?:the\s+|my\s+)?(?P<app>[\w .-]+?)"
+                       r"(?:\s+app)?(?:\s+(?:too|as\s+well|for\s+me|after|afterwards))*\s*[.!]?$", re.I)
+
+
+def _plain_request(tail: str, installed: list[str] | None, bare_and: bool) -> bool:
+    t = tail.strip()
+    if bare_and:
+        if re.match(rf"^(?:please\s+)?(?:{_PLAIN_TAIL})", t, re.I):
+            return True
+    elif _STEP_TAIL.match(t):
+        return True
+    m = _APP_TAIL.match(t)
+    return bool(m) and m.group("app").strip().lower() in {a.lower() for a in (installed or [])}
+
+
+def split_after_dictation(text: str, installed: list[str] | None = None) -> list[str] | None:
+    """['email leo ... saying the check is in the mail', 'open slack'] for a request said after dictated words, or
+    None (module comment above). Only the first such step is cut; the rest is read again on its own."""
+    t = (text or "").strip()
+    if not _DICTATION_HEAD.match(t):
+        return None
+    for m in _STEP_RE.finditer(t):
+        head, tail = t[:m.start()].strip(" ,"), t[m.end():].strip(" ,.")
+        if len(head.split()) < 3 or not tail:
+            continue
+        sep = m.group(0)
+        bare_and = "," not in sep and not re.search(r"\b(?:then|after|once|also)\b", sep, re.I)
+        if bare_and and not re.search(r"\band\b", sep, re.I):
+            continue
+        if _plain_request(tail, installed, bare_and):
+            return [head, tail]
+    return None

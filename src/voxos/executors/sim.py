@@ -7,10 +7,16 @@ moves the draft to sent, Notes' New Note adds a note, Terminal runs commands in 
 Construction and snapshot shape are a contract with the benchmark (docs/ARCHITECTURE.md):
 
     SimBackend(setup)   setup keys (all optional): installed, running, frontmost, volume, files, notes,
-                        mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms, inbox
+                        mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms, inbox, tabs,
+                        clipboard
     snapshot()          running, frontmost, volume, muted, media, browser, terminal, claude_sessions, notes, mail,
                         messages, files, shell_history, typed, keys, screenshots, notifications, spoken, clicks,
-                        screen, opened, settings, dialogs, forms, asked, confirmed
+                        screen, opened, settings, dialogs, forms, asked, confirmed, clipboard
+
+  tabs:      [{"url": "https://example.com/post", "title": "Post", "text": "..." | ["...", ...]}] browser tabs open
+             at the start (Safari is running if no browser is), the last one active; "title" defaults to the
+             page's usual title, "text" is what the page says (static text on it, someone else's words).
+  clipboard: text on the clipboard at the start; `pbpaste` prints it, `pbcopy` replaces it.
 
   dialogs:   [{"app": "Mail", "title": "Welcome to Mail", "text": "...", "buttons": ["Not Now", "Continue"]}]
              a sheet that is up when the app runs (from the start, or once launched). Until one of its buttons is
@@ -162,6 +168,8 @@ class SimBackend:
         self.active_tab = 0
         self.address_buffer: str | None = None
         self.page_forms: dict[str, str] = {}
+        self.page_text: dict[str, list[str]] = {}       # url -> what the page says (setup tabs)
+        self.clipboard = str(setup.get("clipboard") or "")
         self.reloads = 0
         self.terminal_windows: list[dict] = []
         self.claude_sessions: list[dict] = []
@@ -250,6 +258,27 @@ class SimBackend:
         self.git_pushes: list[str] = []
         self._focus: dict[str, str | None] = {}
         self._cache: dict[str, dict[str, _N]] = {}
+
+        for i, tb in enumerate(setup.get("tabs") or []):
+            if not isinstance(tb, dict) or not tb.get("url"):
+                raise ValueError(f"tabs[{i}] needs a url")
+            url = self._to_url(str(tb["url"]).strip())
+            t = self._tab(url)
+            if tb.get("title"):
+                t["title"] = str(tb["title"])
+            self.tabs.append(t)
+            text = tb.get("text")
+            if text:
+                self.page_text.setdefault(url, []).extend([text] if isinstance(text, str) else [str(x) for x in text])
+        if self.tabs:
+            self.active_tab = len(self.tabs) - 1
+            if not any(KIND.get(a) == "browser" for a in self.running):
+                browser = "Safari" if "Safari" in self.installed else next(
+                    (a for a in self.installed if KIND.get(a) == "browser"), None)
+                if browser:
+                    self.running.append(browser)
+                    if fm is None:
+                        self.frontmost = browser
 
         for app in list(self.running):
             self._on_launch(app)
@@ -842,6 +871,7 @@ class SimBackend:
                     link(f"Top stories about {q}", f"https://news.google.com/search?q={quote(q)}")]
         title = self._title(url)
         nodes = [_N("static_text", f"Welcome to {title}")]
+        nodes += [_N("static_text", x) for x in self.page_text.get(url, [])]
         form = self._form_for(url)
         if form is not None:
             f = self.web_forms[form]
@@ -1503,6 +1533,7 @@ class SimBackend:
                       "values": {k[5:]: v for k, v in self.page_forms.items() if k.startswith("page:")}},
             "asked": self.asked,
             "confirmed": self.confirmed,
+            "clipboard": self.clipboard,
         })
 
     # ================================================================== the simulated shell
@@ -2131,6 +2162,13 @@ class SimBackend:
                     return 1, "", f"The file {p} does not exist.\n"
                 self._set_front("Finder")
                 self._finder_open(p)
+        return 0, "", ""
+
+    def _sh_pbpaste(self, args, stdin, ctx):
+        return 0, self.clipboard, ""
+
+    def _sh_pbcopy(self, args, stdin, ctx):
+        self.clipboard = stdin
         return 0, "", ""
 
     def _sh_say(self, args, stdin, ctx):

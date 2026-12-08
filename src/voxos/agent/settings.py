@@ -38,7 +38,7 @@ _SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set|shut)\s+(?P<s1>on|
                      r"(?P<x4>[\w -]+?)\s+(?:both\s+)?(?P<s4>on|off))$", re.I)
 _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|mac))|move|put\s+it)\s+(?:over\s+)?"
                    r"(?:back\s+)?to\s+(?:the\s+)?(?P<m1>dark|light|auto(?:matic)?)\s+(?:mode|theme|appearance)|"
-                   r"^(?:turn\s+on|enable|use|activate)\s+(?:the\s+)?(?P<m2>dark|light)\s+(?:mode|theme)|"
+                   r"^(?:turn\s+on|enable|use|activate|put\s+on|switch\s+on)\s+(?:the\s+)?(?P<m2>dark|light)\s+(?:mode|theme)|"
                    r"^(?:make\s+it|go)\s+(?P<m3>dark|light)$|"
                    r"^(?:put|set|switch|change)\s+(?:it|the\s+(?:mac|computer|screen|laptop)|my\s+(?:mac|computer|screen|laptop))"
                    r"\s+(?:in|into|to)\s+(?:the\s+)?(?P<m4>dark|light)\s+(?:mode|theme)|"

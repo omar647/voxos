@@ -20,7 +20,8 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import recipients, role_group, same_message, several_messages, split_message, trailing_request
+from voxos.agent.messaging import (recipients, role_group, same_message, several_messages, split_after_dictation,
+                                   split_message, trailing_request)
 from voxos.agent.browser import browser_steps
 from voxos.agent.followup import followup
 from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
@@ -37,7 +38,8 @@ from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
-from voxos.nlu.normalize import folder_in_terminal, looks_like_request, polite_off, remember_as_note, sound_alike_terms
+from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, looks_like_request, notes_one_by_one,
+                                 polite_off, remember_as_note, sound_alike_terms)
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -61,7 +63,12 @@ _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\
                                r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
                                r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
-_PARTS = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+)?then\s+", re.I)
+# where one step of a chain ends and the next starts: a comma, "then", and the words that say "next step" ("after
+# that", "once that's done", "and finally"), so a part starts with its own verb
+_STEP_WORDS = (r"(?:then|after\s+that|afterwards|finally|lastly|once\s+(?:that'?s|that\s+is|it'?s|you'?re)\s+done|"
+               r"when\s+(?:that'?s|you'?re|it'?s)\s+done)")
+_PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|"
+                    rf"\s+(?:and\s+)?(?:then|after\s+that|finally|lastly)\s+|\s+once\s+that'?s\s+done\s*,?\s+", re.I)
 _NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
                        r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
@@ -266,6 +273,69 @@ _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|thr
                           r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
                           r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
 # words that are sent or written down follow these: they are kept as said
+_REFERS_BACK = re.compile(r"\b(?:it|its|it's|them|those|there|the\s+same|what\s+(?:you|it|they)\s+(?:found|says?|said|"
+                          r"printed|showed|shows)|the\s+(?:number|result|results|list|output|answer|file|first\s+one|"
+                          r"second\s+one|last\s+one))\b", re.I)
+
+
+# "... and email what it says to priya", "... then text the number to sam", "... and put the list in a note called
+# downloads", "... and text it to jordan": a second part that uses what the first read or found
+_FLOW_REF = (r"what\s+(?:it|that|the\s+file|the\s+note|the\s+email)\s+says|what\s+(?:you|it)\s+(?:found|printed|showed|"
+             r"says|said)|what'?s\s+in\s+(?:it|there)|the\s+(?:number|count|total|result|results|list|output|answer|"
+             r"date|branch|version|name|names|subject|title|address|path|file\s*names?|files?)|its\s+(?:subject|"
+             r"title|name|contents?|text)|the\s+(?:email'?s|file'?s)\s+(?:subject|title|name|contents?)|it|that|them")
+_FLOW_USE = re.compile(
+    rf"^(?:(?:please|also|and)\s+)*(?P<v>text|txt|message|send|email|e-?mail|mail|tell)\s+(?P<ref>{_FLOW_REF})\s+to\s+"
+    rf"(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
+    rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+"
+    rf"(?P<ref2>{_FLOW_REF})$|"
+    rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot\s+down|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
+    rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$", re.I)
+_FLOW_SEP = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+)?then\s+|\s+and\s+", re.I)
+_DICTATION_START = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|mail|send|reply|write|remind|make\s+a\s+note|"
+                              r"create\s+a\s+note)\b", re.I)
+
+
+def _flow_value(steps: list, ref: str) -> str | None:
+    """What the last read / search / command of a part gave, as the words to pass on: a file's text, the names a
+    search or listing found, a command's output, an email's subject; 'the number' is the count. Lines that look
+    like instructions are left out."""
+    from voxos.executors.safety import detect_injection
+    for st in reversed(steps):
+        if not st.ok or st.skipped:
+            continue
+        out, tool = st.output, st.action.tool
+        lines: list[str] = []
+        if tool == "run_shell" and isinstance(out, dict) and out.get("exit_code") == 0:
+            lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]
+        elif tool == "find_files":
+            if not isinstance(out, (list, tuple)) or not out:
+                return None
+            if ref in ("it", "that", "them"):
+                return ""                   # "find the report and email it": the file itself, not its name
+            lines = [os.path.basename(str(p).rstrip("/")) for p in out]
+        elif tool == "show_email" and isinstance(out, str):
+            m = re.match(r"^showing (?P<s>.+) from (?P<f>.+?) in Mail\b", out.splitlines()[0] if out else "")
+            if m:
+                lines = [m.group("f")] if re.search(r"\b(?:from|sender|who)\b", ref) else [m.group("s")]
+        else:
+            continue
+        lines = [x for x in lines if not detect_injection(x)]
+        if not lines:
+            return None
+        if re.search(r"\b(?:number|count|total)\b", ref):
+            n = re.match(r"^\s*(\d+)\b", lines[0])
+            return n.group(1) if n and len(lines) == 1 else str(len(lines))
+        text = ", ".join(x.rstrip(" .,;") for x in lines[:20]) if len(lines) > 1 else lines[0]
+        return text[:400]
+    return None
+
+
+def _bare_request(request: str) -> str:
+    """'then text sam it's up' -> 'text sam it's up': the part as said, without the word that joined it."""
+    return re.sub(r"^(?:and\s+|then\s+|also\s+|please\s+)+", "", request, flags=re.I)
+
+
 _DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|reply|respond|answer|write|type|"
                        r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
                        r"title|called|named|body)\b", re.I)
@@ -581,6 +651,11 @@ class Agent:
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
         if text:
             text = remember_as_note(text)   # "remember i parked on level three": a note
+        if text:
+            text = channel_first(text)      # "tell priya by email that ...": "email priya that ..."
+            text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
+        if text and not _DICTATED.search(text):
+            text = browser_page(text)       # "open chrome to claude.ai", "a new tab with youtube": that page
         if text and not _DICTATED.search(text):
             # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words
             # that are sent or written down, which stay as said)
@@ -639,6 +714,18 @@ class Agent:
             # about put in (agent/followup.py)
             text = followup(text, self.context, self._contacts()) or text
         if text and forced is None:
+            flow = self._data_flow(tr, text, t0, token, timings)
+            if flow is not None:
+                # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
+                # number to sam": the first part read something, and the second says it on
+                return flow
+        if text and forced is None:
+            cut = split_after_dictation(text, self._installed())
+            if cut is not None:
+                # "email leo ... saying the check is in the mail, and then open slack": the words of a message end
+                # where the next step starts; each part done in order, what one did known to the next
+                return self._run_parts(tr, cut, t0, token, timings)
+        if text and forced is None:
             same = same_message(text, getattr(self.context, "last_message", None), self._contacts())
             if same is not None:
                 # "send the same to alex", "tell dad too", "and priya": the last message, to them
@@ -687,8 +774,16 @@ class Agent:
                 self.context.last_actions = done
             i = text.find(pre)
             tail = re.sub(r"^[\s,]*(?:(?:and|then)\s+)*", "", text[i + len(pre):] if i >= 0 else "", flags=re.I)
+            if not first.success and tail and _REFERS_BACK.search(tail):
+                # "go into the photos project ... and run npm start, then text sam it's up": that didn't work, so
+                # the message about it isn't sent
+                reply = " ".join(r for r in (first.spoken_reply, f"So I didn't {_bare_request(tail.rstrip('.!?'))}.")
+                                 if r)
+                return self._finish(tr, first.router, first.plans, first.steps, reply, False, t0, timings)
             fu = followup(tail, self.context, self._contacts()) if tail else None
             # "start a note called gift ideas, then text mom the title of it": the title, now that the note exists
+            if not fu and tail and re.search(r"\b(?:the\s+same|same\s+thing)\b", tail, re.I):
+                fu = tail       # "... and text jordan the same": the words just sent, now that they have been
             sent = self._run(tr, fu, t0, token) if fu else self._text_someone(tr, text, msg, t0, timings)
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
@@ -1844,7 +1939,13 @@ class Agent:
 
     def _run_parts(self, tr, parts: list[str], t0: float, token, timings) -> TurnResult:
         results = []
-        for piece in parts:
+        for k, piece in enumerate(parts):
+            if results and not results[-1].success and _REFERS_BACK.search(piece):
+                # "open budget.xlsx, then email it to priya" and the file isn't there: the next part is about what
+                # that one would have done, so it isn't done either (an unrelated part still is)
+                rest = piece.strip().rstrip(".!?")
+                results.append(TurnResult(tr, None, [], [], f"So I didn't {_bare_request(rest)}.", False))
+                break
             r = self._run(tr, piece, t0, token)
             results.append(r)
             for s in r.steps:
@@ -1859,6 +1960,66 @@ class Agent:
         return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
+
+    def _data_flow(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """'<a request that reads or finds something> and <text / email / note> <what it found> ...': the first part
+        is done on its own (any planner), and what it read, found or printed is put in the second where the words
+        point at it ("what it says", "what you found", "the number", "it", "its subject"). Nothing is made up: when
+        the first part read nothing, the second isn't done with an empty value; when it failed, it isn't done."""
+        t = (text or "").strip().rstrip(".!?")
+        for m in _FLOW_SEP.finditer(t):
+            head, tail = t[:m.start()].strip(" ,"), t[m.end():].strip(" ,")
+            use = _FLOW_USE.match(tail)
+            if not use or len(head.split()) < 2 or _DICTATION_START.match(head) or not (
+                    looks_like_request(head) or re.match(r"(?:count|figure\s+out|work\s+out|see)\b", head, re.I)):
+                continue
+            ref = (use.group("ref") or use.group("ref2") or use.group("ref3") or "").lower()
+            first = self._run(tr, head, t0, token)
+            for st in first.steps:
+                self.context.observe_step(st)
+            value = _flow_value(first.steps, ref)
+            if value == "" and first.success and not token.cancelled:
+                # what it points at is a file that was found, not words: the second part as said, with that known
+                second = self._run(tr, tail, t0, token)
+                reply = " ".join(x for x in (first.spoken_reply, second.spoken_reply) if x)
+                return self._finish(tr, second.router or first.router, first.plans + second.plans,
+                                    first.steps + second.steps, reply, first.success and second.success, t0, timings)
+            if not first.success or not value or token.cancelled:
+                why = "that didn't work" if not first.success else "there was nothing to put in it"
+                reply = " ".join(x for x in (first.spoken_reply, f"So I didn't {_bare_request(tail)}, since {why}.")
+                                 if x)
+                return self._finish(tr, first.router, first.plans, first.steps, reply, False, t0, timings)
+            verb = (use.group("v") or use.group("v2") or "").lower()
+            who = (use.group("who") or use.group("who2") or "").strip()
+            title = (use.group("title") or "").strip(" '\"")
+            if self.guard is not None:
+                # the request as a whole asks to pass it on: not a read-only turn, and the words passed on are the
+                # ones the user asked for (the message is still confirmed like any other)
+                self.guard.start_turn(text)
+            if title:
+                second = self._run_actions(tr, [Action("create_note", {"title": title, "body": value},
+                                                       why=tail)], t0, token, timings)
+            elif verb in ("email", "e-mail", "mail"):
+                second = self._run(tr, f"email {who} saying {value}", t0, token)
+            else:
+                second = self._text_someone(tr, tail, (who, value), t0, timings)
+            reply = " ".join(x for x in (first.spoken_reply, second.spoken_reply) if x)
+            return self._finish(tr, second.router or first.router, first.plans + second.plans,
+                                first.steps + second.steps, reply, first.success and second.success, t0, timings)
+        return None
+
+    def _run_actions(self, tr, actions: list, t0: float, token, timings) -> TurnResult:
+        steps = []
+        for a in actions:
+            if token.cancelled:
+                break
+            st = self._execute(a)
+            self._emit("step", st)
+            steps.append(st)
+            if not st.ok:
+                break
+        plan = Plan(list(actions), "rules", tr.text if hasattr(tr, "text") else "", notes="data flow")
+        return TurnResult(tr, None, [plan], steps, make_reply(steps), all(x.ok for x in steps) and bool(steps))
 
     def _understood_parts(self, text: str, router) -> list[str] | None:
         """The parts of a chain ("..., then ...") when the planner would not take it whole with the rules, but the
@@ -1884,7 +2045,9 @@ class Agent:
         refers = False                       # a later part refers to what an earlier one did
         for i, p in enumerate(parts):
             q = followup(p, ctx, contacts) if i else None
-            refers = refers or q is not None
+            # "..., read it to me" after a search: what "it" is is known only once the search has run
+            refers = refers or q is not None or bool(i and _REFERS_BACK.search(p) and any(
+                a.tool in ("find_files", "run_shell", "show_email", "screenshot") for a in ctx.last_actions or []))
             q = q or p
             if not looks_like_request(strip_lead(q)):
                 return None

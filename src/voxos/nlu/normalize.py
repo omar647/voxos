@@ -263,6 +263,61 @@ def polite_off(text: str) -> str:
     return t
 
 
+# "tell priya by email that the deck is ready", "let sam know by text that i'm here", "send nina an email saying ...":
+# the channel said after the person; the same request with the verb that names it ("email priya that ...")
+_BY_CHANNEL = re.compile(r"^(?P<v>tell|let|message)\s+(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+(?:know\s+)?"
+                         r"(?:by|via|over|in\s+an?)\s+(?P<ch>e-?mail|mail|text|imessage|text\s+message|message)\s+"
+                         r"(?P<rest>.+)$", re.I)
+
+
+def channel_first(text: str) -> str:
+    """'tell priya by email that X' -> 'email priya that X'; 'let sam know by text that X' -> 'text sam that X'."""
+    m = _BY_CHANNEL.match((text or "").strip())
+    if not m:
+        return text
+    verb = "email" if "mail" in m.group("ch").lower() else "text"
+    return f"{verb} {m.group('who')} {m.group('rest').strip()}"
+
+
+# "open chrome to claude.ai", "open safari at github.com": the page in that browser; "open a new tab with youtube",
+# "then a new tab for github": the page (a page opens in a new tab)
+_BROWSER_TO = re.compile(r"\b(?P<v>open|launch|start|pull\s+up)\s+(?:up\s+)?(?P<b>(?:google\s+)?chrome|safari|firefox|arc|"
+                         r"brave|(?:microsoft\s+)?edge)\s+(?:to|at|on|with)\s+(?P<u>(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?)",
+                         re.I)
+_NEW_TAB_WITH = re.compile(r"\b(?:open\s+)?(?:up\s+)?an?\s+new\s+tab\s+(?:with|for|to|and\s+go\s+to|and\s+open)\s+"
+                           r"(?P<x>[\w.-]+(?:\.[a-z]{2,}(?:/\S*)?)?)", re.I)
+
+
+def browser_page(text: str) -> str:
+    t = _BROWSER_TO.sub(lambda m: f"{m.group('v')} {m.group('u')} in {m.group('b')}", text or "")
+    return _NEW_TAB_WITH.sub(lambda m: f"open {m.group('x')}", t)
+
+
+# "make two notes, one called gym plan and one called meal plan", "create notes called monday and tuesday and put gym
+# in the second one": one note after the other, each by its name; "the second one" after them is that note
+_NOTES = re.compile(
+    r"^(?P<v>make|create|start|add)\s+(?:(?:two|three|2|3)\s+)?(?:new\s+)?notes\s*,?\s+(?:"
+    r"(?:one\s+)?(?:called|named|titled)\s+(?P<a>[\w' -]+?)\s*,?\s+and\s+(?:(?:one|another|the\s+other)\s+)?"
+    r"(?:called|named|titled)\s+(?P<b>[\w' -]+?)|"
+    r"(?:called|named|titled)\s+(?P<a2>[\w'-]+(?:\s+[\w'-]+)?)\s+and\s+(?P<b2>[\w'-]+(?:\s+[\w'-]+)?))"
+    r"(?:\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)(?P<rest>.+))?$", re.I)
+_NTH = {"first": 0, "second": 1, "last": 1, "other": 1}
+
+
+def notes_one_by_one(text: str) -> str:
+    m = _NOTES.match((text or "").strip().rstrip(".!"))
+    if not m:
+        return text
+    names = [(m.group("a") or m.group("a2")).strip(), (m.group("b") or m.group("b2")).strip()]
+    out = f"make a note called {names[0]}, then make a note called {names[1]}"
+    rest = (m.group("rest") or "").strip()
+    if rest:
+        r = re.match(r"^(?:put|add|write|jot\s+down)\s+(?P<x>.+?)\s+(?:in|into|to|on)\s+the\s+(?P<o>first|second|last|other)"
+                     r"\s+(?:one|note)$", rest, re.I)
+        out += f", then add {r.group('x')} to the {names[_NTH[r.group('o').lower()]]} note" if r else f", then {rest}"
+    return out
+
+
 def looks_like_request(text: str) -> bool:
     """Does `text` start the way a request to VoxOS starts ("open Safari", "can you mute", "volume up")?"""
     t = _POLITE.sub("", (text or "").strip()).strip()

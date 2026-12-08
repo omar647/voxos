@@ -180,6 +180,23 @@ _LIST_DIR = re.compile(
     r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me)\s+(?:all\s+)?"
     r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
     r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
+# "check what's in my downloads folder", "list my downloads", "see what's on my desktop": the folder listed too
+_LIST_DIR2 = re.compile(
+    r"^(?:(?:check|see|look\s+at|find\s+out|tell\s+me)\s+what(?:'s|\s+is|s)\s+(?:in|on|inside)\s+|"
+    r"(?:list|show\s+me)\s+(?:what(?:'s|\s+is)\s+in\s+|the\s+contents\s+of\s+)?)"
+    r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
+# "count the lines in chores.txt in my documents", "how many TODOs are in voxos/main.py", "count the words in x.md"
+_COUNT = re.compile(
+    r"^(?:count|tell\s+me|find\s+out|check)?\s*(?:how\s+many\s+|the\s+number\s+of\s+|the\s+)?(?P<what>[\w-]+?)s?\s+"
+    r"(?:are\s+there\s+|there\s+are\s+)?(?:in|of)\s+(?:the\s+file\s+)?(?P<f>[\w./~-]*\.[a-z0-9]{1,5})"
+    r"(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?(?:\s+(?:are\s+there|has))?\s*[?.!]*$",
+    re.I)
+# "which git branch the voxos project is on", "the current branch in website", "what branch is dotfiles on"
+_BRANCH = re.compile(
+    r"^(?:(?:check|find\s+out|tell\s+me|see|show\s+me|get)\s+)?(?:which|what)\s+(?:git\s+)?branch\s+(?:is\s+)?"
+    r"(?P<p>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s+(?:is\s+)?(?:on|in|at|using)\s*[?.!]*$|"
+    r"^(?:(?:check|find\s+out|tell\s+me|see|show\s+me|get)\s+)?(?:the\s+)?(?:current\s+)?(?:git\s+)?branch\s+(?:of|in|for)\s+"
+    r"(?P<p2>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s*[?.!]*$", re.I)
 _READ_FILLER = {"my", "the", "a", "an", "file", "list", "document", "doc", "text", "txt", "contents", "content", "of",
                 "that", "this", "me"}
 
@@ -202,11 +219,40 @@ def _file_by_words(what: str, folder: str | None, fs: Files) -> str | None:
 def read_steps(text: str, fs: Files) -> list[Action] | None:
     t = _clean(text)
     why = (text or "").strip()
-    m = _LIST_DIR.match(t)
+    m = _LIST_DIR.match(t) or _LIST_DIR2.match(t)
     if m:
         folder = fs.folder(m.group("where"))
         if folder:
             return [Action("run_shell", {"command": f"ls {_q(folder)}"}, why=why)]
+    m = _BRANCH.match(t)
+    if m:
+        folder = fs.folder(re.sub(r"\s+(?:project|repo)$", "", (m.group("p") or m.group("p2")).strip(), flags=re.I))
+        if folder:
+            return [Action("run_shell", {"command": "git rev-parse --abbrev-ref HEAD", "cwd": folder}, why=why)]
+    m = _COUNT.match(t)
+    if m and re.match(r"^(?:count|how\s+many|tell\s+me\s+how|find\s+out\s+how|check\s+how|the\s+number)", t, re.I):
+        where = m.group("where")
+        folder = fs.folder(where) if where else None
+        if where and not folder:
+            return None
+        path = fs.one(m.group("f"), folder)
+        if path is None and "/" in m.group("f"):
+            # "voxos/main.py": a known folder, then the file in it
+            head, _, name = m.group("f").rpartition("/")
+            base = fs.folder(head)
+            path = fs.one(name, base) if base else None
+        if not path:
+            return None
+        what = m.group("what").lower()
+        if what in ("line", "row"):
+            cmd = f"wc -l < {_q(path)}"
+        elif what == "word":
+            cmd = f"wc -w < {_q(path)}"
+        elif what in ("character", "char", "letter"):
+            cmd = f"wc -m < {_q(path)}"
+        else:
+            cmd = f"grep -c {_q(m.group('what'))} {_q(path)}"
+        return [Action("run_shell", {"command": cmd}, why=why)]
     m = _READ.match(t)
     if not m:
         return None

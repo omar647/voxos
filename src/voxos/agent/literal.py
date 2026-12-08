@@ -103,6 +103,8 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
         return None
     if re.search(r"\bin\s+(?:a\s+)?(?:new|another|separate|different)\s+(?:tab|window)\b", text, re.I):
         return None                 # "open youtube.com in a new tab": a page to open, not a label to click
+    if re.search(r",\s*(?:and\s+)?(?:then|after\s+that|afterwards|finally|lastly|once)\b", text, re.I):
+        return None                 # "open calendar, after that put on dark mode": steps, not one label
     where = (m.group("where") or "").strip()
     chain = m.group("chain").strip()
     if where and re.search(r"(?:^|\s)(?:button|link|tab)$", where, re.I) and \
@@ -205,8 +207,22 @@ _FACT_Q = re.compile(
     r"(?:\s+(?:again|here|now))?\s*[?.!]*$", re.I)
 
 
+# "find out today's date", "check what python version i have", "what time is it": the command that prints it
+_FACT_CMD = (
+    (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see)\s+)?(?:what\s+)?(?:today'?s\s+date|the\s+date(?:\s+today)?|"
+                r"what\s+(?:day|date)\s+(?:it\s+is|is\s+it)(?:\s+today)?|what(?:'s|\s+is)\s+(?:the\s+date|today'?s\s+date)"
+                r"(?:\s+today)?|the\s+time|what\s+time\s+(?:it\s+is|is\s+it))\s*[?.!]*$", re.I), "date"),
+    (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see)\s+)?(?:what|which)\s+(?:version\s+of\s+python|python\s+version)"
+                r"(?:\s+(?:i\s+have|i'?ve\s+got|is\s+installed|this\s+(?:mac|computer)\s+has))?\s*[?.!]*$|"
+                r"^(?:(?:check|find\s+out|get)\s+)?(?:my\s+|the\s+)?python\s+version\s*[?.!]*$", re.I), "python3 --version"),
+)
+
+
 def system_fact_steps(text: str) -> list[Action] | None:
     """'what's my username' -> run_shell whoami (the reply says what it printed), or None."""
+    for pat, cmd in _FACT_CMD:
+        if pat.match(text.strip()):
+            return [Action("run_shell", {"command": cmd}, why=text.strip())]
     m = _FACT_Q.match(text.strip())
     if not m:
         return None
