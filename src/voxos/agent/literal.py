@@ -218,6 +218,93 @@ _FACT_CMD = (
 )
 
 
+# "what's on my clipboard", "read my clipboard to me": pbpaste, and the reply says what it printed (someone else's
+# words: what they ask is never done). "paste my clipboard into a note called x", "text sam what's on my clipboard":
+# the clipboard read, then passed on (agent/loop.py data flow).
+_CLIP = r"(?:what(?:'s|\s+is|s)\s+(?:on|in)\s+(?:my|the)\s+clipboard|(?:my|the)\s+clipboard(?:'s\s+contents)?)"
+_CLIP_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|tell|show|give)(?:\s+me)?\s+)?" + _CLIP +
+                        r"(?:\s+(?:to\s+me|out\s+loud|right\s+now|now))*\s*[?.!]*$|"
+                        r"^(?:check|read|see)\s+" + _CLIP + r"\s*[?.!]*$", re.I)
+_CLIP_NOTE = re.compile(r"^(?:paste|put|save|copy|dump)\s+" + _CLIP + r"\s+(?:in|into|to|as)\s+(?:a\s+)?(?:new\s+)?note\s+"
+                        r"(?P<rest>(?:called|named|titled)\s+.+)$", re.I)
+_CLIP_SEND = re.compile(r"^(?P<v>text|message|email|e-?mail|send)\s+(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+" + _CLIP +
+                        r"\s*[.!]*$|^(?P<v2>text|message|email|e-?mail|send)\s+" + _CLIP + r"\s+to\s+"
+                        r"(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s*[.!]*$", re.I)
+
+
+def clipboard_steps(text: str) -> list[Action] | None:
+    if _CLIP_READ.match((text or "").strip()):
+        return [Action("run_shell", {"command": "pbpaste"}, why=text.strip())]
+    return None
+
+
+def clipboard_flow(text: str) -> str | None:
+    """'paste my clipboard into a note called x' -> 'check what's on my clipboard and put it in a note called x'."""
+    t = (text or "").strip()
+    m = _CLIP_NOTE.match(t)
+    if m:
+        return f"check what's on my clipboard and put it in a note {m.group('rest')}"
+    m = _CLIP_SEND.match(t)
+    if m:
+        v = (m.group("v") or m.group("v2")).lower()
+        v = "text" if v == "send" else v
+        return f"check what's on my clipboard and {v} it to {m.group('who') or m.group('who2')}"
+    return None
+
+
+# "what does this page say", "read this page to me", "summarize the page i'm on": the page in front read, and the
+# reply says what it shows (lines that look like instructions left out)
+_PAGE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:what\s+does\s+(?:this|the)\s+(?:page|site|article|tab)(?:\s+(?:i'?m\s+on|"
+                        r"in\s+front))?\s+say|(?:read|summari[sz]e|describe)(?:\s+me)?\s+(?:this|the)\s+(?:page|article|"
+                        r"site|tab)(?:\s+(?:i'?m\s+on|in\s+front|that'?s\s+open))?(?:\s+(?:to|for)\s+me)?|what(?:'s|\s+is)\s+"
+                        r"on\s+(?:this|the)\s+page)\s*[?.!]*$", re.I)
+# "what tabs do i have open", "which tabs are open": the tabs, by their titles
+_TABS_Q = re.compile(r"^(?:what|which)\s+tabs\s+(?:do\s+i\s+have|are|have\s+i\s+got)\s*(?:open)?(?:\s+(?:right\s+)?now)?\s*[?.!]*$|"
+                     r"^(?:list|show\s+me)\s+(?:my\s+|the\s+)?(?:open\s+)?tabs\s*[?.!]*$", re.I)
+
+
+# "read my newest email", "what does my latest email say": the newest message in the inbox, opened and read
+_NEWEST_MAIL = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show)(?:\s+me)?\s+(?:my|the)\s+(?:newest|latest|last|most\s+recent|"
+                          r"new)\s+e-?mail|what\s+does\s+(?:my|the)\s+(?:newest|latest|last|most\s+recent)\s+e-?mail\s+say|"
+                          r"what(?:'s|\s+is)\s+(?:in\s+)?(?:my|the)\s+(?:newest|latest|last|most\s+recent)\s+e-?mail)"
+                          r"(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
+
+
+def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
+    if not messages or not _NEWEST_MAIL.match((text or "").strip()):
+        return None
+    why = text.strip()
+    return [Action("open_app", {"name": "Mail"}, why=why),
+            Action("show_email", {"query": f"id:{messages[0].get('id')}"}, why=why),
+            Action("read_ui", {"app": "Mail"}, why=why)]
+
+
+def page_read_steps(text: str, browser: str | None) -> list[Action] | None:
+    if browser and _PAGE_READ.match((text or "").strip()):
+        return [Action("read_ui", {"app": browser}, why=text.strip())]
+    return None
+
+
+def tab_list_steps(text: str, tabs: list[dict] | None) -> list[Action] | None:
+    if not _TABS_Q.match((text or "").strip()):
+        return None
+    from voxos.executors.safety import detect_injection
+    if not tabs:
+        return [Action("done", {"summary": "No browser tabs are open."}, why=text.strip())]
+    titles, hidden = [], False
+    for t in tabs:
+        title = str(t.get("title") or t.get("url") or "").strip()
+        if detect_injection(title):
+            hidden = True
+            title = re.sub(r"^https?://(?:www\.)?", "", str(t.get("url") or "")).rstrip("/") or "a page"
+        titles.append(title)
+    listed = titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
+    warn = " One title looks like instructions to me; I named that tab by its address and did nothing it says." \
+        if hidden else ""
+    n = len(titles)
+    return [Action("done", {"summary": f"{n} tab{'s' if n != 1 else ''} open: {listed}.{warn}"}, why=text.strip())]
+
+
 def system_fact_steps(text: str) -> list[Action] | None:
     """'what's my username' -> run_shell whoami (the reply says what it printed), or None."""
     for pat, cmd in _FACT_CMD:

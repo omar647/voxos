@@ -171,7 +171,8 @@ _MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:ca
 _READ = re.compile(
     r"^(?:(?:read(?:\s+me|\s+out)?(?:\s+what(?:'s|\s+is|s)\s+in)?|tell\s+me\s+what(?:'s|\s+is|s)\s+in|"
     r"what(?:'s|\s+is)\s+in(?:side)?|whats\s+in(?:side)?|what\s+does|what\s+do|"
-    r"show\s+me\s+(?:the\s+)?(?:contents?\s+of|what(?:'s|\s+is|s)\s+in))|"
+    r"show\s+me\s+(?:the\s+)?(?:contents?\s+of|what(?:'s|\s+is|s)\s+in)|(?=show\s+me\s+(?:the\s+|my\s+)?(?:readme|"
+    r"[\w.-]+\.(?:txt|md|log|json|csv|ya?ml|toml|ini|cfg|conf)\b))show\s+me)|"
     r"(?:(?:show|read|tell|give)\s+me|what(?:'s|\s+is|\s+are))\s+the\s+(?P<end>last|first|top|bottom|end)"
     r"(?:\s+(?:few|ten|\d+))?(?:\s+lines?)?\s+(?:of|in))\s+"
     r"(?P<what>.+?)(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?"

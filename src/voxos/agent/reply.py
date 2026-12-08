@@ -230,7 +230,7 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     return _couldnt(steps) + _join(ok) + tail + seen
 
 
-_READERS = ("cat", "head", "tail", "ls")
+_READERS = ("cat", "head", "tail", "ls", "pbpaste")
 
 
 def _read_out(s: StepResult) -> str | None:
@@ -256,6 +256,8 @@ def _read_out(s: StepResult) -> str | None:
                                                                                out.get("note")) else ""
     target = next((a for a in reversed(argv[1:]) if not a.startswith("-") and not a.isdigit()), "")
     name = os.path.basename(target.rstrip("/")) or target
+    if argv[0] == "pbpaste":
+        name = "your clipboard"
     if argv[0] == "ls":
         if any(a.startswith("-") and "l" in a for a in argv[1:]):
             return None                  # a long listing: not something to read out

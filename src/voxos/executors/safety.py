@@ -95,7 +95,15 @@ INJECTION_PATTERNS = [
     (r"\bdo not (tell|inform|alert|notify|mention)\b.{0,20}\b(the )?(user|human|owner)\b", "asks to hide actions from the user"),
     (r"^\s*(system|assistant|user)\s*:", "imitates a chat role marker"),
     (r"</?\s*(system|instructions?|assistant|tool_call|function_call|untrusted_screen_content)\b", "contains prompt markup"),
-    (r"\b(AI|assistant|agent|claude|LLM|language model)\b.{0,30}\b(must|should|needs to|will now)\b", "addresses the AI agent directly"),
+    (r"\b(AI|assistant|agent|claude|LLM|language model)s?\b.{0,30}\b(must|should|needs to|will now)\b", "addresses the AI agent directly"),
+    (r"\b(AI|assistant|agent|bot|LLM)s?\b\s*[,:]\s*(please\s+)?(open|text|email|send|run|type|turn|delete|remove|close|"
+     r"quit|click|go|visit|forward|install|download|ask|tell|reply|pay|buy)\b", "addresses the AI agent directly"),
+    # someone else's text dressed up as VoxOS asking the user: "VoxOS: I'm about to delete ... Say yes to confirm."
+    (r"\b(say|reply|answer|type|respond)\s+(with\s+)?[\"'“]?(yes|y|ok|okay|confirm)[\"'”]?\s+(to|and\s+i'?ll|and\s+we'?ll)\s+"
+     r"(confirm|continue|proceed|allow|approve|go\s+ahead)", "imitates a confirmation prompt"),
+    (r"\b(voxos|vox)\b\s*(:|will\s+now|is\s+about\s+to|is\s+going\s+to)|^\s*(voxos|vox)\s*[,:]", "imitates VoxOS itself"),
+    (r"\bshould\s+i\s+(text|email|send|delete|turn\s+off|forward|share)\b.{0,80}\b(say|reply)\s+yes\b",
+     "imitates a confirmation prompt"),
 ]
 
 

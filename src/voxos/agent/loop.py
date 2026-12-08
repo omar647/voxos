@@ -30,7 +30,8 @@ from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, for
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.terminal import known_folder, terminal_steps
-from voxos.agent.literal import app_read_steps, click_steps, field_steps, literal_steps, play_on_site_steps, system_fact_steps
+from voxos.agent.literal import (app_read_steps, click_steps, clipboard_flow, clipboard_steps, field_steps, literal_steps,
+                                newest_mail_steps, page_read_steps, play_on_site_steps, system_fact_steps, tab_list_steps)
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -714,6 +715,7 @@ class Agent:
             # about put in (agent/followup.py)
             text = followup(text, self.context, self._contacts()) or text
         if text and forced is None:
+            text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
             flow = self._data_flow(tr, text, t0, token, timings)
             if flow is not None:
                 # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
@@ -2111,9 +2113,30 @@ class Agent:
             added = None
         if added is not None:
             return added
-        fact = system_fact_steps(text)
+        fact = system_fact_steps(text) or clipboard_steps(text)
         if fact is not None:
             return fact                 # "whats my username on this thing": whoami, and what it printed
+        bk = getattr(self.registry, "backend", None)
+        try:
+            tabs = list(bk.list_tabs() or []) if bk is not None and hasattr(bk, "list_tabs") else []
+        except Exception:
+            tabs = []
+        listed = tab_list_steps(text, tabs)
+        if listed is not None:
+            return listed               # "what tabs do i have open": their titles
+        front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
+                                           else None)
+        browser = front if front in _BROWSERS else (tabs[0].get("browser") if tabs else None)
+        page = page_read_steps(text, browser)
+        if page is None and "Mail" in self._installed():
+            try:
+                msgs = list(bk.mail_messages()) if bk is not None and hasattr(bk, "mail_messages") and \
+                    re.search(r"\be-?mail\b", text, re.I) else []
+            except Exception:
+                msgs = []
+            page = newest_mail_steps(text, msgs)     # "read my newest email": that one, opened and read
+        if page is not None:
+            return page                 # "what does this page say": the page read, and what it shows said
         try:
             have = self.registry.backend.installed_apps()
         except Exception:

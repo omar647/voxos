@@ -131,7 +131,8 @@ _FORM = re.compile(
     r"^(?:please\s+)?(?:can you\s+)?(?:go to|open|visit|head to|pull up)\s+(?P<url>[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}"
     r"(?:/\S*)?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)"
     r"(?P<fill>(?:fill\s+(?:in|out)|put|type|enter)\b.+?)"
-    r"(?:\s*,?\s*(?:and\s+)?then\s+(?P<submit>[^,]+?))?[.!]*$", re.I)
+    r"(?:\s*,?\s*(?:and\s+)?then\s+(?P<submit>[^,]+?)|\s*,?\s+and\s+(?P<submit2>(?:submit|send)(?:\s+(?:it|that|the\s+form))?|"
+    r"(?:press|hit)\s+(?:return|enter)))?[.!]*$", re.I)
 _SUBMIT_IT = re.compile(r"^(?:submit|send)(?:\s+(?:it|that|the\s+form|the\s+page))?$|^(?:press|hit)\s+(?:return|enter)$",
                         re.I)
 _SUBMIT_NAMED = re.compile(r"^(?:(?:click|press|hit|tap)\s+(?:on\s+)?(?:the\s+)?(?P<x>.+?)(?:\s+button)?|"
@@ -152,7 +153,7 @@ def form_steps(text: str) -> list[Action] | None:
     steps = [Action("open_url", {"url": url if "://" in url else "https://" + url}, why=why),
              Action("wait", {"seconds": 2.0}, why="let the page load"),
              Action("fill_form", {"fields": fill}, why=why)]
-    sub = (m.group("submit") or "").strip()
+    sub = (m.group("submit") or m.group("submit2") or "").strip()
     if sub:
         if _SUBMIT_IT.match(sub):
             steps.append(Action("press_keys", {"keys": "return"}, why=sub))       # Return in a field submits it

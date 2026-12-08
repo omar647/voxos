@@ -13,6 +13,7 @@ None means the words aren't a follow-up of that kind (they go on as said).
 
 from __future__ import annotations
 
+import os
 import re
 
 from voxos.nlu.normalize import looks_like_request
@@ -57,6 +58,8 @@ _OPEN_LINK = re.compile(r"^(?:open|pull\s+up|load|show)\s+(?:it|that|the\s+link|
                         r"(?:\s+(?:for\s+me|here|on\s+my\s+(?:mac|computer)))?(?:\s+(?:too|as\s+well|also))?$", re.I)
 _READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|that|that\s+file|the\s+file|what\s+it\s+says)"
                       r"(?:\s+(?:to|for)\s+me)?(?:\s+out(?:\s+loud)?)?$|^what\s+does\s+(?:it|that|the\s+file)\s+say$", re.I)
+_RUN_THERE = re.compile(r"^run\s+(?P<cmd>.+?)\s+(?:in\s+)?(?:there|in\s+that\s+(?:folder|directory|project|repo)|in\s+"
+                        r"the\s+same\s+(?:folder|directory|place))$", re.I)
 _URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
 
 
@@ -136,6 +139,20 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         f = ctx.last("file") if hasattr(ctx, "last") else None
         if f and re.search(r"\.[a-z0-9]{1,5}$", f, re.I):
             return f"read {f}"
+    m = _RUN_THERE.match(t)
+    if m and hasattr(ctx, "last") and not (last is not None and last.tool == "new_terminal") and \
+            not any(a.tool == "new_terminal" for a in getattr(ctx, "last_actions", None) or []):
+        # (a terminal opened there is where "there" is: typed into it, as before)
+        # "show me the readme in website and then run git status there": in the folder just read or opened
+        f = None
+        if last is not None and last.tool in ("run_shell", "new_terminal"):
+            g = last.args or {}
+            p = re.search(r"(?:^|\s)['\"]?(/[^\s'\"]+)", str(g.get("command") or ""))
+            f = g.get("cwd") or (os.path.dirname(p.group(1)) if p and "." in os.path.basename(p.group(1))
+                                 else p.group(1) if p else None)
+        f = f or ctx.last("folder") or (os.path.dirname(ctx.last("file")) if ctx.last("file") else None)
+        if f:
+            return f"run {m.group('cmd').strip()} in the {os.path.basename(f.rstrip('/'))} folder"
     m = _DO_SAME.match(t)
     if m and last is not None:
         # "do the same for mom" after a text, "do the same in website" after a command: the last request again,
