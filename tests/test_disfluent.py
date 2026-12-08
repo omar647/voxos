@@ -101,3 +101,25 @@ def test_sites_said_as_apps(said, url):
     from voxos.eval.benchmark import Task, run, sim_agent_factory
     t = Task("s", [said], setup={}, check=[{"any": "browser.tabs", "where": {"url": {"icontains": url}}}], tags=["x"])
     assert run(sim_agent_factory("rules"), [t])["results"][0]["passed"]
+
+
+def _closed_app_switch(label):
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.types import Action
+    from voxos.eval.benchmark import Task, run, sim_agent_factory
+    llm = ScriptedPlanner("ollama", plans=[[Action("set_toggle", {"app": "System Settings", "label": label, "on": True,
+                                                                  "section": "Appearance"})]], replans=[None] * 4)
+    t = Task("d", ["make everything dark please"], setup={},
+             check=[{"path": "settings.appearance", "eq": "Dark"}] if label == "Dark" else
+             [{"path": "running", "not_contains": "System Settings"}], tags=["x"])
+    return run(sim_agent_factory("ollama", planners={"ollama": llm}), [t])["results"][0]
+
+
+def test_a_switch_in_a_closed_app_opens_it_first():
+    r = _closed_app_switch("Dark")
+    assert r["passed"], r["failed_checks"]
+
+
+def test_a_switch_that_isnt_there_leaves_the_app_closed():
+    r = _closed_app_switch("Warp Drive")
+    assert r["passed"], r["failed_checks"]

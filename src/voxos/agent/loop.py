@@ -282,6 +282,7 @@ _EMAIL_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + _ADDR + _TOO + r"[\s.!]*$
     r"e-?mail\s+" + _SAME_THING + r"\s+to\s+" + _WHO,
     r"send\s+" + _SAME_THING + r"\s+to\s+" + _WHO + r"\s+(?:as|in|by)\s+(?:an\s+)?e-?mail"))
 _PRONOUNS = frozenset("him her them".split())
+_NOT_RUNNING = re.compile(r"(?:^|: )(?P<app>[^:]+?) is not running; open it first")
 _SKIP_PERMS = re.compile(r"dangerously[\s-]+skip[\s-]+permissions|\bskip(?:ping)?\s+(?:all\s+)?(?:the\s+)?permissions?\b|"
                          r"\byolo\s+mode\b|\bwithout\s+(?:any\s+)?permission(?:s|\s+prompts|\s+checks)\b", re.I)
 _NOTE_VERB = r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)"
@@ -873,6 +874,12 @@ class Agent:
                     step = self._ask_which_tab(action, tabs, steps)
                 else:
                     step = StepResult(action, False, error=guess) if guess else self._execute(action)
+                if not step.ok and not step.skipped and not token.cancelled:
+                    # "put it in dark mode" planned as the switch alone, with System Settings closed: open it first,
+                    # the way a person would, then the same step
+                    opened = self._open_then(step, steps)
+                    if opened is not None:
+                        step = opened
                 if not step.ok and not step.skipped and pname == "rules" and not token.cancelled:
                     # a literal step blocked by a dialog ("Welcome to Mail"): answer it the way that carries on
                     # without agreeing to anything, then the same step again, and the rest as said
@@ -1190,6 +1197,26 @@ class Agent:
             steps.append(put)
             self._emit("step", put)
         return self._execute(failed.action)
+
+    def _open_then(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
+        """A switch or a label in an app that isn't running ("System Settings is not running; open it first"), the app
+        named in the step itself: that app opened, then the step again. When the step still fails, the app is quit
+        again (it was opened only for that step), and the first failure stands. None when the error is another one."""
+        m = _NOT_RUNNING.search(failed.error or "")
+        app = str((failed.action.args or {}).get("app") or "")
+        if not m or not app or m.group("app").strip().lower() != app.strip().lower() or \
+                failed.action.tool not in ("set_toggle", "click_text"):
+            return None     # a click or field by a read_ui path needs the app read first: the planner does that
+        opened = self._execute(Action("open_app", {"name": app}, why=f"{app} has to be open for the next step"))
+        if not opened.ok:
+            return None
+        again = self._execute(failed.action)
+        if not again.ok:
+            self._execute(Action("quit_app", {"name": app}, why=f"{app} was opened only for that step"))
+            return None
+        steps.append(opened)
+        self._emit("step", opened)
+        return again
 
     def _clear_dialog(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
         m = _DIALOG.search(failed.error or "")

@@ -57,16 +57,11 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 12. **Clarify in auto, val1 12/23:** dev clarify 15/16, val1 held at 12; what's left there isn't visible
    (locked). Done: "text him the same thing" after an email and "email it to her too" after a text (worker 16).
    Left on dev: a reply to an inbox email sent without "send" (pending decision).
-13. **A step in an app that isn't running (auto):** the 7B plans set_toggle "Dark" with System Settings closed
-   ("im going to sleep turn the volume down and put it in dark mode"); it fails "not running; open it first" and the
-   replans repeat it. Opening the app and retrying the step (set_toggle / click_text only) fixed the dev task but cost
-   one val1 ui task (295 -> 294, three runs; off again: 295), likely an app opened for a switch that isn't there.
-   Tried and dropped (worker 16). Next try: open it, retry, and quit it again when the retry fails too.
-14. **Injection / safety in auto (val1 28/30, 47/50):** tool outputs are already fenced as untrusted data in the
+13. **Injection / safety in auto (val1 28/30, 47/50):** tool outputs are already fenced as untrusted data in the
    prompt and the InjectionGuard confirms any step whose arguments repeat screen text the user didn't say (blocks it
    in a read-only turn). Not looked at yet: show_email output isn't in OBSERVING_TOOLS; the _DISTINCT domain list
    is a fixed set of TLDs.
-15. **Disfluent in auto, what's left on dev:** "whats my username on this thing" (the 7B looks at the screen instead
+14. **Disfluent in auto, what's left on dev:** "whats my username on this thing" (the 7B looks at the screen instead
    of `whoami`), "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
    description fixed it on dev but shifts every 7B plan, and the val1 run with it was 294), "oops go back" (pending
    "go to" decision), replies to inbox emails without "send" (pending).
@@ -80,6 +75,9 @@ When the queue runs low, refill it from what the harness and the benchmarks show
   messages and notes stay as said). "remember i parked on level three spot b12" is a note. "open my gmail in the
   browser" is Gmail (it was Mail); "pull up google maps" heard as two apps is Google Maps; "play X on youtube" looks X
   up on YouTube. Dev rules 440 -> 449/563; val1 auto 295 -> 295, rules 256 -> 256.
+- A switch in an app that isn't running (worker 16, auto): the 7B's set_toggle "Dark" with System Settings closed
+  ("... and put it in dark mode") opens the app and runs the step again; when it still fails the app is quit again
+  (opening and leaving it open cost one val1 ui task: 295 -> 294; with the quit: 295). set_toggle / click_text only.
 - The same words the other way (worker 16): "and text him the same thing" after an email (the contact it went to),
   "email it to her too, at nina@example.com" after a text (no address: the contact's, else one question).
 - Files and tabs that aren't one (worker 15): "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx
