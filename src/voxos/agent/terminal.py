@@ -1,0 +1,148 @@
+"""The terminal, said the way people say it (any planner):
+
+  "open a terminal in voxos", "terminal in my dotfiles please", "pop open a terminal in opengrid terminal",
+  "open terminal in downloads", "cd into my downloads in a terminal"      -> a new terminal in that folder
+  "cd into the website folder in my terminal" (a terminal open)          -> cd typed into it
+  right after VoxOS opened a terminal: "run git status", "run ls there", "list what's in it", "then git status"
+                                                                         -> typed into that terminal, where the user
+                                                                            sees it (Return runs it; the policy
+                                                                            classifies the typed command)
+
+A folder is one of the known folders, said by its whole name ("opengrid terminal" for opengrid-terminal, "down
+loads" for Downloads): nothing fuzzy, so "in a terminal" is never a folder.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from typing import Iterable
+
+from voxos.core.types import Action
+
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|so|and|then|now|please|can you|could you|uh|um|hey|just|also)[\s,]+)+", re.I)
+_TRAIL = re.compile(r"(?:[\s,]+(?:please|for me|thanks|thx|real quick))+$", re.I)
+_NOT_FOLDERS = {"terminal", "a terminal", "the terminal", "shell", "a shell", "it", "there", "here", "that", "this",
+                "my terminal", "the same folder", "the same place", "a new terminal", "iterm", "the background"}
+
+
+def _tok(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def known_folder(phrase: str, folders: Iterable[str]) -> str | None:
+    """The known folder named by exactly these words ('my dotfiles', 'the website folder', 'opengrid terminal',
+    'down loads'), or None."""
+    p = (phrase or "").strip().lower().strip(" .,!?")
+    p = re.sub(r"^(?:my|the|our)\s+", "", p)
+    p = re.sub(r"\s+(?:folder|directory|dir|project|repo|repository)$", "", p).strip()
+    if not p or p in _NOT_FOLDERS or ("the " + p) in _NOT_FOLDERS:
+        return None
+    want = _tok(p)
+    if not want:
+        return None
+    hits = [f for f in folders if _tok(os.path.basename(f.rstrip("/"))) == want]
+    if not hits:
+        return None
+    return min(hits, key=lambda f: f.count("/"))
+
+
+_FOLDER_AT = r"(?P<f>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+[\w.~-]+){0,2}?(?:\s+(?:folder|directory|project|repo))?)"
+_NEW_TERM = re.compile(rf"^(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+up|get\s+me|give\s+me|i\s+need)\s+)?"
+                       rf"(?:(?:a|the|another|one\s+more)\s+)?(?:new\s+)?(?:terminal|shell|terminal\s+window|iterm)(?:\s+window)?"
+                       rf"\s+(?:in|at|inside|into|for)\s+{_FOLDER_AT}$", re.I)
+_CD_IN_TERM = re.compile(rf"^(?:cd|go|change\s+directory|switch)\s+(?:in)?to\s+{_FOLDER_AT}\s+(?:in|inside|from|using)\s+"
+                         rf"(?P<which>(?:a|the|my|that|this)\s+)?(?:new\s+)?(?:terminal|shell)(?:\s+window)?$", re.I)
+_RUN = re.compile(r"^(?:(?:run|type|enter|do|execute)\s+)(?P<cmd>.+?)(?:\s+(?:there|in\s+there|here|in\s+it))?$", re.I)
+_BARE_CMD = re.compile(r"^(?P<cmd>(?:git|npm|pnpm|yarn|pytest|python3?|ls|pwd|make|cargo|go|node|pip3?|brew|cat|echo)"
+                       r"(?:\s+.*)?)$", re.I)
+_LIST_IT = re.compile(r"^(?:list|show(?:\s+me)?)\s+(?:what'?s|everything|the\s+files|all\s+the\s+files|the\s+contents?)"
+                      r"(?:\s+(?:is|are))?\s+(?:in\s+)?(?:it|there|here|that\s+folder|this\s+folder)$|"
+                      r"^what'?s\s+in\s+(?:it|there|here)$|^list\s+(?:the\s+)?files(?:\s+(?:there|in\s+it))?$", re.I)
+
+
+def _clean(text: str) -> str:
+    return _TRAIL.sub("", _LEAD.sub("", (text or "").strip().strip(" .!?"))).strip(" ,.!?")
+
+
+_ANOTHER = re.compile(rf"^(?:and\s+)?(?:another|one\s+more|a\s+second)(?:\s+one|\s+(?:terminal|shell)(?:\s+window)?)?\s+"
+                      rf"(?:in|at|for)\s+{_FOLDER_AT}$", re.I)
+_ORD = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1, "other": None}
+_CLAUDE_THERE = re.compile(
+    r"^(?:(?:start|open|launch|run|fire\s+up|begin)\s+)(?:a\s+|another\s+)?(?:new\s+)?claude(?:\s+code)?(?:\s+session)?\s+"
+    r"(?P<where>there|in\s+there|here|in\s+it|in\s+the\s+same\s+(?:folder|place|directory|spot)|in\s+that\s+folder|"
+    r"in\s+the\s+(?P<ord>first|second|third|fourth|last|other)\s+(?:one'?s\s+)?folder|"
+    r"in\s+the\s+(?P<ord2>first|second|third|fourth|last|other)\s+one(?:'s)?(?:\s+folder)?)"
+    r"(?:\s*,?\s+(?:and\s+)?(?:ask|tell)\s+it\s+to\s+(?P<p>.+)|\s+asking\s+it\s+to\s+(?P<q>.+))?$", re.I)
+
+
+def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=None) -> list[Action] | None:
+    """Steps for a terminal request (see above), or None. terminal_open: VoxOS opened a terminal in this
+    conversation and it is the app in front."""
+    t = _clean(text)
+    why = (text or "").strip()
+    folders = list(folders or [])
+    m = _CLAUDE_THERE.match(t)
+    if m and ctx is not None:
+        order = list(getattr(ctx, "folder_order", []) or [])
+        word = (m.group("ord") or m.group("ord2") or "").lower()
+        path = None
+        if word:
+            n = _ORD.get(word)
+            if word == "other" and len(order) == 2:
+                last = ctx.last("folder")
+                path = next((f for f in order if f != last), None)
+            elif n is not None and -len(order) <= n < len(order):
+                path = order[n]
+        else:
+            path = ctx.last("folder")
+        if path:
+            prompt = (m.group("p") or m.group("q") or "").strip() or None
+            return [Action("start_claude", {"path": path, **({"prompt": prompt} if prompt else {})}, why=why)]
+        return None
+    m = _ANOTHER.match(t)
+    if m and terminal_open:
+        f = known_folder(m.group("f"), folders)
+        if f:
+            return [Action("new_terminal", {"cwd": f}, why=why)]
+    m = _NEW_TERM.match(t)
+    if m:
+        f = known_folder(m.group("f"), folders)
+        if f:
+            return [Action("new_terminal", {"cwd": f}, why=why)]
+        return None
+    m = _CD_IN_TERM.match(t)
+    if m:
+        f = known_folder(m.group("f"), folders)
+        if not f:
+            return None
+        which = (m.group("which") or "").strip().lower()
+        if terminal_open or which in ("my", "that", "this", "the"):
+            return [Action("focus_app", {"name": "Terminal"}, why=why),
+                    Action("type_text", {"text": f"cd {_q(f)}"}, why=why),
+                    Action("press_keys", {"keys": "return"}, why=why)]
+        return [Action("new_terminal", {"cwd": f}, why=why)]
+    if not terminal_open:
+        return None
+    cmd = None
+    if _LIST_IT.match(t):
+        cmd = "ls"
+    else:
+        m = _RUN.match(t) or _BARE_CMD.match(t)
+        if m:
+            cmd = m.group("cmd").strip().strip('"\'')
+            if re.search(r"\b(?:in|inside)\s+(?:a\s+)?new\s+(?:terminal|shell|window)\b|\bin\s+another\b", cmd, re.I):
+                return None
+            if re.search(r"\s(?:in|inside|from)\s+(?:the\s+|my\s+)?[\w.-]+(?:\s+(?:folder|project|repo|directory))?$", cmd,
+                         re.I) and known_folder(re.split(r"\s(?:in|inside|from)\s", cmd)[-1], folders):
+                return None          # "run pytest in voxos": in that folder, which may not be where this terminal is
+            if not re.match(r"^[\w./~-]", cmd) or re.search(r"\b(?:claude|the\s+tests?)\b", cmd, re.I):
+                return None
+    if not cmd:
+        return None
+    return [Action("focus_app", {"name": "Terminal"}, why=why), Action("type_text", {"text": cmd}, why=why),
+            Action("press_keys", {"keys": "return"}, why=why)]
+
+
+def _q(path: str) -> str:
+    return f"'{path}'" if re.search(r"\s", path) else path

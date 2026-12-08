@@ -122,6 +122,9 @@ class Context:
         self.frontmost = frontmost
         self.last_list: list[str] = []         # the latest list of files found, in order ("open the second one")
         self.note_text: dict[str, str] = {}    # what VoxOS wrote in each note, by title ("email it to ...")
+        self.last_message: tuple[str, str] | None = None
+        self.folder_order: list[str] = []      # folders in the order they first came up in the conversation
+        self.volumes: list[tuple] = []          # (before, after, delta) of each volume change ("more", "put it back")
 
     # -- memory -------------------------------------------------------------------------------------------------
     def push(self, kind: str, value: Any) -> None:
@@ -132,6 +135,8 @@ class Context:
             return
         self.entities = [e for e in self.entities if not (e.kind == kind and e.value == value)]
         self.entities.append(Entity(kind, value, self.turn))
+        if kind == "folder" and value not in self.folder_order:
+            self.folder_order.append(value)        # "the first folder" / "the second one's folder": as first used
         if len(self.entities) > self.max_entities:
             del self.entities[: len(self.entities) - self.max_entities]
         if kind == "app":
@@ -192,8 +197,14 @@ class Context:
                 self.note_text[str(a["title"])] = str(a.get("body") or "")
         elif t == "type_text":
             self.push("text", a.get("text"))
+        elif t == "set_volume" and ("level" in a or "delta" in a):
+            m = re.search(r"volume (\d+)(?: \(was (\d+)\))?", str(output or ""))
+            after = int(m.group(1)) if m else (int(a["level"]) if a.get("level") is not None else None)
+            before = int(m.group(2)) if m and m.group(2) else None
+            self.volumes = (self.volumes + [(before, after, a.get("delta"))])[-8:]
         elif t == "send_message":
             self.push("person", a.get("to"))       # "text him ..." next: the person texted last
+            self.last_message = (str(a.get("to") or ""), str(a.get("text") or ""))   # "send the same to alex"
         elif t in ("find_files", "screenshot"):
             paths = _paths_from(output) or ([a["path"]] if t == "screenshot" and a.get("path") else [])
             if paths:

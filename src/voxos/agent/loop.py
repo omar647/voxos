@@ -20,10 +20,13 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import recipients, split_message, trailing_request
+from voxos.agent.messaging import recipients, same_message, several_messages, split_message, trailing_request
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import app_form_steps, compose_steps, email_steps, form_steps, reply_steps, split_compose
+from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, reply_steps, split_compose,
+                                 web_form_steps)
 from voxos.agent.settings import settings_steps
+from voxos.agent.sound import song_steps, sound_steps
+from voxos.agent.terminal import terminal_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -449,6 +452,26 @@ class Agent:
                 text = f"set the {noun} to {level}"
         if text:
             text = self._correct_last(text)
+        if text:
+            same = same_message(text, getattr(self.context, "last_message", None), self._contacts())
+            if same is not None:
+                # "send the same to alex", "tell dad too", "and priya": the last message, to them
+                return self._text_someone(tr, text, same, t0, timings)
+            two = several_messages(join_spelled(text), self._contacts(), self._chats(text))
+            if two is not None:
+                # "text mom i landed and text dad i landed too": two messages, one after the other
+                results = []
+                for part in two:
+                    r = self._run(tr, part, t0, token)
+                    results.append(r)
+                    for s in r.steps:
+                        self.context.observe_step(s)
+                    if token.cancelled:
+                        break
+                reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
+                return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
+                                    [s for r in results for s in r.steps], reply, all(r.success for r in results),
+                                    t0, timings)
         found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
         if found is None and text:
             fixed = apply_correction(text)
@@ -1545,6 +1568,13 @@ class Agent:
             title = (renamed.group("t") or "").strip() or self.context.last_note
             return [Action("rename_note", {"title": title, "new_title": renamed.group("new").strip(" .!\"'")},
                            why=text.strip())]
+        rules = self.planners.get("rules")
+        folders = list(getattr(rules, "folders", None) or []) or list(getattr(self.context, "known_folders", []) or [])
+        opened_terminal = self.context.frontmost == "Terminal" and \
+            any(e.kind == "terminal" for e in getattr(self.context, "entities", []) or [])
+        term = terminal_steps(text, folders, opened_terminal, self.context)
+        if term is not None:
+            return term                 # "open a terminal in voxos", "run ls there" right after opening one
         typed = _IN_THAT_TERMINAL.match(text.strip())
         if typed and any(e.kind == "terminal" for e in getattr(self.context, "entities", []) or []):
             # "run git status in that terminal": typed into the terminal that's open, where the user sees it
@@ -1553,14 +1583,23 @@ class Agent:
                     Action("type_text", {"text": cmd}, why=text.strip()),
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
-               email_steps(text) or reply_steps(text, mail) or settings_steps(text))
+               web_form_steps(text, self._page_labels) or
+               email_steps(text) or reply_steps(text, mail) or self._mail_steps(text) or settings_steps(text) or
+               sound_steps(text, self.context))
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
         try:
             installed = self.registry.backend.installed_apps()
         except Exception:
             installed = []
-        steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES)
+        from voxos.agent.files import file_open_steps
+        from voxos.agent.rules import APP_ALIASES
+        found = file_open_steps(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
+                                list(installed) + list(SITES) + list(APP_ALIASES))
+        if found is not None:
+            return found                # "open my resume": the one file with those words
+        steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES) or \
+            song_steps(text, installed or None)
         if steps is None:
             try:
                 front = self.registry.backend.frontmost_app()
@@ -1569,12 +1608,75 @@ class Agent:
             steps = field_steps(text, installed, front) or app_form_steps(text, installed)
         return steps
 
+    _BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+    def _page_labels(self) -> list[str]:
+        """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
+        b = getattr(self.registry, "backend", None)
+        try:
+            front = b.frontmost_app() if b is not None else None
+            if front not in self._BROWSERS:
+                return []
+            nodes = list(b.ui_tree(front, 30).walk())
+        except Exception:
+            return []
+        pages = [n.path for n in nodes if n.role == "web_area" and n.path]
+        return [n.label for n in nodes if n.label and n.role in ("text_field", "text_area", "combo_box")
+                and pages and any((n.path or "").startswith(p + "/") for p in pages)]
+
     def _installed(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "installed_apps", None)
         try:
             return list(fn()) if callable(fn) else []
         except Exception:
             return []
+
+    def _mail_steps(self, text: str) -> list[Action] | None:
+        """New emails, replies to an inbox email, and sending a draft, said the way people say them (agent/mail.py)."""
+        if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back)\b", text or "", re.I):
+            return None
+        from voxos.agent.mail import new_email_steps, reply_email_steps, send_draft_steps
+        from voxos.executors.named import emails_that_fit
+        contacts = self._contacts()
+
+        def address_of(name: str) -> str | None:
+            n = name.strip().lower()
+            hits = [c for c in contacts if c.lower() == n] or \
+                [c for c in contacts if any(w == n for w in c.lower().split())] or \
+                [c for c in contacts if c.lower().startswith(n + " ")]
+            return hits[0] if len(hits) == 1 else None
+        b = getattr(self.registry, "backend", None)
+
+        def fits(q: str) -> int:
+            try:
+                return len(emails_that_fit(q, [m for m in (b.mail_messages() or []) if isinstance(m, dict)]))
+            except Exception:
+                return 0
+        steps = new_email_steps(text, address_of) or reply_email_steps(text, fits)
+        if steps is None and re.search(r"\bdraft\b", text, re.I):
+            steps = send_draft_steps(text, self._mail_drafts(), address_of)
+        return steps
+
+    def _mail_drafts(self) -> list[dict]:
+        """The compose windows open in Mail: [{"to", "subject", "send"}] (send: the path of its Send button)."""
+        b = getattr(self.registry, "backend", None)
+        try:
+            root = b.ui_tree("Mail", 30)
+        except Exception:
+            return []
+        out = []
+        for w in getattr(root, "children", []) or []:
+            if w.role != "window":
+                continue
+            nodes = list(w.walk())
+            send = next((n for n in nodes if n.role == "button" and (n.label or "").lower() == "send"), None)
+            if send is None:
+                continue
+            to = next((n for n in nodes if n.role == "text_field" and (n.label or "").lower() == "to"), None)
+            subj = next((n for n in nodes if n.role == "text_field" and (n.label or "").lower() == "subject"), None)
+            out.append({"to": str(getattr(to, "value", "") or ""), "subject": str(getattr(subj, "value", "") or ""),
+                        "send": send.path})
+        return out
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)

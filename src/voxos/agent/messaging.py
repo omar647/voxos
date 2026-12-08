@@ -207,6 +207,10 @@ def spoken_punctuation(body: str) -> str:
 
 def _clean(body: str) -> str:
     body = body.strip().strip('"').strip()
+    m = re.fullmatch(r"['‘“](.+)['’”]", body)
+    if m and not re.search(r"['‘’“”]", m.group(1).replace("'s", "").replace("n't", "").replace("'m", "")
+                           .replace("'ll", "").replace("'re", "").replace("'ve", "").replace("'d", "")):
+        body = m.group(1).strip()            # 'running 5 min late': the words in quotes
     if body.endswith(".") and body.count(".") == 1:
         body = body[:-1]
     return body.strip()
@@ -458,12 +462,15 @@ def _split_recipient(rest: str, contacts: list[str] | None, strict: bool,
 # ------------------------------------------------------------------------------------------------ requests
 _LEAD = re.compile(r"^(?:(?:please|hey|ok|okay|can you|could you|would you|will you|go ahead and)\s*,?\s+)+", re.I)
 _TEXT_VERB = r"(?:text|txt|message|imessage)"
-_AND_ASK = re.compile(rf"^{_TEXT_VERB}\s+(?P<to>.+?)\s+and\s+(?:(?P<v>ask|tell|remind)\s+(?:him|her|them)|"
+_AND_ASK = re.compile(rf"^{_TEXT_VERB}\s+(?P<to>.+?)\s+and\s+(?:(?P<v>ask|tell|remind|thank)\s+(?:him|her|them)|"
                       r"let\s+(?:him|her|them)\s+know)\b\s*(?P<rest>.*)$", re.I)
 _LET_KNOW = re.compile(r"^let\s+(?P<to>.+?)\s+know\b\s*(?:that\s+)?(?P<body>.*)$", re.I)
 _SAY_TO = re.compile(rf"^say\s+(?P<g>{_GREETING}(?:\s+\w+)?)\s+to\s+(?P<to>.+?)(?:\s+for\s+me)?$", re.I)
-_SEND_X_A = re.compile(r"^(?:send|shoot|drop)\s+(?P<to>[\w' ,.-]+?)\s+an?\s+(?:quick\s+)?(?:text|message|imessage|line)"
+_SEND_X_A = re.compile(r"^(?:send|shoot|drop)\s+(?P<to>[\w' ,.-]+?)\s+(?:an?|the)\s+(?:quick\s+)?(?:text|message|imessage|line)"
                        rf"(?:{_SEP}|\s+)(?P<body>.+)$", re.I)
+# "send the message 'dinner at 7' to sam, priya and jordan": the words in quotes, to each one named
+_SEND_Q_TO = re.compile(r"^(?:send|text|message)\s+(?:the\s+|a\s+)?(?:message|text)?\s*(?P<q>[\"'“‘].+?[\"'”’])\s+to\s+(?P<to>.+)$",
+                        re.I)
 _VERBS = [
     (re.compile(r"^send\s+(?:an?\s+)?(?:quick\s+)?(?:text|message|imessage)\s+to\s+(?P<rest>.+)$", re.I), "text"),
     (re.compile(rf"^{_TEXT_VERB}\s+(?P<rest>.+)$", re.I), "text"),
@@ -472,8 +479,10 @@ _VERBS = [
     (re.compile(r"^ask\s+(?P<rest>.+)$", re.I), "ask"),
     (re.compile(r"^remind\s+(?P<rest>.+)$", re.I), "remind"),
     (re.compile(r"^wish\s+(?P<rest>.+)$", re.I), "wish"),
+    (re.compile(r"^thank\s+(?P<rest>.+\bfor\b.+)$", re.I), "thank"),
 ]
-_STRICT = {"ask", "remind", "wish", "reply", "say", "let"}
+_STRICT = {"ask", "remind", "wish", "reply", "say", "let", "thank"}
+_THANKING = re.compile(r"^(?:and\s+)?(?:thanking|to\s+thank|thank)\s+(?:him|her|them|you)?\s*(?P<x>for\s+.+)$", re.I)
 
 
 def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
@@ -491,6 +500,11 @@ def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
         return _reminder(body, to, sep)
     if mode == "wish":
         return _cap(re.sub(r"^(?:a|an)\s+", "", body, flags=re.I))
+    if mode == "thank" and re.match(r"^for\s+\S", body, re.I):
+        return "Thank you " + to_second_person(body, to)          # "thank Arsalan for the help" -> "Thank you for ..."
+    thanks = _THANKING.match(body)
+    if thanks:
+        return "Thank you " + to_second_person(thanks.group("x"), to)   # "a text thanking her for dinner"
     if mode == "tell":
         return _reported(body, to)
     m = re.match(r"^to\s+(\w.*)$", body, re.I)          # "text Will to call me back"
@@ -525,6 +539,12 @@ def parse_message(text: str, contacts: list[str] | None = None,
     """(recipient, message) if the utterance is a request to text someone, else None. The recipient can name
     several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks)."""
     t = _LEAD.sub("", text.strip().rstrip("!?.").strip())
+    if re.match(r"^(?:reply|respond|answer|write\s+back)\b", t, re.I) and \
+            re.search(r"\be-?mails?\b|^\S+(?:\s+back)?\s+to\s+(?:it|that|this)\b", t, re.I):
+        return None                             # "reply to bob's lunch email saying ...", "reply to it: ...": an email
+    t = re.sub(r"^((?:text|txt|message|reply\s+to|write)\s+[\w'-]+)\s+back\b", r"\1", t, flags=re.I)   # "text sam back"
+    t = re.sub(r"^(?:post|put|write|drop)\s+(?:a\s+message\s+|something\s+)?(?:in|to|on|into)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+"
+               r"(?:group|chat))", "text ", t, flags=re.I)                    # "post in the roommates group that ..."
     m = _AND_ASK.match(t)
     if m:                                       # "text John and ask him if he's coming" -> "ask John if ..."
         t = f"{m.group('v') or 'let'} {m.group('to')} " + ("know " if not m.group("v") else "") + m.group("rest")
@@ -535,6 +555,9 @@ def parse_message(text: str, contacts: list[str] | None = None,
         if not _plausible(to, contacts, True) or not m.group("body").strip():
             return None
         return to, _compose("tell", to, "", "", m.group("body"))
+    m = _SEND_Q_TO.match(t)
+    if m and _plausible(m.group("to").strip(), contacts, True):
+        return m.group("to").strip(), _clean(m.group("q").strip("\"'“”‘’ "))
     m = _SAY_TO.match(t)
     if m:
         to = re.sub(r"^(?:my|our)\s+", "", m.group("to").strip(), flags=re.I)
@@ -587,9 +610,23 @@ _DEVICE_TAIL = re.compile(
     r"(?P<verb>open|launch|quit|close)\s+(?P<app>[\w .-]+?))\s*[.!]?$", re.I)
 
 
+_QUOTED_TAIL = re.compile(r"(?P<head>['‘“][^'‘’“”]+['’”])\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)(?P<tail>.+?)"
+                          r"(?:\s+(?:after|afterwards|after that|when you'?re done))?\s*[.!]?$", re.I)
+
+
 def trailing_request(text: str, installed: list[str] | None = None) -> tuple[str, str] | None:
     """('text Sara I'm on my way', 'turn the volume down') when a request to the computer follows the message, else
-    None. Apps count only when installed ("and then open slack"; "and then open the door" is part of the message)."""
+    None. Apps count only when installed ("and then open slack"; "and then open the door" is part of the message).
+    A message in quotes ends at its closing quote: "message alex 'leaving now' and quit messages after"."""
+    q = _QUOTED_TAIL.search(text or "")
+    if q:
+        tail = q.group("tail").strip()
+        dev = _DEVICE_TAIL.search(" then " + tail)
+        if dev and dev.start() == 0:
+            if not dev.group("verb") or re.sub(r"\s+app$", "", re.sub(r"^(?:the|my)\s+", "", dev.group("app").strip(),
+                                                                      flags=re.I).lower()) in \
+                    {a.lower() for a in (installed or [])}:
+                return text[:q.end("head")].strip(), tail
     m = _DEVICE_TAIL.search(text or "")
     if not m:
         return None
@@ -616,4 +653,57 @@ def split_message(text: str, contacts: list[str] | None = None,
         if msg:
             pre = pre.strip().rstrip(",.")
             return ("" if _OPEN_MESSAGES.match(pre) else pre), msg
+    return None
+
+
+# "text mom i landed and text dad i landed too", "send sam 'running late' and send the same to jordan": a second
+# request to text someone, said after the first message. Only when what follows is a whole request to text a contact
+# (strict: a known name), so "text mom I'm home and tell her dad says hi" stays one message.
+_NEXT_MESSAGE = re.compile(r"\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)(?=(?:text|txt|message|send|tell|ask|remind|shoot|"
+                           r"drop|wish|thank)\b)", re.I)
+_SAME = re.compile(r"^(?:and\s+|also\s+|now\s+)*(?:(?:send|text|message|forward)\s+)?(?:the\s+)?same(?:\s+(?:thing|message|text))?"
+                   r"\s+to\s+(?P<to>.+?)(?:\s*,?\s+but\s+(?:add|with)\s+(?P<add>.+))?$|"
+                   r"^(?:and\s+|also\s+)*(?:(?:send|text|tell|message)\s+)?(?P<to2>[\w'-]+(?:\s+[\w'-]+)?)\s+too$|"
+                   r"^and\s+(?P<to3>[\w'-]+(?:\s+[\w'-]+)?)$", re.I)
+
+
+def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | None = None) -> tuple[str, str] | None:
+    """(to, message) for 'send the same to omar', 'tell dad too', 'mom too', 'and priya', 'and the same to sam but add
+    my treat' right after a message: the last message again, to someone else (with what was added)."""
+    if not last or not last[1]:
+        return None
+    m = _SAME.match((text or "").strip().rstrip(".!?"))
+    if not m:
+        return None
+    to = (m.group("to") or m.group("to2") or m.group("to3") or "").strip()
+    to = re.sub(r"^(?:my|our)\s+", "", to, flags=re.I)
+    if not to or to.lower() in _NOT_A_NAME or not _plausible(to, contacts, True):
+        return None
+    if to.lower() in ("me", "it", "them", "him", "her", "that", "this", "everyone"):
+        return None
+    body = last[1]
+    add = (m.group("add") or "").strip().strip("\"'“”‘’ ")
+    if add:
+        body = f"{body} {_cap(add)}" if body.endswith("?") else f"{body.rstrip(' .!')}, {add}"
+    return to, body
+
+
+def several_messages(text: str, contacts: list[str] | None = None,
+                     chats: list[str] | None = None) -> tuple[str, str] | None:
+    """(first request, second request) when one utterance asks for two texts to different people, else None."""
+    t = (text or "").strip()
+    first = parse_message(t, contacts, chats)
+    if not first:
+        return None
+    for m in _NEXT_MESSAGE.finditer(t):
+        head, tail = t[:m.start()].strip(" ,"), t[m.end():].strip()
+        one = parse_message(head, contacts, chats)
+        if not one or not one[1]:
+            continue
+        two = parse_message(tail, contacts, chats) or same_message(tail, one, contacts)
+        if not two or not two[1] or two[0].lower() == one[0].lower():
+            continue
+        if not _plausible(two[0], contacts, True):
+            continue
+        return head, tail
     return None

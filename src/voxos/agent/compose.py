@@ -48,6 +48,9 @@ def _clean(v: str | None) -> str:
 def compose_steps(text: str) -> list[Action] | None:
     """The steps for a whole request that writes (or sends) one email, or None."""
     t = text.strip()
+    send_it = re.search(r"\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)send\s+(?:it|that|the\s+e-?mail)?\s*[.!]*$", t, re.I)
+    if send_it:
+        t = t[:send_it.start()].strip(" ,")      # "..., saying i'd like march 9 off, and send it"
     m = _START.search(t)
     if not m:
         return None
@@ -81,7 +84,7 @@ def compose_steps(text: str) -> list[Action] | None:
     elif tail.strip(" ,.!?"):
         return None
     subject, body = _clean(subject), _clean(body)
-    why = t
+    why = text.strip()
     steps = [Action("open_app", {"name": "Mail"}, why=why),
              Action("wait", {"seconds": 1.0}, why="let Mail come forward"),
              Action("click", {"app": "Mail", "path": "New Message"}, why=why),
@@ -91,7 +94,7 @@ def compose_steps(text: str) -> list[Action] | None:
         steps.append(Action("set_field", {"app": "Mail", "path": "Subject", "value": subject}, why=why))
     if body:
         steps.append(Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why))
-    if m.group("verb").lower() == "send":
+    if m.group("verb").lower() == "send" or send_it:
         steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))   # confirmed by the safety policy
     return steps
 
@@ -159,6 +162,78 @@ def form_steps(text: str) -> list[Action] | None:
                 return None              # "then set the volume": another request, the planners take it all
             target = re.sub(r"^(?:the|an?)\s+|\s+button$", "", (n.group("x") or n.group("y")).strip(), flags=re.I)
             steps.append(Action("click_text", {"target": target}, why=sub))
+    return steps
+
+
+# a web form said the way people say it: "sign up on example.com/signup with sky@example.com", "on acme.com/contact
+# submit a message from Dana Kim, dana@kim.co: please call me back", "rsvp for me at party.example.org/rsvp, I'm Tom
+# Baker", or, with the page already open, "sign me up with hello@zoe.fm", "full name Abe Lowe and 4 guests, but
+# hold off on sending". The page, its fields from the user's words (fill_form: by label, or by what a value is),
+# then Return in the form (the policy confirms it when the form's button is Submit / Send / Place order...), unless
+# the user said not to send it yet.
+_FORM_URL = re.compile(r"(?:\b(?:on|at|to|in|from|go\s+to|open|visit|head\s+to|pull\s+up)\s+)?(?:the\s+(?:page|site|form)\s+)?"
+                       r"(?<![@\w.])(?P<url>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s,:;]*)?)(?![@\w])",
+                       re.I)
+_FORM_VERB = re.compile(r"\b(?:sign\s+(?:me\s+|us\s+)?up|register|rsvp|book(?:\s+a\s+table)?|reserve|enroll|subscribe|"
+                        r"fill\s+(?:it\s+|this\s+|the\s+form\s+)?(?:in|out)|(?:contact|signup|sign-up|order)\s+form|"
+                        r"(?:support\s+)?ticket|put\s+in\s+my|check\s*out|place\s+the\s+order)\b", re.I)
+_FORM_PATH = re.compile(r"/(?:[\w-]*?)(?:contact|sign-?up|register|rsvp|book|ticket|checkout|subscribe|newsletter|apply|"
+                        r"form|join|order|feedback|support)", re.I)
+_FORM_SUBMIT = re.compile(r"\b(?:submit|send|sign\s+(?:me\s+|us\s+)?up|register|rsvp|book|reserve|enroll|subscribe|join|"
+                          r"place\s+the\s+order|order\s+it|check\s*out|open\s+a\s+(?:support\s+)?ticket)\b", re.I)
+_FORM_HOLD = re.compile(r"[\s,]*(?:\bbut\s+|\band\s+|\bjust\s+)*(?:"
+                        r"(?:don't|do\s+not|dont)\s+(?:submit|send|hit\s+(?:send|submit)|sign\s+me\s+up|press\s+\w+)(?:\s+(?:it|that|the\s+form))?(?:\s+yet)?|"
+                        r"hold\s+off(?:\s+on\s+(?:sending|submitting)(?:\s+(?:it|that))?)?|"
+                        r"(?:not|without)\s+(?:submitting|sending)(?:\s+(?:it|that))?(?:\s+yet)?|"
+                        r"i'?ll\s+(?:review|check|look\s+over|send|submit)\b[^,.;]*|leave\s+it\s+(?:unsent|there|for\s+me)|"
+                        r"wait\s+before\s+(?:sending|submitting)[^,.;]*)[.!]*", re.I)
+_FORM_THEN_SUBMIT = re.compile(r"[\s,]*(?:\band\s+|\bthen\s+|\band\s+then\s+)*(?:submit|send|sign\s+me\s+up|"
+                               r"place\s+the\s+order|register\s+me)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
+
+
+def web_form_steps(text: str, page_labels=None) -> list[Action] | None:
+    """The steps for a web form request (see above), or None. page_labels() gives the field labels of the page
+    in front (a browser), [] if there is none; with no address said, the request is for that page's form."""
+    t = (text or "").strip()
+    if not t or "\n" in t:
+        return None
+    hold = _FORM_HOLD.search(t)
+    rest = (t[:hold.start()] + t[hold.end():]).strip(" ,.") if hold else t
+    urls = [m for m in _FORM_URL.finditer(rest) if "@" not in m.group("url")]
+    why = t
+    if len(urls) == 1:
+        m = urls[0]
+        url = m.group("url")
+        if not (_FORM_VERB.search(rest) or (_FORM_PATH.search(url) and _FORM_SUBMIT.search(rest))):
+            return None
+        fields = (rest[:m.start()] + " " + rest[m.end():]).strip(" ,.:")
+        fields = re.sub(r"^(?:(?:and|then|,)\s+)+", "", fields, flags=re.I)
+        if not fields:
+            return None
+        from voxos.executors.forms import _EMAIL
+        if not (_EMAIL.search(fields) or re.search(r"\b(?:name|i'm|i am|as|for|from|number|email|message)\b", fields,
+                                                     re.I)):
+            return None
+        steps = [Action("open_url", {"url": url if "://" in url else "https://" + url}, why=why),
+                 Action("wait", {"seconds": 2.0}, why="let the page load"),
+                 Action("fill_form", {"fields": fields}, why=why)]
+    elif not urls and page_labels is not None:
+        if not re.search(r"\b(?:fill|put|enter|change|set|name|email|sign|submit|send|register|rsvp|guests?|card|"
+                         r"message|i'm|i am)\b|@", rest, re.I):
+            return None
+        labels = page_labels() or []
+        if not labels:
+            return None
+        from voxos.executors.forms import match_fields
+        if not match_fields(rest, labels):
+            return None
+        fields = rest
+        steps = [Action("fill_form", {"fields": fields}, why=why)]
+    else:
+        return None
+    submit = _FORM_SUBMIT.search(rest) or _FORM_THEN_SUBMIT.search(rest)
+    if submit and not hold:
+        steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
     return steps
 
 

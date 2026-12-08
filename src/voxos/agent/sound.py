@@ -1,0 +1,188 @@
+"""Volume and music said the way people say them, as steps (any planner).
+
+  "crank it all the way up"                 -> set_volume level 100
+  "it's way too loud" / "I can barely hear the video"   -> a step down / up
+  "turn the volume up by 10"                -> set_volume delta +10 (not "set it to 10")
+  "more" / "a bit more" right after a change, "half that", "put it back to what it was"  -> from the last change
+  "turn the sound back on at 60"            -> unmute, then 60
+  "play music at volume thirty", "start music at volume 10, it's late"   -> play, then the level
+  "put on some music and make it kinda quiet"   -> play, then a step down
+  "start the music" / "put on some music"   -> play
+  "skip two songs" / "skip ahead three tracks"  -> next, that many times
+  "play midnight city by m83", "put on clair de lune"   -> the song in the music app, clicked by its name
+
+The levels are the same ones the rules use for "turn it up/down" (a step of 10, "a lot" 20, "a bit" 5). Anything
+else is None and the planners take it.
+"""
+
+from __future__ import annotations
+
+import re
+
+from voxos.core.types import Action
+
+STEP = 10
+_NUM = {"zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9,
+        "ten": 10, "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "twenty five": 25, "thirty": 30,
+        "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90, "hundred": 100,
+        "a hundred": 100, "one hundred": 100, "a couple": 2, "a couple of": 2}
+_N = r"(?:\d{1,3}|" + "|".join(sorted((re.escape(k) for k in _NUM), key=len, reverse=True)) + \
+     r"|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[\s-](?:one|two|three|four|five|six|seven|eight|nine))"
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|so|and|then|now|please|uh|um|oh|ow|yo|hey|like|can you|could you|would you|just|"
+                   r"actually)[\s,]+)+", re.I)
+_TRAIL = re.compile(r"(?:[\s,]+(?:please|thanks|thank you|thx|for me|now)|,\s*(?:it's|its|i'm|im|i am)\b[^,]*)+$", re.I)
+
+_MUSIC = r"(?:(?:the|some|my)\s+)?(?:music|tunes|songs?|a song|something|playlist)"
+_PLAY = rf"(?:play|start|put\s+on|turn\s+on|resume|throw\s+on)\s+{_MUSIC}"
+
+
+def _num(s: str | None) -> int | None:
+    if s is None:
+        return None
+    s = s.lower().strip().replace("-", " ")
+    if s.isdigit():
+        return int(s)
+    if s in _NUM:
+        return _NUM[s]
+    parts = s.split()
+    if len(parts) == 2 and parts[0] in _NUM and parts[1] in _NUM:
+        return _NUM[parts[0]] + _NUM[parts[1]]
+    return None
+
+
+def _clean(text: str) -> str:
+    t = (text or "").strip().strip(" .!?")
+    t = re.sub(r"^(?:(?:ow|oh|ugh|ah)[\s,!]+)+", "", t, flags=re.I)
+    t = _LEAD.sub("", t)
+    return _TRAIL.sub("", t).strip(" ,.!?")
+
+
+def _vol(why: str, **args) -> Action:
+    return Action("set_volume", args, why=why)
+
+
+def _last_change(ctx) -> tuple[int | None, int | None, int | None] | None:
+    """(before, after, delta) of the latest volume change this session, or None."""
+    ch = getattr(ctx, "volumes", None) or []
+    return ch[-1] if ch else None
+
+
+def sound_steps(text: str, ctx=None) -> list[Action] | None:
+    t = _clean(text)
+    why = (text or "").strip()
+    if not t:
+        return None
+    low = t.lower()
+
+    # -- music, with a level said with it
+    m = re.fullmatch(rf"{_PLAY}(?:\s+(?:at|on)\s+(?:a\s+)?volume(?:\s+of)?\s+(?P<a>{_N})|\s+at\s+(?P<b>{_N})\s*"
+                     rf"(?:percent|%)(?:\s+volume)?)?", t, re.I)
+    if m:
+        level = _num(m.group("a") or m.group("b"))
+        steps = [Action("media", {"action": "play"}, why=why)]
+        if level is not None:
+            steps.append(_vol(why, level=max(0, min(100, level))))
+        return steps
+    m = re.fullmatch(rf"{_PLAY}\s+(?:and\s+)?(?:like\s+)?(?:make\s+it|keep\s+it|turn\s+it)\s+(?:kinda\s+|kind\s+of\s+|pretty\s+|"
+                     rf"a\s+bit\s+|a\s+little\s+|really\s+|nice\s+and\s+)?(?P<w>quiet(?:er)?|soft(?:er)?|low|loud(?:er)?|"
+                     rf"down|up)", t, re.I)
+    if m:
+        w = m.group("w").lower()
+        up = w.startswith("loud") or w == "up"
+        return [Action("media", {"action": "play"}, why=why), _vol(why, delta=(2 * STEP) * (1 if up else -1))]
+    m = re.fullmatch(r"skip(?:\s+(?:ahead|forward))?\s+(?P<n>" + _N + r")\s+(?:songs?|tracks?|tunes?)(?:\s+(?:ahead|forward))?|"
+                     r"(?:go\s+)?(?:ahead|forward)\s+(?P<m>" + _N + r")\s+(?:songs?|tracks?)", t, re.I)
+    if m:
+        n = _num(m.group("n") or m.group("m"))
+        if n and 1 <= n <= 10:
+            return [Action("media", {"action": "next"}, why=why) for _ in range(n)]
+
+    if re.fullmatch(r"play\s+the\s+next\s+(?:song|track|one)", t, re.I):
+        # said as "play": the next song, playing (Next alone leaves a stopped player stopped)
+        return [Action("media", {"action": "next"}, why=why), Action("media", {"action": "play"}, why=why)]
+
+    # -- the volume
+    m = re.fullmatch(r"(?:turn|put|bring|crank|pump|set)\s+(?:the\s+)?(?:sound|audio|volume)\s+back\s+on(?:\s+(?:at|to)\s+"
+                     rf"(?P<n>{_N})(?:\s*(?:percent|%))?)?|unmute(?:\s+(?:it|the\s+sound))?(?:\s+(?:and\s+)?(?:set\s+it\s+)?"
+                     rf"(?:at|to)\s+(?P<k>{_N})(?:\s*(?:percent|%))?)", t, re.I)
+    if m:
+        level = _num(m.group("n") or m.group("k"))
+        steps = [_vol(why, muted=False)]
+        if level is not None:
+            steps.append(_vol(why, level=max(0, min(100, level))))
+        return steps
+    m = re.fullmatch(r"(?:(?:turn|put|bring|crank|pump|set)\s+(?:it|the\s+(?:volume|sound|music)|that)\s+(?:all\s+the\s+way\s+|"
+                     r"right\s+)(?P<d>up|down)|(?:the\s+)?(?:volume|sound)\s+(?:all\s+the\s+way\s+|right\s+)(?P<e>up|down)|"
+                     r"crank\s+it(?:\s+all\s+the\s+way)?(?:\s+up)?|(?:max(?:imum)?|full)\s+(?:the\s+)?volume|"
+                     r"(?:volume|sound)\s+(?:to\s+)?(?:the\s+)?max(?:imum)?|full\s+blast)", t, re.I)
+    if m:
+        d = (m.group("d") or m.group("e") or "up").lower()
+        return [_vol(why, level=100 if d == "up" else 0)]
+    m = re.fullmatch(rf"(?:turn|put|bring|move)\s+(?:it|the\s+(?:volume|sound|music)|that)\s+(?P<d>up|down)\s+(?:by\s+)?"
+                     rf"(?P<n>{_N})(?:\s*(?:percent|%|points?|notches?))?|(?P<v>raise|lower|increase|decrease|drop)\s+"
+                     rf"(?:the\s+)?(?:volume|sound)\s+by\s+(?P<k>{_N})(?:\s*(?:percent|%|points?))?", t, re.I)
+    if m:
+        n = _num(m.group("n") or m.group("k"))
+        if n is not None:
+            down = (m.group("d") or "").lower() == "down" or (m.group("v") or "").lower() in ("lower", "decrease", "drop")
+            return [_vol(why, delta=-n if down else n)]
+    if re.search(r"\b(?:way|much|far|so|really)\s+too\s+loud\b|\bis\s+(?:deafening|blasting)\b|\bmy\s+ears\b", low):
+        return [_vol(why, delta=-2 * STEP)]
+    if re.search(r"\btoo\s+loud\b|\b(?:it'?s|its|that'?s|this\s+is)\s+(?:really\s+|so\s+)?loud\b", low):
+        return [_vol(why, delta=-STEP)]
+    if re.search(r"\b(?:can\s+barely|can\s+hardly|can't|cannot|cant)\s+hear\b|\b(?:way|much|far)\s+too\s+(?:quiet|soft)\b", low):
+        return [_vol(why, delta=2 * STEP)]
+    if re.search(r"\btoo\s+(?:quiet|soft)\b|\b(?:it'?s|its)\s+(?:really\s+|so\s+)?quiet\b", low):
+        return [_vol(why, delta=STEP)]
+
+    # -- from the last change: "more", "half that", "put it back to what it was"
+    last = _last_change(ctx)
+    if last is not None:
+        before, after, delta = last
+        if re.fullmatch(r"(?:(?:a\s+(?:little\s+)?bit|a\s+little|even|some|a\s+lot|way|much)\s+)?more(?:\s+than\s+that)?|"
+                        r"(?:keep\s+going|again|do\s+it\s+again|further|lower|higher)", low):
+            if delta is None and before is not None and after is not None and after != before:
+                delta = STEP if after > before else -STEP
+            if delta:
+                if re.match(r"(?:a\s+(?:little\s+)?bit|a\s+little)\b", low):
+                    delta = max(1, abs(delta) // 2) * (1 if delta > 0 else -1)
+                elif re.match(r"(?:a\s+lot|way|much)\b", low):
+                    delta *= 2
+                return [_vol(why, delta=delta)]
+        m = re.fullmatch(r"(?:(?:now|make\s+it|set\s+it\s+to|try)\s+)?(?P<f>half|double|twice)\s+(?:of\s+)?(?:that|it)", low)
+        if m and after is not None:
+            level = after // 2 if m.group("f") == "half" else min(100, after * 2)
+            return [_vol(why, level=level)]
+        if before is not None and re.search(r"\b(?:put|set|turn|bring|change|move)\s+it\s+back\b(?:\s+(?:to\s+)?(?:what|where|how)"
+                                            r"\s+it\s+was)?|\bback\s+to\s+(?:what|where|how)\s+it\s+was\b|\bundo\s+that\b",
+                                            low) and not re.search(r"\b(?:tab|page|note|file|app|mode|wi-?fi|bluetooth)\b",
+                                                                   low):
+            return [_vol(why, level=before)]
+    return None
+
+
+def song_steps(text: str, installed=None) -> list[Action] | None:
+    """'play midnight city by m83', 'put on clair de lune (in the music app / on spotify)': open the music app and
+    click the song by its name. Generic words ("play music", "play the next song", "play it") are None."""
+    t = _clean(text)
+    m = re.fullmatch(r"(?:play|put\s+on|throw\s+on|queue\s+up)\s+(?:the\s+song\s+)?(?P<song>[a-z0-9'][\w' .&-]*?)"
+                     r"(?:\s+by\s+(?P<artist>[\w' .&-]+?))?(?:\s+(?:in|on|using|with)\s+(?:the\s+)?(?P<app>music|apple\s+music|"
+                     r"spotify|itunes)(?:\s+app)?)?", t, re.I)
+    if not m:
+        return None
+    song = m.group("song").strip()
+    if re.search(r"\band\b|\bthen\b|,", song, re.I) or re.match(r"(?:the\s+|some\s+|my\s+)?(?:music|songs?|tunes)\b", song, re.I):
+        return None                      # "play music and skip two songs": more than a song's name
+    if re.fullmatch(r"(?:(?:the|some|my|a|any|that|this)\s+)?(?:music|tunes|songs?|track|something|anything|it|that|this|"
+                    r"playlist|album|radio|(?:next|previous|last|other|first|same)\s+(?:one|song|track)|"
+                    r"(?:a|the)\s+(?:video|game|movie|show)|video|game|movie|again|more)(?:\s+again)?", song, re.I) or \
+            re.search(r"\b(?:youtube|netflix|video|game|podcast|volume|louder|quieter|again)\b", song, re.I) or \
+            len(song) < 3:
+        return None
+    app = (m.group("app") or "").lower()
+    app = "Spotify" if app == "spotify" else "Music"
+    if installed and app not in installed:
+        return None
+    why = (text or "").strip()
+    return [Action("open_app", {"name": app}, why=why), Action("wait", {"seconds": 1.0}, why="let it open"),
+            Action("click_text", {"target": song, "app": app}, why=why)]

@@ -81,7 +81,7 @@ def test_scenario(kind):
     assert failed == []
     out = {res.action.tool: res.output for res in results}
     assert out["run_shell"]["exit_code"] == 0 and out["run_shell"]["stdout"] == "hi\n"
-    assert out["set_volume"] == "volume 70"
+    assert out["set_volume"].startswith("volume 70")
     assert out["read_ui"].startswith("<untrusted_screen_content")
     assert any("plan" in p for p in out["find_files"])
     assert out["screenshot"].endswith(".png")

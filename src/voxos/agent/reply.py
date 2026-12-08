@@ -93,6 +93,11 @@ def describe(a: Action) -> str | None:
     if t in ("click", "set_field"):
         path = str(g.get("path") or "").strip()
         if path and not re.fullmatch(r"[\d/]+", path):        # a label: say which ("filled in To")
+            v = str(g.get("value") or "").strip()
+            if t == "set_field" and re.fullmatch(r"[+-]\d+", v):
+                return f"turned {path.lower()} {'up' if v.startswith('+') else 'down'}"   # a step on a slider
+            if t == "set_field" and re.fullmatch(r"\d+", v) and path.lower() in ("brightness", "output volume"):
+                return f"set {path.lower()} to {v}"
             return f"clicked {path}" if t == "click" else f"filled in {path}"
         return "clicked that" if t == "click" else "filled that in"
     if t == "fill_form":

@@ -16,38 +16,101 @@ from voxos.core.types import Action
 APP = "System Settings"
 # spoken name -> (switch label, pane in the sidebar)
 SETTINGS = {"wi-fi": ("Wi-Fi", "Wi-Fi"), "wifi": ("Wi-Fi", "Wi-Fi"), "wi fi": ("Wi-Fi", "Wi-Fi"),
-            "bluetooth": ("Bluetooth", "Bluetooth"), "blue tooth": ("Bluetooth", "Bluetooth")}
+            "the internet": ("Wi-Fi", "Wi-Fi"), "wireless": ("Wi-Fi", "Wi-Fi"),
+            "bluetooth": ("Bluetooth", "Bluetooth"), "blue tooth": ("Bluetooth", "Bluetooth"),
+            "bt": ("Bluetooth", "Bluetooth"), "blutooth": ("Bluetooth", "Bluetooth"),
+            "bluetoth": ("Bluetooth", "Bluetooth"), "blootooth": ("Bluetooth", "Bluetooth")}
 MODES = {"dark": "Dark", "light": "Light", "auto": "Auto", "automatic": "Auto"}
 
 _IN = re.compile(r"^(?:in|on|open)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)(?:\s+app)?"
                  r"\s*(?:,\s*|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)", re.I)
-_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|just)[\s,]+)+", re.I)
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|would you(?: please)?|will you|just|"
+                   r"actually|hey|yo|uh|um|oh|sorry|can i get|could i get|i want|i'd like|give me)[\s,]+)+", re.I)
+# said after the request: "switch off bluetooth please", "turn bluetooth on again", "... airplane mode basically"
+_TRAIL = re.compile(r"(?:[\s,]+(?:please|pls|thanks|thank you|thx|for me|again|now|basically|real quick|"
+                    r"airplane mode(?: basically)?))+$", re.I)
+# "turn off the wifi but leave bluetooth alone": the part that is left as it is isn't a step
+_KEEP = re.compile(r"[\s,]+(?:but\s+)?(?:leave|keep)\s+(?:the\s+|my\s+)?[\w -]+?\s+(?:alone|as it is|on|be)$", re.I)
 _TAIL_IN = re.compile(r"\s+(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)$", re.I)
-_SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set)\s+(?P<s1>on|off)\s+(?P<x1>.+)|"
-                     r"(?:turn|switch|flip|set)\s+(?P<x2>.+?)\s+(?P<s2>on|off)|"
-                     r"(?P<v3>enable|disable|activate|deactivate)\s+(?P<x3>.+))$", re.I)
+_SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set|shut)\s+(?P<s1>on|off)\s+(?P<x1>.+)|"
+                     r"(?:turn|switch|flip|set|shut)\s+(?P<x2>.+?)\s+(?P<s2>on|off)|"
+                     r"(?P<v3>enable|disable|activate|deactivate|kill|cut)\s+(?P<x3>.+)|"
+                     r"(?P<x4>[\w -]+?)\s+(?:both\s+)?(?P<s4>on|off))$", re.I)
 _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|mac))|move|put\s+it)\s+(?:over\s+)?"
-                   r"(?:back\s+)?to\s+(?P<m1>dark|light|auto(?:matic)?)\s+mode|"
-                   r"^(?:turn\s+on|enable|use|activate)\s+(?P<m2>dark|light)\s+mode|"
-                   r"^(?:make\s+it|go)\s+(?P<m3>dark|light)$", re.I)
+                   r"(?:back\s+)?to\s+(?:the\s+)?(?P<m1>dark|light|auto(?:matic)?)\s+(?:mode|theme|appearance)|"
+                   r"^(?:turn\s+on|enable|use|activate)\s+(?:the\s+)?(?P<m2>dark|light)\s+(?:mode|theme)|"
+                   r"^(?:make\s+it|go)\s+(?P<m3>dark|light)$|"
+                   r"^(?:put|set|switch|change)\s+(?:it|the\s+(?:mac|computer|screen|laptop)|my\s+(?:mac|computer|screen|laptop))"
+                   r"\s+(?:in|into|to)\s+(?:the\s+)?(?P<m4>dark|light)\s+(?:mode|theme)|"
+                   r"^(?:the\s+)?(?P<m5>dark|light)\s+(?:mode|theme)(?:\s+on)?$", re.I)
+# the screen's brightness (System Settings > Displays): a level, all the way, or a step said as "dim" / "brighter"
+_BRIGHT_SET = re.compile(r"^(?:(?:set|put|change|make|turn)\s+)?(?:the\s+)?(?:screen(?:'s)?\s+|display\s+)?brightness"
+                         r"(?:\s+(?:to|at|up to|down to))?\s+(?P<n>\d{1,3})\s*(?:percent|%)?$|"
+                         r"^(?:set|put|turn|change)\s+(?:the\s+)?(?:screen|display)\s+(?:brightness\s+)?(?:to|at)\s+"
+                         r"(?P<m>\d{1,3})\s*(?:percent|%)?$", re.I)
+_BRIGHT_ALL = re.compile(r"^(?:turn|put|set|crank|bring|make)?\s*(?:the\s+)?(?:screen\s+)?brightness\s+(?:all\s+the\s+way\s+|"
+                         r"right\s+)?(?P<d>up|down)(?:\s+all\s+the\s+way)?$|"
+                         r"^(?:turn|put|set|crank|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+(?:all\s+the\s+way\s+)"
+                         r"(?P<e>up|down)$|^(?:max|full|maximum)\s+brightness$|^(?P<z>min|minimum|lowest|zero)\s+brightness$",
+                         re.I)
+_DIM = re.compile(r"^(?:dim|darken)\s+(?:the\s+|my\s+)?(?:screen|display|brightness)(?P<bit>\s+(?:a\s+(?:little\s+)?bit|a\s+little|"
+                  r"slightly|a\s+tad))?$|^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+down(?P<bit2>\s+a\s+(?:little\s+)?bit)?$|"
+                  r"^(?:make\s+)?(?:the\s+)?screen\s+(?:a\s+(?:little\s+)?bit\s+)?(?:darker|dimmer)$|"
+                  r"^lower\s+(?:the\s+)?(?:screen\s+)?brightness$", re.I)
+_BRIGHTER = re.compile(r"^(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?brighter|"
+                       r"^(?:brighten|light up)\s+(?:the\s+|my\s+)?(?:screen|display)|"
+                       r"^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+up|^(?:raise|increase)\s+(?:the\s+)?(?:screen\s+)?brightness|"
+                       r"\b(?:can't|cannot|can barely|hard to|barely)\s+see\s+(?:the|my)\s+screen\b|"
+                       r"^(?:the\s+)?screen\s+is\s+(?:too\s+)?dark$", re.I)
 _SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)\s*", re.I)
+
+
+def brightness_steps(text: str) -> list[Action] | None:
+    """The screen brightness, said as a level ("set brightness to 40", "screen brightness 20 percent"), all the way
+    ("turn the brightness all the way down"), or a step ("dim the screen a bit", "make the screen brighter", "I can
+    barely see the screen"): the Displays pane's Brightness slider (a step is relative: "-15", "+25")."""
+    t = _TRAIL.sub("", _LEAD.sub("", (text or "").strip(" ,.!?"))).strip(" ,.!?")
+    t = re.sub(r"\s+i\s+(?:can't|cant|cannot)\s+see(?:\s+anything)?$", "", t, flags=re.I)
+    value = None
+    m = _BRIGHT_SET.match(t)
+    if m:
+        value = str(max(0, min(100, int(m.group("n") or m.group("m")))))
+    elif _BRIGHT_ALL.match(t):
+        m = _BRIGHT_ALL.match(t)
+        d = (m.group("d") or m.group("e") or "").lower()
+        value = "0" if d == "down" or m.group("z") else "100"
+    elif _DIM.match(t):
+        m = _DIM.match(t)
+        value = "-15" if (m.group("bit") or m.group("bit2")) else "-25"
+    elif _BRIGHTER.search(t):
+        value = "+25"
+    if value is None:
+        return None
+    why = (text or "").strip()
+    return [Action("open_app", {"name": APP}, why=why), Action("wait", {"seconds": 1.0}, why="let it open"),
+            Action("click", {"app": APP, "path": "Displays"}, why="the Displays pane has Brightness"),
+            Action("set_field", {"app": APP, "path": "Brightness", "value": value}, why=why)]
 
 
 def _one(part: str, named_app: bool) -> list[Action] | None:
     t = _TAIL_IN.sub("", _LEAD.sub("", part.strip(" ,.!?")))
     if _TAIL_IN.search(part.strip(" ,.!?")):
         named_app = True
+    t = re.sub(r"\bboth\s+", "", t, flags=re.I)        # "turn off both wifi and bluetooth"
     m = _MODE.match(t)
     if m:
-        mode = MODES[(m.group("m1") or m.group("m2") or m.group("m3")).lower()]
+        mode = MODES[next(g for g in m.groups() if g).lower()]
         return [Action("set_toggle", {"app": APP, "label": mode, "on": True, "section": "Appearance"},
                        why=part.strip())]
     m = _SWITCH.match(t)
     if not m:
         return None
-    state = (m.group("s1") or m.group("s2") or "").lower()
+    state = (m.group("s1") or m.group("s2") or m.group("s4") or "").lower()
     on = state == "on" if state else m.group("v3").lower() in ("enable", "activate")
-    things = m.group("x1") or m.group("x2") or m.group("x3")
+    things = m.group("x1") or m.group("x2") or m.group("x3") or m.group("x4")
+    if m.group("x4") is not None and not all(re.sub(r"^(?:the|my)\s+", "", n.strip().lower()) in SETTINGS
+                                             for n in re.split(r"\s*,\s*|\s+and\s+", things) if n.strip()):
+        return None                      # "lights off": only a setting the Mac has, said before on/off
     names = [re.sub(r"^(?:the|my)\s+", "", n.strip(), flags=re.I) for n in re.split(r"\s*,\s*|\s+and\s+", things)
              if n.strip()]
     out = []
@@ -70,7 +133,15 @@ def _one(part: str, named_app: bool) -> list[Action] | None:
 
 def settings_steps(text: str) -> list[Action] | None:
     """set_toggle steps for a request (or a clause) that only turns System Settings switches, or None."""
+    bright = brightness_steps(text)
+    if bright is not None:
+        return bright
     t = _LEAD.sub("", (text or "").strip())
+    t = _KEEP.sub("", _TRAIL.sub("", t.strip(" .!?")))
+    said_after = re.match(r"^(?P<x>[\w ,-]+?)\s+(?:both\s+)?(?P<s>on|off)$", t, re.I)
+    if said_after and all(re.sub(r"^(?:the|my)\s+", "", n.strip().lower()) in SETTINGS
+                          for n in re.split(r"\s*,\s*|\s+and\s+", said_after.group("x")) if n.strip()):
+        t = f"turn {said_after.group('s')} {said_after.group('x')}"     # "wifi and bluetooth both off"
     named = bool(_IN.match(t))
     t = _IN.sub("", t)
     acts: list[Action] = []
@@ -79,6 +150,9 @@ def settings_steps(text: str) -> list[Action] | None:
         if not part.strip():
             continue
         one = _one(part, named)
+        if one is not None and state == "off" and re.fullmatch(r"(?:the\s+)?(?:dark|light)\s+(?:mode|theme)", part.strip(),
+                                                                re.I):
+            return None                  # "turn off wi-fi, bluetooth and dark mode": not one of the options to pick
         if one is None and state is not None:
             one = _one(f"turn {state} {part}", named)     # "turn off wi-fi and bluetooth": bluetooth off too
         if one is None:

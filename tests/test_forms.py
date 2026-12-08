@@ -94,6 +94,7 @@ def test_an_email_address_in_a_name_field_is_sent_back():
                           replans=[[Action("set_field", {"app": "Safari", "path": "0/2/1", "value": "jane@example.com"})],
                                    None])
     agent = Agent(router=None, planners={"ollama": llm}, registry=reg, mode="ollama")
+    agent._page_labels = lambda: []      # the guard on an LLM plan (said this way, the form is filled literally)
     agent.handle("my email is jane@example.com, fill the contact form")
     err = next(s.error for s in llm.replan_calls[1] if s.action.tool == "set_field")
     assert "isn't a field for one" in err and "ask_user" in err
@@ -156,6 +157,7 @@ def test_a_name_taken_from_the_email_address_is_sent_back():
     p = ScriptedPlanner("ollama", plans=[[Action("set_field", {"app": "Safari", "path": "Name", "value": "Jane"})]],
                         replans=[None])
     agent, b, asked = _contact_agent(p, [])
+    agent._page_labels = lambda: []      # the guard on an LLM plan (said this way, the form is filled literally)
     agent.handle("put jane@example.com in the email field and hello there in the message field, then submit it")
     err = next(s.error for s in p.replan_calls[0] if s.action.tool == "set_field")
     assert "never said 'jane'" in err and "ask_user" in err
@@ -163,5 +165,6 @@ def test_a_name_taken_from_the_email_address_is_sent_back():
     p2 = ScriptedPlanner("ollama", plans=[[Action("set_field", {"app": "Safari", "path": "Name", "value": "Jane"})]],
                          replans=[None])
     agent2, b2, _ = _contact_agent(p2, [])
+    agent2._page_labels = lambda: []
     tr = agent2.handle("my name is jane, my email is jane@example.com, fill in the name")
     assert [s.ok for s in tr.steps if s.action.tool == "set_field"] == [True]

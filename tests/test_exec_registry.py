@@ -299,10 +299,10 @@ def t_applescript(r, b):
 
 @case
 def t_set_volume(r, b):
-    assert run(r, "set_volume", level=30).output == "volume 30" and b.volume == 30
-    assert run(r, "set_volume", delta=-50).output == "volume 0" and b.volume == 0
-    assert run(r, "set_volume", level=250).output == "volume 100"
-    assert run(r, "set_volume", delta=10).output == "volume 100"
+    assert run(r, "set_volume", level=30).output == "volume 30 (was 50)" and b.volume == 30
+    assert run(r, "set_volume", delta=-50).output == "volume 0 (was 30)" and b.volume == 0
+    assert run(r, "set_volume", level=250).output == "volume 100 (was 0)"
+    assert run(r, "set_volume", delta=10).output == "volume 100 (was 100)"
     assert run(r, "set_volume", muted=True).output == "muted" and b.muted
     assert run(r, "set_volume", muted=False).ok and not b.muted
 

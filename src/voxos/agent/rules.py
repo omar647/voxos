@@ -15,6 +15,8 @@ from typing import Callable, Iterable
 
 from voxos.agent.browser import browser_steps
 from voxos.agent.settings import settings_steps
+from voxos.agent.sound import song_steps, sound_steps
+from voxos.agent.files import looks_like_file
 from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.nlu.normalize import looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
@@ -424,7 +426,8 @@ class RulePlanner:
             if not title:
                 raise Escalate("which note?")
             return [A("add_to_note", title=title, text=added.group("x").strip())]
-        nav = browser_steps(c.text, ctx) or settings_steps(c.text)
+        nav = browser_steps(c.text, ctx) or settings_steps(c.text) or sound_steps(c.text, ctx) or \
+            song_steps(c.text, self.installed or DEFAULT_APPS)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
             return nav
         named = _OPEN_APP_TEXT.match(c.text.strip())
@@ -442,6 +445,9 @@ class RulePlanner:
                 return [A("open_url", url=SITES[site])]
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):
                 return [A("open_app", name=self.default_browser)]
+            if re.fullmatch(r"(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?", site) and \
+                    not looks_like_file(site) and not any(site == a.lower() for a in (self.installed or DEFAULT_APPS)):
+                return [A("open_url", url=normalize_url(site))]     # "open news.example/signup": an address
             name = self._app(app_phrase, ctx, required=True)
             where = re.search(r"\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(safari|google chrome|chrome|firefox|browser)\b",
                               c.text, re.I)
@@ -478,6 +484,8 @@ class RulePlanner:
                     url = spoken
             if not url:
                 raise Escalate("open_url without a url")
+            if looks_like_file(url) and "/" not in url.split("://", 1)[-1]:
+                raise Escalate("a file's name, not a web address")      # "open report.pdf"
             if re.fullmatch(r"(?:\w+://)?[\w.+-]+@[\w-]+(?:\.[\w-]+)+/?", url.strip()) or \
                     re.search(r"\b(?:e-?mail|mail)\b", c.text, re.I) and "@" in c.text:
                 # "email it to alice@example.com": an email address is someone to write to, not a page to open
@@ -567,6 +575,9 @@ class RulePlanner:
             if not cmd:
                 raise Escalate("no command")
             cmd = _full_command(cmd, c.text)
+            said = self._folder_said(cmd)
+            if said and said[1] > 0:
+                cmd = cmd[:said[1]].strip()            # "npm test in website": the folder is where it runs
             that = re.compile(r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|my)\s+"
                               r"(?:terminal|shell)(?:\s+window)?\s*$", re.I)
             if that.search(cmd) or that.search(c.text):
@@ -681,7 +692,29 @@ class RulePlanner:
             return m
         raise Escalate(f"unknown folder {phrase!r}")
 
+    def _folder_said(self, text: str) -> tuple[str, int, int] | None:
+        """A known folder said by its whole name after in/inside/into/at/from, at the end or the start of the clause
+        ("npm test in website", "in voxos run pytest", "claude code in opengrid terminal"): (path, start, end)."""
+        from voxos.agent.terminal import known_folder
+        t = text.rstrip(" .!?")
+        m = re.search(r"\s(?:in|inside|into|at|from)\s+(?P<f>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+[\w.~-]+){0,2}?"
+                      r"(?:\s+(?:folder|directory|project|repo))?)(?:\s+(?:please|for me|now))?$", " " + t, re.I)
+        if m:
+            f = known_folder(m.group("f"), self.folders)
+            if f:
+                return f, m.start() - 1 if m.start() else 0, len(t)
+        m = re.match(r"^(?:(?:now|and|then|ok(?:ay)?|so)\s+)*(?:in|inside|from)\s+(?P<f>(?:my\s+|the\s+)?[\w.~-]+"
+                     r"(?:\s+(?:folder|directory|project|repo))?)\s*,?\s+", t, re.I)
+        if m:
+            f = known_folder(m.group("f"), self.folders)
+            if f:
+                return f, 0, m.end()
+        return None
+
     def _path_from_text(self, c: Clause, ctx: Context, required: bool) -> str | None:
+        said = self._folder_said(c.text)
+        if said:
+            return said[0]          # the folder named by all its words ("opengrid terminal" is opengrid-terminal)
         if c.slot("path"):
             slot = c.slot("path")
             longer = re.search(rf"\b{re.escape(slot)}((?:[\s-]+[\w-]+){{1,3}}?)\s+(?:folder|directory|dir|project|repo)\b",

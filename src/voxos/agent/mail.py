@@ -1,0 +1,244 @@
+"""Emails said the way people say them (any planner), done field by field in Mail like agent/compose.py:
+
+  "email priya that the report is ready"                       -> To (her address), the body, Send (confirmed)
+  "send professor.gray@uni.edu an email asking if office hours are still on friday"
+  "shoot an email to bob at example dot com saying lunch is on me"   (a spoken address: bob@example.com)
+  "email team at startup dot io running ten minutes late"
+  "draft an email to priya about the offsite but don't send it yet"  -> the draft only (subject "the offsite")
+  "write leo an email titled slides saying here are the slides from today"   -> written, not sent ("write" never
+                                                                                 sends unless "and send it" is said)
+  "reply to bob's lunch email saying sounds good", "answer alice's q3 email: thursday works for me",
+  "reply to the landlord saying thanks for the heads up" (an inbox sender)  -> that email, Reply, the body (Send only
+                                                                                when "and send it" is said)
+  "send the draft I have open", "send the draft to leo that's sitting in mail"  -> that draft's Send (confirmed)
+
+A name is the contact's email address when the contact has one (else the name as said, which Mail completes).
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+from voxos.core.types import Action
+
+_SPOKEN_ADDR = re.compile(r"\b(?P<user>[a-z0-9][\w+-]*(?:\s+dot\s+[a-z0-9][\w+-]*)*)\s+at\s+(?P<dom>[a-z0-9][\w-]*"
+                          r"(?:\s+dot\s+[a-z0-9][\w-]*)*\s+dot\s+(?:com|org|net|io|edu|co|me|fm|uk|us|ai|dev|example|gov))\b",
+                          re.I)
+_ADDR = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
+_HOLD = re.compile(r"[\s,]*(?:\b(?:but|and|just)\s+)*(?:(?:don't|do\s+not|dont)\s+(?:hit\s+)?send(?:\s+it)?(?:\s+yet)?|"
+                   r"leave\s+it\s+(?:as\s+a\s+draft|unsent|in\s+drafts)|(?:just\s+)?(?:as|save\s+it\s+as)\s+a\s+draft|"
+                   r"i'?ll\s+send\s+it(?:\s+myself)?(?:\s+later)?|not\s+(?:sending|send)\s+it(?:\s+yet)?|"
+                   r"hold\s+off\s+on\s+sending(?:\s+it)?)[.!]*", re.I)
+_SEND_IT = re.compile(r"\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)send\s+(?:it|that|the\s+email)?\s*[.!]*$", re.I)
+_LEAD = re.compile(r"^(?:(?:please|can you|could you|would you|uh|um|so|ok(?:ay)?|hey|just|go ahead and)[\s,]+)+", re.I)
+_NAME = r"[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?"
+_NEW = [
+    # "send priya an email ...", "write leo an email ...", "shoot bob a quick email ..."
+    (re.compile(rf"^(?P<verb>send|shoot|fire\s+off|drop|write|draft)\s+(?P<to>{_ADDR}|{_NAME})\s+an?\s+(?:quick\s+|short\s+)?"
+                r"e-?mail\b(?P<rest>.*)$", re.I)),
+    # "send an email to X ...", "draft an email to X ...", "put together an email to X", "start an email to X"
+    (re.compile(rf"^(?P<verb>send|shoot|fire\s+off|drop|write(?:\s+up)?|draft|compose|start|put\s+together|make|create)"
+                rf"\s+(?:me\s+)?(?:an?\s+)?(?:quick\s+|short\s+|new\s+)?(?:e-?mail|email\s+message)\s+(?:to|for)\s+"
+                rf"(?P<to>{_ADDR}|{_NAME})(?P<rest>(?:\s|,|:|$).*)$", re.I)),
+    # "email priya that ...", "email team@startup.io running late"
+    (re.compile(rf"^(?P<verb>e-?mail)\s+(?P<to>{_ADDR}|{_NAME})(?P<rest>(?:\s|,|:|$).*)$", re.I)),
+]
+_SUBJ = re.compile(r"^\s*,?\s*(?:(?:with\s+)?(?:the\s+|a\s+)?subject(?:\s+line)?(?:\s+of|\s+is|\s*:)?|titled|called|entitled)\s+"
+                   r"(?P<s>.+?)(?=\s*,?\s*(?:and\s+)?(?:saying|that\s+says|which\s+says|with\s+the\s+body|body|that|asking)\b|"
+                   r"\s*,\s*|$)", re.I)
+_ABOUT = re.compile(r"^\s*,?\s*(?:about|regarding|re|on)\s+(?P<s>.+?)(?=\s*,?\s*(?:and\s+)?(?:saying|that\s+says|asking|"
+                    r"telling)\b|\s*,\s*|$)", re.I)
+_BODY = re.compile(r"^\s*,?\s*(?:and\s+)?(?:(?:with\s+)?(?:the\s+)?(?:message\s+)?body(?:\s+is|\s*:)?\s+|saying\s+|that\s+says\s+|"
+                   r"which\s+says\s+|to\s+say\s+|telling\s+(?:them|him|her)\s+(?:that\s+)?|that\s+|:\s*|(?=asking\s))(?P<b>.+)$",
+                   re.I)
+
+
+def spoken_addresses(text: str) -> str:
+    """'bob at example dot com' -> 'bob@example.com' (only where an email is meant)."""
+    if not re.search(r"\be-?mail\b|\bmail\b", text or "", re.I):
+        return text or ""
+
+    def addr(m: re.Match) -> str:
+        user = re.sub(r"\s+dot\s+", ".", m.group("user").strip(), flags=re.I)
+        dom = re.sub(r"\s+dot\s+", ".", m.group("dom").strip(), flags=re.I)
+        return f"{user}@{dom}".lower()
+    return _SPOKEN_ADDR.sub(addr, text)
+
+
+def _body_of(b: str, to: str) -> str:
+    b = b.strip().strip(" ,.").strip("\"'“”‘’")
+    m = re.match(r"^asking\s+(?P<q>(?:if|whether|when|what|where|why|how|who)\b.+)$", b, re.I)
+    if m:
+        from voxos.agent.messaging import _question
+        return _question(m.group("q"), to)
+    m = re.match(r"^asking\s+(?:about|for)\s+(?P<x>.+)$", b, re.I)
+    if m:
+        return f"I'm writing to ask about {m.group('x')}."
+    return b[:1].upper() + b[1:] if b else b
+
+
+def new_email_steps(text: str, address_of: Callable[[str], str | None] | None = None) -> list[Action] | None:
+    t = _LEAD.sub("", spoken_addresses((text or "").strip()).strip())
+    t = t.rstrip(" .!")
+    hold = _HOLD.search(t)
+    if hold:
+        t = (t[:hold.start()] + t[hold.end():]).strip(" ,.")
+    send_it = _SEND_IT.search(t)
+    if send_it:
+        t = t[:send_it.start()].strip(" ,")
+    for pat in _NEW:
+        m = pat.match(t)
+        if m and m.group("to").strip().lower() not in ("up", "out", "off", "me", "us", "together"):
+            break
+    else:
+        return None
+    verb = re.sub(r"\s+", " ", m.group("verb").lower())
+    to = m.group("to").strip()
+    rest = m.group("rest") or ""
+    if "@" not in to:
+        words = to.split()
+        if words and words[-1].lower() in ("saying", "that", "about", "titled", "asking", "with", "and", "to"):
+            rest = " " + words[-1] + rest
+            to = " ".join(words[:-1])
+        if len(to.split()) == 2:
+            two = to
+            one = to.split()[0]
+            addr2 = address_of(two) if address_of else None
+            if addr2 is None:
+                rest = " " + to.split()[1] + rest
+                to = one
+        if not to or to.lower() in ("me", "it", "them", "him", "her", "the", "a", "an", "my", "an email", "email"):
+            return None
+        addr = address_of(to) if address_of else None
+        if not addr:
+            return None              # not someone with an email address: the planners take it
+        to = addr
+    subject = body = None
+    r = rest
+    sm = _SUBJ.match(r)
+    if sm:
+        subject = sm.group("s")
+        r = r[sm.end():]
+    else:
+        am = _ABOUT.match(r)
+        if am:
+            subject = am.group("s")
+            r = r[am.end():]
+    bm = _BODY.match(r)
+    if bm:
+        body = bm.group("b")
+    elif r.strip(" ,.:"):
+        if verb in ("email", "e-mail") or verb in ("send", "shoot", "drop", "fire off", "write", "draft"):
+            body = r.strip(" ,.:")    # "email team@startup.io running ten minutes late"
+        else:
+            return None
+    if not subject and not body:
+        if not hold:
+            return None
+    subject = (subject or "").strip(" ,.").strip("\"'“”") or None
+    body = _body_of(body, to) if body else None
+    sends = (verb in ("send", "shoot", "fire off", "drop", "email", "e-mail") or bool(send_it)) and not hold
+    why = (text or "").strip()
+    steps = [Action("open_app", {"name": "Mail"}, why=why),
+             Action("wait", {"seconds": 1.0}, why="let Mail come forward"),
+             Action("click", {"app": "Mail", "path": "New Message"}, why=why),
+             Action("wait", {"seconds": 1.0}, why="let the new message open"),
+             Action("set_field", {"app": "Mail", "path": "To", "value": to}, why=why)]
+    if subject:
+        steps.append(Action("set_field", {"app": "Mail", "path": "Subject", "value": subject}, why=why))
+    if body:
+        steps.append(Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why))
+    if sends:
+        steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))     # confirmed by the safety policy
+    return steps
+
+
+_REPLY = re.compile(r"^(?:reply|respond|write\s+back|answer)\s+(?:to\s+)?(?P<which>.+?)(?:'s|s')?\s*(?:(?P<email>e-?mail|message)"
+                    r"(?:\s+(?:about|on|re)\s+(?P<about>[\w' -]+?))?)?\s*(?P<sep>\s*:\s*|\s+(?:saying|with|that\s+says|and\s+say|to\s+say|"
+                    r"and\s+(?:tell|let)\s+(?:him|her|them)(?:\s+know)?(?:\s+that)?)\s+)(?P<body>.+)$", re.I)
+
+
+def reply_email_steps(text: str, fits: Callable[[str], int]) -> list[Action] | None:
+    """'reply to bob's lunch email saying sounds good', 'answer alice's q3 email: thursday works', 'reply to the
+    landlord saying thanks', 'reply to the lunch email cant make it friday': the inbox email the words pick (fits
+    gives how many inbox emails fit a query), then Reply and the body; Send (confirmed) only when "and send it" was said."""
+    t = _LEAD.sub("", (text or "").strip()).rstrip(" .!")
+    hold = _HOLD.search(t)
+    if hold:
+        t = (t[:hold.start()] + t[hold.end():]).strip(" ,.")
+    send_it = _SEND_IT.search(t)
+    if send_it:
+        t = t[:send_it.start()].strip(" ,")
+    m = _REPLY.match(t)
+    which = body = None
+    if m:
+        which = m.group("which")
+        if m.group("about"):
+            which = f"{which} {m.group('about')}"
+        body = m.group("body")
+    else:
+        # "reply to the lunch email cant make it friday sorry": the email named, then the words
+        m2 = re.match(r"^(?:reply|respond|answer)\s+to\s+(?P<which>(?:the|that)\s+[\w' -]+?\s+e-?mail|[\w.-]+'?s\s+"
+                      r"(?:[\w-]+\s+){0,2}e-?mail)\s+(?P<body>\S.+)$", t, re.I)
+        if not m2:
+            return None
+        which, body = m2.group("which"), m2.group("body")
+    q = re.sub(r"\b(?:the|that|my|e-?mail|message|from|about)\b", " ", which, flags=re.I)
+    q = re.sub(r"'s\b|s'\b", "", q)
+    q = re.sub(r"\bq\s+(three|3)\b", "q3", q, flags=re.I)
+    q = re.sub(r"\b(\w+?)s\b(?=\s|$)", lambda w: w.group(1) if fits(w.group(1)) and not fits(w.group(0)) else w.group(0), q)
+    q = " ".join(q.split())
+    if not q or fits(q) != 1:
+        return None                  # no email, or several: the planners / the agent's question take it
+    body = body.strip().strip("\"'“”")
+    body = re.sub(r"^(?:that\s+)", "", body, flags=re.I)
+    if not body:
+        return None
+    from voxos.agent.messaging import to_second_person
+    body = to_second_person(body, q.split()[0])
+    body = body[:1].upper() + body[1:]
+    why = (text or "").strip()
+    steps = [Action("open_app", {"name": "Mail"}, why=why),
+             Action("show_email", {"query": q}, why=why),
+             Action("click", {"app": "Mail", "path": "Reply"}, why=why),
+             Action("wait", {"seconds": 1.0}, why="let the reply open"),
+             Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why)]
+    if send_it and not hold:
+        steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))     # confirmed by the safety policy
+    return steps
+
+
+_SEND_DRAFT = re.compile(r"^(?:send|send\s+off|send\s+out)\s+(?:the|that|my|this)\s+(?:(?P<subj>[\w' -]+?)\s+)?(?:e-?mail\s+)?"
+                         r"draft(?:\s+e-?mail)?(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
+                         r"(?:\s+(?:about|on|re)\s+(?P<about>[\w' -]+?))?"
+                         r"(?P<tail>\s*,?\s*(?:that'?s\s+(?:sitting\s+)?in\s+mail|that'?s\s+open|i\s+have\s+open|"
+                         r"i'?ve\s+got\s+open|(?:that'?s\s+)?in\s+(?:my\s+)?drafts|(?:that'?s\s+)?(?:sitting\s+)?in\s+mail|"
+                         r"not\s+the\s+other\s+one|open\s+(?:right\s+)?now|in\s+front))*$", re.I)
+
+
+def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], str | None] | None = None) -> \
+        list[Action] | None:
+    """'send the draft I have open', 'send the draft to leo that's sitting in mail', 'send the draft to alice, not the
+    other one', 'send the numbers draft': the Send button of the one draft (a compose window) those words pick.
+    drafts: [{"to", "subject", "send"}] where send is the path of that window's Send button. A draft with no
+    recipient, no draft, or several that fit: None (the planners / the agent's question take it)."""
+    t = _LEAD.sub("", (text or "").strip()).rstrip(" .!")
+    m = _SEND_DRAFT.match(t)
+    if not m or not drafts:
+        return None
+    pool = list(drafts)
+    who = (m.group("to") or "").strip()
+    if who:
+        addr = (address_of(who) if address_of else None) or who
+        pool = [d for d in pool if addr.lower() in d.get("to", "").lower() or
+                who.lower().split()[0] in d.get("to", "").lower()]
+    words = " ".join(x for x in (m.group("subj"), m.group("about")) if x)
+    words = re.sub(r"\b(?:the|a|an|new|last|latest)\b", " ", words, flags=re.I).split()
+    if words:
+        pool = [d for d in pool if all(w.lower() in (d.get("subject", "") + " " + d.get("to", "")).lower()
+                                       for w in words)]
+    if len(pool) != 1 or not pool[0].get("to", "").strip() or not pool[0].get("send"):
+        return None
+    why = (text or "").strip()
+    return [Action("click", {"app": "Mail", "path": pool[0]["send"]}, why=why)]   # confirmed by the safety policy

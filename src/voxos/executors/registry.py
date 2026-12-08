@@ -352,7 +352,7 @@ class ToolRegistry:
         self._remember(app, root)
         want = [w for w in _words(label) if w not in ("the", "a", "an", "field", "box", "text", "input")] or \
             _words(label)
-        inputs = {"text_field", "text_area", "search_field", "combo_box", "secure_text_field"}
+        inputs = {"text_field", "text_area", "search_field", "combo_box", "secure_text_field", "slider"}
         nodes = [n for n in root.walk() if n.path and n.enabled and
                  ((n.role in inputs) if fields else (n.role not in CONTAINER_ROLES and n.role != "static_text"))]
         exact = [n for n in nodes if _words(n.label) == want]
@@ -411,6 +411,15 @@ class ToolRegistry:
                 hint.update(focused_role=fe.role, focused_label=fe.label, pending_input=fe.value)
                 if fe.role == "secure_text_field":
                     hint["secret"] = True
+            keys = str(args.get("keys") or "").lower().replace(" ", "")
+            front = hint.get("frontmost")
+            if tool == "press_keys" and keys in ("return", "enter") and fe is not None and \
+                    fe.role in self._INPUTS and not re.search(r"address|search", fe.label or "", re.I) and \
+                    front in ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser"):
+                # Return in a web form's field sends the form: its button is what is pressed ("Place order")
+                button = self._page_submit(front)
+                if button:
+                    hint["form_submit"] = button
         elif tool == "open_file" and not self.dry_run:
             check = getattr(b, "is_executable", None)
             if check is not None:
@@ -443,6 +452,25 @@ class ToolRegistry:
                 return bool(b.path_exists(p, _cwd))
             hint["path_exists"] = exists
         return hint
+
+    def _page_submit(self, app: str) -> str | None:
+        """The label of the button on the page in front that a Return in its form presses: the first button after
+        the page's text fields (None if the page has no form)."""
+        try:
+            root = self.backend.ui_tree(app, 30)
+        except Exception:
+            return None
+        nodes = list(root.walk())
+        pages = [n.path for n in nodes if n.role == "web_area" and n.path]
+        seen_input = False
+        for n in nodes:
+            if pages and not any((n.path or "").startswith(p + "/") for p in pages):
+                continue
+            if n.role in self._INPUTS:
+                seen_input = True
+            elif seen_input and n.role == "button" and n.label:
+                return n.label
+        return None
 
     def _need(self, method: str):
         fn = getattr(self.backend, method, None)
@@ -559,8 +587,18 @@ class ToolRegistry:
         return f"pressed {node.role} {node.label!r}" if node is not None else f"pressed {path}"
 
     def _t_set_field(self, app: str, path: str, value: str) -> str:
+        node = self._cached_node(app, path)
+        v = str(value).strip()
+        if node is not None and node.role == "slider" and re.fullmatch(r"[+-]\d+(?:\.\d+)?", v):
+            # a step on a slider ("dim the screen a bit": -15): from where it is now
+            try:
+                now = float(str(node.value).strip())
+            except ValueError:
+                raise BackendError(f"can't read where {node.label or 'the slider'} is now") from None
+            new = max(0.0, min(100.0, now + float(v)))
+            value = str(int(new)) if new.is_integer() else str(new)
         self.backend.set_value(app, path, value)
-        return f"set {path} in {app}"
+        return f"set {path} in {app}" + (f" to {value}" if node is not None and node.role == "slider" else "")
 
     _INPUTS = {"text_field", "text_area", "search_field", "combo_box"}
 
@@ -769,10 +807,16 @@ class ToolRegistry:
         if muted is not None and level is None and delta is None:
             self._need("set_muted")(bool(muted))
             return "muted" if muted else "unmuted"
-        target = level if level is not None else self.backend.get_volume() + int(delta or 0)
+        try:
+            before = int(self.backend.get_volume())
+        except Exception:
+            before = None
+        if level is None and before is None:
+            before = self.backend.get_volume()
+        target = level if level is not None else before + int(delta or 0)
         target = max(0, min(100, int(target)))
         self.backend.set_volume(target)
-        return f"volume {target}"
+        return f"volume {target}" + (f" (was {before})" if before is not None else "")
 
     def _t_media(self, action: str) -> str:
         a = MEDIA_SYNONYMS[action.strip().lower()]

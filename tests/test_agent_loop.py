@@ -522,9 +522,12 @@ def test_words_after_the_app_that_are_not_a_request_stay():
     assert [(a.tool, a.args) for a in reg.calls] == [("open_app", {"name": "Notes"})] and r.calls == [text]
 
 
-def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back():
+def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back(monkeypatch):
     """'go to example.com/signup, fill in ...': after open_url and read_ui, the plan that fills the page's fields is
-    the request itself; it was declined as 'not sure I got that'."""
+    the request itself; it was declined as 'not sure I got that'. (The literal form steps are switched off here so
+    the LLM's plan is what runs.)"""
+    import voxos.agent.loop as loop
+    monkeypatch.setattr(loop, "web_form_steps", lambda *a, **k: None)
     llm = ScriptedPlanner("ollama", plans=[[A("open_url", url="example.com/signup"), A("read_ui", app="Safari")]],
                           replans=[[A("set_field", app="Safari", path="Name", value="Jane Doe"),
                                     A("set_field", app="Safari", path="Email", value="jane@example.com"),

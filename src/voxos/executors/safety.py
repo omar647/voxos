@@ -797,6 +797,11 @@ class SafetyPolicy:
             if front in _CHAT_APPS and \
                     keys in ("return", "enter", "cmd+return", "cmd+enter"):
                 return Risk.DANGEROUS, f"sends the message in {front}"
+            if keys in ("return", "enter") and hint.get("form_submit"):
+                # Return in a web form presses its button: "Submit", "Place order" are confirmed like a click on them
+                r = label_risk(str(hint["form_submit"]), "button")
+                if r:
+                    return r[0], f"Return sends the form: {r[1]}"
             if front in ("Terminal", "iTerm", "iTerm2") and keys in ("return", "enter"):
                 pending = str(hint.get("pending_input") or "")
                 if pending:
