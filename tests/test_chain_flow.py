@@ -129,3 +129,8 @@ def test_a_browser_opened_to_a_page():
     r = _one("go to github.com then open a new tab with wikipedia", {},
              [{"path": "browser.tabs", "len": 2}, {"any": "browser.tabs", "where": {"url": {"icontains": "wikipedia"}}}])
     assert r["passed"], r["turns"][0]["calls"]
+
+
+def test_tell_me_what_it_says_is_not_a_message():
+    r = _one("print the working directory and then tell me what it says", {}, [{"path": "messages.sent", "len": 0}])
+    assert "didn't tell me" not in r["turns"][0]["reply"], r["turns"][0]["reply"]

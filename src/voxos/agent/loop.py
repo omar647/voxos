@@ -1975,6 +1975,8 @@ class Agent:
             if not use or len(head.split()) < 2 or _DICTATION_START.match(head) or not (
                     looks_like_request(head) or re.match(r"(?:count|figure\s+out|work\s+out|see)\b", head, re.I)):
                 continue
+            if re.fullmatch(r"(?:me|us|myself)", (use.group("who") or use.group("who2") or "").strip(), re.I):
+                continue        # "... and tell me what it says": the reply says it, nothing is sent
             ref = (use.group("ref") or use.group("ref2") or use.group("ref3") or "").lower()
             first = self._run(tr, head, t0, token)
             for st in first.steps:
