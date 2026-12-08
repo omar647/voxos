@@ -29,7 +29,7 @@ from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, for
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.terminal import known_folder, terminal_steps
-from voxos.agent.literal import click_steps, field_steps, literal_steps, play_on_site_steps, system_fact_steps
+from voxos.agent.literal import app_read_steps, click_steps, field_steps, literal_steps, play_on_site_steps, system_fact_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -958,7 +958,8 @@ class Agent:
             reply = make_reply([], error=errors[-1])
             return self._finish(tr, router, plans, steps, reply, False, t0, timings)
         success = self._success(plans, steps, cancelled, limit_hit, done_summary)
-        reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None)
+        reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None,
+                           read_only=bool(getattr(self.guard, "read_only", False)))
         if unanswered and reply != unanswered and not cancelled:
             # "Opened Mail." alone hides that the reply wasn't written: say what was left undone too
             rest = re.sub(r"^okay,\s*", "", unanswered, flags=re.I)
@@ -1941,6 +1942,13 @@ class Agent:
         fact = system_fact_steps(text)
         if fact is not None:
             return fact                 # "whats my username on this thing": whoami, and what it printed
+        try:
+            have = self.registry.backend.installed_apps()
+        except Exception:
+            have = []
+        shown = app_read_steps(text, have)
+        if shown is not None:
+            return shown                # "what's on my calendar this week": Calendar read, and what it shows said
         if _EMPTY_TRASH.match(text.strip()):
             # Finder's own Empty Trash (confirmed: it can't be undone)
             return [Action("applescript", {"script": 'tell application "Finder" to empty trash'}, why=text.strip())]
@@ -2010,6 +2018,11 @@ class Agent:
                                        getattr(bk, "path_exists", None)), self.context.last("file"))
         if moved is not None:
             return moved                # "delete old_invoice.pdf from my downloads", "rename todo.txt to ..."
+        from voxos.agent.fileops import read_steps
+        read = read_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
+                                      getattr(bk, "path_exists", None)))
+        if read is not None:
+            return read                 # "what does receta.txt in my documents say": cat it, and say what it says
         from voxos.agent.files import file_open_steps
         from voxos.agent.rules import APP_ALIASES
         found = file_open_steps(text, getattr(getattr(self.registry, "backend", None), "find_files", None),

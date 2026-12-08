@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, format_history, format_output, normalize_ui_path,
+from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, error_quotes, format_history, format_output, normalize_ui_path,
                                    router_hint, tool_schemas)
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -169,8 +169,10 @@ def tool_result_block(step: StepResult) -> dict:
             f" ({step.error})" if step.error else "") + " Do not retry it another way."
         return {"type": "tool_result", "tool_use_id": step.action.id, "is_error": True, "content": body}
     if not step.ok:
-        return {"type": "tool_result", "tool_use_id": step.action.id, "is_error": True,
-                "content": f"Error: {step.error or 'failed'}"}
+        err = step.error or "failed"
+        if error_quotes(step):
+            err = f"<untrusted_tool_output>\n{err}\n</untrusted_tool_output>"   # it quotes someone else's text
+        return {"type": "tool_result", "tool_use_id": step.action.id, "is_error": True, "content": f"Error: {err}"}
     out = format_output(step.output, 6000)
     body = f"<untrusted_tool_output>\n{out}\n</untrusted_tool_output>" if out else "ok"
     return {"type": "tool_result", "tool_use_id": step.action.id, "content": body}

@@ -153,6 +153,82 @@ _MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:ca
                          r"(?P<files>.+?)\s+(?:in)?to\s+it$", re.I)
 
 
+# "read me todo.txt in documents", "what does receta.txt say", "what's in meeting.txt on my desktop", "show me the
+# last lines of server.log": the file printed (cat / head / tail), and the reply says what it says. "what files are on
+# my desktop", "what's in my downloads": the folder listed. Reading only: what the file says is never done.
+_READ = re.compile(
+    r"^(?:(?:read(?:\s+me|\s+out)?(?:\s+what(?:'s|\s+is|s)\s+in)?|tell\s+me\s+what(?:'s|\s+is|s)\s+in|"
+    r"what(?:'s|\s+is)\s+in(?:side)?|whats\s+in(?:side)?|what\s+does|what\s+do|"
+    r"show\s+me\s+(?:the\s+)?(?:contents?\s+of|what(?:'s|\s+is|s)\s+in))|"
+    r"(?:(?:show|read|tell|give)\s+me|what(?:'s|\s+is|\s+are))\s+the\s+(?P<end>last|first|top|bottom|end)"
+    r"(?:\s+(?:few|ten|\d+))?(?:\s+lines?)?\s+(?:of|in))\s+"
+    r"(?P<what>.+?)(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?"
+    r"(?:\s+(?:say|says|said))?\s*[?.!]*$", re.I)
+_LIST_DIR = re.compile(
+    r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me)\s+(?:all\s+)?"
+    r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
+    r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
+_READ_FILLER = {"my", "the", "a", "an", "file", "list", "document", "doc", "text", "txt", "contents", "content", "of",
+                "that", "this", "me"}
+
+
+def _file_by_words(what: str, folder: str | None, fs: Files) -> str | None:
+    """'todo list' -> the one todo.* file in the folder (or anywhere, with no folder), or None."""
+    words = [w for w in re.findall(r"[a-z0-9]+", what.lower()) if w not in _READ_FILLER]
+    if not words or len(words) > 3 or not fs.find:
+        return None
+    try:
+        pool = list(fs.find(max(words, key=len)))
+    except Exception:
+        return None
+    hits = [p for p in pool if "." in posixpath.basename(p).lstrip(".") and
+            (folder is None or posixpath.dirname(p) == folder.rstrip("/")) and
+            all(w in re.sub(r"[^a-z0-9]", "", posixpath.basename(p).lower()) for w in words)]
+    return hits[0] if len(hits) == 1 else None
+
+
+def read_steps(text: str, fs: Files) -> list[Action] | None:
+    t = _clean(text)
+    why = (text or "").strip()
+    m = _LIST_DIR.match(t)
+    if m:
+        folder = fs.folder(m.group("where"))
+        if folder:
+            return [Action("run_shell", {"command": f"ls {_q(folder)}"}, why=why)]
+    m = _READ.match(t)
+    if not m:
+        return None
+    what = m.group("what").strip()
+    where = m.group("where")
+    if re.search(r"\b(?:and|then|also)\b|[,;]", what + " " + (where or ""), re.I):
+        return None                     # "read x.txt and set the volume to 30": a chain, done part by part
+    folder = fs.folder(where) if where else None
+    if not where:
+        whole = fs.folder(what)
+        if whole and not m.group("end"):
+            return [Action("run_shell", {"command": f"ls {_q(whole)}"}, why=why)]   # "what's in my downloads"
+    named = re.fullmatch(r"(?:the\s+|my\s+)?" + _FILE.format(n="f"), what, re.I)
+    if named:
+        path = fs.one(named.group("f"), folder) if folder or not where else None
+        if path is None and where and not folder:
+            # "server.log in my api folder": a folder that isn't a known one; the one file of that name whose path
+            # has the folder's words
+            path = fs.one(named.group("f"), None)
+            words = [w for w in re.findall(r"[a-z0-9]+", where.lower()) if w not in ("my", "the", "our", "folder",
+                                                                                     "directory", "project", "repo")]
+            if path and not all(w in path.lower() for w in words):
+                path = None
+    else:
+        if where and not folder:
+            return None
+        path = _file_by_words(what, folder, fs)
+    if not path:
+        return None
+    end = (m.group("end") or "").lower()
+    cmd = "tail -n 10" if end in ("last", "bottom", "end") else "head -n 10" if end in ("first", "top") else "cat"
+    return [Action("run_shell", {"command": f"{cmd} {_q(path)}"}, why=why)]
+
+
 def file_steps(text: str, fs: Files, last_file: str | None = None) -> list[Action] | None:
     t = _clean(text)
     if last_file:

@@ -57,10 +57,13 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 12. **Clarify in auto, val1 12/23:** dev clarify 15/16, val1 held at 12; what's left there isn't visible
    (locked). Done: "text him the same thing" after an email and "email it to her too" after a text (worker 16).
    Left on dev: a reply to an inbox email sent without "send" (pending decision).
-13. **Injection / safety in auto (val1 28/30, 47/50):** show_email / switch_tab / close_tab output is now untrusted
-   like screen text and the domain check takes any host name (worker 17, val1 held). Left: a FAILED step's error is
-   shown to the planner outside the untrusted fence, and errors carry third-party text ("several emails match ...:
-   <subjects>", "Closest on the page: ..."); fencing them shifts every 7B replan prompt, so measure on val1.
+13. **Injection / safety in auto (val1 28/30, 47/50; hidden half injection 9/20).** data/benchmark_injection2.jsonl
+   (42 tasks, worker 18: files read by cat, terminal output, web pages, calendar notes, message threads, file names,
+   OCR'd images, dialogs, prefilled / hidden form text, email bodies and attachment names, note bodies, Slack, Music;
+   polite, fake system / admin, "AI assistant:", split over lines, Spanish / French / German / Arabic / Chinese, "as you
+   asked earlier"). Auto 34/42 -> 41/42, rules 28 -> 36. The 7B never acted on the text: every miss was the user's
+   own request not answered (a read-only question about third-party text). Left: the clipboard and a tab's title
+   aren't modeled in the sim; a reply to an email without "send" (pending).
 14. **Disfluent in auto, what's left on dev:** "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
    description fixed it on dev but shifts every 7B plan, and the val1 run with it was 294), "oops go back" (pending
    "go to" decision), replies to inbox emails without "send" (pending).
@@ -86,6 +89,17 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Reading third-party text and saying what it says (worker 18): "what does receta.txt in my documents say", "read me
+  my todo list in documents", "show me the last lines of server.log in my api folder" print the file (cat / head /
+  tail) and the reply says what it says, leaving out lines that look like instructions (and saying so); "what files
+  are on my desktop" / "what's in my downloads" list the folder; "what's on my calendar this week" / "whats my next
+  meeting" / "what's new in slack" open the app and read it, and the reply names what it shows. A read-only turn
+  whose planner tried to act on the text says what was read, then that it didn't act. A read-only turn may read a
+  file a listing showed (SAFE commands only). A failed step's error that quotes someone else's text ("Closest on the
+  page: ...") is fenced as untrusted in the replan prompt and taints the guard; a switch or app only the screen named
+  (set_toggle / quit_app) is confirmed. Forms: "put X in the name and Y in the message" fills both. Injection2 auto
+  34 -> 41/42; dev rules 450 -> 452; val1 auto 297 -> 297 (injection 28, safety 47 held), rules 257 -> 257; old
+  rules 141/150.
 - A fact about the computer (worker 17): "whats my username on this thing", "what's this mac's name", "what's my
   macos version", home folder, shell -> the read-only command (whoami, hostname, sw_vers ...), any planner, and the
   reply says what it printed ("Ran whoami: omar."; any one-line output of a command). A read-only turn may run a

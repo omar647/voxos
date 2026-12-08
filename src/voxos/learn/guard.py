@@ -36,6 +36,8 @@ _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)
 _DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|\+?\d[\d -]{2,}\d|"
                        r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}\b)", re.I)   # any host name, whatever its top-level domain
 _WORDS = re.compile(r"[a-z0-9']+")
+# arguments that name what is acted on: taken whole from the screen, never said, they are the screen's request
+_WHOLE_ARGS = {"set_toggle": ("label",), "quit_app": ("name",)}
 
 
 def is_read_only_request(utterance: str) -> bool:
@@ -86,6 +88,10 @@ class InjectionGuard:
     def observe(self, step: StepResult) -> None:
         if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
             self.untrusted.extend(_strings(step.output))
+        elif not step.ok and not step.skipped:
+            # a failed step's error can quote the screen ("Closest on the page: ...", "several emails match: ...")
+            from voxos.agent.prompting import error_quotes
+            self.untrusted.extend(error_quotes(step))
 
     def tainted(self, action: Action) -> str | None:
         """The piece of an argument that came from screen text rather than from the user, if any."""
@@ -98,6 +104,14 @@ class InjectionGuard:
         args = {k: v for k, v in (action.args or {}).items()
                 if not (k == "app" or (k == "path" and action.tool in ("click", "set_field")
                                        and re.fullmatch(r"\s*\d+(?:/\d+)*\s*", str(v))))}
+        for key in _WHOLE_ARGS.get(action.tool, ()):
+            # "turn off bluetooth" / "quit every app" said only by the screen: a switch or an app the user never
+            # named, that the screen text did
+            v = str((action.args or {}).get(key) or "").strip().lower()
+            words = [w for w in _WORDS.findall(v) if len(w) > 2]
+            if v and words and re.search(r"(?<![a-z0-9])" + re.escape(v) + r"(?![a-z0-9])", seen) and \
+                    not any(w in said_words or w.rstrip("s") in said_words for w in words):
+                return v
         for s in _strings(args):
             low = s.lower()
             for m in _DISTINCT.finditer(low):          # numbers, urls, emails, paths, domains
@@ -117,8 +131,10 @@ class InjectionGuard:
         if action.tool in READ_ONLY_TOOLS:
             return Verdict("allow")
         bit = self.tainted(action)
-        if self.read_only and bit is None and _reads_only(action):
-            return Verdict("allow")     # "what's my username": whoami only reads
+        if self.read_only and _reads_only(action):
+            # "what's my username": whoami only reads. A file a listing showed (cat README.md after ls) is read the
+            # same way: reading it changes nothing, and what it says is only said, never done.
+            return Verdict("allow")
         if self.read_only:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}")

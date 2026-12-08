@@ -348,14 +348,20 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     out: dict[str, str] = {}
     vspans: dict[str, tuple[int, int]] = {}
     prev_end = 0
+    put_run = False
     for i, (s, e, lab) in enumerate(found):
         nxt = found[i + 1][0] if i + 1 < len(found) else len(t)
         before, after = t[prev_end:s], t[e:nxt]
-        if _FIELD.match(after) and _INTO.search(before) and _clean(_INTO.sub("", before)) and \
+        put = re.match(r"^[\s,]*(?:(?:and|then|also|please|now)\s+)*(?:put|enter|type|write)\s+\S", before, re.I) or \
+            (put_run and re.match(r"^[\s,]*(?:and|then|also)\s+\S", before, re.I))
+        put_run = False
+        if (_FIELD.match(after) or put) and _INTO.search(before) and _clean(_INTO.sub("", before)) and \
                 not re.fullmatch(r"\s*(?:please\s+)?(?:write|type|put|enter|add|fill|say)\s*", _INTO.sub("", before), re.I):
-            # "jane@example.com in the email field": the value comes before "in the <label> field"
+            # "jane@example.com in the email field", "put Sam Patel in the name": the value comes before
+            # "in the <label> (field)"
             v, at = _clean(_INTO.sub("", before)), prev_end
-            prev_end = e + _FIELD.match(after).end()
+            prev_end = e + (_FIELD.match(after).end() if _FIELD.match(after) else 0)
+            put_run = bool(put)          # "put X in the name and Y in the message": the next pair goes the same way
         else:
             if i + 1 < len(found) and _FIELD.match(t[found[i + 1][1]:]) and _INTO.search(after):
                 after = ""                     # the next value is said before its label: nothing is left here

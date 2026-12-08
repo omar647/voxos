@@ -217,3 +217,32 @@ def system_fact_steps(text: str) -> list[Action] | None:
         if re.fullmatch(pat, fact):
             return [Action("run_shell", {"command": cmd}, why=text.strip())]
     return None
+
+
+# "what's on my calendar this week", "whats my next meeting", "what's new in slack": an app read, and the reply says
+# what it shows (any planner; the 7B clicked the word "Calendar" on an empty screen, or skipped a track for "next").
+_CALENDAR_Q = re.compile(r"\b(?:calendar|schedule|meetings?|appointments?|agenda)\b", re.I)
+_APP_Q = re.compile(r"^(?:(?:hey|so|um+|uh+|ok(?:ay)?|please)[\s,]+)*(?:(?:can|could) you\s+)?"
+                    r"(?:what(?:'s| is)|whats|read(?: me)?|tell me what(?:'s| is))\s+(?:new\s+)?(?:on|in)\s+"
+                    r"(?:my\s+|the\s+)?(?P<app>[\w ]+?)(?:\s+app)?(?:\s+(?:today|now|right now|this week|tomorrow))?"
+                    r"\s*[?.!]*$", re.I)
+
+
+def app_read_steps(text: str, installed: Iterable[str]) -> list[Action] | None:
+    from voxos.executors.apps import resolve_app
+    from voxos.learn.guard import is_read_only_request
+    t = (text or "").strip()
+    if not t or not is_read_only_request(t):
+        return None
+    inst = list(installed or [])
+    app = None
+    m = _APP_Q.match(t)
+    if m:
+        app = resolve_app(m.group("app"), inst)
+    if app is None and _CALENDAR_Q.search(t) and "Calendar" in inst and \
+            not re.search(r"\b(?:email|mail|message|text|note|file|screen|page|tab|folder|desktop|documents|"
+                          r"downloads)\b|\w\.[a-z0-9]{1,5}\b", t, re.I):
+        app = "Calendar"
+    if app is None:
+        return None
+    return [Action("open_app", {"name": app}, why=t), Action("read_ui", {"app": app}, why=t)]

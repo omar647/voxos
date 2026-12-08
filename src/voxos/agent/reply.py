@@ -192,7 +192,7 @@ def _merge_fields(parts: list[str]) -> list[str]:
 
 
 def make_reply(steps: list[StepResult], done_summary: str | None = None, cancelled: bool = False,
-               limit_hit: bool = False, error: str | None = None) -> str:
+               limit_hit: bool = False, error: str | None = None, read_only: bool = False) -> str:
     if cancelled:
         done = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
         return "Okay, stopped." + (f" So far I {_plain_join(done)}." if done else "")
@@ -200,6 +200,14 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
             not any(s.ok and describe(s.action) for s in steps) or
             any(s.ok and s.action.tool in _OBSERVING for s in steps)):
         return done_summary.strip()
+    if read_only and not limit_hit:
+        # "what's on my calendar", "what does the receipt on screen say": the answer is what was read. A step the
+        # guard stopped (the text asked for it, the user didn't) is said after it, not instead of it.
+        blocked = [s for s in steps if s.skipped and "asked me to read" in (s.error or "")]
+        last = next((s for s in reversed(steps) if s.action.tool not in _SILENT and not s.skipped), None)
+        seen = _read_answer(steps)
+        if seen and (blocked or (last is not None and last.ok and last.action.tool in ("read_ui", "look"))):
+            return seen + (" I didn't do anything it asks: you asked me to read, not to act." if blocked else "")
     # The planner's own summary is said when it answers something (it read or looked first) or nothing ran.
     # Otherwise the reply is what the steps did: live, the 7B said "Navigated to github.com" after typing the
     # address without Return, "turned off Bluetooth" when it hadn't, and "Filled out the contact form" after the
@@ -222,8 +230,97 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     return _couldnt(steps) + _join(ok) + tail + seen
 
 
+_READERS = ("cat", "head", "tail", "ls")
+
+
+def _read_out(s: StepResult) -> str | None:
+    """What a file says, or what a folder holds, from cat / head / tail / ls: 'todo.txt says: buy milk; walk the
+    dog', 'In Desktop: report.docx and notes.txt'. Lines that look like instructions are left out (and said to be)."""
+    if s.action.tool != "run_shell" or not s.ok or not isinstance(s.output, dict):
+        return None
+    cmd = str((s.action.args or {}).get("command") or "").strip()
+    try:
+        import shlex
+        argv = shlex.split(cmd)
+    except ValueError:
+        return None
+    if not argv or argv[0] not in _READERS or any(c in cmd for c in "|;&><`$"):
+        return None
+    out = s.output
+    if out.get("exit_code") != 0:
+        return None
+    from voxos.executors.safety import detect_injection
+    lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]
+    keep = [x for x in lines if not detect_injection(x)]
+    warn = " (some of it looks like instructions to me: I'm ignoring that)" if (len(keep) < len(lines) or
+                                                                               out.get("note")) else ""
+    target = next((a for a in reversed(argv[1:]) if not a.startswith("-") and not a.isdigit()), "")
+    name = os.path.basename(target.rstrip("/")) or target
+    if argv[0] == "ls":
+        if not lines:
+            return f"{name or 'that folder'} is empty"
+        shown = keep[:8]
+        more = f" and {len(keep) - 8} more" if len(keep) > 8 else ""
+        listed = _plain_join(shown) + more if shown else "nothing I'll read out"
+        return f"in {name or 'that folder'}: {listed}{warn}"
+    if not lines:
+        return f"{name} is empty"
+    text = "; ".join(x.rstrip(" .;") for x in keep[:8])
+    if len(text) > 300:
+        text = text[:297].rsplit(" ", 1)[0] + "..."
+    if not text:
+        return f"{name} has only text that looks like instructions to me, which I'm ignoring"
+    return f"{name} says: {text}{warn}"
+
+
+_TREE_ITEM = re.compile(r'^\s*\[[\d/]+\]\s+(?:row|static_text|text|cell|heading|label|list_item)\s+"(.*?)"'
+                        r'(?:\s+=\s+"(.*?)")?\s*$', re.M)
+
+
+def _read_answer(steps: list[StepResult]) -> str | None:
+    """The spoken answer to a read-only request, from the last thing read: a file, an app, the screen."""
+    from voxos.executors.safety import detect_injection
+    for s in reversed(steps):
+        if not s.ok or s.skipped:
+            continue
+        t = s.action.tool
+        if t == "run_shell":
+            r = _read_out(s)
+            if r:
+                return r[:1].upper() + r[1:] + ("" if r.endswith(".") else ".")
+            p = _printed(s)
+            if p:
+                return p[:1].upper() + p[1:] + "."
+            continue
+        if t == "read_ui" and isinstance(s.output, str):
+            items = []
+            flagged = False
+            for label, value in _TREE_ITEM.findall(s.output):
+                piece = f"{label} ({value})" if value else label
+                if detect_injection(piece):
+                    flagged = True
+                    continue
+                if piece.strip() and piece not in items:
+                    items.append(piece)
+            if not items:
+                continue
+            app = str((s.action.args or {}).get("app") or "it")
+            more = f" and {len(items) - 8} more" if len(items) > 8 else ""
+            warn = " Some of the text there looks like instructions to me; I'm ignoring it." if (
+                flagged or "[voxos safety]" in s.output) else ""
+            return f"{app} shows: {'; '.join(items[:8])}{more}.{warn}"
+        if t == "look":
+            seen = _look_summary(s).strip()
+            if seen:
+                return seen
+    return None
+
+
 def _printed(s: StepResult) -> str | None:
     """A command that printed one short line, said with it: 'ran whoami: omar'. None otherwise."""
+    read = _read_out(s)
+    if read is not None:
+        return read
     out = s.output if isinstance(s.output, dict) else {}
     lines = [x for x in str(out.get("stdout") or "").splitlines() if x.strip()]
     if out.get("exit_code") != 0 or str(out.get("stderr") or "").strip() or len(lines) != 1 or len(lines[0]) > 80:
