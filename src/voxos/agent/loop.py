@@ -20,7 +20,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import recipients, same_message, several_messages, split_message, trailing_request
+from voxos.agent.messaging import recipients, role_group, same_message, several_messages, split_message, trailing_request
 from voxos.agent.browser import browser_steps
 from voxos.agent.followup import followup
 from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
@@ -37,7 +37,7 @@ from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
-from voxos.nlu.normalize import folder_in_terminal, looks_like_request
+from voxos.nlu.normalize import folder_in_terminal, looks_like_request, polite_off
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -46,7 +46,13 @@ _CANCEL = re.compile(
     r"quit it|enough|that'?s enough|shut up|be quiet|quiet|don'?t do (?:it|that)|stop stop)"
     r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
 
-_CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather)(?:[\s,.;]+|$)", re.I)
+_CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather|actually no|"
+                         r"no actually|actually wait|wait actually)(?:[\s,.;]+|$)", re.I)
+# "... actually no make it terminal": the words that only say what replaces what
+_FIX_LEAD = re.compile(r"^(?:(?:make|change|switch)\s+(?:it|that)(?:\s+to)?|(?:let'?s\s+)?(?:do|use|go\s+with)|rather|"
+                       r"i\s+meant?)\s+(?P<x>\S.*?)(?:\s+instead)?$", re.I)
+_VERB_APP = re.compile(r"^(?P<v>(?:open|launch|start|quit|close|switch\s+to|go\s+to|bring\s+up|pull\s+up|focus)\s+)"
+                       r"(?:the\s+)?(?P<obj>.+?)(?:\s+app)?$", re.I)
 
 
 _WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
@@ -83,6 +89,12 @@ def apply_correction(text: str) -> str:
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
         return text
+    lead = _FIX_LEAD.match(after)
+    if lead and before:
+        after = lead.group("x").strip(" ,.;")
+        va = _VERB_APP.match(before)
+        if va and _is_app(va.group("obj")) and _is_app(after):
+            return va.group("v") + after        # "launch vs code actually no make it terminal" -> "launch terminal"
     if not before or looks_like_request(after):
         return after
     tail = ""
@@ -102,6 +114,13 @@ def apply_correction(text: str) -> str:
     if len(aw) >= len(bw):
         return after + tail
     return " ".join(bw[: len(bw) - len(aw)] + aw) + tail
+
+
+def _is_app(name: str) -> bool:
+    from voxos.agent.rules import APP_ALIASES, DEFAULT_APPS
+    n = re.sub(r"^(?:the|my)\s+", "", (name or "").strip().lower())
+    n = re.sub(r"\s+app$", "", n)
+    return n in APP_ALIASES or any(n == a.lower() for a in DEFAULT_APPS)
 
 
 _OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.*?)\s*,?\s+(?:and then|and|then)\s+"
@@ -240,6 +259,13 @@ _EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that
 _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay|and|also|now|so|then)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
+_DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|throw\s+(?:away|out)|wipe)\s+(?:"
+                          r"(?P<all>all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)|"
+                          r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
+                          r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
+_THE_LINK = re.compile(r"^(?:with\s+|of\s+)?(?:(?:the|a|this|that)\s+(?:link|url|address|web\s+address)"
+                       r"(?:\s+(?:to|of|for)\s+(?:this|that|the)\s+(?:page|site|tab|website|web\s+page|article|video))?|"
+                       r"(?:this|that)\s+(?:page|site|website|tab|article|video))$", re.I)
 _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop documents downloads src the a".split())
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
 _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
@@ -316,6 +342,7 @@ class Agent:
             game = GameMode()
         self.game = game              # voxos.game.GameMode: voice-to-keys with no model in the loop
         self._lock = threading.Lock()
+        self._pending: dict | None = None   # a "which one?" left unanswered last turn: the options and how to go on
         self._token: CancelToken | None = None
         self._busy = threading.Event()
 
@@ -343,7 +370,10 @@ class Agent:
             self._token = cancel or CancelToken()
             self._busy.set()
             try:
-                result = self._run(tr, text, t0, self._token)
+                pending, self._pending = self._pending, None
+                result = self._answered(tr, text, pending, t0, self._token) if pending else None
+                if result is None:
+                    result = self._run(tr, text, t0, self._token)
             finally:
                 self._busy.clear()
         try:
@@ -357,6 +387,35 @@ class Agent:
                 pass
         self._emit("reply", result)
         return result
+
+    def _ask_later(self, options: list[str], resume: Callable[[int], Any], paths: bool = True) -> None:
+        """A "which one?" that got no answer: the next thing said may be the answer ("the other alex, alex chen"). The
+        options, and what to do with the one picked (resume(k): the request again as a text, or the step to run)."""
+        self._pending = {"options": list(options), "resume": resume, "paths": paths}
+
+    def _answered(self, tr, text: str, pending: dict, t0: float, token) -> TurnResult | None:
+        """The answer to last turn's unanswered "which one?", said now: that one, as asked. None when what was said
+        isn't an answer that picks one (a request of its own goes on as said)."""
+        said = strip_wake(text or "").strip()
+        if not said or looks_like_request(said) or is_cancel_phrase(said) or _declines(said):
+            return None
+        k = pick_option(said, pending["options"], paths=pending.get("paths", True))
+        if k is None:
+            return None
+        try:
+            then = pending["resume"](k)
+        except Exception:
+            return None
+        if isinstance(then, str):
+            return self._run(tr, then, t0, token)
+        if not isinstance(then, Action):
+            return None
+        timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+        plan = Plan([then], "rules", text, notes="answer")
+        self._emit("plan", plan)
+        step = self._execute(then)
+        self._emit("step", step)
+        return self._finish(tr, None, [plan], [step], make_reply([step]), step.ok, t0, timings)
 
     def unfinished_command(self, text: str) -> bool:
         """True when what was said so far stops mid-sentence: it ends on a connective, article, preposition or a
@@ -441,6 +500,8 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
+        if text:
+            text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
@@ -464,6 +525,28 @@ class Agent:
                 level = re.sub(r"^(?:to\s+|set it to\s+|make it\s+|it's\s+)", "", strip_wake(answer).strip().rstrip(".!"),
                                flags=re.I)
                 text = f"set the {noun} to {level}"
+        if text and forced is None and self.ask is not None:
+            which = self._project_unsaid(text)
+            if which is not None:
+                # "start claude in my project" with several projects: which one, then the request with it named
+                said, options = which
+                names = [os.path.basename(o) for o in options]
+                listed = ", ".join(names[:5][:-1]) + " or " + names[:5][-1]
+                try:
+                    answer = self.ask(f"Which project: {listed}?")
+                except Exception:
+                    answer = None
+                k = pick_option(str(answer or ""), options) if answer and not _declines(answer) and \
+                    not is_cancel_phrase(answer) else None
+                if k is None:
+                    if not answer:
+                        before = text
+                        self._ask_later(options, lambda j: before.replace(said, f"the {names[j]} project", 1)
+                                        if said != before.strip().rstrip(".!?")
+                                        else f"{said} in the {names[j]} project")
+                    return self._finish(tr, None, [], [], "Okay, I didn't pick a project.", False, t0, timings)
+                text = text.replace(said, f"the {names[k]} project", 1) if said != text.strip().rstrip(".!?") \
+                    else f"{said} in the {names[k]} project"
         if text:
             text = self._correct_last(text)
         if text and forced is None:
@@ -537,6 +620,16 @@ class Agent:
             return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                                 [s for r in results for s in r.steps], reply, all(r.success for r in results),
                                 t0, timings)
+        if text and forced is None and self.ask is not None and self._draft_in_closed_mail(text):
+            # "send the slides email" with Mail closed: its drafts are in Mail, so open it and look there
+            opened = self._execute(Action("open_app", {"name": "Mail"}, why="the draft is in Mail"))
+            self._emit("step", opened)
+            if opened.ok:
+                rest = self._run(tr, text, t0, token)
+                said = rest.spoken_reply or ""
+                reply = said if not said or said.startswith(("Sorry", "Okay")) else make_reply([opened] + rest.steps)
+                return self._finish(tr, rest.router, rest.plans, [opened] + rest.steps, reply,
+                                    rest.success, t0, timings)
         literal = forced or (self._literal(text) if text else None)
         pieces = self._literal_chain(text) if text and literal is None else None
         if pieces is not None:
@@ -935,6 +1028,35 @@ class Agent:
         names = ", ".join(os.path.basename(k) for k in known[:5])
         return f"{action.tool}: several projects fit ({names}) and the user didn't say which; ask_user which one"
 
+    def _project_unsaid(self, text: str) -> tuple[str, list[str]] | None:
+        """'start claude in my project', 'open my repo in a terminal' with several known projects and none of them
+        named: (the words that stand for it, the projects) for one question. A project the conversation is already
+        about ('the project' right after one was used) is that one, not a question."""
+        m = re.search(r"\b(?P<det>my|the|our|this|that)\s+(?:project|repo|repository|codebase)\b", text or "", re.I)
+        known = [f.rstrip("/") for f in getattr(self.context, "known_folders", []) or []]
+        if len(known) < 2:
+            return None
+        tests = re.match(r"^(?:run|do)\s+(?:the|my|all\s+the|our)\s+(?:unit\s+)?(?:tests?|test\s+suite)[.!?]*$",
+                         (text or "").strip(), re.I)
+        if tests and not self.context.last("folder"):
+            # "run the tests" with no project said or being talked about: in which one (then "... in the X project")
+            return text.strip().rstrip(".!?"), known
+        if not m:
+            return None
+        # a folder for something to happen in, not words in a message or a note ("text sam I finished my project")
+        if not re.search(r"\b(?:claude|cloud|terminal|shell|iterm|finder|vs\s?code|cursor|editor|xcode|cd)\b|"
+                         r"^(?:(?:please|can you|could you|now|and|then)[\s,]+)*(?:open|run|launch)\s+" + re.escape(m.group(0)),
+                         text, re.I) or _MESSAGE_VERB.search(text[:m.start()]) or \
+                re.search(r"\b(?:note|email|e-mail|mail)\b", text, re.I):
+            return None
+        if m.group("det").lower() != "my" and self.context.last("folder"):
+            return None
+        said = set(re.findall(r"[a-z0-9]+", text.lower()))
+        tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p).lower())) - _PLACE_WORDS  # noqa: E731
+        if any(tok(k) and tok(k) <= said for k in known) or re.search(r"(?:^|\s)[~/][\w./-]+", text):
+            return None
+        return m.group(0), known
+
     def _misplaced_value(self, action: Action) -> str | None:
         """An email address set into a field that isn't for one (live: the 7B put jane@example.com into a contact
         form's Name field when the user hadn't given a name). The user's value belongs in its own field."""
@@ -1147,6 +1269,8 @@ class Agent:
         answer = str(ask.output or "").strip() if ask.ok else ""
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             self._unsent = "Okay, I didn't open any of them."
+            if not answer:
+                self._ask_later(options, lambda j: Action("open_file", {"path": options[j]}, why="the one picked"))
             return ask
         steps.append(ask)
         self._emit("step", ask)
@@ -1203,6 +1327,13 @@ class Agent:
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             self._unsent = ("Okay, I didn't close any of them." if action.tool == "close_tab"
                             else "Okay, I left the tabs as they are.")
+            if not answer:
+                def tab(j: int) -> Action:
+                    g = {**(action.args or {}), "query": str(tabs[j].get("url") or "")}
+                    if action.tool == "close_tab" and tabs[j].get("browser"):
+                        g["app"] = tabs[j]["browser"]
+                    return Action(action.tool, g, why="the tab picked")
+                self._ask_later(labels, tab, paths=False)
             return ask
         steps.append(ask)
         self._emit("step", ask)
@@ -1319,6 +1450,9 @@ class Agent:
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             self._unsent = ("Okay, I left the notes as they are." if kind == "note"
                             else "Okay, I didn't pick any of the emails.")
+            if not answer:
+                self._ask_later(labels, lambda j: Action(action.tool, {**(action.args or {}), arg: values[j]},
+                                                         why="the one picked"), paths=False)
             return ask
         steps.append(ask)
         self._emit("step", ask)
@@ -1687,6 +1821,18 @@ class Agent:
             title = (renamed.group("t") or "").strip() or self.context.last_note
             return [Action("rename_note", {"title": title, "new_title": renamed.group("new").strip(" .!\"'")},
                            why=text.strip())]
+        from voxos.agent.rules import note_add_steps
+        try:
+            # "add stamps to my list", "put eggs on the shopping list": that note, as said (any planner; the agent
+            # asks which when several notes or none have the words)
+            added = note_add_steps(text, self.context.last_note)
+        except Escalate:
+            added = None
+        if added is not None:
+            return added
+        gone = self._note_delete_steps(text)
+        if gone is not None:
+            return gone
         rules = self.planners.get("rules")
         folders = list(getattr(rules, "folders", None) or []) or list(getattr(self.context, "known_folders", []) or [])
         opened_terminal = self.context.frontmost == "Terminal" and \
@@ -1730,10 +1876,13 @@ class Agent:
             return [Action("focus_app", {"name": "Terminal"}, why=text.strip()),
                     Action("type_text", {"text": cmd}, why=text.strip()),
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
-        nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
+        from voxos.agent.mail import is_draft_request
+        drafted = self._mail_steps(text) if is_draft_request(text) else None
+        nav = (drafted or browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
                web_form_steps(text, self._page_labels, self._page_buttons) or
                submit_steps(text, self._page_values, self._page_buttons) or self._window_form_steps(text) or
-               email_steps(text) or reply_steps(text, mail) or self._mail_steps(text) or settings_steps(text) or
+               email_steps(text) or reply_steps(text, mail) or (None if drafted is not None or is_draft_request(text)
+                                                                else self._mail_steps(text)) or settings_steps(text) or
                sound_steps(text, self.context))
         if nav is not None:
             return nav                  # "go back", "close the first one" (a tab), an email field by field
@@ -1764,6 +1913,57 @@ class Agent:
         return steps
 
     _BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+    def _note_delete_steps(self, text: str) -> list[Action] | None:
+        """'trash the groceries note', 'delete that note', 'delete all my notes': in Notes, the note selected, then
+        Delete Note (confirmed like any delete; a "no" leaves every note). Never a new note. One note by its words;
+        several fit: which one; none: said so."""
+        t = re.sub(r"^(?:(?:please|can you|could you|ok(?:ay)?|now|and|then|just|go ahead and)[\s,]+)+", "",
+                   (text or "").strip()).rstrip(" .!?")
+        m = _DELETE_NOTE.match(t)
+        if not m:
+            return None
+        backend = getattr(self.registry, "backend", None)
+        try:
+            titles = [str(x) for x in (backend.note_titles() or [])]
+        except Exception:
+            return None
+        why = (text or "").strip()
+        if m.group("all"):
+            picked = list(dict.fromkeys(titles))
+        else:
+            said = (m.group("t") or "").strip()
+            if not said or re.fullmatch(r"(?:that|this|it|the\s+last)", said, re.I):
+                said = self.context.last_note or ""
+            if not said:
+                return None
+            from voxos.executors.named import notes_that_fit
+            exact, fit = notes_that_fit(said, titles)
+            fit = [exact] if exact else fit
+            if not fit:
+                return [Action("done", {"summary": f'There\'s no note called "{said}", so I didn\'t delete anything.'},
+                               why=why)]
+            if len(fit) > 1:
+                if self.ask is None:
+                    return None
+                listed = ", ".join(f'"{x}"' for x in fit[:6][:-1]) + f' or "{fit[:6][-1]}"'
+                try:
+                    answer = self.ask(f"Which one: {listed}?")
+                except Exception:
+                    answer = None
+                k = pick_option(str(answer or ""), fit[:6], paths=False) if answer and not _declines(answer) \
+                    and not is_cancel_phrase(answer) else None
+                if k is None:
+                    return [Action("done", {"summary": "Okay, I left the notes as they are."}, why=why)]
+                fit = [fit[k]]
+            picked = fit[:1]
+        if not picked:
+            return [Action("done", {"summary": "There are no notes to delete."}, why=why)]
+        steps = [Action("open_app", {"name": "Notes"}, why=why), Action("wait", {"seconds": 1.0}, why=why)]
+        for title in picked:
+            steps += [Action("click", {"app": "Notes", "path": title}, why=f'select the "{title}" note'),
+                      Action("click", {"app": "Notes", "path": "Delete Note"}, why=f'delete "{title}", as asked')]
+        return steps
 
     def _page_labels(self) -> list[str]:
         """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
@@ -1894,7 +2094,7 @@ class Agent:
         """New emails, replies to an inbox email, and sending a draft, said the way people say them (agent/mail.py)."""
         if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back)\b", text or "", re.I):
             return None
-        from voxos.agent.mail import new_email_steps, reply_email_steps, send_draft_steps
+        from voxos.agent.mail import is_draft_request, new_email_steps, reply_email_steps, send_draft_steps
         from voxos.executors.named import emails_that_fit
         contacts = self._contacts()
 
@@ -1912,9 +2112,32 @@ class Agent:
             except Exception:
                 return 0
         steps = new_email_steps(text, address_of) or reply_email_steps(text, fits)
-        if steps is None and re.search(r"\bdraft\b", text, re.I):
-            steps = send_draft_steps(text, self._mail_drafts(), address_of)
+        if steps is None and is_draft_request(text):
+            def ask_to(d: dict) -> str | None:
+                if self.ask is None:
+                    return None
+                subj = (d.get("subject") or "").strip()
+                try:
+                    answer = self.ask(f'Who should I send the "{subj}" draft to?' if subj else
+                                      "Who should I send the draft to?")
+                except Exception:
+                    return None
+                if not answer or _declines(answer) or is_cancel_phrase(answer):
+                    return None
+                return strip_wake(str(answer)).strip() or None
+            steps = send_draft_steps(text, self._mail_drafts(), address_of, ask_to)
+            if steps == []:
+                steps = [Action("done", {"summary": "Okay, I didn't send the draft."}, why="no recipient given")]
         return steps
+
+    def _draft_in_closed_mail(self, text: str) -> bool:
+        from voxos.agent.mail import is_draft_request
+        if not is_draft_request(text):
+            return False
+        try:
+            return "Mail" not in (self.registry.backend.running_apps() or [])
+        except Exception:
+            return False
 
     def _mail_drafts(self) -> list[dict]:
         """The compose windows open in Mail: [{"to", "subject", "send"}] (send: the path of its Send button)."""
@@ -1934,7 +2157,7 @@ class Agent:
             to = next((n for n in nodes if n.role == "text_field" and (n.label or "").lower() == "to"), None)
             subj = next((n for n in nodes if n.role == "text_field" and (n.label or "").lower() == "subject"), None)
             out.append({"to": str(getattr(to, "value", "") or ""), "subject": str(getattr(subj, "value", "") or ""),
-                        "send": send.path})
+                        "send": send.path, "to_path": getattr(to, "path", None)})
         return out
 
     def _contacts(self) -> list[str]:
@@ -2037,8 +2260,11 @@ class Agent:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
         to, body = self._rejoin_recipient(to, body)
+        page = self.context.last_url
+        if page and _THE_LINK.match(body.strip().rstrip(".!")):
+            body = str(page)    # "send alex a text with the link to this page": the page's address is the message
         contacts = self._contacts()
-        names = [to] if to in contacts else recipients(to) or [to]
+        names = [to] if to in contacts else role_group(to, contacts) or recipients(to) or [to]
         if self.ask is not None:
             for i, n in enumerate(names):
                 hits = [c for c in contacts if n.lower() in c.lower()]
@@ -2049,6 +2275,10 @@ class Agent:
                 answer = self.ask(f"Which {n}: {listed}?")
                 k = pick_option(str(answer or ""), hits[:5]) if answer and not _declines(answer) else None
                 if k is None:
+                    if not answer:
+                        said, pick = text, hits[:5]
+                        self._ask_later(pick, lambda j, n=n: re.sub(rf"\b{re.escape(n)}\b", lambda _: pick[j], said,
+                                                                     count=1, flags=re.I))
                     return self._finish(tr, None, [], [], f"Okay, I didn't text {n}.", False, t0, timings)
                 names[i] = hits[k]
         # several people ("text mom and dad ..."): one message each, each confirmed on its own
@@ -2066,7 +2296,7 @@ class Agent:
                 if out.startswith("[dry run]"):
                     replies.append(f'Would send "{body}" to {action.args["to"]} (dry run).')
                 else:
-                    replies.append(f"Sent to {out.split(' to ', 1)[-1]}." if out else "Sent.")
+                    replies.append(f"Sent to {out.rsplit(' to ', 1)[-1]}." if out else "Sent.")
             else:
                 replies.append(make_reply([step]))
         timings["exec_ms"] += self._ms(t)

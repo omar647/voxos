@@ -152,6 +152,29 @@ def test_send_draft_picks_one():
     assert send_draft_steps("send the draft I have open", drafts[:1]) is not None
 
 
+def test_a_draft_with_no_recipient_asks_who():
+    drafts = [{"to": "", "subject": "Budget", "send": "0/0/0", "to_path": "0/1"}]
+    asked = []
+    steps = send_draft_steps("send the budget email", drafts, lambda n: None, lambda d: asked.append(d) or
+                             "to kim at example dot com")
+    assert tools(steps) == [("set_field", {"app": "Mail", "path": "To", "value": "kim@example.com"}),
+                            ("click", {"app": "Mail", "path": "Send"})]
+    assert asked == drafts
+    assert send_draft_steps("send the budget draft", drafts, None, lambda d: None) == []    # no answer: nothing
+    assert send_draft_steps("send the budget draft", drafts) is None                       # nobody to ask
+
+
+def test_a_draft_in_closed_mail_is_found_and_asked_for():
+    from voxos.eval.benchmark import Task, run, sim_agent_factory
+    t = Task("d", ["send the budget email"], setup={"mail_drafts": [{"to": "", "subject": "Budget", "body": "x"}],
+                                                    "contacts": {"Kim Wu": "kim@example.com"}},
+             check=[{"path": "mail.sent", "len": 1}, {"any": "mail.sent", "where": {"to": {"icontains": "kim"}}}],
+             tags=["simple"], answers=["kim"])
+    r = run(sim_agent_factory("rules"), [t])["results"][0]
+    assert r["passed"], r["failed_checks"]
+    assert r["turns"][0]["reply"] == "Opened Mail, filled in To and clicked Send."
+
+
 # ------------------------------------------------------------------ texts
 CONTACTS = ["Mom", "Dad", "Sam Patel", "Priya Shah", "Jordan Lee"]
 
@@ -160,6 +183,14 @@ def test_same_message_and_several():
     assert same_message("tell dad too", ("Mom", "I landed"), CONTACTS) == ("dad", "I landed")
     two = several_messages("text mom i landed and text dad i landed too", CONTACTS)
     assert two and len(two) == 2
+
+
+def test_the_same_to_the_other_one_of_that_name():
+    contacts = CONTACTS + ["Sam Ortiz", "Jordan Park"]
+    assert same_message("send the same to the other sam", ("Sam Patel", "hi"), contacts) == ("Sam Ortiz", "hi")
+    assert same_message("and the same to the other one", ("Jordan Lee", "ok"), contacts) == ("Jordan Park", "ok")
+    assert same_message("send the same to the other sam", ("Sam Ortiz", "hi"), contacts) == ("Sam Patel", "hi")
+    assert same_message("send the same to the other priya", ("Priya Shah", "hi"), contacts) is None   # no other
 
 
 # ------------------------------------------------------------------ files moved, deleted, made

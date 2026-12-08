@@ -83,3 +83,24 @@ def test_no_note_has_the_words_never_mind(answer):
 def test_the_title_is_every_word_after_titled(said, title):
     calls = _run(said, notes=[])
     assert calls[0]["tool"] == "create_note" and calls[0]["args"]["title"] == title
+
+
+LISTS = [{"title": "Movies to watch", "body": "alien"}, {"title": "Gift list", "body": "socks"},
+         {"title": "Todo list", "body": "taxes"}]
+
+
+@pytest.mark.parametrize("said,answer,title,text", [
+    ("add 'call the plumber' to my list", "the todo one", "Todo list", "call the plumber"),
+    ("put a scarf on my list", "gift", "Gift list", "a scarf"),
+    ('add "renew passport" to the list', "the second one", "Todo list", "renew passport"),
+])
+def test_my_list_with_several_lists_asks_which(said, answer, title, text):
+    calls = _run(said, [answer], notes=LISTS)
+    assert calls[0]["tool"] == "ask_user" and '"Gift list" or "Todo list"' in calls[0]["args"]["question"]
+    assert (calls[-1]["tool"], calls[-1]["args"]["title"], calls[-1]["args"]["text"], calls[-1]["ok"]) == \
+        ("add_to_note", title, text, True)
+
+
+def test_my_list_with_one_list_is_that_one():
+    calls = _run("add a scarf to my list", notes=LISTS[:2])
+    assert [(c["tool"], c["args"]["title"], c["ok"]) for c in calls] == [("add_to_note", "Gift list", True)]

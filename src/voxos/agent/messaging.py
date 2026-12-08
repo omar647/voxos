@@ -667,6 +667,41 @@ _SAME = re.compile(r"^(?:and\s+|also\s+|now\s+)*(?:(?:send|text|message|forward)
                    r"^and\s+(?P<to3>[\w'-]+(?:\s+[\w'-]+)?)$", re.I)
 
 
+_GROUPS = {"parents": (("mom", "mother", "mum", "mama"), ("dad", "father", "papa")),
+           "grandparents": (("grandma", "grandmother", "nana", "granny"), ("grandpa", "grandfather", "granddad"))}
+
+
+def role_group(to: str, contacts: list[str] | None) -> list[str] | None:
+    """'text my parents ...': the contacts that are the user's mom and dad (grandparents: grandma and grandpa), when
+    each is one contact and no contact or chat is called that. None otherwise."""
+    key = re.sub(r"^(?:my|our|the)\s+", "", (to or "").strip().lower())
+    roles = _GROUPS.get(key)
+    if not roles or not contacts or any(c.strip().lower() == key for c in contacts):
+        return None
+    out = []
+    for words in roles:
+        hits = [c for c in contacts if c.strip().lower() in words]
+        if len(hits) != 1:
+            return None
+        out.append(hits[0])
+    return out
+
+
+def other_contact(name: str, last_to: str | None, contacts: list[str] | None) -> str | None:
+    """'the other sam' after a text to Sam Patel: the one other contact called Sam (Sam Ortiz); 'the other one': the
+    one other contact with the first name of the last one. None unless exactly one fits."""
+    if not contacts or not last_to:
+        return None
+    n = (name or "").strip().lower()
+    last = last_to.strip().lower()
+    if n in ("one", "person", "guy", "contact"):
+        n = last.split()[0] if last.split() else ""
+    if not n:
+        return None
+    hits = [c for c in contacts if n in c.lower().split() and c.strip().lower() != last]
+    return hits[0] if len(hits) == 1 else None
+
+
 def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | None = None) -> tuple[str, str] | None:
     """(to, message) for 'send the same to omar', 'tell dad too', 'mom too', 'and priya', 'and the same to sam but add
     my treat' right after a message: the last message again, to someone else (with what was added)."""
@@ -677,6 +712,12 @@ def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | 
         return None
     to = (m.group("to") or m.group("to2") or m.group("to3") or "").strip()
     to = re.sub(r"^(?:my|our)\s+", "", to, flags=re.I)
+    other = re.match(r"^the\s+other\s+(?P<n>[\w'-]+(?:\s+[\w'-]+)?)$", to, re.I)
+    if other:
+        # "send the same to the other sam": the contact of that name it didn't go to
+        to = other_contact(other.group("n"), last[0], contacts)
+        if not to:
+            return None
     if not to or to.lower() in _NOT_A_NAME or not _plausible(to, contacts, True):
         return None
     if to.lower() in ("me", "it", "them", "him", "her", "that", "this", "everyone"):

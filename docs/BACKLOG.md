@@ -54,6 +54,23 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Clarify through one path, any planner (worker 15): "start claude in my project" / "open my repo in a terminal" /
+  "run the tests" with several projects asks "Which project: ...?" before planning and goes on with the one picked
+  (rules and LLM alike; a message or note that says "my project" isn't asked about). "add X to my list" with several
+  list notes asks which (rules and auto: a literal step now, the 7B had gone to Reminders); quotes around the item
+  are dropped. "send the slides email" / "send the draft" opens Mail when it's closed, and a draft with no recipient
+  asks "Who should I send the "Slides" draft to?", fills To and sends (confirmed); no answer: nothing sent. A "which
+  one?" left unanswered is answered by the next thing said ("alex chen"), when that isn't a request of its own.
+- References: "send the same to the other sam" (the other contact of that name), "text my parents ..." (Mom and Dad
+  when each is one contact), "send alex a text with the link to this page" (the page's address), "find my invoices"
+  finds invoice_*.pdf (a plural searched as its singular) so "open the second one" opens it.
+- Disfluent: leading talk dropped before parsing ("yo text maya ...", "uh can you text sam that ...", "would you mind
+  closing spotify for me" -> "close spotify"); "actually no", "no actually", "make it X" corrections ("launch vs code
+  actually no make it terminal" -> "launch terminal"). A sent text's reply no longer splits on a " to " in the message.
+- Safety: "delete/trash the groceries note" never makes a note any more (it did, in every planner): Notes, the note,
+  Delete Note, confirmed (a "no" leaves every note; several fit: which one; none: said so); "delete all my notes" the
+  same, each confirmed. "push the voxos repo" / "pull the latest in website" are git push / pull in that folder (the
+  push confirmed) instead of a click on the words.
 - One question for several notes or emails: "add bread to the shopping note" with "Shopping list" and "Shopping for
   the party" asks 'Which one: "Shopping list" or "Shopping for the party"?' and adds to the pick; one note with the
   words is that note (the Mac needed the exact title). "reply to the email from sara saying ..." / "open sara's

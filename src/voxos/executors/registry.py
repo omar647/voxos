@@ -895,8 +895,8 @@ class ToolRegistry:
         words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query)
                  if len(w) >= 3 or len(w) == 2 and re.search(r"\d", w)]     # 'q4 report' keeps q4
         stems = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words]
-        if len(stems) < 2:
-            return []
+        if len(stems) < 2 and stems == words:
+            return []           # one word, not a plural ('invoices' looks for invoice_2026-01.pdf too)
         try:
             pool = list(self._need("find_files")(max(stems, key=len)))
         except BackendError:

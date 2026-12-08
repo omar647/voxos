@@ -312,6 +312,27 @@ _RENAME_NOTE = re.compile(r"^(?:(?:no|nope|actually|sorry|wait|oh)[\s,]+)*(?:ple
                           r"(?:(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note|it|that|this one)\s+"
                           r"(?:to\s+|as\s+)?(?P<new>\S.*?)[.!]*$", re.I)
 
+def note_add_steps(text: str, last_note: str | None, why: str | None = None) -> list[Action] | None:
+    """'add bread to that note': the note there is, never a second one; 'add sunscreen to my packing list': the note
+    with those words; 'add stamps to my list': a note that is a list (the agent asks which when none or several have
+    the words). None when it isn't that."""
+    why = why if why is not None else (text or "").strip()
+    added = _ADD_TO_NOTE.match((text or "").strip())
+    if not added or not (added.group("n").lower() in ("note", "list") or added.group("t")):
+        return None
+    title = _SAID_FILLER.sub("", (added.group("t") or "").strip())
+    if added.group("n").lower() == "list" and (title or not last_note or
+                                               re.search(r"\bmy\s+list\b", text, re.I)):
+        title = f"{title} list".strip()
+    title = title or last_note
+    if not title:
+        raise Escalate("which note?")
+    item = _SAID_FILLER.sub("", added.group("x").strip()) or added.group("x").strip()
+    if len(item) > 2 and item[0] in "'\"‘“" and item[-1] in "'\"’”":
+        item = item[1:-1].strip()       # "add 'buy stamps' to my list": the words, not the quotes
+    return [Action("add_to_note", {"title": title, "text": item}, why=why)]
+
+
 
 def _said_browser(text: str) -> str | None:
     """'open github.com in chrome': the browser named for the page (None: the default one)."""
@@ -439,18 +460,9 @@ class RulePlanner:
             # "rename the groceries note to shopping", "no, call it shopping" right after making it
             title = (renamed.group("t") or "").strip() or ctx.last_note
             return [A("rename_note", title=title, new_title=renamed.group("new").strip(" .!\"'"))]
-        added = _ADD_TO_NOTE.match(c.text.strip())
-        if added and (added.group("n").lower() == "note" or added.group("t")):
-            # "add bread to that note": the note there is, never a second one; "add sunscreen to my packing list":
-            # the note with those words (the agent asks which when none or several have them)
-            title = _SAID_FILLER.sub("", (added.group("t") or "").strip())
-            if added.group("n").lower() == "list":
-                title = f"{title} list"
-            title = title or ctx.last_note
-            if not title:
-                raise Escalate("which note?")
-            return [A("add_to_note", title=title, text=_SAID_FILLER.sub("", added.group("x").strip()) or
-                      added.group("x").strip())]
+        added = note_add_steps(c.text, ctx.last_note, why)
+        if added is not None:
+            return added
         nav = browser_steps(c.text, ctx) or settings_steps(c.text) or sound_steps(c.text, ctx) or \
             song_steps(c.text, self.installed or DEFAULT_APPS)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
@@ -607,6 +619,10 @@ class RulePlanner:
             if not cmd:
                 raise Escalate("no command")
             cmd = _full_command(cmd, c.text)
+            if re.match(r"^(?:run|do|execute)\s+(?:the|my|all\s+the|our)\s+", c.text.strip(), re.I) and \
+                    re.match(r"^(?:the\s+|my\s+|our\s+)?(?:unit\s+)?(?:tests?|test\s+suite|build|linter|checks)\b", cmd,
+                             re.I):
+                raise Escalate("which command runs them?")     # "run the tests": not a command called "tests"
             said = self._folder_said(cmd)
             if said and said[1] > 0:
                 cmd = cmd[:said[1]].strip()            # "npm test in website": the folder is where it runs

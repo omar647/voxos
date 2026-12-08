@@ -57,9 +57,9 @@ _BODY = re.compile(r"^\s*,?\s*(?:and\s+)?(?:(?:with\s+)?(?:the\s+)?(?:message\s+
                    re.I)
 
 
-def spoken_addresses(text: str) -> str:
-    """'bob at example dot com' -> 'bob@example.com' (only where an email is meant)."""
-    if not re.search(r"\be-?mail\b|\bmail\b", text or "", re.I):
+def spoken_addresses(text: str, always: bool = False) -> str:
+    """'bob at example dot com' -> 'bob@example.com' (only where an email is meant; always: it is)."""
+    if not always and not re.search(r"\be-?mail\b|\bmail\b", text or "", re.I):
         return text or ""
 
     def addr(m: re.Match) -> str:
@@ -212,20 +212,27 @@ def reply_email_steps(text: str, fits: Callable[[str], int]) -> list[Action] | N
     return steps
 
 
-_SEND_DRAFT = re.compile(r"^(?:send|send\s+off|send\s+out)\s+(?:the|that|my|this)\s+(?:(?P<subj>[\w' -]+?)\s+)?(?:e-?mail\s+)?"
-                         r"draft(?:\s+e-?mail)?(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
+_SEND_DRAFT = re.compile(r"^(?:send|send\s+off|send\s+out)\s+(?:the|that|my|this)\s+(?:(?P<subj>[\w' -]+?)\s+)?"
+                         r"(?:(?:e-?mail\s+)?draft(?:\s+e-?mail)?|(?<=\s)e-?mail)(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
                          r"(?:\s+(?:about|on|re)\s+(?P<about>[\w' -]+?))?"
                          r"(?P<tail>\s*,?\s*(?:that'?s\s+(?:sitting\s+)?in\s+mail|that'?s\s+open|i\s+have\s+open|"
                          r"i'?ve\s+got\s+open|(?:that'?s\s+)?in\s+(?:my\s+)?drafts|(?:that'?s\s+)?(?:sitting\s+)?in\s+mail|"
                          r"not\s+the\s+other\s+one|open\s+(?:right\s+)?now|in\s+front))*$", re.I)
 
 
-def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], str | None] | None = None) -> \
-        list[Action] | None:
+def is_draft_request(text: str) -> bool:
+    """'send the draft I have open', 'send the slides email': sending an email already written (a draft)."""
+    return bool(_SEND_DRAFT.match(_LEAD.sub("", (text or "").strip()).rstrip(" .!")))
+
+
+def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], str | None] | None = None,
+                     ask_to: Callable[[dict], str | None] | None = None) -> list[Action] | None:
     """'send the draft I have open', 'send the draft to leo that's sitting in mail', 'send the draft to alice, not the
     other one', 'send the numbers draft': the Send button of the one draft (a compose window) those words pick.
     drafts: [{"to", "subject", "send"}] where send is the path of that window's Send button. A draft with no
-    recipient, no draft, or several that fit: None (the planners / the agent's question take it)."""
+    recipient, no draft, or several that fit: None (the planners / the agent's question take it). A draft with no
+    recipient and ask_to: who it goes to is asked (ask_to(draft) -> an address or name, None: no answer), put in its
+    To field, then Send."""
     t = _LEAD.sub("", (text or "").strip()).rstrip(" .!")
     m = _SEND_DRAFT.match(t)
     if not m or not drafts:
@@ -241,7 +248,22 @@ def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], 
     if words:
         pool = [d for d in pool if all(w.lower() in (d.get("subject", "") + " " + d.get("to", "")).lower()
                                        for w in words)]
-    if len(pool) != 1 or not pool[0].get("to", "").strip() or not pool[0].get("send"):
+    if len(pool) != 1 or not pool[0].get("send"):
         return None
     why = (text or "").strip()
-    return [Action("click", {"app": "Mail", "path": pool[0]["send"]}, why=why)]   # confirmed by the safety policy
+    first: list[Action] = []
+    if not pool[0].get("to", "").strip():
+        if ask_to is None or not pool[0].get("to_path"):
+            return None
+        said = ask_to(pool[0])
+        if not said:
+            return []           # no answer: nothing is sent
+        said = spoken_addresses(re.sub(r"^(?:(?:send\s+it\s+|it'?s\s+|it\s+goes\s+)?to|for)\s+", "",
+                                       said.strip().rstrip(" .!"), flags=re.I), always=True)
+        addr = re.search(_ADDR, said)
+        to = addr.group(0) if addr else ((address_of(said) if address_of else None) or said)
+        # one draft open: its fields by their labels (the reply says "filled in To and clicked Send")
+        first = [Action("set_field", {"app": "Mail", "path": "To" if len(drafts) == 1 else pool[0]["to_path"],
+                                      "value": to}, why=f"the draft goes to {to}, as the user answered")]
+    send = "Send" if first and len(drafts) == 1 else pool[0]["send"]
+    return first + [Action("click", {"app": "Mail", "path": send}, why=why)]   # confirmed by the safety policy

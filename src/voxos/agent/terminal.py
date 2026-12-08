@@ -76,12 +76,23 @@ _CLAUDE_THERE = re.compile(
     r"(?:\s*,?\s+(?:and\s+)?(?:ask|tell)\s+it\s+to\s+(?P<p>.+)|\s+asking\s+it\s+to\s+(?P<q>.+))?$", re.I)
 
 
+_GIT_REPO = re.compile(r"^(?:git\s+)?(?P<v>push|pull|fetch)\s+(?:(?:in|for|from|on)\s+)?"
+                       r"(?:(?:the\s+)?(?:latest|changes|code|commits)\s+(?:in|for|to|from|of|on)\s+)?"
+                       r"(?P<f>(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)?(?:\s+(?:repo|repository|project|folder))?)"
+                       r"(?:\s+(?:to|from|up\s+to)\s+(?:github|gitlab|origin|the\s+remote|remote))?$", re.I)
+
+
 def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=None) -> list[Action] | None:
     """Steps for a terminal request (see above), or None. terminal_open: VoxOS opened a terminal in this
     conversation and it is the app in front."""
     t = _clean(text)
     why = (text or "").strip()
     folders = list(folders or [])
+    m = _GIT_REPO.match(t)
+    f = known_folder(m.group("f"), folders) if m else None
+    if f:
+        # "push the voxos repo", "pull the latest in website": git itself in that folder (a push is confirmed)
+        return [Action("run_shell", {"command": f"git {m.group('v').lower()}", "cwd": f}, why=why)]
     m = _CLAUDE_THERE.match(t)
     if m and ctx is not None:
         order = list(getattr(ctx, "folder_order", []) or [])

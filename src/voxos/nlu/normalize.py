@@ -224,6 +224,43 @@ _POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|jus
                      r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\b[\s,.]*)+", re.I)
 
 
+_LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|hey|yo|please|kindly|"
+                        r"(?:can|could|would|will)\s+you(?:\s+please)?|i\s+(?:want|need)\s+you\s+to|"
+                        r"go\s+ahead\s+and)\b[\s,.]*)+", re.I)
+_MIND = re.compile(r"^(?:would|do|could)\s+you\s+mind\s+(?P<v>[a-z]+ing)\b(?P<rest>.*?)(?:[\s,]+for\s+me)?[\s,]*"
+                   r"(?:please)?[?.!]*$", re.I)
+
+
+def _base_verb(w: str) -> str | None:
+    """'closing' -> 'close', 'putting' -> 'put', 'texting' -> 'text': a request verb, or None."""
+    w = w.lower()
+    if not w.endswith("ing") or len(w) < 5:
+        return None
+    b = w[:-3]
+    for cand in ((b[:-1],) if len(b) > 2 and b[-1] == b[-2] else ()) + (b, b + "e"):
+        if cand in REQUEST_STARTS:
+            return cand
+    return None
+
+
+def polite_off(text: str) -> str:
+    """The request without the talk that leads into it: "uh can you text sam ..." -> "text sam ...", "yo text maya
+    ..." -> "text maya ...", "would you mind closing spotify for me" -> "close spotify". Only when what is left starts
+    like a request; otherwise the words stay as said."""
+    t = (text or "").strip()
+    m = _MIND.match(t)
+    if m:
+        v = _base_verb(m.group("v"))
+        if v:
+            return f"{v}{m.group('rest')}".strip()
+    rest = _LEAD_TALK.sub("", t).strip()
+    if rest != t and rest and looks_like_request(rest):
+        w = re.match(r"[a-z']+", rest.lower())
+        if w and w.group(0) in REQUEST_STARTS:
+            return rest
+    return t
+
+
 def looks_like_request(text: str) -> bool:
     """Does `text` start the way a request to VoxOS starts ("open Safari", "can you mute", "volume up")?"""
     t = _POLITE.sub("", (text or "").strip()).strip()
