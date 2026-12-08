@@ -67,6 +67,21 @@ def literal_steps(text: str, installed: Iterable[str], sites: dict[str, str]) ->
 
 
 # "open markets then h100 index tab on opengrid terminal site": click the things named, in order, where they are.
+_PLAY_ON = re.compile(r"^(?:please\s+)?(?:play|put on|watch)\s+(?P<q>.+?)\s+(?:on|from)\s+(?P<site>[\w.]+?)(?:\.com)?"
+                      r"\s*[.!?]*$", re.I)
+
+
+def play_on_site_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> list[Action] | None:
+    """'play bohemian rhapsody on youtube': looked up on that site, as said (a site, not an app on this Mac)."""
+    from voxos.agent.rules import site_search_url
+    m = _PLAY_ON.match((text or "").strip())
+    site = m.group("site").lower() if m else ""
+    if not m or site not in sites or any(site == a.lower() for a in installed):
+        return None
+    url = site_search_url(sites[site], m.group("q").strip())
+    return [Action("open_url", {"url": url}, why=f"{m.group('q')} on {site}")] if url else None
+
+
 _CHAIN = re.compile(
     r"^(?:please\s+)?(?:can you\s+)?(?:open|click(?:\s+on)?|go to|tap|press|select|hit)\s+(?P<chain>.+?)"
     r"(?:\s+(?P<prep>on|in|at)\s+(?:the\s+)?(?P<where>[\w .-]+?))?[.!?]*$", re.I)

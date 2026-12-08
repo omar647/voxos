@@ -29,7 +29,7 @@ from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, for
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.terminal import known_folder, terminal_steps
-from voxos.agent.literal import click_steps, field_steps, literal_steps
+from voxos.agent.literal import click_steps, field_steps, literal_steps, play_on_site_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -37,7 +37,7 @@ from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
-from voxos.nlu.normalize import folder_in_terminal, looks_like_request, polite_off
+from voxos.nlu.normalize import folder_in_terminal, looks_like_request, polite_off, remember_as_note, sound_alike_terms
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -263,6 +263,10 @@ _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|thr
                           r"(?P<all>all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)|"
                           r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
                           r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
+# words that are sent or written down follow these: they are kept as said
+_DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|reply|respond|answer|write|type|"
+                       r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
+                       r"title|called|named|body)\b", re.I)
 _SKIP_PERMS = re.compile(r"dangerously[\s-]+skip[\s-]+permissions|\bskip(?:ping)?\s+(?:all\s+)?(?:the\s+)?permissions?\b|"
                          r"\byolo\s+mode\b|\bwithout\s+(?:any\s+)?permission(?:s|\s+prompts|\s+checks)\b", re.I)
 _NOTE_VERB = r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)"
@@ -550,6 +554,12 @@ class Agent:
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
+        if text:
+            text = remember_as_note(text)   # "remember i parked on level three": a note
+        if text and not _DICTATED.search(text):
+            # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words
+            # that are sent or written down, which stay as said)
+            text = sound_alike_terms(text, self._installed())
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
@@ -1972,7 +1982,7 @@ class Agent:
                 return [Action("done", {"summary": "Okay, I didn't open any of them."}, why=text.strip())]
             return [Action("open_file", {"path": several[k]}, why=f"the one the user picked: {answer}")]
         steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES) or \
-            song_steps(text, installed or None)
+            play_on_site_steps(text, installed, SITES) or song_steps(text, installed or None)
         if steps is None:
             try:
                 front = self.registry.backend.frontmost_app()

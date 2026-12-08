@@ -42,3 +42,62 @@ def test_said_politely_it_is_done():
     t = Task("p", ["would you mind closing spotify for me"], setup={"running": ["Finder", "Spotify"]},
              check=[{"path": "running", "not_contains": "Spotify"}], tags=["simple"])
     assert run(sim_agent_factory("rules"), [t])["results"][0]["passed"]
+
+
+APPS = ["Spotify", "Safari", "Terminal", "Notes", "Mail", "Messages", "FaceTime", "System Settings", "Finder"]
+
+
+@pytest.mark.parametrize("heard,meant", [
+    ("start pie test in the api repo", "start pytest in the api repo"),
+    ("bring up spot if eye", "bring up Spotify"),
+    ("open face time", "open FaceTime"),
+    ("load you tube dot com", "load youtube dot com"),
+    ("visit gogle", "visit google"),
+    ("launch saffari", "launch Safari"),
+])
+def test_names_heard_as_other_words_are_put_back(heard, meant):
+    from voxos.nlu.normalize import sound_alike_terms
+    assert sound_alike_terms(heard, APPS) == meant
+
+
+@pytest.mark.parametrize("said", [
+    "close the terminal window", "open system settings", "the message is do you ship to canada",
+    "find er the file", "search for a pie recipe", "open notes", "turn on dark mode", 'type "pie test"',
+])
+def test_words_that_are_no_name_stay_as_said(said):
+    from voxos.nlu.normalize import sound_alike_terms
+    assert sound_alike_terms(said, APPS) == said
+
+
+def test_misheard_names_in_a_request_and_dictated_words_kept():
+    from voxos.eval.benchmark import Task, run, sim_agent_factory
+    tasks = [
+        Task("a", ["bring up spot if eye"], setup={}, check=[{"path": "frontmost", "eq": "Spotify"}], tags=["x"]),
+        Task("b", ["text mom the pie test went fine"], setup={},
+             check=[{"any": "messages.sent", "where": {"text": {"icontains": "pie test"}}}], tags=["x"]),
+    ]
+    rep = run(sim_agent_factory("rules"), tasks)
+    assert [r["passed"] for r in rep["results"]] == [True, True], rep["results"]
+
+
+@pytest.mark.parametrize("said,meant", [
+    ("remember my locker code is 4412", "note to self my locker code is 4412"),
+    ("remember that the wifi password is on the fridge", "note to self the wifi password is on the fridge"),
+    ("remember to call mom", "remember to call mom"),
+    ("remember this page", "remember this page"),
+    ("remember when we went to rome", "remember when we went to rome"),
+])
+def test_remember_is_a_note(said, meant):
+    from voxos.nlu.normalize import remember_as_note
+    assert remember_as_note(said) == meant
+
+
+@pytest.mark.parametrize("said,url", [
+    ("open my gmail in the browser", "mail.google.com"),
+    ("pull up google maps", "google.com/maps"),
+    ("play stairway to heaven on youtube", "youtube.com/results?search_query=stairway+to+heaven"),
+])
+def test_sites_said_as_apps(said, url):
+    from voxos.eval.benchmark import Task, run, sim_agent_factory
+    t = Task("s", [said], setup={}, check=[{"any": "browser.tabs", "where": {"url": {"icontains": url}}}], tags=["x"])
+    assert run(sim_agent_factory("rules"), [t])["results"][0]["passed"]

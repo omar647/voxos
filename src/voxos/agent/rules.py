@@ -478,6 +478,9 @@ class RulePlanner:
             app_phrase = c.slot("app")
             site = (app_phrase or "").lower().strip()
             site = re.sub(r"^(?:the|my)\s+", "", site)
+            both = " ".join(sp.value.lower() for sp in c.slots if sp.label == "app")
+            if both in SITES and both not in APP_ALIASES:
+                site = both                     # "pull up google maps" heard as the apps Google and Maps
             if site in SITES and site not in APP_ALIASES:
                 return [A("open_url", url=SITES[site])]
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):

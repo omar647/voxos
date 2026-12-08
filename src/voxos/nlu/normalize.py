@@ -171,6 +171,8 @@ class Normalizer:
             return self._lower[key]
         if key in APP_ALIASES:
             return APP_ALIASES[key]
+        if key in TERMS:
+            return key.capitalize()         # "gmail" is Gmail, a site, not Mail misheard
         compact = key.replace(" ", "")
         for low, canon in self._lower.items():
             if low.replace(" ", "") == compact:
@@ -278,3 +280,115 @@ def folder_in_terminal(text: str) -> str:
     """'open the voxos folder in a terminal' -> 'open a new terminal in the voxos folder': the order the intent model
     knows. (It read the first as start_claude, and 'open the same folder in a new terminal' as complex.)"""
     return _FOLDER_IN_TERMINAL.sub(lambda m: f"open a new terminal in {m.group('f')}", text or "")
+
+
+def sound_key(word: str) -> str:
+    """A rough phonetic key: the first letter, then the consonants as they sound ('Arcelon' and 'Arsalan' -> 'arsln';
+    'Nick Hiller' and 'Nikhila' -> 'nkl' once a final r, a non-rhotic 'a', is dropped)."""
+    s = re.sub(r"[^a-z]", "", word.lower())
+    if not s:
+        return ""
+    for a, b in (("ph", "f"), ("ck", "k"), ("sch", "sk"), ("gh", "g"), ("q", "k"), ("x", "ks"), ("z", "s"),
+                 ("v", "f")):
+        s = s.replace(a, b)
+    s = re.sub(r"c(?=[eiy])", "s", s).replace("c", "k")
+    rest = re.sub(r"[aeiouhwy]", "", s[1:])
+    key = s[0] + re.sub(r"(.)\1+", r"\1", rest)
+    return re.sub(r"(.)\1+", r"\1", key).rstrip("r") if len(key) > 3 else re.sub(r"(.)\1+", r"\1", key)
+
+
+# Names speech-to-text splits or misspells that a request is often about: command-line tools and well-known sites.
+# The apps on the machine are added by the caller.
+TERMS: tuple[str, ...] = (
+    "pytest", "npm", "npx", "git", "github", "docker", "python", "python3", "pip", "brew", "node", "yarn", "cargo",
+    "kubectl", "ruff", "mypy", "jest", "pnpm", "conda", "jupyter", "homebrew", "localhost",
+    "google", "youtube", "gmail", "wikipedia", "reddit", "netflix", "linkedin", "amazon", "chatgpt", "twitter",
+)
+_LEADS = frozenset("the a an my your his her our their this that these those to in on at of for and or with from by "
+                   "into".split())
+# words that join others in a sentence, never a piece of a name ("message is ...", "find er file")
+_GLUE = frozenset("is are was were be been am so then also just like um umm uh er erm ah hmm".split()) | FILLERS
+_DICT_PATH = "/usr/share/dict/words"
+_DICT: frozenset[str] | None = None
+
+
+def _english() -> frozenset[str]:
+    """The system word list (macOS has one), lowercased; empty when there is none."""
+    global _DICT
+    if _DICT is None:
+        try:
+            with open(_DICT_PATH, encoding="utf-8", errors="ignore") as f:
+                _DICT = frozenset(w.strip().lower() for w in f if w.strip())
+        except OSError:
+            _DICT = frozenset()
+    return _DICT
+
+
+def _sounds_like(said: str, term: str, cutoff: float) -> bool:
+    k = sound_key(said)
+    return (len(k) >= 2 and k == sound_key(term) and said[0] == term[0]
+            and difflib.SequenceMatcher(None, said, term).ratio() >= cutoff)
+
+
+def sound_alike_terms(text: str, apps: list[str] | tuple[str, ...] = ()) -> str:
+    """Words speech-to-text heard for a name it doesn't know, put back as that name: "run pie test" -> "run pytest",
+    "pull up spot if eye" -> "pull up Spotify", "go to gogle dot com" -> "go to google dot com". Two or three words
+    are joined when together they sound and spell like one of the names (the apps on the machine, `TERMS`); a single
+    word only when it isn't an English word itself. Anything quoted stays as said."""
+    if not text or '"' in text:
+        return text
+    names: dict[str, str] = {}
+    for a in (*apps, *TERMS):
+        key = re.sub(r"[^a-z0-9]", "", a.lower())
+        if len(key) >= 4 and key not in names:
+            names[key] = a
+    if not names:
+        return text
+    toks = list(re.finditer(r"[A-Za-z]+", text))
+    words = [t.group(0).lower() for t in toks]
+    english = _english()
+    out, i, last = [], 0, 0
+    while i < len(toks):
+        hit = None
+        for n in (3, 2, 1):
+            if i + n > len(toks):
+                continue
+            span = words[i:i + n]
+            # the words must be next to each other, with only spaces between them
+            if n > 1 and any(text[toks[j].end():toks[j + 1].start()] != " " for j in range(i, i + n - 1)):
+                continue
+            joined = "".join(span)
+            if n > 1 and (span[0] in _LEADS or any(w in names or w in _GLUE for w in span)):
+                continue                             # "the terminal" is Terminal already, said with "the"
+            if joined in names:
+                if n > 1 and " ".join(span) != names[joined].lower():
+                    hit = (n, names[joined])         # "you tube" -> YouTube, "face time" -> FaceTime
+                break
+            if n == 1 and (not english or joined in english or len(joined) < 4):
+                continue
+            cands = [canon for key, canon in names.items() if _sounds_like(joined, key, 0.75 if n > 1 else 0.8)]
+            if len(cands) == 1:
+                hit = (n, cands[0])
+                break
+        if hit is None:
+            i += 1
+            continue
+        n, canon = hit
+        out.append(text[last:toks[i].start()])
+        out.append(canon)
+        last = toks[i + n - 1].end()
+        i += n
+    out.append(text[last:])
+    return "".join(out)
+
+
+_REMEMBER = re.compile(r"^(?:(?:please|also|and)\s+)*remember\s+(?:that\s+)?(?P<x>(?!(?:to|when|if|whether|what|where|how|"
+                       r"who|why|which|me|this|that|it|these|those|the\s+(?:page|tab|file|window))\b)\S.*)$", re.I)
+
+
+def remember_as_note(text: str) -> str:
+    """'remember i parked on level three spot b12' is something to keep: a note, said the way the router knows it
+    ('note to self ...'). Not 'remember to ...' (a reminder), questions ('remember when ...') or a thing on screen
+    ('remember this page')."""
+    m = _REMEMBER.match((text or "").strip())
+    return f"note to self {m.group('x')}" if m else text
