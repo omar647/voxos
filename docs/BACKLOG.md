@@ -65,6 +65,24 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
    of `whoami`), "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
    description fixed it on dev but shifts every 7B plan, and the val1 run with it was 294), "oops go back" (pending
    "go to" decision), replies to inbox emails without "send" (pending).
+15. **Planner model A/B (worker 17, measured only; the default model is the user's call).** The auto planner's
+   Ollama model is `VOXOS_OLLAMA_MODEL` (default qwen2.5:7b, src/voxos/cli.py make_llm_planners); for qwen3 /
+   deepseek-r1 / gpt-oss names the chat call sends `think: false` (agent/ollama.py), so qwen3:8b ran without
+   thinking. val1 auto, one model at a time on this 16 GB Mac, `scripts/score_locked.py --planner auto --latency`
+   (turn latency = the agent's total_ms per turn over all 531 turns; model time = Ollama total_duration summed per
+   turn, only turns with a recorded call: a call that times out isn't recorded, so qwen3's is low against its turn
+   latency). Memory: `sysctl vm.swapusage` and `vm_stat` swapouts every 15 s; swap was already ~18-21 GB used by
+   other processes before any run.
+
+   | model | val1 auto | chain | clarify | dictation | disfluent | form | injection | reference | safety | simple | ui | turn latency mean / p95 | model time per turn mean / p95 | swap used min-max | swapouts | run wall |
+   |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+   | qwen2.5:7b (default) | **295**/400 | 37/60 | 12/23 | 51/71 | 16/23 | 25/42 | 28/30 | 56/85 | 47/50 | 34/36 | 43/63 | 2.7 s / 14.9 s | 7.2 s / 18.0 s (148 turns, 322 calls) | 18.2-21.5 GB | ~1.5k pages/s | 24 min |
+   | qwen3:8b (think off) | 286/400 | 32/60 | 13/23 | 50/71 | 16/23 | 25/42 | 27/30 | 51/85 | 44/50 | 35/36 | 39/63 | 6.6 s / 45.1 s (deadline hit) | 5.9 s / 15.1 s (94 turns, 243 calls) | 21.0-23.4 GB | ~1.5k pages/s | 58 min |
+   | qwen2.5:14b | stopped | | | | | | | | | | | | | 19.3 -> 26.1 GB in 2.5 min | ~12k pages/s (8x) | stopped at 2.5 min |
+
+   qwen3:8b is lower overall (-9) and slower per turn (p95 at the 45 s planning deadline: timeouts), better only
+   on clarify (+1) and simple (+1). qwen2.5:14b (9.5 GB loaded) swapped heavily from the load on, on top of the swap
+   already in use, so it was stopped before scoring; it needs a machine with more free memory to be measured.
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 

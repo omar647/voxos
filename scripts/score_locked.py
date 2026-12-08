@@ -42,12 +42,33 @@ def format_totals(report: dict, planner: str) -> str:
     return "\n".join(lines)
 
 
+def format_latency(report: dict) -> str:
+    """Aggregate timing only (no task is named): the turn's wall time and the model's time per turn."""
+    turns = [t for r in report["results"] for t in r["turns"]]
+    llm = [sum(c.get("total_ms") or 0 for c in t["llm_calls"]) for t in turns]
+    with_llm = [x for x in llm if x > 0]
+    calls = sum(len(t["llm_calls"]) for t in turns)
+
+    def pct(xs, q):
+        xs = sorted(xs)
+        return xs[min(len(xs) - 1, int(q * len(xs)))] if xs else 0.0
+    mean = lambda xs: sum(xs) / len(xs) if xs else 0.0   # noqa: E731
+    lat = report["latency_ms"]
+    return (f"  turns {len(turns)}: latency mean {lat['mean']:.0f} ms, p95 {lat['p95']:.0f} ms\n"
+            f"  model time per turn with a model call ({len(with_llm)} turns, {calls} calls): "
+            f"mean {mean(with_llm):.0f} ms, p95 {pct(with_llm, 0.95):.0f} ms")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("file", type=Path)
     ap.add_argument("--planner", choices=("rules", "auto"), default="rules")
+    ap.add_argument("--latency", action="store_true", help="also print aggregate turn and model timings")
     a = ap.parse_args(argv)
-    print(format_totals(score(a.file.expanduser(), a.planner), a.planner))
+    report = score(a.file.expanduser(), a.planner)
+    print(format_totals(report, a.planner))
+    if a.latency:
+        print(format_latency(report))
     return 0
 
 
