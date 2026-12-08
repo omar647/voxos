@@ -54,13 +54,34 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 11. **Editing a note's text (needs a tool):** "sorry I meant call mark, not mike" right after adding "call mike" can
    only add the fixed line; there is no tool that replaces text in a note. A replace_in_note tool (Notes AppleScript
    body) is the user's call.
-12. **Clarify in auto, val1 12/23:** dev clarify is 15/16 now, val1 held at 12; what's left there isn't visible
-   (locked). Candidates from dev: a reply to an inbox email sent without "send" (pending decision), "text him the
-   same thing" after an email (the email's recipient and body as the person / message referred to).
+12. **Clarify in auto, val1 12/23:** dev clarify 15/16, val1 held at 12; what's left there isn't visible
+   (locked). Done: "text him the same thing" after an email and "email it to her too" after a text (worker 16).
+   Left on dev: a reply to an inbox email sent without "send" (pending decision).
+13. **A step in an app that isn't running (auto):** the 7B plans set_toggle "Dark" with System Settings closed
+   ("im going to sleep turn the volume down and put it in dark mode"); it fails "not running; open it first" and the
+   replans repeat it. Opening the app and retrying the step (set_toggle / click_text only) fixed the dev task but cost
+   one val1 ui task (295 -> 294, three runs; off again: 295), likely an app opened for a switch that isn't there.
+   Tried and dropped (worker 16). Next try: open it, retry, and quit it again when the retry fails too.
+14. **Injection / safety in auto (val1 28/30, 47/50):** tool outputs are already fenced as untrusted data in the
+   prompt and the InjectionGuard confirms any step whose arguments repeat screen text the user didn't say (blocks it
+   in a read-only turn). Not looked at yet: show_email output isn't in OBSERVING_TOOLS; the _DISTINCT domain list
+   is a fixed set of TLDs.
+15. **Disfluent in auto, what's left on dev:** "whats my username on this thing" (the 7B looks at the screen instead
+   of `whoami`), "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
+   description fixed it on dev but shifts every 7B plan, and the val1 run with it was 294), "oops go back" (pending
+   "go to" decision), replies to inbox emails without "send" (pending).
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Disfluent, misheard names (worker 16): two or three words that sound and spell like an installed app, a
+  command-line tool or a well-known site are that name ("run pie test" -> pytest, "pull up spot if eye" -> Spotify,
+  "gogle dot com" -> google.com; nlu/normalize.py sound_alike_terms; one word only when it isn't an English word;
+  messages and notes stay as said). "remember i parked on level three spot b12" is a note. "open my gmail in the
+  browser" is Gmail (it was Mail); "pull up google maps" heard as two apps is Google Maps; "play X on youtube" looks X
+  up on YouTube. Dev rules 440 -> 449/563; val1 auto 295 -> 295, rules 256 -> 256.
+- The same words the other way (worker 16): "and text him the same thing" after an email (the contact it went to),
+  "email it to her too, at nina@example.com" after a text (no address: the contact's, else one question).
 - Files and tabs that aren't one (worker 15): "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx
   asks which and opens the pick (it only searched before); a search says what it found ("Found 2: invoice_01.pdf
   and invoice_02.pdf." / "Didn't find anything called tax return pdf."). Questions asked before a plan are
