@@ -152,8 +152,12 @@ def _skipped_tail(skipped: list[StepResult]) -> str:
     out = ""
     no = [s for s in skipped if _declined(s)]
     blocked = [s for s in skipped if not _declined(s)]
+    plan = [s for s in no if s.action.tool == "done"]       # the whole plan, read back and declined
+    no = [s for s in no if s.action.tool != "done"]
     if no:
         out += f" I didn't {_plain_join([_named(s) for s in no])}, since you said no."
+    elif plan:
+        out += " I won't do that, since you said no."
     if blocked:
         why = re.sub(r"^(?:blocked(?: by safety policy)?|refused)\s*:\s*", "", blocked[0].error or "", flags=re.I).strip()
         why = re.sub(r"^\w+\s*\(base risk\)$", "", why).rstrip(".")

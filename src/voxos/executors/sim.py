@@ -1453,6 +1453,11 @@ class SimBackend:
         if m:
             self.create_note(_as_unescape(m.group(1)), _as_unescape(m.group(2) or ""))
             return ""
+        if re.search(r'tell application "Finder" to empty(?: the)? trash', s):
+            trash = self._abs("~/.Trash")
+            for p in [p for p in self.files if p.startswith(trash + "/")]:
+                del self.files[p]
+            return ""
         if re.search(r"name of (the )?front(most)? (application|process)|frontmost", s) and "get" in s:
             return self.frontmost or ""
         return ""

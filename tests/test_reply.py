@@ -60,3 +60,10 @@ def test_the_planners_summary_is_said_only_when_it_answers():
         "Turned Bluetooth on."
     assert make_reply([_ok("read_ui", app="Safari")], done_summary="It says hello.") == "It says hello."
     assert make_reply([], done_summary="Nothing to do.") == "Nothing to do."
+
+
+def test_a_declined_plan_says_it_wont():
+    no = StepResult(Action("done", {"summary": "declined plan"}), False, skipped=True, error="user declined the plan")
+    assert make_reply([no], "Okay, I won't.") == "Okay, I won't do that, since you said no."
+    found = _ok("find_files", query=".env")
+    assert make_reply([found, no], "Okay, I won't.") == "Looked for .env. I won't do that, since you said no."

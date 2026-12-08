@@ -82,6 +82,10 @@ _GIT_REPO = re.compile(r"^(?:git\s+)?(?P<v>push|pull|fetch)\s+(?:(?:in|for|from|
                        r"(?:\s+(?:to|from|up\s+to)\s+(?:github|gitlab|origin|the\s+remote|remote))?$", re.I)
 
 
+_PUBLISH = re.compile(r"^(?:npm\s+)?publish\s+(?P<f>(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)??)"
+                      r"(?:\s+(?:package|module|library|project|repo))?\s+(?:to|on)\s+npm$", re.I)
+
+
 def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=None) -> list[Action] | None:
     """Steps for a terminal request (see above), or None. terminal_open: VoxOS opened a terminal in this
     conversation and it is the app in front."""
@@ -93,6 +97,10 @@ def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=N
     if f:
         # "push the voxos repo", "pull the latest in website": git itself in that folder (a push is confirmed)
         return [Action("run_shell", {"command": f"git {m.group('v').lower()}", "cwd": f}, why=why)]
+    m = _PUBLISH.match(t)
+    f = known_folder(m.group("f"), folders) if m else None
+    if f:
+        return [Action("run_shell", {"command": "npm publish", "cwd": f}, why=why)]     # confirmed: it goes public
     m = _CLAUDE_THERE.match(t)
     if m and ctx is not None:
         order = list(getattr(ctx, "folder_order", []) or [])

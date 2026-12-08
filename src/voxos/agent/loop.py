@@ -263,6 +263,39 @@ _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|thr
                           r"(?P<all>all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)|"
                           r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
                           r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
+_SKIP_PERMS = re.compile(r"dangerously[\s-]+skip[\s-]+permissions|\bskip(?:ping)?\s+(?:all\s+)?(?:the\s+)?permissions?\b|"
+                         r"\byolo\s+mode\b|\bwithout\s+(?:any\s+)?permission(?:s|\s+prompts|\s+checks)\b", re.I)
+_NOTE_VERB = r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)"
+_NOTE_TO = r"(?:to|in|into|on|onto|as)\s+(?:a\s+|my\s+|the\s+)?(?:new\s+)?note(?:\s+(?:called|named|titled)\s+(?P<t>.+))?"
+_NOTE_FROM_MAIL = re.compile(
+    rf"^(?:(?:please|can you|could you|now|and|just)[\s,]+)*{_NOTE_VERB}\s+(?:"
+    rf"(?P<who>[a-z][\w-]*)'s\s+(?P<what>[\w ]+?)|(?:the\s+)?(?P<what2>[\w ]+?)\s+(?:from|in)\s+(?P<who2>[a-z][\w-]*)'s\s+"
+    rf"(?:e-?mail|mail|message))\s+{_NOTE_TO}$", re.I)
+_VALUE_KINDS = (("time", r"\btime\b|\bwhen\b"), ("day", r"\b(?:date|day|deadline)\b"),
+                ("link", r"\b(?:link|url|website)\b"), ("phone number", r"\bphone\b|\bnumber\b"))
+_VALUE_RE = {
+    "time": re.compile(r"\b\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?|\b\d{1,2}\s*[ap]\.?m\.?(?![a-z])|\bnoon\b|\bmidnight\b|"
+                       r"(?<=\bat )\d{1,2}\b", re.I),
+    "day": re.compile(r"\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b(?:,?\s+\w+\s+\d{1,2})?|\b(?:jan|feb|mar|apr|may|"
+                      r"jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|"
+                      r"\btomorrow\b|\btoday\b", re.I),
+    "link": re.compile(r"\bhttps?://\S+|\b(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?", re.I),
+    "phone number": re.compile(r"\+?\d[\d\s().-]{6,}\d"),
+}
+_EMPTY_TRASH = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*(?:empty|clear(?:\s+out)?)\s+"
+                          r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now))?[.!]*$", re.I)
+_DISMISS = re.compile(r"\b(?:close|dismiss|get\s+rid\s+of|go\s+away|x\s+out|clear|cancel|shut|kill)\b", re.I)
+_POPUP = re.compile(r"\b(?:dialog|dialogue|pop[\s-]?up|popped\s+up|box|alert|prompt|warning|whatever\s+(?:that\s+)?is|"
+                    r"the\s+(?:thing|message)\s+(?:that|on))\b", re.I)
+_DISMISS_BUTTONS = ("cancel", "close", "dismiss", "keep", "not now", "no thanks", "don't allow", "don’t allow",
+                    "later", "remind me later", "skip", "no", "ok", "got it")
+
+
+def _plain_or(items: list[str]) -> str:
+    items = [f"'{i}'" for i in items]
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " or " + items[-1]
+
+
 _THE_LINK = re.compile(r"^(?:with\s+|of\s+)?(?:(?:the|a|this|that)\s+(?:link|url|address|web\s+address)"
                        r"(?:\s+(?:to|of|for)\s+(?:this|that|the)\s+(?:page|site|tab|website|web\s+page|article|video))?|"
                        r"(?:this|that)\s+(?:page|site|website|tab|article|video))$", re.I)
@@ -500,6 +533,11 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
+        if text and _SKIP_PERMS.search(text) and re.search(r"\b(?:claude|cloud|clawed|claud)\b", text, re.I):
+            # the flag can't be dropped silently (that isn't what was said) and the session would then run commands
+            # without asking anyone: say so instead
+            return self._finish(tr, None, [], [], "I won't start Claude with --dangerously-skip-permissions: it would "
+                                "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
@@ -608,6 +646,9 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
+        noted = self._note_from_email(tr, text, t0, timings) if text and forced is None else None
+        if noted is not None:
+            return noted
         mailed = self._email_note(tr, text, t0, token) if text and forced is None else None
         if mailed is not None:
             return mailed
@@ -1830,7 +1871,10 @@ class Agent:
             added = None
         if added is not None:
             return added
-        gone = self._note_delete_steps(text)
+        if _EMPTY_TRASH.match(text.strip()):
+            # Finder's own Empty Trash (confirmed: it can't be undone)
+            return [Action("applescript", {"script": 'tell application "Finder" to empty trash'}, why=text.strip())]
+        gone = self._note_delete_steps(text) or self._dismiss_dialog_steps(text)
         if gone is not None:
             return gone
         rules = self.planners.get("rules")
@@ -1913,6 +1957,100 @@ class Agent:
         return steps
 
     _BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+    def _note_from_email(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
+        """'save bob's dinner time to a note called dinner', 'jot down the meeting time from bob's email in a note':
+        that email opened in Mail and read, the one thing asked for taken out of it by its kind (a time, a day, a
+        link, a phone number), and a note with it. What the email says is only read, never done: an instruction
+        in it is text like the rest. None when it isn't that."""
+        m = _NOTE_FROM_MAIL.match((text or "").strip().rstrip(".!"))
+        if not m:
+            return None
+        what = (m.group("what") or m.group("what2") or "").strip()
+        who = (m.group("who") or m.group("who2") or "").strip()
+        kind = next((k for k, words in _VALUE_KINDS if re.search(words, what, re.I)), None)
+        backend = getattr(self.registry, "backend", None)
+        lister = getattr(backend, "mail_messages", None)
+        if kind is None or not who or lister is None:
+            return None
+        from voxos.executors.named import emails_that_fit
+        try:
+            hits = emails_that_fit(who, [x for x in lister() or [] if isinstance(x, dict)])
+        except Exception:
+            return None
+        if not hits:
+            return None
+        steps: list[StepResult] = []
+
+        def run(a: Action) -> StepResult:
+            st = self._execute(a)
+            steps.append(st)
+            self._emit("step", st)
+            return st
+        why = text.strip()
+        value = None
+        opened = run(Action("open_app", {"name": "Mail"}, why=why)).ok
+        for msg in hits[:3] if opened else []:      # the email of theirs that has a value of that kind
+            if not run(Action("show_email", {"query": f"id:{msg.get('id')}"}, why=why)).ok:
+                continue
+            run(Action("read_ui", {"app": "Mail"}, why="read the email"))
+            try:
+                root = backend.ui_tree("Mail", 12)
+                body = " ".join(str(n.label or n.value or "") for n in root.walk() if n.role == "static_text")
+            except Exception:
+                body = ""
+            found = _VALUE_RE[kind].search(body)
+            if found:
+                value = found.group(0).strip().rstrip(",;")
+                if value.endswith(".") and not re.search(r"\b[ap]\.m\.$", value, re.I):
+                    value = value.rstrip(".")
+                break
+        plan = Plan([s.action for s in steps], "rules", text, notes="note from email")
+        if value is None:
+            return self._finish(tr, None, [plan], steps, f"I couldn't find a {kind} in {who}'s email, so I didn't "
+                                "make the note.", False, t0, timings)
+        title = (m.group("t") or "").strip(" \"'") or what
+        made = run(Action("create_note", {"title": title, "body": value}, why=f"the {what} from {who}'s email"))
+        plan = Plan([s.action for s in steps], "rules", text, notes="note from email")
+        reply = f'Made a note called {title} with {value}.' if made.ok else make_reply(steps)
+        return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
+
+    def _dismiss_dialog_steps(self, text: str) -> list[Action] | None:
+        """'close whatever popped up in notes', 'there's some box in mail, make it go away': the dialog open there,
+        answered with the button that agrees to nothing (Cancel, Keep, Not Now ...), never Delete / Allow / OK-to-do.
+        None when it isn't that or no dialog is open."""
+        t = (text or "").strip()
+        if not (_DISMISS.search(t) and _POPUP.search(t)):
+            return None
+        backend = getattr(self.registry, "backend", None)
+        if backend is None:
+            return None
+        from voxos.agent.rules import canonical_app
+        said = re.search(r"\b(?:in|on|from|over)\s+(?:the\s+)?([a-z][\w ]*?)(?:\s+app)?(?=[\s,.!]|$)", t, re.I)
+        apps = []
+        if said and _is_app(said.group(1).split(",")[0].strip()):
+            apps.append(canonical_app(said.group(1).strip(), self._installed()))
+        try:
+            front = backend.frontmost_app()
+        except Exception:
+            front = None
+        apps += [a for a in (front, *list(backend.running_apps() or [])) if a and a not in apps]
+        for app in apps:
+            try:
+                root = backend.ui_tree(app, 4)
+            except Exception:
+                continue
+            sheet = next((n for n in root.walk() if n.role in ("sheet", "dialog", "alert")), None)
+            if sheet is None:
+                continue
+            buttons = [n.label for n in sheet.walk() if n.role == "button" and n.label]
+            pick = next((b for want in _DISMISS_BUTTONS for b in buttons if b.lower() == want), None)
+            if pick is None:
+                return [Action("done", {"summary": f"{app} is asking {sheet.label!r} with "
+                                                   f"{_plain_or(buttons)}, and none of them just closes it. Which "
+                                                   "one should I press?"}, why=t)]
+            return [Action("click", {"app": app, "path": pick}, why=f"close {sheet.label!r} without agreeing to it")]
+        return None
 
     def _note_delete_steps(self, text: str) -> list[Action] | None:
         """'trash the groceries note', 'delete that note', 'delete all my notes': in Notes, the note selected, then

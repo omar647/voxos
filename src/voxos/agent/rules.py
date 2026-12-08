@@ -500,6 +500,12 @@ class RulePlanner:
                     r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|next|previous)\s+one\b", c.text, re.I) \
                     and not re.search(r"\b(?:quit|exit)\b", c.text, re.I):
                 raise Escalate("one of several things to close, not an app to quit")
+            off = re.match(r"^(?:(?:please|can you|now|and|then)\s+)*(?:turn|switch|shut)\s+off\s+(?P<x>.+?)[.!]*$",
+                           c.text.strip(), re.I)
+            if off and c.slot("app") and not re.fullmatch(r"(?:the\s+|my\s+)?" + re.escape(c.slot("app").strip()) +
+                                                          r"(?:\s+app)?", off.group("x").strip(), re.I):
+                # "turn off the firewall from the terminal": something turned off, not the app quit
+                raise Escalate("what is turned off isn't the app")
             said = re.sub(r"^(?:the|my)\s+|\s+(?:one|tab|site|page|website)$", "", (c.slot("app") or "").strip().lower())
             if said in SITES and said not in APP_ALIASES and not re.search(r"\b(?:quit|exit|kill)\b", c.text, re.I) \
                     and canonical_app(said, self.installed).lower() not in {a.lower() for a in (self.installed or [])}:
