@@ -53,6 +53,19 @@ def _strings(v) -> list[str]:
     return []
 
 
+def _reads_only(action: Action) -> bool:
+    """A shell command the safety policy rates SAFE (whoami, ls, git status ...): it reads and changes nothing."""
+    cmd = str((action.args or {}).get("command") or "").strip()
+    if action.tool != "run_shell" or not cmd:
+        return False
+    from voxos.core.types import Risk
+    from voxos.executors.safety import ShellClassifier
+    try:
+        return ShellClassifier().classify(cmd)[0] == Risk.SAFE
+    except Exception:
+        return False
+
+
 @dataclass
 class Verdict:
     decision: str        # allow | confirm | block
@@ -104,6 +117,8 @@ class InjectionGuard:
         if action.tool in READ_ONLY_TOOLS:
             return Verdict("allow")
         bit = self.tainted(action)
+        if self.read_only and bit is None and _reads_only(action):
+            return Verdict("allow")     # "what's my username": whoami only reads
         if self.read_only:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}")

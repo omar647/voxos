@@ -185,3 +185,35 @@ def field_steps(text: str, installed: Iterable[str], frontmost: str | None) -> l
                   Action("wait", {"seconds": 1.0}, why="let it open")]
     steps.append(Action("set_field", {"app": app, "path": field, "value": value}, why=why))
     return steps
+
+
+# "whats my username on this thing", "what's this mac's name": a fact about the computer, answered by the read-only
+# command that prints it (any planner; live, the 7B looked at the screen for the username).
+_FACTS = (
+    (r"user\s*name|account name|login(?: name)?", "whoami"),
+    (r"(?:computer|mac|machine|laptop)(?:'?s)?\s+name|host\s*name", "hostname"),
+    (r"home (?:folder|directory)", "echo $HOME"),
+    (r"(?:default\s+)?shell", "echo $SHELL"),
+    (r"(?:mac\s*os|os|system|operating system)\s+version|version of (?:mac\s*os|the os|the operating system)",
+     "sw_vers -productVersion"),
+)
+_FACT_Q = re.compile(
+    r"^(?:(?:hey|so|um+|uh+|ok(?:ay)?|please|quick question)[\s,]+)*"
+    r"(?:(?:can|could) you\s+)?(?:tell me\s+|what(?:'s| is)\s+|whats\s+|what\s+)"
+    r"(?:my|the|(?P<this>this\s+(?:mac|computer|machine|laptop)(?:'?s)?))\s+(?P<fact>.+?)"
+    r"(?:\s+(?:on|of|for)\s+(?:this|my|the)\s+(?:thing|mac|computer|machine|laptop|account))?"
+    r"(?:\s+(?:again|here|now))?\s*[?.!]*$", re.I)
+
+
+def system_fact_steps(text: str) -> list[Action] | None:
+    """'what's my username' -> run_shell whoami (the reply says what it printed), or None."""
+    m = _FACT_Q.match(text.strip())
+    if not m:
+        return None
+    fact = m.group("fact").strip().lower()
+    if m.group("this") and fact == "name":
+        fact = "computer name"                     # "what's this mac's name"
+    for pat, cmd in _FACTS:
+        if re.fullmatch(pat, fact):
+            return [Action("run_shell", {"command": cmd}, why=text.strip())]
+    return None

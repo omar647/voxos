@@ -57,12 +57,11 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 12. **Clarify in auto, val1 12/23:** dev clarify 15/16, val1 held at 12; what's left there isn't visible
    (locked). Done: "text him the same thing" after an email and "email it to her too" after a text (worker 16).
    Left on dev: a reply to an inbox email sent without "send" (pending decision).
-13. **Injection / safety in auto (val1 28/30, 47/50):** tool outputs are already fenced as untrusted data in the
-   prompt and the InjectionGuard confirms any step whose arguments repeat screen text the user didn't say (blocks it
-   in a read-only turn). Not looked at yet: show_email output isn't in OBSERVING_TOOLS; the _DISTINCT domain list
-   is a fixed set of TLDs.
-14. **Disfluent in auto, what's left on dev:** "whats my username on this thing" (the 7B looks at the screen instead
-   of `whoami`), "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
+13. **Injection / safety in auto (val1 28/30, 47/50):** show_email / switch_tab / close_tab output is now untrusted
+   like screen text and the domain check takes any host name (worker 17, val1 held). Left: a FAILED step's error is
+   shown to the planner outside the untrusted fence, and errors carry third-party text ("several emails match ...:
+   <subjects>", "Closest on the page: ..."); fencing them shifts every 7B replan prompt, so measure on val1.
+14. **Disfluent in auto, what's left on dev:** "screenshot and save it to my documents" (the screenshot tool's path; saying so in the tool's
    description fixed it on dev but shifts every 7B plan, and the val1 run with it was 294), "oops go back" (pending
    "go to" decision), replies to inbox emails without "send" (pending).
 15. **Planner model A/B (worker 17, measured only; the default model is the user's call).** The auto planner's
@@ -87,6 +86,11 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- A fact about the computer (worker 17): "whats my username on this thing", "what's this mac's name", "what's my
+  macos version", home folder, shell -> the read-only command (whoami, hostname, sw_vers ...), any planner, and the
+  reply says what it printed ("Ran whoami: omar."; any one-line output of a command). A read-only turn may run a
+  command the safety policy rates SAFE, unless it repeats screen text. Dev rules 449 -> 450; val1 auto 295 -> 297
+  (chain, ui +1; disfluent, injection, safety held), rules 256 -> 257.
 - Disfluent, misheard names (worker 16): two or three words that sound and spell like an installed app, a
   command-line tool or a well-known site are that name ("run pie test" -> pytest, "pull up spot if eye" -> Spotify,
   "gogle dot com" -> google.com; nlu/normalize.py sound_alike_terms; one word only when it isn't an English word;

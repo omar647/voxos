@@ -1707,6 +1707,11 @@ class SimBackend:
     def _sh_hostname(self, args, stdin, ctx):
         return 0, "sim-mac\n", ""
 
+    def _sh_sw_vers(self, args, stdin, ctx):
+        if "-productVersion" in args:
+            return 0, "26.0\n", ""
+        return 0, "ProductName:\t\tmacOS\nProductVersion:\t\t26.0\nBuildVersion:\t\t25A354\n", ""
+
     def _sh_uname(self, args, stdin, ctx):
         return 0, ("Darwin sim-mac 25.0.0 Darwin Kernel arm64\n" if "-a" in args else "Darwin\n"), ""
 

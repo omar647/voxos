@@ -29,7 +29,7 @@ from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, for
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.terminal import known_folder, terminal_steps
-from voxos.agent.literal import click_steps, field_steps, literal_steps, play_on_site_steps
+from voxos.agent.literal import click_steps, field_steps, literal_steps, play_on_site_steps, system_fact_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -1938,6 +1938,9 @@ class Agent:
             added = None
         if added is not None:
             return added
+        fact = system_fact_steps(text)
+        if fact is not None:
+            return fact                 # "whats my username on this thing": whoami, and what it printed
         if _EMPTY_TRASH.match(text.strip()):
             # Finder's own Empty Trash (confirmed: it can't be undone)
             return [Action("applescript", {"script": 'tell application "Finder" to empty trash'}, why=text.strip())]

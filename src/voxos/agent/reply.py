@@ -222,9 +222,22 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     return _couldnt(steps) + _join(ok) + tail + seen
 
 
+def _printed(s: StepResult) -> str | None:
+    """A command that printed one short line, said with it: 'ran whoami: omar'. None otherwise."""
+    out = s.output if isinstance(s.output, dict) else {}
+    lines = [x for x in str(out.get("stdout") or "").splitlines() if x.strip()]
+    if out.get("exit_code") != 0 or str(out.get("stderr") or "").strip() or len(lines) != 1 or len(lines[0]) > 80:
+        return None
+    if out.get("note"):
+        return None                                # flagged as instructions: not read out
+    return f"ran {(s.action.args or {}).get('command')}: {lines[0].strip()}"
+
+
 def _found(s: StepResult) -> str | None:
     """What a search found, said: 'found budget.xlsx', 'found 3 files: a.pdf, b.pdf and c.pdf', 'didn't find
     anything called tax return'. None for other steps."""
+    if s.action.tool == "run_shell":
+        return _printed(s)
     if s.action.tool != "find_files":
         return None
     q = (s.action.args or {}).get("query")
