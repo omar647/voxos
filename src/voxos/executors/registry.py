@@ -618,7 +618,10 @@ class ToolRegistry:
                   and (not pages or any(n.path.startswith(p + "/") for p in pages))]
         if not inputs:
             raise BackendError(f"no form fields in {app}")
-        values = match_fields(fields, [n.label for n in inputs])
+        from voxos.executors.forms import button_verbs
+        buttons = [n.label for n in nodes if n.role == "button" and n.label and pages and
+                   any((n.path or "").startswith(p + "/") for p in pages)]   # a web form's own buttons only
+        values = match_fields(fields, [n.label for n in inputs], button_verbs(buttons))
         if not values:
             raise BackendError(f"fill_form: the words name none of the fields in {app} ("
                                + ", ".join(repr(n.label) for n in inputs[:8]) + ")")

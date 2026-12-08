@@ -528,6 +528,7 @@ def test_a_replan_that_carries_on_in_the_page_opened_is_not_read_back(monkeypatc
     the LLM's plan is what runs.)"""
     import voxos.agent.loop as loop
     monkeypatch.setattr(loop, "web_form_steps", lambda *a, **k: None)
+    monkeypatch.setattr(loop, "page_and_rest", lambda *a, **k: None)
     llm = ScriptedPlanner("ollama", plans=[[A("open_url", url="example.com/signup"), A("read_ui", app="Safari")]],
                           replans=[[A("set_field", app="Safari", path="Name", value="Jane Doe"),
                                     A("set_field", app="Safari", path="Email", value="jane@example.com"),

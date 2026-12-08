@@ -191,7 +191,7 @@ _FORM_THEN_SUBMIT = re.compile(r"[\s,]*(?:\band\s+|\bthen\s+|\band\s+then\s+)*(?
                                r"place\s+the\s+order|register\s+me)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
 
 
-def web_form_steps(text: str, page_labels=None) -> list[Action] | None:
+def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Action] | None:
     """The steps for a web form request (see above), or None. page_labels() gives the field labels of the page
     in front (a browser), [] if there is none; with no address said, the request is for that page's form."""
     t = (text or "").strip()
@@ -218,23 +218,93 @@ def web_form_steps(text: str, page_labels=None) -> list[Action] | None:
                  Action("wait", {"seconds": 2.0}, why="let the page load"),
                  Action("fill_form", {"fields": fields}, why=why)]
     elif not urls and page_labels is not None:
-        if not re.search(r"\b(?:fill|put|enter|change|set|name|email|sign|submit|send|register|rsvp|guests?|card|"
-                         r"message|i'm|i am)\b|@", rest, re.I):
-            return None
         labels = page_labels() or []
         if not labels:
             return None
-        from voxos.executors.forms import match_fields
-        if not match_fields(rest, labels):
+        from voxos.executors.forms import _label_re, button_verbs, match_fields, said_actions
+        verbs = button_verbs(page_buttons() if page_buttons is not None else [])
+        got = match_fields(rest, labels, verbs)
+        if not got:
             return None
-        fields = rest
-        steps = [Action("fill_form", {"fields": fields}, why=why)]
+        # the words are about this form: a fill verb, a value only a form takes, or one of the form's own labels
+        if not (re.search(r"\b(?:fill|put|enter|type|change|set|make|use|name|email|sign|submit|send|register|rsvp|"
+                          r"guests?|card|message|i'm|i am|my|book|reserve|order|apply|join|subscribe|request|file)\b|"
+                          r"@|\d", rest, re.I) or
+                any(re.search(_label_re(lab), rest, re.I) for lab in got)):
+            return None
+        steps = [Action("fill_form", {"fields": rest}, why=why)]
+        submit, held = said_actions(t, verbs)
+        if submit and not hold and not held:
+            steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
+        return steps
     else:
         return None
     submit = _FORM_SUBMIT.search(rest) or _FORM_THEN_SUBMIT.search(rest)
     if submit and not hold:
         steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
     return steps
+
+
+# "go to clinic.com/appointment and request an appointment for Sam Ortiz on tuesday", "on survey.io/q fill in age
+# 34 and city Denver", "subscribe kai@mail.com to the newsletter on news.site.com": the page first, as said, then the
+# rest of the words for the page that is then in front (its form, by the form's own labels).
+_PAGE_NAV = re.compile(r"(?:\b(?:(?:go|head|navigate|hop|jump)\s+(?:over\s+)?to|open(?:\s+up)?|visit|pull\s+up|load|"
+                       r"bring\s+up|on|at|in|from|to|via|using|through)\s+)?(?:the\s+(?:page|site|website|form)\s+)?"
+                       r"(?<![@\w.])(?P<url>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/[^\s,:;]*)?)(?![@\w])"
+                       r"(?:\s+(?:page|site|website|form))?", re.I)
+_PAGE_REST = re.compile(r"\b(?:fill|put|enter|type|sign|submit|send|register|rsvp|book|reserve|enroll|subscribe|join|"
+                        r"apply|order|request|file|check\s*out|ticket|form|contact|my\s+name|i'm|i\s+am|name|email|"
+                        r"phone|address|message|subject|comments?|guests?|code|ship|buy|leave)\b|@|\d", re.I)
+
+
+def page_and_rest(text: str) -> tuple[str, str] | None:
+    """('open <page>', the rest of the words) when a request names one web page and says, besides opening it,
+    something to fill in or send there; None otherwise."""
+    t = (text or "").strip()
+    if not t or "\n" in t:
+        return None
+    urls = [m for m in _PAGE_NAV.finditer(t) if "@" not in m.group("url") and
+            not re.fullmatch(r"[\w-]+\.(?:txt|md|pdf|docx?|csv|py|js|json|png|jpe?g|key|pages|xlsx?)", m.group("url"), re.I)]
+    if len(urls) > 1:
+        # "apply on careers.co/apply as Tim Ng, linkedin.com/in/timng": the page is the one said as a place to go
+        urls = [m for m in urls if m.start("url") != m.start()] or urls
+    if len(urls) != 1 or "/" not in urls[0].group("url") and not re.search(r"\.(?:com|org|net|io|co|dev|app|us|fr|de|"
+                                                                            r"uk|me|ai|edu|gov)\b", urls[0].group("url")):
+        return None
+    m = urls[0]
+    if m.start() != 0 and m.start("url") == m.start():
+        return None                      # "type github.com and press return": the address is typed, not a page opened
+    rest = (t[:m.start()] + " " + t[m.end():]).strip()
+    rest = re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"\s{2,}", " ", rest))
+    rest = re.sub(r"^(?:(?:and|then|so|,|please|can\s+you|could\s+you)\s*)+", "", rest, flags=re.I).strip(" ,.:;")
+    rest = re.sub(r"(?:\s*,?\s*\b(?:and|then|there|on|at|to|in))+$", "", rest, flags=re.I).strip(" ,.:;")
+    if len(_words_of(rest)) < 2 or not _PAGE_REST.search(rest):
+        return None
+    return "open " + m.group("url"), rest
+
+
+def _words_of(s: str) -> list[str]:
+    return re.findall(r"[\w@.'-]+", s or "")
+
+
+# "ok send", "submit", "send it off", "book it" with a filled-in form in front: Return in the form
+def submit_steps(text: str, page_values, page_buttons=None) -> list[Action] | None:
+    t = (text or "").strip().rstrip(".!")
+    if not t or len(t.split()) > 6:
+        return None
+    from voxos.executors.forms import _action_re, button_verbs, said_actions
+    verbs = button_verbs(page_buttons() if page_buttons is not None else [])
+    padded = " " + t + " "
+    m = _action_re(verbs).match(padded)
+    if not m or padded[m.end():].strip(" ,.!"):
+        return None
+    submit, hold = said_actions(t, verbs)
+    if not submit or hold:
+        return None
+    values = page_values() or {}
+    if not any(str(v or "").strip() for v in values.values()):
+        return None
+    return [Action("press_keys", {"keys": "return"}, why=t)]
 
 
 # "reply saying sounds good and send it" with Mail in use: Reply, the body, and Send only if it was said

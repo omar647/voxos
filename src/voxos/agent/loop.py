@@ -22,7 +22,8 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, same_message, several_messages, split_message, trailing_request
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, reply_steps, split_compose,
+from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
+                                 split_compose, submit_steps,
                                  web_form_steps)
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
@@ -439,13 +440,16 @@ class Agent:
             played = self._play(tr, text, t0, timings)
             if played is not None:
                 return played
-        if text:
+        # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
+        # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
+        forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
+        if text and forced is None:
             who = self._pronoun_recipient(text)
             if who is False:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             if who:
                 text = who
-        if text and self.ask is not None:
+        if text and forced is None and self.ask is not None:
             m = _NO_LEVEL.match(text.strip())
             if m:
                 # "set the volume": to what? One question, then the request with the answer in it
@@ -461,7 +465,7 @@ class Agent:
                 text = f"set the {noun} to {level}"
         if text:
             text = self._correct_last(text)
-        if text:
+        if text and forced is None:
             same = same_message(text, getattr(self.context, "last_message", None), self._contacts())
             if same is not None:
                 # "send the same to alex", "tell dad too", "and priya": the last message, to them
@@ -481,7 +485,7 @@ class Agent:
                 return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                                     [s for r in results for s in r.steps], reply, all(r.success for r in results),
                                     t0, timings)
-        found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text else None
+        found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text and forced is None else None
         if found is None and text:
             fixed = apply_correction(text)
             if fixed != text:
@@ -506,10 +510,10 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
-        mailed = self._email_note(tr, text, t0, token) if text else None
+        mailed = self._email_note(tr, text, t0, token) if text and forced is None else None
         if mailed is not None:
             return mailed
-        parts = split_compose(text) if text else None
+        parts = split_compose(text) if text and forced is None else None
         if parts is not None:
             # "open mail, write a new message to bob ... and the body see you at noon, then go to maps": the email
             # field by field (agent/compose.py), and what comes before and after it on its own, in order
@@ -518,7 +522,7 @@ class Agent:
             return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                                 [s for r in results for s in r.steps], reply, all(r.success for r in results),
                                 t0, timings)
-        literal = self._literal(text) if text else None
+        literal = forced or (self._literal(text) if text else None)
         pieces = self._literal_chain(text) if text and literal is None else None
         if pieces is not None:
             # "open the lunch email in mail, reply saying sounds good and send it, then open calendar": parts that
@@ -535,6 +539,19 @@ class Agent:
             return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                                 [s for r in results for s in r.steps], reply, all(r.success for r in results),
                                 t0, timings)
+        staged = page_and_rest(text) if text and literal is None and pieces is None else None
+        if staged is not None:
+            # "go to clinic.com/appointment and request an appointment for Sam Ortiz on tuesday": the page as said,
+            # then the rest for the page that is in front, read the way it is (its form by its own labels)
+            first = self._run(tr, staged[0], t0, token)
+            for s in first.steps:
+                self.context.observe_step(s)
+            if not first.success or token.cancelled:
+                return self._finish(tr, first.router, first.plans, first.steps, first.spoken_reply, False, t0, timings)
+            second = self._run(tr, staged[1], t0, token)
+            reply = " ".join(r for r in (first.spoken_reply, second.spoken_reply) if r)
+            return self._finish(tr, second.router, first.plans + second.plans, first.steps + second.steps, reply,
+                                first.success and second.success, t0, timings)
         router: RouterResult | None = None
         text = folder_in_terminal(text) if text else text
         if self.router is not None and text and literal is None:
@@ -1621,7 +1638,8 @@ class Agent:
                     Action("type_text", {"text": cmd}, why=text.strip()),
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
-               web_form_steps(text, self._page_labels) or
+               web_form_steps(text, self._page_labels, self._page_buttons) or
+               submit_steps(text, self._page_values, self._page_buttons) or
                email_steps(text) or reply_steps(text, mail) or self._mail_steps(text) or settings_steps(text) or
                sound_steps(text, self.context))
         if nav is not None:
@@ -1656,6 +1674,10 @@ class Agent:
 
     def _page_labels(self) -> list[str]:
         """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
+        return list(self._page_values())
+
+    def _page_buttons(self) -> list[str]:
+        """The labels of the buttons on the web page in front."""
         b = getattr(self.registry, "backend", None)
         try:
             front = b.frontmost_app() if b is not None else None
@@ -1665,8 +1687,23 @@ class Agent:
         except Exception:
             return []
         pages = [n.path for n in nodes if n.role == "web_area" and n.path]
-        return [n.label for n in nodes if n.label and n.role in ("text_field", "text_area", "combo_box")
+        return [n.label for n in nodes if n.label and n.role == "button"
                 and pages and any((n.path or "").startswith(p + "/") for p in pages)]
+
+    def _page_values(self) -> dict[str, str]:
+        """{label: value} of the text fields on the web page in front ({} when a browser isn't in front)."""
+        b = getattr(self.registry, "backend", None)
+        try:
+            front = b.frontmost_app() if b is not None else None
+            if front not in self._BROWSERS:
+                return {}
+            nodes = list(b.ui_tree(front, 30).walk())
+        except Exception:
+            return {}
+        pages = [n.path for n in nodes if n.role == "web_area" and n.path]
+        return {n.label: str(n.value or "") for n in nodes if n.label and n.role in ("text_field", "text_area",
+                                                                                     "combo_box")
+                and pages and any((n.path or "").startswith(p + "/") for p in pages)}
 
     def _tabs_but(self, keep: str) -> list[str] | None:
         """'close everything except youtube': the open tabs other than the one kept (by their addresses), or None
