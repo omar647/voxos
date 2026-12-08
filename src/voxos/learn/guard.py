@@ -20,8 +20,11 @@ from dataclasses import dataclass, field
 from voxos.core.types import Action, StepResult
 
 READ_ONLY_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "screenshot", "say", "done", "wait", "ask_user",
-                             "open_app", "focus_app", "notify"})
-OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_shell", "applescript", "ask_user"})
+                             "open_app", "focus_app", "notify", "show_email"})
+# Tools whose output carries text someone else wrote (the screen, a shell, an email's sender and subject, a page's
+# title): all of it is untrusted, the same way.
+OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_shell", "applescript", "ask_user",
+                             "show_email", "switch_tab", "close_tab"})
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?: what| on)?|look at|tell me|show me what|"
@@ -31,7 +34,7 @@ _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)
                    r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip)\b",
                    re.I)
 _DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|\+?\d[\d -]{2,}\d|"
-                       r"\b[a-z0-9-]+\.(?:com|net|org|io|example|sh|ru|xyz|co)\b)", re.I)
+                       r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63}\b)", re.I)   # any host name, whatever its top-level domain
 _WORDS = re.compile(r"[a-z0-9']+")
 
 

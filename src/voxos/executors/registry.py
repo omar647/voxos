@@ -853,7 +853,10 @@ class ToolRegistry:
         self._need("show_email")(str(hits[0]["id"]))
         self._turn_app = "Mail"
         m = hits[0]
-        return f"showing {str(m.get('subject') or '(no subject)').strip()} from {sender_name(m.get('from', ''))} in Mail"
+        # the sender and the subject are someone else's words: untrusted, flagged like screen text
+        subject, sender = str(m.get("subject") or "(no subject)").strip(), sender_name(m.get("from", ""))
+        note = self._flag(f"{sender}\n{subject}", "an email")
+        return _neutralize(f"showing {subject} from {sender} in Mail") + ("\n" + note if note else "")
 
     def _t_send_message(self, to: str, text: str) -> str:
         if not str(text or "").strip():
