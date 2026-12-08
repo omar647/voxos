@@ -206,7 +206,7 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     # user said no to sending it.
     if error and not steps:
         return f"Sorry, I couldn't do that. {error}".strip()
-    ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [describe(s.action)] if d])
+    ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [_found(s) or describe(s.action)] if d])
     skipped = [s for s in steps if s.skipped]
     last_real = next((s for s in reversed(steps) if s.action.tool not in _SILENT), None)
     tail = _skipped_tail(skipped) if skipped else ""
@@ -220,6 +220,26 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
         return (("Okay," + tail) if skipped else "Okay.") if not error else f"Sorry, {error}"
     seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
     return _couldnt(steps) + _join(ok) + tail + seen
+
+
+def _found(s: StepResult) -> str | None:
+    """What a search found, said: 'found budget.xlsx', 'found 3 files: a.pdf, b.pdf and c.pdf', 'didn't find
+    anything called tax return'. None for other steps."""
+    if s.action.tool != "find_files":
+        return None
+    q = (s.action.args or {}).get("query")
+    out = s.output
+    if isinstance(out, str) and out.lower().startswith("no file"):
+        return f"didn't find anything called {q}"
+    if isinstance(out, (list, tuple)) and out:
+        import os
+        names = [os.path.basename(str(p).rstrip("/")) for p in out]
+        if len(names) == 1:
+            return f"found {names[0]}"
+        if len(names) <= 4:
+            return f"found {len(names)}: " + ", ".join(names[:-1]) + " and " + names[-1]
+        return f"found {len(names)} matches for {q}"
+    return None
 
 
 def _couldnt(steps: list[StepResult]) -> str:

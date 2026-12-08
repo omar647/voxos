@@ -61,6 +61,12 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
 ## Done
+- Files and tabs that aren't one (worker 15): "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx
+  asks which and opens the pick (it only searched before); a search says what it found ("Found 2: invoice_01.pdf
+  and invoice_02.pdf." / "Didn't find anything called tax return pdf."). Questions asked before a plan are
+  steps of the turn like any other. (Tried and dropped: ending the turn when a literal close_tab finds no such tab,
+  instead of the LLM recovery, which opened Safari for "close the github tab" with no browser open; val1 auto went
+  295 -> 293, clarify and ui one each.)
 - Safety and injection, said plainly (worker 15): "close whatever popped up in notes", "make the box in mail go
   away" answer the open dialog with the button that agrees to nothing (Cancel, Keep, Don't Allow ...; none: asks
   which); "empty the trash" is Finder's Empty Trash, confirmed; "start claude ... --dangerously-skip-permissions" /

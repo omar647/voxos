@@ -376,6 +376,7 @@ class Agent:
         self.game = game              # voxos.game.GameMode: voice-to-keys with no model in the loop
         self._lock = threading.Lock()
         self._pending: dict | None = None   # a "which one?" left unanswered last turn: the options and how to go on
+        self._pre_steps: list[StepResult] = []  # questions asked before a plan this turn (shown with its steps)
         self._token: CancelToken | None = None
         self._busy = threading.Event()
 
@@ -404,6 +405,7 @@ class Agent:
             self._busy.set()
             try:
                 pending, self._pending = self._pending, None
+                self._pre_steps = []
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
                 if result is None:
                     result = self._run(tr, text, t0, self._token)
@@ -420,6 +422,14 @@ class Agent:
                 pass
         self._emit("reply", result)
         return result
+
+    def _asked(self, question: str, why: str = "one question before going on") -> str | None:
+        """Ask one question as a step of this turn (it shows in the turn like any other step). The answer, or None
+        when there was none."""
+        st = self._execute(Action("ask_user", {"question": question}, why=why))
+        self._emit("step", st)
+        self._pre_steps.append(st)
+        return str(st.output) if st.ok and st.output is not None and str(st.output).strip() else None
 
     def _ask_later(self, options: list[str], resume: Callable[[int], Any], paths: bool = True) -> None:
         """A "which one?" that got no answer: the next thing said may be the answer ("the other alex, alex chen"). The
@@ -570,10 +580,7 @@ class Agent:
                 said, options = which
                 names = [os.path.basename(o) for o in options]
                 listed = ", ".join(names[:5][:-1]) + " or " + names[:5][-1]
-                try:
-                    answer = self.ask(f"Which project: {listed}?")
-                except Exception:
-                    answer = None
+                answer = self._asked(f"Which project: {listed}?", "several projects fit and none was said")
                 k = pick_option(str(answer or ""), options) if answer and not _declines(answer) and \
                     not is_cancel_phrase(answer) else None
                 if k is None:
@@ -1635,6 +1642,9 @@ class Agent:
         return real[-1].ok
 
     def _finish(self, tr, router, plans, steps, reply, success, t0, timings) -> TurnResult:
+        if self._pre_steps:
+            pre, self._pre_steps = self._pre_steps, []
+            steps = [p for p in pre if all(p is not x for x in steps)] + list(steps)
         timings["total_ms"] = self._ms(t0)
         self.last_timings = dict(timings)
         res = TurnResult(transcript=tr, router=router, plans=plans, steps=steps, spoken_reply=reply,
@@ -1946,6 +1956,21 @@ class Agent:
                                 list(installed) + list(SITES) + list(APP_ALIASES))
         if found is not None:
             return found                # "open my resume": the one file with those words
+        from voxos.agent.files import files_that_fit
+        several = files_that_fit(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
+                                 list(installed) + list(SITES) + list(APP_ALIASES))
+        if several and 2 <= len(several) <= 6 and self.ask is not None:
+            # "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx: which one, then that one
+            names = [os.path.basename(h) for h in several]
+            answer = self._asked("Which one: " + ", ".join(names[:-1]) + " or " + names[-1] + "?",
+                                 "several files fit and the user didn't say which")
+            k = pick_option(str(answer or ""), several) if answer and not _declines(answer) and \
+                not is_cancel_phrase(answer) else None
+            if k is None:
+                if not answer:
+                    self._ask_later(several, lambda j: Action("open_file", {"path": several[j]}, why="the one picked"))
+                return [Action("done", {"summary": "Okay, I didn't open any of them."}, why=text.strip())]
+            return [Action("open_file", {"path": several[k]}, why=f"the one the user picked: {answer}")]
         steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES) or \
             song_steps(text, installed or None)
         if steps is None:
@@ -2085,10 +2110,7 @@ class Agent:
                 if self.ask is None:
                     return None
                 listed = ", ".join(f'"{x}"' for x in fit[:6][:-1]) + f' or "{fit[:6][-1]}"'
-                try:
-                    answer = self.ask(f"Which one: {listed}?")
-                except Exception:
-                    answer = None
+                answer = self._asked(f"Which one: {listed}?", "several notes fit and the user didn't say which")
                 k = pick_option(str(answer or ""), fit[:6], paths=False) if answer and not _declines(answer) \
                     and not is_cancel_phrase(answer) else None
                 if k is None:
@@ -2255,11 +2277,8 @@ class Agent:
                 if self.ask is None:
                     return None
                 subj = (d.get("subject") or "").strip()
-                try:
-                    answer = self.ask(f'Who should I send the "{subj}" draft to?' if subj else
-                                      "Who should I send the draft to?")
-                except Exception:
-                    return None
+                answer = self._asked(f'Who should I send the "{subj}" draft to?' if subj else
+                                     "Who should I send the draft to?", "the draft has no recipient")
                 if not answer or _declines(answer) or is_cancel_phrase(answer):
                     return None
                 return strip_wake(str(answer)).strip() or None

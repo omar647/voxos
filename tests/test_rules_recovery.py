@@ -311,3 +311,14 @@ def test_run_the_tests_asks_which_project_and_isnt_a_command():
     agent.handle("run the tests")
     assert asked == ["Which project: website or voxos?"]
     assert b.snapshot()["shell_history"] == []          # never a command called "tests"
+
+
+def test_open_one_of_several_files_asks_which():
+    b = SimBackend({"files": {"/Users/user/Documents/budget-2025.xlsx": "a",
+                              "/Users/user/Documents/budget-2026.xlsx": "b"}})
+    asked = []
+    agent = Agent(router=cli.make_router(), planners={"rules": RulePlanner(folders=[])}, mode="rules",
+                  registry=cli.make_registry(b, "normal"), ask=lambda q: asked.append(q) or "the 2025 one")
+    agent.handle("open my budget spreadsheet")
+    assert asked == ["Which one: budget-2025.xlsx or budget-2026.xlsx?"]
+    assert b.snapshot()["opened"] == ["/Users/user/Documents/budget-2025.xlsx"]

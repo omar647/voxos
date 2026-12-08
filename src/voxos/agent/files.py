@@ -41,6 +41,15 @@ def _tok(s: str) -> str:
 
 def file_open_steps(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = ()) -> \
         list[Action] | None:
+    hits = files_that_fit(text, find, not_files)
+    if hits is None or len(hits) != 1:
+        return None
+    return [Action("open_file", {"path": hits[0]}, why=(text or "").strip())]
+
+
+def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = ()) -> \
+        list[str] | None:
+    """The files 'open my resume' / 'open the budget spreadsheet' can mean (sorted), or None when it isn't that."""
     m = _OPEN.match((text or "").strip())
     if not m or find is None:
         return None
@@ -92,7 +101,4 @@ def file_open_steps(text: str, find: Callable[[str], Iterable[str]] | None, not_
         stem, ext = name.rsplit(".", 1)
         hits = [p for p in pool if os.path.basename(p).lower().endswith("." + ext) and
                 _tok(os.path.basename(p)).startswith(_tok(stem))]
-    hits = sorted(set(hits))
-    if len(hits) != 1:
-        return None
-    return [Action("open_file", {"path": hits[0]}, why=(text or "").strip())]
+    return sorted(set(hits))
