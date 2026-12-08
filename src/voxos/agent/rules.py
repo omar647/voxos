@@ -58,6 +58,8 @@ SITES = {
     "wikipedia": "https://www.wikipedia.org", "amazon": "https://www.amazon.com", "linkedin": "https://www.linkedin.com",
     "chatgpt": "https://chatgpt.com", "chat gpt": "https://chatgpt.com", "perplexity": "https://www.perplexity.ai",
     "gemini": "https://gemini.google.com", "claude": "https://claude.ai", "claude.ai": "https://claude.ai",
+    "apple": "https://www.apple.com", "python docs": "https://docs.python.org/3/",
+    "the python docs": "https://docs.python.org/3/", "google maps": "https://www.google.com/maps",
 }
 # a site's own search, for "open youtube and search for X" / "search amazon for X" (said literally: on that site)
 SITE_SEARCH = {
@@ -463,6 +465,13 @@ class RulePlanner:
                     r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|next|previous)\s+one\b", c.text, re.I) \
                     and not re.search(r"\b(?:quit|exit)\b", c.text, re.I):
                 raise Escalate("one of several things to close, not an app to quit")
+            said = re.sub(r"^(?:the|my)\s+|\s+(?:one|tab|site|page|website)$", "", (c.slot("app") or "").strip().lower())
+            if said in SITES and said not in APP_ALIASES and not re.search(r"\b(?:quit|exit|kill)\b", c.text, re.I) \
+                    and canonical_app(said, self.installed).lower() not in {a.lower() for a in (self.installed or [])}:
+                # "close youtube", "close the youtube one": a website is a tab, not an app to quit
+                from urllib.parse import urlparse
+                host = urlparse(SITES[said]).netloc.removeprefix("www.")
+                return [A("close_tab", query=host)]
             return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
         if i == "open_url":
             urls = [sp.value for sp in c.slots if sp.label == "url"]
@@ -737,3 +746,50 @@ class RulePlanner:
         if required:
             raise Escalate("no folder")
         return None
+
+
+_LIST_LEAD = r"^(?:(?:please|can you|could you|uh|um|so|now|ok(?:ay)?|and|then|also)[\s,]+)*"
+_OPEN_SITES = re.compile(_LIST_LEAD + r"(?:open(?:\s+up)?|pull\s+up|bring\s+up|load|go\s+to)\s+(?P<items>.+?)"
+                         r"(?:\s+(?:in|as)\s+(?:separate|different|new|their\s+own|(?:a\s+)?few)\s+tabs|"
+                         r"\s+each\s+in\s+(?:a\s+)?(?:new|its\s+own)\s+tab)?\s*[.!]*$", re.I)
+_CLOSE_SITES = re.compile(_LIST_LEAD + r"close\s+(?P<items>.+?)(?:\s+tabs?)?(?:\s+too)?\s*[.!]*$", re.I)
+_DOMAIN = re.compile(r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?$", re.I)
+
+
+def _site_url(item: str) -> str | None:
+    w = item.strip().strip(".,").lower()
+    w = re.sub(r"\s+(?:website|site|page|one|tab)$", "", w)
+    for k in (w, re.sub(r"^(?:the|my)\s+", "", w)):
+        if k in SITES:
+            return SITES[k]
+    if _DOMAIN.match(w) and not re.search(r"\.(?:pdf|docx?|txt|md|xlsx|csv|png|jpe?g|py|json)$", w):
+        return w if w.startswith("http") else "https://" + w
+    return None
+
+
+def site_list_steps(text: str, installed=None) -> list[Action] | None:
+    """'open youtube, github and the python docs', 'pull up github, apple and hacker news': two or more websites,
+    each in its own tab. 'close youtube and apple': those tabs. Every item has to be a known site or a web address
+    (an app among them, or a word that is neither, leaves it to the planners)."""
+    t = (text or "").strip()
+    apps = {a.lower() for a in (installed or [])} | set(APP_ALIASES)
+    for pat, closing in ((_OPEN_SITES, False), (_CLOSE_SITES, True)):
+        m = pat.match(t)
+        if not m:
+            continue
+        items = [x for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", m.group("items")) if x.strip()]
+        if len(items) < (1 if closing else 2):
+            return None
+        urls = []
+        for x in items:
+            bare = re.sub(r"^(?:the|my)\s+|\s+(?:website|site|page|one|tab)$", "", x.strip().lower())
+            u = _site_url(x)
+            if u is None or bare in apps:
+                return None
+            urls.append(u)
+        if closing:
+            from urllib.parse import urlparse
+            return [Action("close_tab", {"query": urlparse(u if "//" in u else "https://" + u).netloc.removeprefix("www.")},
+                           why=t) for u in urls]
+        return [Action("open_url", {"url": u}, why=t) for u in urls]
+    return None

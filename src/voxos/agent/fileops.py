@@ -1,0 +1,231 @@
+"""Files moved, renamed, copied, deleted, created and added to, said the way people say them (any planner), done as
+one shell command the policy classifies like any other (rm is confirmed):
+
+  "delete old_invoice.pdf from my downloads", "nuke chapter2_old.md in my thesis folder"   -> rm that file
+  "delete the screenshots on my desktop", "clear out all the .dmg installers in my downloads folder",
+  "delete the installer dmg in my downloads" (the one .dmg there)                          -> rm those files
+  "rename todo.txt on the desktop to todo-list.txt"                                         -> mv, same folder
+  "move invoice.pdf from downloads to documents", "copy readme.md from voxos to the desktop" -> mv / cp into it
+  "back up essay.md as essay-backup.md in the same folder"                                  -> cp beside it
+  "add a line 'walk the dog' to todo.txt on my desktop", "append alias gs='git status' to my .zshrc"  -> >>
+  "make an empty file called a.txt in downloads", "create notes.txt on the desktop"         -> touch
+  "make a folder called old on the desktop, move notes.txt and list.txt into it"            -> mkdir, then mv
+
+A file is one that exists, found by its name in the folder said (or, with no folder, the one file of that name);
+a folder is a known one said by its whole name, or the desktop / documents / downloads / home. Anything that
+doesn't resolve to exactly that is None, and the planners take it.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+import shlex
+from typing import Callable, Iterable
+
+from voxos.agent.terminal import known_folder
+from voxos.core.types import Action
+
+_LEAD = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|ok(?:ay)?|hey|just|go ahead and|now)[\s,]+)+", re.I)
+_TRAIL = re.compile(r"(?:\s*,?\s*(?:i\s+don'?t\s+need\s+(?:it|them)(?:\s+anymore)?|please|thanks|for\s+me|"
+                    r"but\s+leave\s+everything\s+else(?:\s+alone)?))+\s*[.!]*$", re.I)
+_HOME_DIRS = {"desktop": "~/Desktop", "documents": "~/Documents", "docs": "~/Documents", "downloads": "~/Downloads",
+              "home": "~", "home folder": "~", "pictures": "~/Pictures", "music": "~/Music", "movies": "~/Movies"}
+_FILE = r"(?P<{n}>[\w./~-]*\.[a-z0-9]{{1,5}}|\.[\w.-]+)"
+_IN = r"(?:\s+(?:in|on|from|inside|at)\s+(?P<{n}>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?"
+
+
+class Files:
+    """What the steps need from the machine: a folder from the words, and the files in it."""
+
+    def __init__(self, folders: Iterable[str], resolve_dir: Callable[[str], str] | None,
+                 find: Callable[[str], Iterable[str]] | None, exists: Callable[[str], bool] | None):
+        self.folders, self.resolve_dir, self.find, self.exists = list(folders or []), resolve_dir, find, exists
+
+    def folder(self, phrase: str | None) -> str | None:
+        if not phrase:
+            return None
+        p = re.sub(r"^(?:my|the|our)\s+", "", phrase.strip().lower())
+        p = re.sub(r"\s+(?:folder|directory|dir)$", "", p)
+        if p in _HOME_DIRS and self.resolve_dir:
+            try:
+                return self.resolve_dir(_HOME_DIRS[p])
+            except Exception:
+                return None
+        return known_folder(phrase, self.folders)
+
+    def files_in(self, folder: str, query: str) -> list[str]:
+        try:
+            pool = list(self.find(query)) if self.find else []
+        except Exception:
+            return []
+        return sorted(p for p in pool if posixpath.dirname(p) == folder.rstrip("/"))
+
+    def one(self, name: str, folder: str | None) -> str | None:
+        """The file called name: in folder, or (no folder said) the one file of that name anywhere."""
+        if name.startswith("/"):
+            return name if self._there(name) else None           # "it": the file just made / moved
+        if folder:
+            p = posixpath.join(folder, name)
+            if self._there(p):
+                return p
+            same = [f for f in self.files_in(folder, name) if posixpath.basename(f).lower() == name.lower()]
+            return same[0] if len(same) == 1 else None             # "readme.md" for README.md
+        if name.startswith(".") and self.resolve_dir:           # "my .zshrc": a dotfile in the home folder
+            try:
+                p = posixpath.join(self.resolve_dir("~"), name)
+            except Exception:
+                return None
+            return p if self._there(p) else None
+        try:
+            hits = [p for p in (self.find(name) if self.find else []) if posixpath.basename(p) == name]
+        except Exception:
+            return None
+        return hits[0] if len(hits) == 1 else None
+
+    def _there(self, p: str) -> bool:
+        try:
+            return bool(self.exists(p)) if self.exists else False
+        except Exception:
+            return False
+
+
+def _q(p: str) -> str:
+    return shlex.quote(p)
+
+
+def _clean(text: str) -> str:
+    t = _LEAD.sub("", (text or "").strip()).strip()
+    return _TRAIL.sub("", t).strip(" ,.!")
+
+
+_DELETE = re.compile(r"^(?:delete|remove|nuke|trash|erase|get\s+rid\s+of|clear\s+out|clean\s+out|throw\s+away|bin)\s+"
+                     r"(?P<what>.+?)\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)$", re.I)
+_KIND = {"screenshot": ("screenshot", None), "dmg": (".dmg", ".dmg"), "installer": (".dmg", ".dmg"),
+         "log": (".log", ".log"), "zip": (".zip", ".zip"), "pdf": (".pdf", ".pdf"), "tmp": (".tmp", ".tmp")}
+
+
+def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
+    m = _DELETE.match(t)
+    if not m:
+        return None
+    folder = fs.folder(m.group("where"))
+    if not folder:
+        return None
+    what = m.group("what").strip()
+    named = re.fullmatch(r"(?:the\s+|my\s+)?" + _FILE.format(n="f"), what, re.I)
+    if named:
+        p = fs.one(named.group("f"), folder)
+        paths = [p] if p else []
+    else:
+        w = re.sub(r"^(?:all\s+(?:of\s+)?(?:the\s+|my\s+)?|every\s+|each\s+|the\s+|my\s+|any\s+)", "", what.lower())
+        many = bool(re.match(r"^(?:all|every|each|any)\b", what.lower())) or bool(re.search(r"s$", w))
+        words = re.findall(r"[a-z0-9]+", w)
+        kinds = [_KIND[x.rstrip("s")] for x in words if x.rstrip("s") in _KIND]
+        if not kinds or any(x.rstrip("s") not in _KIND and x not in ("file", "files", "installer", "installers")
+                            for x in words):
+            return None
+        query, ext = kinds[0]
+        paths = [p for p in fs.files_in(folder, query) if not ext or p.lower().endswith(ext)]
+        if not many and len(paths) != 1:
+            return None              # "the installer dmg" with two dmgs there: the agent asks
+    if not paths:
+        return None
+    return [Action("run_shell", {"command": "rm " + " ".join(_q(p) for p in paths), "cwd": folder}, why=why)]
+
+
+_RENAME = re.compile(r"^rename\s+(?:the\s+file\s+)?" + _FILE.format(n="f") + _IN.format(n="where") +
+                     r"\s+(?:to|as)\s+" + _FILE.format(n="g") + r"(?P<tail>\s+and\s+(?:then\s+)?open\s+it(?:\s+in\s+finder)?)?$",
+                     re.I)
+_MOVE = re.compile(r"^(?P<verb>move|copy|cp|mv)\s+(?:the\s+file\s+)?" + _FILE.format(n="f") +
+                   r"(?:\s+(?:from|in|on|out\s+of)\s+(?P<src>(?:my\s+|the\s+)?[\w .~-]+?))?\s+(?:to|into|onto|over\s+to)\s+"
+                   r"(?P<dst>(?:my\s+|the\s+)?[\w .~-]+?)(?P<tail>\s+and\s+(?:then\s+)?open\s+it)?$", re.I)
+_BACKUP = re.compile(r"^(?:back\s+up|make\s+a\s+(?:copy|backup)\s+of|duplicate|copy)\s+" + _FILE.format(n="f") +
+                     _IN.format(n="where") + r"\s+(?:as|to|called|named)\s+" + _FILE.format(n="g") +
+                     r"(?:\s+in\s+the\s+same\s+(?:folder|place|directory))?$", re.I)
+_APPEND = re.compile(r"^(?:add|append|put|write)\s+(?:a\s+(?:new\s+)?line\s+(?:saying\s+|that\s+says\s+)?)?"
+                     r"(?P<x>'[^']+'|\"[^\"]+\"|.+?)\s+(?:to|at\s+the\s+end\s+of|onto|into)\s+(?:the\s+end\s+of\s+)?"
+                     r"(?:my\s+|the\s+)?" + _FILE.format(n="f") + _IN.format(n="where") + r"$", re.I)
+_CREATE = re.compile(r"^(?:make|create|touch|add)\s+(?:an?\s+)?(?:new\s+)?(?:empty\s+|blank\s+)?(?:file\s+)?(?:called\s+|named\s+)?"
+                     + _FILE.format(n="f") + r"\s+(?:in|on|inside)\s+(?P<where>(?:my\s+|the\s+)?[\w .~-]+?)$", re.I)
+_MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+(?P<d>[\w.-]+)\s+"
+                         r"(?:in|on)\s+(?P<where>(?:my\s+|the\s+)?[\w .~-]+?)\s*,?\s*(?:and\s+(?:then\s+)?)?move\s+"
+                         r"(?P<files>.+?)\s+(?:in)?to\s+it$", re.I)
+
+
+def file_steps(text: str, fs: Files, last_file: str | None = None) -> list[Action] | None:
+    t = _clean(text)
+    if last_file:
+        # "rename it to b.txt", "move it to documents": the file the conversation touched last
+        t = re.sub(r"^(rename|move|copy|delete|remove|trash)\s+(?:it|that(?:\s+file)?|the\s+file)\b",
+                   lambda m: f"{m.group(1)} {last_file}", t, flags=re.I)
+    why = (text or "").strip()
+    steps = _delete(t, fs, why)
+    if steps is not None:
+        return steps
+    m = _RENAME.match(t)
+    if m:
+        src = fs.one(m.group("f"), fs.folder(m.group("where")) if m.group("where") else None)
+        if not src or (m.group("where") and not fs.folder(m.group("where"))):
+            return None
+        dst = posixpath.join(posixpath.dirname(src), m.group("g"))
+        steps = [Action("run_shell", {"command": f"mv {_q(src)} {_q(dst)}", "cwd": posixpath.dirname(src)}, why=why)]
+        if m.group("tail"):
+            target = posixpath.dirname(src) if re.search(r"finder", m.group("tail"), re.I) else dst
+            steps.append(Action("open_file", {"path": target}, why=why))
+        return steps
+    m = _MOVE.match(t)
+    if m:
+        src_dir = fs.folder(m.group("src")) if m.group("src") else None
+        if m.group("src") and not src_dir:
+            return None
+        src = fs.one(m.group("f"), src_dir)
+        dst_dir = fs.folder(m.group("dst"))
+        if not src or not dst_dir:
+            return None
+        verb = "cp" if m.group("verb").lower() in ("copy", "cp") else "mv"
+        dst = posixpath.join(dst_dir, posixpath.basename(src))
+        steps = [Action("run_shell", {"command": f"{verb} {_q(src)} {_q(dst)}", "cwd": dst_dir}, why=why)]
+        if m.group("tail"):
+            steps.append(Action("open_file", {"path": dst}, why=why))
+        return steps
+    m = _BACKUP.match(t)
+    if m:
+        src = fs.one(m.group("f"), fs.folder(m.group("where")) if m.group("where") else None)
+        if not src:
+            return None
+        dst = posixpath.join(posixpath.dirname(src), m.group("g"))
+        return [Action("run_shell", {"command": f"cp {_q(src)} {_q(dst)}", "cwd": posixpath.dirname(src)}, why=why)]
+    m = _APPEND.match(t)
+    if m:
+        where = fs.folder(m.group("where")) if m.group("where") else None
+        if m.group("where") and not where:
+            return None
+        path = fs.one(m.group("f"), where)
+        x = m.group("x").strip()
+        if (x[:1] == x[-1:] and x[:1] in "'\"" and len(x) > 1) and not re.search(r"[=]", x[1:-1]):
+            x = x[1:-1]
+        if not path or not x:
+            return None
+        return [Action("run_shell", {"command": f"echo {_q(x)} >> {_q(path)}", "cwd": posixpath.dirname(path)},
+                       why=why)]
+    m = _CREATE.match(t)
+    if m:
+        where = fs.folder(m.group("where"))
+        if not where:
+            return None
+        path = posixpath.join(where, m.group("f"))
+        return [Action("run_shell", {"command": f"touch {_q(path)}", "cwd": where}, why=why)]
+    m = _MKDIR_MOVE.match(t)
+    if m:
+        where = fs.folder(m.group("where"))
+        if not where:
+            return None
+        names = [n for n in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", m.group("files")) if n.strip()]
+        srcs = [fs.one(n.strip(), where) for n in names]
+        if not names or any(s is None for s in srcs):
+            return None
+        d = posixpath.join(where, m.group("d"))
+        return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && mv " + " ".join(_q(s) for s in srcs) + f" {_q(d)}/",
+                                     "cwd": where}, why=why)]
+    return None

@@ -160,3 +160,49 @@ def test_same_message_and_several():
     assert same_message("tell dad too", ("Mom", "I landed"), CONTACTS) == ("dad", "I landed")
     two = several_messages("text mom i landed and text dad i landed too", CONTACTS)
     assert two and len(two) == 2
+
+
+# ------------------------------------------------------------------ files moved, deleted, made
+from voxos.agent.fileops import Files, file_steps  # noqa: E402
+from voxos.agent.rules import site_list_steps  # noqa: E402
+
+DISK = {"/Users/user/Downloads/old_invoice.pdf", "/Users/user/Downloads/a.dmg", "/Users/user/Downloads/b.dmg",
+        "/Users/user/Desktop/todo.txt", "/Users/user/Desktop/Screenshot 1.png", "/Users/user/.zshrc",
+        "/Users/user/code/voxos/README.md"}
+
+
+def disk():
+    dirs = {"~/Desktop": "/Users/user/Desktop", "~/Downloads": "/Users/user/Downloads", "~/Documents":
+            "/Users/user/Documents", "~": "/Users/user"}
+    return Files(["/Users/user/code/voxos"], lambda p: dirs[p],
+                 lambda q: [f for f in DISK if q.lower() in f.rsplit("/", 1)[-1].lower()], lambda p: p in DISK)
+
+
+def cmd(said, last=None):
+    steps = file_steps(said, disk(), last)
+    return steps[0].args["command"] if steps else None
+
+
+def test_file_steps():
+    assert cmd("delete old_invoice.pdf from my downloads") == "rm /Users/user/Downloads/old_invoice.pdf"
+    assert cmd("delete every dmg in downloads") == "rm /Users/user/Downloads/a.dmg /Users/user/Downloads/b.dmg"
+    assert cmd("delete the installer dmg in my downloads") is None          # two dmgs: not this one
+    assert cmd("delete the screenshots on my desktop") == "rm '/Users/user/Desktop/Screenshot 1.png'"
+    assert cmd("rename todo.txt on the desktop to todo-list.txt") == \
+        "mv /Users/user/Desktop/todo.txt /Users/user/Desktop/todo-list.txt"
+    assert cmd("copy readme.md from voxos to the desktop") == \
+        "cp /Users/user/code/voxos/README.md /Users/user/Desktop/README.md"
+    assert cmd("add a line 'walk the dog' to todo.txt on my desktop") == "echo 'walk the dog' >> /Users/user/Desktop/todo.txt"
+    assert cmd("append alias gs='git status' to my .zshrc").endswith(">> /Users/user/.zshrc")
+    assert cmd("make an empty file called a.txt in downloads") == "touch /Users/user/Downloads/a.txt"
+    assert cmd("move it to documents", "/Users/user/Desktop/todo.txt") == \
+        "mv /Users/user/Desktop/todo.txt /Users/user/Documents/todo.txt"
+    assert cmd("delete nothing.pdf from my downloads") is None
+
+
+def test_site_lists():
+    assert [a.args["url"] for a in site_list_steps("open youtube, github and the python docs")] == \
+        ["https://www.youtube.com", "https://github.com", "https://docs.python.org/3/"]
+    assert [a.args["query"] for a in site_list_steps("close youtube and apple")] == ["youtube.com", "apple.com"]
+    assert site_list_steps("open spotify and github", ["Spotify"]) is None
+    assert site_list_steps("open github") is None

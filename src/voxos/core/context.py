@@ -187,6 +187,9 @@ class Context:
         elif t == "run_shell":
             if a.get("cwd"):
                 self.push("folder", a.get("cwd"))
+            made = re.fullmatch(r"(?:touch|mv|cp)\s+(?:'[^']+'|\S+\s+)*?(?P<p>'[^']+'|/\S+)", str(a.get("command") or "").strip())
+            if made:
+                self.push("file", made.group("p").strip("'"))   # "make a.txt in downloads" / "rename it to b.txt"
             listed = _ls_paths(str(a.get("command") or ""), a.get("cwd"), output)
             if listed:
                 self.last_list = listed

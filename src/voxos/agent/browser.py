@@ -46,6 +46,10 @@ _CLOSE = re.compile(
     rf"{_POS}\s+(?P<noun>tab|one)$|"
     r"^(?:close|shut|close out)\s+tab\s+(?P<num>\d|one|two|three|four|five|six|seven|eight|nine)$", re.I)
 _CLOSE_NAMED = re.compile(r"^(?:close|shut|get rid of|close out)\s+(?:the\s+|my\s+)?(?P<name>[\w .'-]+?)\s+tab$", re.I)
+_POS_ONE = re.compile(r"^(?:take\s+me|go|switch|jump|flip|get\s+me)\s+(?:over\s+)?to\s+(?:the\s+)?"
+                      r"(?P<pos>first|second|third|fourth|fifth|last)\s+one$", re.I)
+_CLOSE_ONE = re.compile(r"^(?:(?:close|shut|get rid of|kill)\s+(?:the\s+)?(?P<n1>[\w.'-]+)\s+one(?:\s+too)?|"
+                        r"(?P<cont>(?:the\s+)?(?P<n2>[\w.'-]+)\s+one\s+too))$", re.I)
 _RESULT = re.compile(
     r"^(?:open|click(?:\s+on)?|tap(?:\s+on)?|go\s+to|pick|choose|select)\s+(?:the\s+)?(?P<name>[\w .'-]+?)\s+"
     r"(?:search\s+)?(?:result|link)$", re.I)
@@ -149,6 +153,18 @@ def _browser_step(text: str, ctx: Context | None) -> list[Action] | None:
         if pos in ("this", "that", "current", "same"):
             return [Action("close_tab", {**app_of(m)}, why=why)]
         return [Action("close_tab", {"query": pos, **app_of(m)}, why=why)]
+    m = _POS_ONE.match(t)
+    if m and in_use:
+        return [Action("switch_tab", {"query": m.group("pos").lower()}, why=why)]   # "take me to the third one"
+    m = _CLOSE_ONE.match(t)
+    if m and in_use:
+        name = (m.group("n1") or m.group("n2")).strip()
+        last = list(getattr(ctx, "last_actions", None) or [])
+        if m.group("cont") and not (last and last[-1].tool == "close_tab"):
+            return None                    # "and the python one too" goes on from closing a tab only
+        if name.lower() not in ("new", "current", "open", "active", "same", "whole", "this", "that", "other",
+                                "first", "second", "third", "last", "next", "previous"):
+            return [Action("close_tab", {"query": name, **app_of(m)}, why=why)]   # "close the youtube one"
     m = _RESULT.match(t)
     if m and in_use:
         name = m.group("name").strip()

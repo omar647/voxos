@@ -26,7 +26,7 @@ from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, for
                                  web_form_steps)
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
-from voxos.agent.terminal import terminal_steps
+from voxos.agent.terminal import known_folder, terminal_steps
 from voxos.agent.literal import click_steps, field_steps, literal_steps
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
@@ -221,6 +221,15 @@ _NOT_A_NAME = frozenset("open show pull find get bring display view launch start
                         "me up file files document doc one that this for and then now just".split())
 _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
                           r"search|\bid\b", re.I)
+_SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
+                      r"(?:with|for|in)\s+(?:the\s+one\s+in\s+|the\s+one\s+from\s+)?(?P<f>(?:my\s+|the\s+)?[\w.-]+"
+                      r"(?:\s+[\w.-]+)?)$", re.I)
+_BACK_TO_SITE = re.compile(r"^(?:go|switch|jump|head|flip)\s+back\s+to\s+(?:the\s+)?(?P<x>[\w.' -]+?)(?:\s+(?:tab|one|page))?$",
+                           re.I)
+_CLOSE_EXCEPT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|just)[\s,]+)*(?:close|shut|get rid of)\s+"
+                           r"(?:everything|all(?:\s+the)?(?:\s+other)?(?:\s+tabs?)?|all\s+of\s+them|the\s+rest|"
+                           r"(?:all\s+)?the\s+others|every\s+(?:other\s+)?tab)\s+(?:except|but|other\s+than|apart\s+from|"
+                           r"besides)\s+(?P<keep>[\w.' -]+?)$", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
 _EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that|this|(?:the|that|this)\s+note)\s+"
@@ -1572,6 +1581,35 @@ class Agent:
         folders = list(getattr(rules, "folders", None) or []) or list(getattr(self.context, "known_folders", []) or [])
         opened_terminal = self.context.frontmost == "Terminal" and \
             any(e.kind == "terminal" for e in getattr(self.context, "entities", []) or [])
+        same = _SAME_IN.match(text.strip().rstrip(".!"))
+        if same and self.context.last_actions:
+            # "copy readme.md from voxos to the desktop" / "do the same with the one in website": the last request
+            # again with the folder said in place of the one it used
+            new = known_folder(same.group("f"), folders)
+            olds = {f for f in folders if any(f in json.dumps(a.args) for a in self.context.last_actions)}
+            old = max(olds, key=len) if len(olds) == 1 else None
+            if new and old and new != old:
+                return [Action(a.tool, json.loads(json.dumps(a.args).replace(old, new)), why=text.strip())
+                        for a in self.context.last_actions]
+        from voxos.agent.rules import site_list_steps
+        parts = re.split(r"\s*,?\s*(?:and\s+)?then\s+", text.strip(), flags=re.I)
+        sites, opened = [], []
+        for p in parts:
+            got = site_list_steps(p, self._installed())
+            back = _BACK_TO_SITE.match(p.strip().rstrip(".!"))
+            if got is None and back and opened:
+                want = back.group("x").lower().strip()
+                if any(want.replace(" ", "") in u.lower() for u in opened):
+                    got = [Action("switch_tab", {"query": want}, why=p.strip())]   # "..., then go back to github"
+            sites.append(got)
+            opened += [a.args.get("url", "") for a in got or [] if a.tool == "open_url"]
+        if sites and sites[0] is not None and all(s is not None for s in sites):
+            return [a for s in sites for a in s]   # "open youtube, github and the python docs, then close youtube"
+        keep = _CLOSE_EXCEPT.match(text.strip().rstrip(".!"))
+        if keep:
+            others = self._tabs_but(keep.group("keep"))
+            if others:
+                return [Action("close_tab", {"query": q}, why=text.strip()) for q in others]
         term = terminal_steps(text, folders, opened_terminal, self.context)
         if term is not None:
             return term                 # "open a terminal in voxos", "run ls there" right after opening one
@@ -1592,6 +1630,12 @@ class Agent:
             installed = self.registry.backend.installed_apps()
         except Exception:
             installed = []
+        from voxos.agent.fileops import Files, file_steps
+        bk = getattr(self.registry, "backend", None)
+        moved = file_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
+                                       getattr(bk, "path_exists", None)), self.context.last("file"))
+        if moved is not None:
+            return moved                # "delete old_invoice.pdf from my downloads", "rename todo.txt to ..."
         from voxos.agent.files import file_open_steps
         from voxos.agent.rules import APP_ALIASES
         found = file_open_steps(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
@@ -1623,6 +1667,30 @@ class Agent:
         pages = [n.path for n in nodes if n.role == "web_area" and n.path]
         return [n.label for n in nodes if n.label and n.role in ("text_field", "text_area", "combo_box")
                 and pages and any((n.path or "").startswith(p + "/") for p in pages)]
+
+    def _tabs_but(self, keep: str) -> list[str] | None:
+        """'close everything except youtube': the open tabs other than the one kept (by their addresses), or None
+        when no tab, or more than one, is the one named."""
+        from urllib.parse import urlparse
+        from voxos.executors.tabs import tab_matches
+        b = getattr(self.registry, "backend", None)
+        try:
+            tabs = list(b.list_tabs() or [])
+        except Exception:
+            return None
+        k = re.sub(r"^(?:the|my)\s+|\s+(?:one|tab|site|page)$", "", keep.strip(), flags=re.I)
+        kept = [t for t in tabs if tab_matches(k, str(t.get("url", "")), str(t.get("title", "")))]
+        if len(kept) != 1 or len(tabs) < 2:
+            return None
+        out = []
+        for t in tabs:
+            if t is kept[0]:
+                continue
+            host = urlparse(str(t.get("url", ""))).netloc.removeprefix("www.") or str(t.get("title", ""))
+            if not host or tab_matches(host, str(kept[0].get("url", "")), str(kept[0].get("title", ""))):
+                return None
+            out.append(host)
+        return out
 
     def _installed(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "installed_apps", None)
