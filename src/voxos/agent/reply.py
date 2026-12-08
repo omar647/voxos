@@ -257,6 +257,8 @@ def _read_out(s: StepResult) -> str | None:
     target = next((a for a in reversed(argv[1:]) if not a.startswith("-") and not a.isdigit()), "")
     name = os.path.basename(target.rstrip("/")) or target
     if argv[0] == "ls":
+        if any(a.startswith("-") and "l" in a for a in argv[1:]):
+            return None                  # a long listing: not something to read out
         if not lines:
             return f"{name or 'that folder'} is empty"
         shown = keep[:8]

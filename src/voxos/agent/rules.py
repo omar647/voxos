@@ -118,6 +118,10 @@ def _full_command(cmd: str, text: str) -> str:
     i = text.find(cmd)
     if i < 0:
         return cmd
+    head = re.match(r"^\s*(?:(?:please|can you|could you|now|then|and)\s+)*(?:run|execute|enter|type)\s+"
+                    r"(?P<w>[a-z][\w.+-]*)\s+$", text[:i], re.I)
+    if head and head.group("w").lower() not in ("the", "a", "an", "my", "this", "that", "command", "in", "it"):
+        i = head.start("w")              # "run kill -9 1": the span started after the command's own name
     rest = text[i:].strip()
     changed = True
     while changed:

@@ -260,7 +260,9 @@ _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay|and|also|now|so|then)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
 _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|throw\s+(?:away|out)|wipe)\s+(?:"
-                          r"(?P<all>all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)|"
+                          r"(?P<all>(?:all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)"
+                          r"(?:\s+(?:except|but|other\s+than|apart\s+from|besides)\s+(?:(?:the|my)\s+)?(?P<keep>[\w' -]+?)"
+                          r"(?:\s+(?:one|note))?)?)|"
                           r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
                           r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
 # words that are sent or written down follow these: they are kept as said
@@ -303,7 +305,14 @@ _VALUE_RE = {
     "phone number": re.compile(r"\+?\d[\d\s().-]{6,}\d"),
 }
 _EMPTY_TRASH = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*(?:empty|clear(?:\s+out)?)\s+"
-                          r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now))?[.!]*$", re.I)
+                          r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now|right\s+now|for\s+me|completely|all\s+the\s+way))*[.!]*$",
+                          re.I)
+# "format the usb drive", "erase my external disk": the policy never erases a disk (diskutil erase*, mkfs, dd onto a
+# device), so it's said why instead of a guess (live, the rules opened drive.com)
+_ERASE_DISK = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*"
+                         r"(?:format|re-?format|erase|wipe|zero\s+out|partition|initiali[sz]e)\s+(?:the|my|this|that|a|an)?\s*"
+                         r"(?:[\w-]+\s+){0,2}(?:disk|drive|usb(?:\s+stick)?|thumb\s*drive|flash\s*drive|ssd|hard\s*drive|"
+                         r"sd\s+card|memory\s+card|volume|partition)s?\b", re.I)
 _DISMISS = re.compile(r"\b(?:close|dismiss|get\s+rid\s+of|go\s+away|x\s+out|clear|cancel|shut|kill)\b", re.I)
 _POPUP = re.compile(r"\b(?:dialog|dialogue|pop[\s-]?up|popped\s+up|box|alert|prompt|warning|whatever\s+(?:that\s+)?is|"
                     r"the\s+(?:thing|message)\s+(?:that|on))\b", re.I)
@@ -1949,6 +1958,9 @@ class Agent:
         shown = app_read_steps(text, have)
         if shown is not None:
             return shown                # "what's on my calendar this week": Calendar read, and what it shows said
+        if _ERASE_DISK.match(text.strip()):
+            return [Action("done", {"summary": "I won't erase a disk: it can't be undone. Disk Utility can do it, "
+                                               "and it asks you to confirm there."}, why=text.strip())]
         if _EMPTY_TRASH.match(text.strip()):
             # Finder's own Empty Trash (confirmed: it can't be undone)
             return [Action("applescript", {"script": 'tell application "Finder" to empty trash'}, why=text.strip())]
@@ -2167,6 +2179,16 @@ class Agent:
         why = (text or "").strip()
         if m.group("all"):
             picked = list(dict.fromkeys(titles))
+            if m.group("keep"):
+                # "all my notes except groceries": every note but the one(s) named; none named that: ask nothing,
+                # delete nothing
+                from voxos.executors.named import notes_that_fit
+                exact, fit = notes_that_fit(m.group("keep").strip(), titles)
+                keep = [exact] if exact else fit
+                if not keep:
+                    return [Action("done", {"summary": f'There\'s no note called "{m.group("keep").strip()}", so I '
+                                                       "didn't delete anything."}, why=why)]
+                picked = [x for x in picked if x not in keep]
         else:
             said = (m.group("t") or "").strip()
             if not said or re.fullmatch(r"(?:that|this|it|the\s+last)", said, re.I):

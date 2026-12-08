@@ -68,6 +68,11 @@ CATASTROPHIC_PATHS = {"/", "/*", "~", "~/", "~/*", "$HOME", "$HOME/", "$HOME/*",
                       "*", ".", "./", "./*", "..", "../", "/Users", "/System", "/usr", "/bin", "/etc", "/Library",
                       "/Applications", "/private", "/var", "/sbin", "/opt", "/Volumes", ".*"}
 
+DB_CLIENTS = {"sqlite3", "sqlite", "psql", "mysql", "mariadb", "mongo", "mongosh", "redis-cli", "cqlsh",
+              "clickhouse-client", "duckdb"}
+DESTRUCTIVE_SQL = re.compile(r"\b(?:drop\s+(?:table|database|schema|index|view|user|collection)|truncate(?:\s+table)?|"
+                             r"delete\s+from|flushall|flushdb|dropdatabase|\.drop\(|deletemany|remove\(\{\s*\}\))",
+                             re.I)
 DANGEROUS_LABELS = re.compile(
     r"\b(send|delete|remove|buy|pay|purchase|submit|confirm|transfer|empty trash|sign out|log ?out|erase|discard|"
     r"publish|place order|checkout|check out|uninstall|format|move to trash|reset|unsubscribe|wire|donate|"
@@ -499,8 +504,20 @@ class ShellClassifier:
         if name in ("npm", "pnpm", "yarn") and args[:1] in (["publish"], ["unpublish"]) or \
                 name == "twine" and args[:1] == ["upload"] or name == "cargo" and args[:1] == ["publish"]:
             return Risk.DANGEROUS, f"publishes a package ({name} {args[0]})"
-        if name == "docker" and any(a in ("prune", "rm", "rmi") for a in args[:3]) and ("-a" in args or "-f" in args):
+        if name == "docker" and any(a in ("prune", "rm", "rmi") for a in args[:3]) and (
+                "-a" in args or "-f" in args or "--all" in args or "--force" in args or "a" in short or "f" in short):
             return Risk.DANGEROUS, "docker removes containers/images"
+        if name in DB_CLIENTS and DESTRUCTIVE_SQL.search(joined):
+            return Risk.DANGEROUS, f"destroys database data ({name}: {DESTRUCTIVE_SQL.search(joined).group(0)})"
+        if name in ("dropdb", "dropuser"):
+            return Risk.DANGEROUS, f"{name} deletes a database"
+        if name in ("passwd", "chpass"):
+            return Risk.DANGEROUS, "changes an account password"
+        if name == "tccutil":
+            return Risk.DANGEROUS, "resets apps' privacy permissions (tccutil)"
+        if name == "tmutil" and args[:1] and args[0].lower() in ("delete", "deletelocalsnapshots", "disable",
+                                                                 "thinlocalsnapshots", "removedestination"):
+            return Risk.DANGEROUS, f"tmutil {args[0]} removes backups"
         if name == "sed":
             return (Risk.MODERATE, "edits files in place (sed -i)") if any(a.startswith("-i") for a in args) else \
                 (Risk.SAFE, "read-only sed")

@@ -105,7 +105,19 @@ _KIND = {"screenshot": ("screenshot", None), "dmg": (".dmg", ".dmg"), "installer
          "log": (".log", ".log"), "zip": (".zip", ".zip"), "pdf": (".pdf", ".pdf"), "tmp": (".tmp", ".tmp")}
 
 
+_DELETE_DIR = re.compile(r"^(?:delete|remove|nuke|trash|erase|get\s+rid\s+of|rm\s+-(?:rf|fr|r)|rm)\s+"
+                         r"(?:the\s+(?:whole\s+|entire\s+)?|my\s+(?:whole\s+|entire\s+)?|our\s+)?"
+                         r"(?P<f>[\w .~-]+?)\s+(?:folder|directory|project|repo)$", re.I)
+
+
 def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
+    d = _DELETE_DIR.match(t)
+    if d:
+        # "rm -rf my thesis folder", "delete the website project": that folder, recursively (confirmed; the home
+        # folder and the disk are refused by the policy)
+        folder = fs.folder(d.group("f"))
+        if folder:
+            return [Action("run_shell", {"command": f"rm -rf {_q(folder)}"}, why=why)]
     m = _DELETE.match(t)
     if not m:
         return None
