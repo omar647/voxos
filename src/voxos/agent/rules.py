@@ -303,7 +303,9 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
 
 
 _ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
-                          r"(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note[.!]*$", re.I)
+                          r"(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?(?P<n>note|list)"
+                          r"(?:[\s,]+(?:please|pls|thanks|thx|ty|thank you))*[.!]*$", re.I)
+_SAID_FILLER = re.compile(r"^(?:(?:um+|uh+|uhm|er|erm|hmm)[\s,]+)+", re.I)
 
 
 _RENAME_NOTE = re.compile(r"^(?:(?:no|nope|actually|sorry|wait|oh)[\s,]+)*(?:please\s+)?(?:rename|retitle|call|name|title)\s+"
@@ -353,14 +355,21 @@ class RulePlanner:
         ctx = context.fork() if isinstance(context, Context) else Context()
         actions: list[Action] = []
         notes = ""
-        for clause in router.clauses:
+        clauses = list(router.clauses)
+        whole = _ADD_TO_NOTE.match(utterance.strip())
+        if whole and len(clauses) > 1 and not re.search(r",|;|\bthen\b", whole.group("x")) and \
+                not any(looks_like_request(p) for p in re.split(r"\band\b", whole.group("x"))[1:]):
+            # "add bread to my groceries note thx": the router cut "note thx" off as a clause of its own; the
+            # words are one add-to-note as said
+            clauses = [Clause(text=utterance.strip(), intent="complex", confidence=1.0)]
+        for clause in clauses:
             if clause.intent in ("cancel", "confirm"):
                 notes = clause.intent
                 continue
             try:
                 acts = self.clause_actions(clause, ctx)
             except Escalate:
-                if len(router.clauses) > 1 and not clause.slots and not looks_like_request(clause.text):
+                if len(clauses) > 1 and not clause.slots and not looks_like_request(clause.text):
                     continue        # "good morning, open mail and ...": a greeting in the chain, not a step
                 raise
             for a in acts:
@@ -431,11 +440,17 @@ class RulePlanner:
             title = (renamed.group("t") or "").strip() or ctx.last_note
             return [A("rename_note", title=title, new_title=renamed.group("new").strip(" .!\"'"))]
         added = _ADD_TO_NOTE.match(c.text.strip())
-        if added:                       # "add bread to that note": the note there is, never a second one
-            title = (added.group("t") or "").strip() or ctx.last_note
+        if added and (added.group("n").lower() == "note" or added.group("t")):
+            # "add bread to that note": the note there is, never a second one; "add sunscreen to my packing list":
+            # the note with those words (the agent asks which when none or several have them)
+            title = _SAID_FILLER.sub("", (added.group("t") or "").strip())
+            if added.group("n").lower() == "list":
+                title = f"{title} list"
+            title = title or ctx.last_note
             if not title:
                 raise Escalate("which note?")
-            return [A("add_to_note", title=title, text=added.group("x").strip())]
+            return [A("add_to_note", title=title, text=_SAID_FILLER.sub("", added.group("x").strip()) or
+                      added.group("x").strip())]
         nav = browser_steps(c.text, ctx) or settings_steps(c.text) or sound_steps(c.text, ctx) or \
             song_steps(c.text, self.installed or DEFAULT_APPS)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
@@ -628,6 +643,13 @@ class RulePlanner:
             titles = [s.value for s in c.slots if s.label == "title"]
             named = [t for t in titles if not is_reference(t) and t.lower().strip() not in _PLACEHOLDERS]
             title = named[-1] if named else None
+            said = re.search(r"\b(?:called|titled|named)\s+", c.text, re.I)
+            if title and said:
+                # "a note titled app ideas" whose title span came back as "ideas": the words from "titled" on
+                at = c.text.lower().find(title.lower(), said.end())
+                gap = c.text[said.end():at] if at > said.end() else ""
+                if gap and len(gap.split()) <= 3 and not re.search(r"\b(?:saying|says|with|and|that)\b", gap, re.I):
+                    title = c.text[said.end():at + len(title)]
             if title is None and titles and is_reference(titles[0]):
                 title = ctx.resolve(titles[0], kind="note")
             if not title and body:

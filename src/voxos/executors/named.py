@@ -19,9 +19,21 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9]+", str(text or "").lower().replace("'s ", " "))
 
 
+def _stem(word: str) -> str:
+    """groceries / grocery -> grocer-y, boxes -> box, notes -> note: the same word said singular or plural."""
+    for end, put in (("ies", "y"), ("xes", "x"), ("ches", "ch"), ("shes", "sh"), ("ses", "s"), ("s", "")):
+        if len(word) > len(end) + 2 and word.endswith(end) and not word.endswith("ss"):
+            return word[: -len(end)] + put
+    return word
+
+
 def _has(word: str, hay: list[str]) -> bool:
-    return any(h == word or h == word + "s" or word == h + "s" or h == word + "es" or
+    return any(h == word or h == word + "s" or word == h + "s" or h == word + "es" or _stem(h) == _stem(word) or
                (len(word) >= 4 and h.startswith(word)) for h in hay)
+
+
+# words that name what kind of note it is rather than which: "the grocery list note" is the Groceries note
+_NOTE_KIND = {"list", "lists", "stuff", "things", "page", "doc", "one", "file"}
 
 
 def note_words(title: str) -> list[str]:
@@ -41,6 +53,11 @@ def notes_that_fit(title: str, titles: list[str]) -> tuple[str | None, list[str]
     for t in titles:
         if t and all(_has(w, _words(t)) for w in want):
             fit.setdefault(t.strip().lower(), t.strip())
+    core = [w for w in want if w not in _NOTE_KIND]
+    if not fit and core and len(core) < len(want):
+        for t in titles:
+            if t and all(_has(w, _words(t)) for w in core):
+                fit.setdefault(t.strip().lower(), t.strip())
     return None, list(fit.values())
 
 

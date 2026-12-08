@@ -1272,10 +1272,15 @@ class Agent:
             except Exception:
                 return None
             exact, fit = notes_that_fit(title, titles)
-            if exact is not None:
-                return None
+            if exact is not None:       # "the packing list": the Packing list note, by its own name
+                return None if exact == title else Action(action.tool, {**args, "title": exact}, why=action.why,
+                                                          id=action.id)
             if len(fit) == 1:
                 return Action(action.tool, {**args, "title": fit[0]}, why=action.why, id=action.id)
+            if not fit and action.tool == "add_to_note" and titles:
+                # "add eggs to my shopping note" and no note has those words: which note it goes in (or a new one)
+                kept = list(dict.fromkeys(t.strip() for t in titles if t.strip()))[-6:]
+                return ("note-none", kept, kept, "title") if kept else None
             return ("note", fit[:6], fit[:6], "title") if len(fit) >= 2 else None
         if action.tool == "show_email":
             query = str(args.get("query") or "").strip()
@@ -1298,9 +1303,18 @@ class Agent:
         "never mind": nothing is changed, and the turn ends there."""
         def q(x: str) -> str:
             return f'"{x}"' if kind == "note" else x
-        listed = ", ".join(map(q, labels[:-1])) + " or " + q(labels[-1])
-        ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
-                                   why=f"several {kind}s fit and the user didn't say which"))
+        none_fit = kind == "note-none"
+        kind = "note" if none_fit else kind
+        said = str((action.args or {}).get(arg) or "").strip()
+        if none_fit:
+            listed = ", ".join(map(q, labels)) + ", or a new note"
+            question = f'There\'s no note called "{said}". Which one: {listed}?'
+        else:
+            listed = ", ".join(map(q, labels[:-1])) + " or " + q(labels[-1])
+            question = f"Which one: {listed}?"
+        ask = self._execute(Action("ask_user", {"question": question},
+                                   why=f"no note has the words said" if none_fit else
+                                   f"several {kind}s fit and the user didn't say which"))
         answer = str(ask.output or "").strip() if ask.ok else ""
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             self._unsent = ("Okay, I left the notes as they are." if kind == "note"
@@ -1309,6 +1323,9 @@ class Agent:
         steps.append(ask)
         self._emit("step", ask)
         k = pick_option(answer, labels, paths=False)
+        if none_fit and re.search(r"\b(?:new|make|create|start)\b", answer, re.I):     # "a new one", "just make it"
+            return self._execute(Action("create_note", {"title": said, "body": str((action.args or {}).get("text") or "")},
+                                        why=f"a new note, as the user answered: {answer}", id=action.id))
         if k is None:
             return StepResult(action, False, error=f"{action.tool}: the user answered {answer!r} to which of "
                                                    f"{'; '.join(labels)}; use the one they named")
