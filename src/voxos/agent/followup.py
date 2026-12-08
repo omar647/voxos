@@ -1,0 +1,164 @@
+"""A follow-up said in the conversation, made explicit from what the conversation is about.
+
+People say the next request against the last one: "add sunscreen to it", "put a scarf in there", "and a phone
+charger", "now rename it to christmas", "same thing but for running shoes", "quit the first one", "open that page
+in chrome", "text its name to marcus". followup() puts the thing referred to in the words ("add a phone charger to
+the packing list note", "search for running shoes", "quit Spotify", "open claude.ai in chrome", "text marcus camping
+checklist"), so the same parsers that read a whole request read it, and the request still says only what the user
+said. It works from the context (core/context.py): the entities in the order they came up and the actions of the
+last request, never from the words of one benchmark phrase.
+
+None means the words aren't a follow-up of that kind (they go on as said).
+"""
+
+from __future__ import annotations
+
+import re
+
+from voxos.nlu.normalize import looks_like_request
+
+# "ok", "now", "and", "so" before a request: talk, not part of it ("ok now rename it to reading list")
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|and|also|so|then|alright|all\s+right|great|cool|perfect|nice|right|oh|um+|"
+                   r"uh+|well|next|plus)\b[\s,]*)+", re.I)
+_ADD_VERB = (r"(?:add|put|throw|write|stick|jot(?:\s+down)?|include|append|toss|pop|type|drop|list|stick|note"
+             r"(?:\s+down)?|chuck|slap)")
+# "in there", "to it", "on that list", "into this note"
+_TARGET = (r"(?:in|into|to|on|onto|under|inside)\s+(?:(?:that|this|the\s+same|the\s+new)\s+(?:note|list|one)|"
+           r"the\s+(?:note|list)|it|there|that|this|here)")
+_ADD_TO_IT = re.compile(rf"^{_ADD_VERB}\s+(?P<x>.+?)\s+{_TARGET}(?:\s+(?P<tail>.+?))?$|"
+                        rf"^{_ADD_VERB}\s+{_TARGET}\s+(?P<x2>.+)$", re.I)
+_ADD_BARE = re.compile(rf"^{_ADD_VERB}\s+(?P<x>.+?)(?:\s+(?:too|as\s+well|also))?$", re.I)
+_MORE = re.compile(r"^(?:(?:and|also|plus)\s+(?:also\s+)?)?(?P<x>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
+_RENAME = re.compile(r"^(?:change|make|set)\s+(?:its|the(?:\s+note'?s)?|that\s+note'?s|the\s+note)\s+(?:name|title)\s+"
+                     r"(?:to|into)\s+(?P<new>.+)$|^(?:rename|retitle)\s+(?:it|that|this(?:\s+one)?|the\s+note)\s+"
+                     r"(?:as\s+|to\s+)?(?P<new2>.+)$|^call\s+(?:it|that|this(?:\s+one)?|the\s+note)\s+(?P<new3>.+?)"
+                     r"(?:\s+instead)?$|^(?:actually\s+)?(?:name|title)\s+it\s+(?P<new4>.+)$", re.I)
+_SEND_TITLE = re.compile(r"^(?P<v>text|send|message|tell|txt)\s+(?:(?P<to1>[\w' -]+?)\s+)?(?:its\s+(?:name|title)|"
+                         r"the\s+(?:name|title)(?:\s+of\s+(?:it|that|the\s+note|that\s+note))?|the\s+note'?s\s+"
+                         r"(?:name|title))(?:\s+to\s+(?P<to2>[\w' -]+?))?$", re.I)
+_SEARCH_MORE = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+(?:thing|search|again))?(?:\s*,?\s*but)?\s+(?:for|with|"
+                          r"about|on)\s+(?P<x>.+)$|^(?:try|what\s+about|how\s+about|now)\s+(?P<x2>.+?)\??$|"
+                          r"^(?:search|look\s+up|google|find)\s+(?:for\s+)?(?P<x3>.+?)\s+(?:instead|too|as\s+well)$", re.I)
+_ORDINAL = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "last": -1, "previous": -2,
+            "other": -2}
+_APP_PICK = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?|switch\s+(?:back\s+)?to|go\s+(?:back\s+)?to|focus(?:\s+on)?|"
+                       r"bring\s+up|open)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|previous|other)"
+                       r"(?:\s+(?:one|app|application|program))?(?:\s+(?:i|we)\s+opened)?$", re.I)
+_BROWSER = r"(?P<b>(?:google\s+)?chrome|firefox|safari|arc|(?:microsoft\s+)?edge|brave)"
+_SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|that|this|(?:that|the|this)\s+(?:same\s+)?"
+                        r"(?:page|site|website|link|url|tab|one|address))(?:\s+again)?\s+(?:in|on|with|using)\s+"
+                        + _BROWSER + r"(?:\s+(?:too|instead|as\s+well))?$", re.I)
+
+
+def strip_lead(text: str) -> str:
+    """The words without the talk before the request ("ok now ...", "and ...")."""
+    return _LEAD.sub("", (text or "").strip()).strip()
+
+
+def _main(actions) -> object | None:
+    for a in reversed(list(actions or [])):
+        if a.tool not in ("wait", "open_app", "focus_app", "read_ui", "done", "say", "ask_user"):
+            return a
+    return None
+
+
+def _recent_note(ctx) -> str | None:
+    """The note the conversation is on: the one the last request made, added to or renamed."""
+    a = _main(getattr(ctx, "last_actions", None))
+    if a is None or a.tool not in ("create_note", "add_to_note", "rename_note"):
+        return None
+    return str((a.args or {}).get("new_title") or (a.args or {}).get("title") or "") or None
+
+
+def _apps_opened(ctx) -> list[str]:
+    """The apps opened in this conversation, in the order they were first opened."""
+    out: list[str] = []
+    for e in getattr(ctx, "entities", []) or []:
+        if e.kind == "app" and e.value and e.value not in out and e.value != "Finder":
+            out.append(e.value)
+    return out
+
+
+def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
+    """The follow-up said as a whole request (module docstring), or None."""
+    raw = (text or "").strip().rstrip(".!")
+    if not raw or ctx is None:
+        return None
+    t = strip_lead(raw)
+    if not t:
+        return None
+    note = _recent_note(ctx)
+    last = _main(getattr(ctx, "last_actions", None))
+    if note:
+        m = _ADD_TO_IT.match(t)
+        if m:
+            x = (m.group("x") or m.group("x2") or "").strip()
+            tail = (m.group("tail") or "").strip() if m.group("x") else ""
+            if tail and not re.match(r"(?:too|as\s+well|also)$", tail, re.I):
+                x = f"{x} {tail}"
+            return f"add {x} to the {note} note" if x else None
+        m = _RENAME.match(t)
+        if m:
+            new = (m.group("new") or m.group("new2") or m.group("new3") or m.group("new4") or "").strip(" \"'")
+            return f"rename the {note} note to {new}" if new else None
+        m = _SEND_TITLE.match(t)
+        if m and (m.group("to1") or m.group("to2")):
+            who = (m.group("to2") or m.group("to1")).strip()
+            return f"text {who} {note}"
+        if last is not None and last.tool in ("create_note", "add_to_note"):
+            m = _ADD_BARE.match(t)
+            if m and not re.search(r"\b(?:to|in|into|onto)\s+(?:the|my|a|an|that|this)\b", m.group("x"), re.I):
+                return f"add {m.group('x').strip()} to the {note} note"
+            if raw != t or re.search(r"\b(?:too|as\s+well)$", raw, re.I):
+                # "and a phone charger", "vacuum too": one more of what was just added
+                m = _MORE.match(raw)
+                x = (m.group("x") if m else "").strip()
+                x = strip_lead(x)
+                if x and not looks_like_request(x) and not _is_contact(x, contacts) and len(x.split()) <= 6:
+                    return f"add {x} to the {note} note"
+    if last is not None and last.tool == "send_message":
+        m = re.match(r"^(?:send|text|forward|message)\s+(?:that|it|this|the\s+(?:message|text)|the\s+same(?:\s+thing)?)\s+"
+                     r"to\s+(?P<to>.+?)(?:\s+(?:too|as\s+well|also))?$", t, re.I)
+        if m:
+            return f"send the same to {m.group('to')}"
+    if last is not None and last.tool == "web_search":
+        m = _SEARCH_MORE.match(t)
+        x = (m.group("x") or m.group("x2") or m.group("x3")) if m else None
+        if x is None and raw != t and re.match(r"(?:and|also|plus)\b", raw, re.I):
+            x = t                               # "and ramen" right after a search
+        if x:
+            x = re.sub(r"^(?:for|about)\s+", "", x.strip(), flags=re.I)
+            if x and not looks_like_request(x) and not _is_contact(x, contacts):
+                site = (last.args or {}).get("site") or (last.args or {}).get("engine")
+                return f"search for {x}" + (f" on {site}" if site else "")
+    m = _APP_PICK.match(t)
+    if m and _opened_apps_last(ctx):
+        apps = _apps_opened(ctx)
+        n = _ORDINAL[m.group("n").lower()]
+        if len(apps) >= 2:
+            pick = apps[-2] if n == -2 else apps[n] if -len(apps) <= n < len(apps) else None
+            if pick:
+                verb = m.group("v").lower()
+                verb = "quit" if verb in ("kill", "exit", "shut", "shut down") else verb
+                return f"{verb} {pick}"
+    m = _SAME_PAGE.match(t)
+    if m:
+        url = ctx.last("url") if hasattr(ctx, "last") else None
+        if url:
+            return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in {m.group('b')}"
+    return None
+
+
+def _opened_apps_last(ctx) -> bool:
+    """The last request opened an app (so 'the first one' is among the apps, not tabs or files)."""
+    acts = [a for a in getattr(ctx, "last_actions", None) or [] if a.tool not in ("wait",)]
+    return bool(acts) and all(a.tool in ("open_app", "focus_app") for a in acts)
+
+
+def _is_contact(x: str, contacts) -> bool:
+    w = x.strip().lower()
+    for c in contacts or []:
+        c = c.lower()
+        if w == c or w == c.split()[0]:
+            return True
+    return False

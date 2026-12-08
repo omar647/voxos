@@ -442,10 +442,11 @@ def _by_kind(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans
     long_text = [x for x in labels if x not in out and _kind(x) == "long"]
     if len(long_text) == 1:
         lab = long_text[0]
-        for m in re.finditer(r"\b(?:saying|that says|to say|telling them|asking(?= )|with the message|"
+        for m in re.finditer(r"^\s*(?:say|write|tell\s+(?:them|him|her))\s+(?:that\s+)?(?P<z>.+)$|"
+                             r"\b(?:saying|that says|to say|telling them|asking(?= )|with the message|"
                              r"(?<!\ba )(?<!\ban )message(?: is)?)\s+(?P<x>.+)$|(?<!\d):(?![/\d])\s*(?P<y>.+)$", t, re.I):
-            x = m.group("x") if m.group("x") is not None else m.group("y")
-            s = m.start("x") if m.group("x") is not None else m.start("y")
+            g = next(k for k in ("z", "x", "y") if m.group(k) is not None)
+            x, s = m.group(g), m.start(g)
             if _overlaps(spans, s, s + len(x.rstrip())):
                 continue
             v = _clean(x)

@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from voxos.agent.messaging import recipients, same_message, several_messages, split_message, trailing_request
 from voxos.agent.browser import browser_steps
+from voxos.agent.followup import followup
 from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
                                  split_compose, submit_steps,
                                  web_form_steps)
@@ -237,7 +238,7 @@ _EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that
                        r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?P<more>\s*,.*|\s+(?:and|then)\s.*)?\s*[.!]*$",
                        re.I)
 _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
-_PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
+_PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay|and|also|now|so|then)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
                          r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
 _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop documents downloads src the a".split())
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
@@ -465,6 +466,10 @@ class Agent:
                 text = f"set the {noun} to {level}"
         if text:
             text = self._correct_last(text)
+        if text and forced is None:
+            # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
+            # about put in (agent/followup.py)
+            text = followup(text, self.context, self._contacts()) or text
         if text and forced is None:
             same = same_message(text, getattr(self.context, "last_message", None), self._contacts())
             if same is not None:
@@ -1639,7 +1644,7 @@ class Agent:
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
         nav = (browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
                web_form_steps(text, self._page_labels, self._page_buttons) or
-               submit_steps(text, self._page_values, self._page_buttons) or
+               submit_steps(text, self._page_values, self._page_buttons) or self._window_form_steps(text) or
                email_steps(text) or reply_steps(text, mail) or self._mail_steps(text) or settings_steps(text) or
                sound_steps(text, self.context))
         if nav is not None:
@@ -1675,6 +1680,67 @@ class Agent:
     def _page_labels(self) -> list[str]:
         """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
         return list(self._page_values())
+
+    def _window_form(self) -> tuple[str, dict[str, str], list[str]] | None:
+        """(app, {label: value}, buttons) of the front window of the app in front when it is a form (text fields and
+        buttons: Mail's compose window), not a browser; None otherwise."""
+        b = getattr(self.registry, "backend", None)
+        try:
+            front = b.frontmost_app() if b is not None else None
+            if not front or front in self._BROWSERS:
+                return None
+            root = b.ui_tree(front, 30)
+        except Exception:
+            return None
+        wins = [n for n in root.children if n.role == "window"]
+        if not wins:
+            return None
+        nodes = list(wins[0].walk())
+        fields = {n.label: str(n.value or "") for n in nodes if n.label and n.enabled and
+                  n.role in ("text_field", "text_area")}
+        buttons = [n.label for n in nodes if n.label and n.role == "button" and n.enabled]
+        return (front, fields, buttons) if fields and buttons else None
+
+    def _window_form_steps(self, text: str) -> list[Action] | None:
+        """'make the subject dinner', 'body: see you at eight', 'send it' with a compose window in front: its
+        fields by their labels (fill_form), and the button said ('send it' -> Send)."""
+        from voxos.executors.forms import _action_re, _label_re, button_verbs, match_fields, said_actions
+        form = self._window_form()
+        if form is None:
+            return None
+        app, fields, buttons = form
+        verbs = button_verbs(buttons)
+        from voxos.agent.followup import strip_lead
+        t = strip_lead((text or "").strip().rstrip(".!"))
+        submit, hold = said_actions(t, verbs)
+
+        def press():
+            said = [b for b in buttons if re.search(r"\b" + re.escape(b.split()[0]) + r"\b", t, re.I)]
+            target = said[0] if said else next((b for b in buttons if b.lower() in ("send", "submit", "save", "done",
+                                                                                   "ok")), None)
+            return Action("click_text", {"target": target, "app": app}, why=t) if target else None
+        m = _action_re(verbs).match(" " + t + " ")
+        if m and not (" " + t + " ")[m.end():].strip(" ,.!") and submit and len(t.split()) <= 6:
+            if any(v.strip() for v in fields.values()):
+                step = press()
+                return [step] if step else None          # "send it" with the draft filled in
+            return None
+        got = match_fields(t, list(fields), verbs)
+        named = lambda lab: any(re.search(r"\b" + re.escape(w) + r"\b", t, re.I)    # noqa: E731
+                                for w in re.findall(r"[a-z]{4,}", lab.lower()) if w not in app.lower())
+        fill = re.match(r"\s*(?:say|write|tell\s+(?:them|him|her)|fill|put|enter|type|make|set|change)\b", t, re.I)
+        if not fill and looks_like_request(t):
+            return None                                  # "quit the claude app": a request of its own
+        if not got or not (any(named(lab) for lab in got) or
+                           re.match(r"\s*(?:say|write|tell\s+(?:them|him|her)|fill|put|enter|type|make|set|change)\b",
+                                    t, re.I)):
+            return None
+        steps = [Action("fill_form", {"fields": t, "app": app}, why=t)]
+        if submit and not hold:
+            step = press()
+            if step:
+                steps.append(step)
+        return steps
 
     def _page_buttons(self) -> list[str]:
         """The labels of the buttons on the web page in front."""
@@ -1859,7 +1925,8 @@ class Agent:
             person = re.sub(r"^(?:to\s+)?(?:it's\s+|its\s+)?", "", strip_wake(answer).strip().rstrip(".!"), flags=re.I)
             if not person:
                 return False
-        return f"{m.group('lead')}{person}{m.group('rest')}"
+        lead = re.sub(r"^(?:(?:and|also|now|so|then)[\s,]+)+", "", m.group("lead"), flags=re.I)
+        return f"{lead}{person}{m.group('rest')}"
 
     def _chats(self, text: str) -> list[str]:
         """Named conversations in Messages (group chats), so 'text the family ...' finds a chat called Family. Only

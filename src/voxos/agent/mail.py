@@ -41,6 +41,9 @@ _NEW = [
     (re.compile(rf"^(?P<verb>send|shoot|fire\s+off|drop|write(?:\s+up)?|draft|compose|start|put\s+together|make|create)"
                 rf"\s+(?:me\s+)?(?:an?\s+)?(?:quick\s+|short\s+|new\s+)?(?:e-?mail|email\s+message)\s+(?:to|for)\s+"
                 rf"(?P<to>{_ADDR}|{_NAME})(?P<rest>(?:\s|,|:|$).*)$", re.I)),
+    # "new email to X", "a new message to X": the verb left out
+    (re.compile(rf"^(?P<verb>new|a\s+new|another|fresh)\s+(?:e-?mail|mail|email\s+message)\s+(?:to|for)\s+"
+                rf"(?P<to>{_ADDR}|{_NAME})(?P<rest>(?:\s|,|:|$).*)$", re.I)),
     # "email priya that ...", "email team@startup.io running late"
     (re.compile(rf"^(?P<verb>e-?mail)\s+(?P<to>{_ADDR}|{_NAME})(?P<rest>(?:\s|,|:|$).*)$", re.I)),
 ]
@@ -133,12 +136,12 @@ def new_email_steps(text: str, address_of: Callable[[str], str | None] | None = 
             body = r.strip(" ,.:")    # "email team@startup.io running ten minutes late"
         else:
             return None
-    if not subject and not body:
-        if not hold:
-            return None
+    if not subject and not body and not hold and not re.fullmatch(r"[\s,.:]*", r or ""):
+        return None
     subject = (subject or "").strip(" ,.").strip("\"'“”") or None
     body = _body_of(body, to) if body else None
-    sends = (verb in ("send", "shoot", "fire off", "drop", "email", "e-mail") or bool(send_it)) and not hold
+    sends = (verb in ("send", "shoot", "fire off", "drop", "email", "e-mail") or bool(send_it)) and not hold and \
+        bool(subject or body)            # "email nina@x.com" alone: the new message to her, nothing in it to send yet
     why = (text or "").strip()
     steps = [Action("open_app", {"name": "Mail"}, why=why),
              Action("wait", {"seconds": 1.0}, why="let Mail come forward"),

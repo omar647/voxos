@@ -311,6 +311,14 @@ _RENAME_NOTE = re.compile(r"^(?:(?:no|nope|actually|sorry|wait|oh)[\s,]+)*(?:ple
                           r"(?:to\s+|as\s+)?(?P<new>\S.*?)[.!]*$", re.I)
 
 
+def _said_browser(text: str) -> str | None:
+    """'open github.com in chrome': the browser named for the page (None: the default one)."""
+    from voxos.agent.literal import BROWSERS
+    m = re.search(r"\b(?:in|on|using|with|via)\s+(?:the\s+)?(" + "|".join(sorted(map(re.escape, BROWSERS), key=len,
+                                                                              reverse=True)) + r")\b", text or "", re.I)
+    return BROWSERS.get(m.group(1).lower()) if m else None
+
+
 class RulePlanner:
     name = "rules"
 
@@ -499,7 +507,7 @@ class RulePlanner:
                     re.search(r"\b(?:e-?mail|mail)\b", c.text, re.I) and "@" in c.text:
                 # "email it to alice@example.com": an email address is someone to write to, not a page to open
                 raise Escalate("an email address isn't a web address")
-            return [A("open_url", url=normalize_url(url))]
+            return [A("open_url", url=normalize_url(url), browser=_said_browser(c.text))]
         if i == "web_search":
             q = c.slot("query")
             if q and is_reference(q):
