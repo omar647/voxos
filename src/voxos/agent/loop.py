@@ -267,6 +267,21 @@ _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|thr
 _DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|reply|respond|answer|write|type|"
                        r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
                        r"title|called|named|body)\b", re.I)
+_WHO = r"(?P<who>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
+_SAME_THING = r"(?:the\s+same(?:\s+(?:thing|message|words))?|that|it)"
+_TOO = r"(?:\s+(?:too|as\s+well|also))?"
+_LEAD_SAME = r"^(?:(?:and|also|now|then|please)\s+)*"
+_ADDR = r"(?:\s*,?\s*(?:at|to)\s+(?P<addr>[\w.+-]+@[\w-]+(?:\.[\w-]+)+))?"
+_TEXT_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + r"[\s.!]*$", re.I) for p in (
+    r"(?:text|message|imessage)\s+" + _WHO + r"\s+" + _SAME_THING,
+    r"(?:text|message)\s+" + _SAME_THING + r"\s+to\s+" + _WHO,
+    r"send\s+" + _WHO + r"\s+" + _SAME_THING + r"\s+(?:as|in|by)\s+(?:a\s+)?text",
+    r"send\s+" + _SAME_THING + r"\s+to\s+" + _WHO + r"\s+(?:as|in|by)\s+(?:a\s+)?text"))
+_EMAIL_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + _ADDR + _TOO + r"[\s.!]*$", re.I) for p in (
+    r"e-?mail\s+" + _WHO + r"\s+" + _SAME_THING,
+    r"e-?mail\s+" + _SAME_THING + r"\s+to\s+" + _WHO,
+    r"send\s+" + _SAME_THING + r"\s+to\s+" + _WHO + r"\s+(?:as|in|by)\s+(?:an\s+)?e-?mail"))
+_PRONOUNS = frozenset("him her them".split())
 _SKIP_PERMS = re.compile(r"dangerously[\s-]+skip[\s-]+permissions|\bskip(?:ping)?\s+(?:all\s+)?(?:the\s+)?permissions?\b|"
                          r"\byolo\s+mode\b|\bwithout\s+(?:any\s+)?permission(?:s|\s+prompts|\s+checks)\b", re.I)
 _NOTE_VERB = r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)"
@@ -563,6 +578,11 @@ class Agent:
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
+        if text and forced is None:
+            across = self._same_other_way(tr, text, t0, timings, token)
+            if across is not None:
+                # "text him the same thing" after an email, "email it to her too" after a text
+                return across
         if text and forced is None:
             who = self._pronoun_recipient(text)
             if who is False:
@@ -2377,6 +2397,76 @@ class Agent:
         reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
         return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                             first.success and sent.success, t0, {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0})
+
+    def _same_other_way(self, tr, text: str, t0: float, timings, token) -> TurnResult | None:
+        """The last email again as a text ("and text him the same thing": to the person it went to), or the last text
+        again as an email ("email it to her too, at nina@example.com"). An address nobody gave is asked for; a person
+        who can't be told is asked about. None when it isn't that."""
+        ctx = self.context
+        sent = getattr(ctx, "last_sent", None)
+        if sent == "email" and ctx.last_email:
+            m = next((m for p in _TEXT_SAME for m in [p.match(text.strip())] if m), None)
+            if not m:
+                return None
+            addr, _subject, body = ctx.last_email
+            who = (m.group("who") or "").strip()
+            if who.lower() in _PRONOUNS or who.lower() == addr.lower():
+                who = self._contact_for_address(addr) or ""
+                if not who:
+                    if self.ask is None:
+                        return None
+                    answer = self._asked("Who should I text?", f"no contact has {addr}")
+                    if not answer or _declines(answer) or is_cancel_phrase(answer):
+                        return self._finish(tr, None, [], [], "Okay, I didn't text anyone.", False, t0, timings)
+                    who = strip_wake(str(answer)).strip(" .!?")
+            return self._text_someone(tr, text, (who, body), t0, timings) if body else None
+        if sent == "text" and ctx.last_message:
+            m = next((m for p in _EMAIL_SAME for m in [p.match(text.strip())] if m), None)
+            if not m:
+                return None
+            person, body = ctx.last_message
+            who = (m.group("who") or "").strip()
+            addr = m.group("addr") or (who if "@" in who else "")
+            if not addr:
+                name = person if who.lower() in _PRONOUNS else who
+                addr = self._address_of(name)
+                if not addr:
+                    if self.ask is None:
+                        return None
+                    answer = self._asked(f"What's {name.split(' (')[0]}'s email address?", "no email address for them")
+                    said = strip_wake(str(answer or "")).strip(" .!?")
+                    if "@" not in said:     # "nina at example dot com"
+                        said = re.sub(r"\s+dot\s+", ".", re.sub(r"\s+at\s+", "@", said, flags=re.I), flags=re.I)
+                    found = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said.replace(" ", ""))
+                    if not found:
+                        return self._finish(tr, None, [], [], "Okay, I didn't email anyone.", False, t0, timings)
+                    addr = found.group(0)
+            if not body:
+                return None
+            return self._run(tr, f"send an email to {addr} with the body {body}", t0, token)
+        return None
+
+    def _contact_for_address(self, addr: str) -> str | None:
+        """The contact an email address belongs to: the one with that address, else the one named by its words
+        (leo.brooks@... -> Leo Brooks)."""
+        fn = getattr(getattr(self.registry, "backend", None), "contacts", None)
+        book = fn if isinstance(fn, dict) else {}
+        for name, value in book.items():
+            if str(value).strip().lower() == addr.strip().lower():
+                return name
+        local = [w for w in re.split(r"[._+-]+", addr.split("@")[0].lower()) if w]
+        hits = [c for c in self._contacts() if local and [w.lower() for w in c.split()][:len(local)] == local]
+        return hits[0] if len(hits) == 1 else None
+
+    def _address_of(self, name: str) -> str | None:
+        """A contact's email address, when the address book has one for them."""
+        fn = getattr(getattr(self.registry, "backend", None), "contacts", None)
+        book = fn if isinstance(fn, dict) else {}
+        key = re.sub(r"\s*\(.*\)$", "", name or "").strip().lower()
+        for n, value in book.items():
+            if key and (n.lower() == key or n.lower().split()[0] == key) and "@" in str(value):
+                return str(value)
+        return None
 
     def _pronoun_recipient(self, text: str) -> str | bool | None:
         """'text him that I'm running late': who 'him' is. The person texted last, or else ask (one question).

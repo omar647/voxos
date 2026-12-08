@@ -123,6 +123,9 @@ class Context:
         self.last_list: list[str] = []         # the latest list of files found, in order ("open the second one")
         self.note_text: dict[str, str] = {}    # what VoxOS wrote in each note, by title ("email it to ...")
         self.last_message: tuple[str, str] | None = None
+        self.mail_fields: dict[str, str] = {}   # the fields of the email being written in Mail
+        self.last_email: tuple[str, str, str] | None = None   # (to, subject, body) of the email sent last
+        self.last_sent: str | None = None      # "text" or "email": what was sent last ("text him the same thing")
         self.folder_order: list[str] = []      # folders in the order they first came up in the conversation
         self.volumes: list[tuple] = []          # (before, after, delta) of each volume change ("more", "put it back")
 
@@ -174,6 +177,8 @@ class Context:
                 self.frontmost = None
         elif t in ("read_ui", "click", "set_field"):
             self.push("app", a.get("app"))
+            if str(a.get("app") or "") == "Mail":
+                self._mail_step(t, str(a.get("path") or ""), str(a.get("value") or ""))
         elif t == "open_url":
             self.push("url", a.get("url"))
         elif t == "web_search":
@@ -208,6 +213,7 @@ class Context:
         elif t == "send_message":
             self.push("person", a.get("to"))       # "text him ..." next: the person texted last
             self.last_message = (str(a.get("to") or ""), str(a.get("text") or ""))   # "send the same to alex"
+            self.last_sent = "text"
         elif t in ("find_files", "screenshot"):
             paths = _paths_from(output) or ([a["path"]] if t == "screenshot" and a.get("path") else [])
             if paths:
@@ -230,6 +236,19 @@ class Context:
             if a.get("title") in self.note_text:
                 self.note_text[a["title"]] = "\n".join(x for x in (self.note_text[a["title"]], str(a.get("text") or ""))
                                                        if x)
+
+    def _mail_step(self, tool: str, path: str, value: str) -> None:
+        """Follow an email written field by field in Mail: what it said once Send is clicked ("text him the same")."""
+        key = path.strip().lower()
+        if tool == "click" and key in ("new message", "reply"):
+            self.mail_fields = {}
+        elif tool == "set_field" and key in ("to", "subject", "message body", "body"):
+            self.mail_fields["body" if key == "message body" else key] = value
+        elif tool == "click" and key == "send":
+            f, self.mail_fields = self.mail_fields, {}
+            if f.get("body") or f.get("to"):
+                self.last_email = (f.get("to", ""), f.get("subject", ""), f.get("body", ""))
+                self.last_sent = "email"
 
     def observe_step(self, step: StepResult) -> None:
         if not step.skipped:
