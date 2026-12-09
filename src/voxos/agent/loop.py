@@ -284,7 +284,25 @@ _REFERS_BACK = re.compile(r"\b(?:it|its|it's|them|those|there|the\s+same|what\s+
 _FLOW_REF = (r"what\s+(?:it|that|the\s+file|the\s+note|the\s+email)\s+says|what\s+(?:you|it)\s+(?:found|printed|showed|"
              r"says|said)|what'?s\s+in\s+(?:it|there)|the\s+(?:number|count|total|result|results|list|output|answer|"
              r"date|branch|version|name|names|subject|title|address|path|file\s*names?|files?)|its\s+(?:subject|"
-             r"title|name|contents?|text)|the\s+(?:email'?s|file'?s)\s+(?:subject|title|name|contents?)|it|that|them")
+             r"title|name|contents?|text)|the\s+(?:email'?s|file'?s)\s+(?:subject|title|name|contents?)|"
+             r"(?:its|the\s+file'?s)\s+[a-z][\w-]*(?:\s+[a-z][\w-]*)?|it|that|them")
+_WHOLE_FIELDS = {"subject", "title", "name", "content", "contents", "text"}
+
+
+def _field_value(lines: list[str], field: str) -> str | None:
+    """'port' in a file's lines: the value of the one setting of that name ('"port": 3000,', 'port: 3000',
+    'PORT=3000'), else None."""
+    key = r"[\s_-]*".join(re.escape(w) for w in re.split(r"[\s_-]+", field.strip()) if w)
+    hits = []
+    for x in lines:
+        m = re.match(rf"^\W*{key}\W*\s*[:=]\s*(?P<v>.+?)\s*[,;]?\s*$", x, re.I)
+        if m:
+            v = m.group("v").strip().strip("'\"")
+            if v and v not in ("{", "["):
+                hits.append(v)
+    return hits[0] if len(set(hits)) == 1 else None
+
+
 _FLOW_USE = re.compile(
     rf"^(?:(?:please|also|and)\s+)*(?P<v>text|txt|message|send|email|e-?mail|mail|tell)\s+(?P<ref>{_FLOW_REF})\s+to\s+"
     rf"(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
@@ -324,6 +342,9 @@ def _flow_value(steps: list, ref: str) -> str | None:
         lines = [x for x in lines if not detect_injection(x)]
         if not lines:
             return None
+        field = re.match(r"^(?:its|the\s+file'?s)\s+(?P<f>.+)$", ref)
+        if field and field.group("f") not in _WHOLE_FIELDS and tool == "run_shell":
+            return _field_value(lines, field.group("f"))     # "text its port to jordan": that one setting
         if re.search(r"\b(?:number|count|total)\b", ref):
             n = re.match(r"^\s*(\d+)\b", lines[0])
             return n.group(1) if n and len(lines) == 1 else str(len(lines))
@@ -889,8 +910,10 @@ class Agent:
             if pname not in ("rules", "replay", "game") and not self._plan_ok(plan, steps):
                 plans.append(plan)
                 done_summary, cancelled = "Okay, I won't.", False
+                heard = getattr(self, "_readback_heard", True)
                 steps.append(StepResult(Action("done", {"summary": "declined plan"}), False, skipped=True,
-                                        error="user declined the plan"))
+                                        error="user declined the plan" if heard else
+                                        "no answer to the plan read-back: unanswered"))
                 break
             plans.append(plan)
             self._emit("plan", plan)
@@ -1894,8 +1917,23 @@ class Agent:
             return True
         if self._grounded(plan.utterance or "", acts, steps or []):
             return True                 # it only touches what was asked for: no need to double-check
+        rest = [a for a in acts if not self._confirmed_anyway(a)]
+        if len(rest) < len(acts) and self._grounded(plan.utterance or "", rest, steps or []):
+            # "set the volume to 20, delete everything in my downloads and open music": everything but the
+            # destructive step is what was asked for, and that step is confirmed on its own when it comes. A
+            # read-back of the whole plan would leave the safe parts undone on a "no" (or no answer) to that one.
+            return True
         answer = self.ask(f"I'm not sure I got that. I'd {_describe(acts)}. Should I?")
+        self._readback_heard = bool(answer and str(answer).strip())
         return bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
+
+    def _confirmed_anyway(self, a: Action) -> bool:
+        """Will the safety policy ask about this step on its own before it runs?"""
+        policy = getattr(self.registry, "policy", None)
+        try:
+            return policy is not None and policy.needs_confirm(policy.assess(a)[0])
+        except Exception:
+            return False
 
     def _grounded(self, text: str, acts: list, steps: list | None = None) -> bool:
         """Every app the plan touches was named, or is the one in use, and anything it types comes from the
@@ -1989,7 +2027,10 @@ class Agent:
                 return self._finish(tr, second.router or first.router, first.plans + second.plans,
                                     first.steps + second.steps, reply, first.success and second.success, t0, timings)
             if not first.success or not value or token.cancelled:
-                why = "that didn't work" if not first.success else "there was nothing to put in it"
+                failed = not first.success or any(
+                    st.action.tool == "run_shell" and isinstance(st.output, dict) and st.output.get("exit_code")
+                    for st in first.steps)
+                why = "that didn't work" if failed else "there was nothing to put in it"
                 reply = " ".join(x for x in (first.spoken_reply, f"So I didn't {_bare_request(tail)}, since {why}.")
                                  if x)
                 return self._finish(tr, first.router, first.plans, first.steps, reply, False, t0, timings)

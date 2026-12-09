@@ -154,10 +154,14 @@ def _skipped_tail(skipped: list[StepResult]) -> str:
     blocked = [s for s in skipped if not _declined(s)]
     plan = [s for s in no if s.action.tool == "done"]       # the whole plan, read back and declined
     no = [s for s in no if s.action.tool != "done"]
+    unheard = [s for s in skipped if s.action.tool == "done" and "unanswered" in (s.error or "")]
+    blocked = [s for s in blocked if s not in unheard]
     if no:
         out += f" I didn't {_plain_join([_named(s) for s in no])}, since you said no."
     elif plan:
         out += " I won't do that, since you said no."
+    elif unheard:
+        out += " I didn't do it, since I didn't hear a yes."     # nobody answered: nobody said no
     if blocked:
         why = re.sub(r"^(?:blocked(?: by safety policy)?|refused)\s*:\s*", "", blocked[0].error or "", flags=re.I).strip()
         why = re.sub(r"^\w+\s*\(base risk\)$", "", why).rstrip(".")
@@ -248,6 +252,11 @@ def _read_out(s: StepResult) -> str | None:
         return None
     out = s.output
     if out.get("exit_code") != 0:
+        miss = next((a for a in reversed(argv[1:]) if not a.startswith("-") and not a.isdigit()), "")
+        if argv[0] != "pbpaste" and miss and "no such file" in str(out.get("stderr") or "").lower():
+            # "read config.json in my website project" and it isn't there: said plainly
+            where = os.path.basename(os.path.dirname(miss.rstrip("/")))
+            return f"Sorry, there's no {os.path.basename(miss.rstrip('/'))}" + (f" in {where}" if where else "")
         return None
     from voxos.executors.safety import detect_injection
     lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]

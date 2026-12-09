@@ -224,6 +224,60 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
     return Action(tool, clean, why=str(why or "")[:200]), None
 
 
+# ------------------------------------------------------------------------------------------------ steps vs. words
+# A step whose tool acts on something other than what was said: the 7B planned "set brightness to 30" as the volume and
+# "go back to the first tab" as the browser's Back. (what the request names, the tool that can't be it unless the
+# request also names what that tool acts on, what to do instead)
+_NOT_FOR = (
+    (re.compile(r"\bbright(?:ness|er)?\b|\bdim(?:mer)?\s+(?:the\s+)?screen\b", re.I), "set_volume",
+     re.compile(r"\b(?:volume|sound|loud(?:er)?|quiet(?:er)?|mute|unmute|audio|music|speakers?)\b", re.I),
+     "the request is about the screen's brightness, not the sound: brightness is the Brightness slider in System "
+     "Settings (open_app System Settings, click path \"Displays\", set_field path \"Brightness\" with the value)"),
+    (re.compile(r"\b(?!(?:this|that|the|a|new|same|current|my|its|in|one)\s)\w+\s+tab\b", re.I), "browser_nav",
+     re.compile(r"\b(?:page|site|history)\b", re.I),
+     "the request is about a tab: switch_tab with the tab's query (\"first\", \"other\", the site's name), not "
+     "browser_nav (that goes back a page inside the tab)"),
+)
+
+
+def mismatched_steps(utterance: str, actions: Iterable[Action]) -> list[str]:
+    """Errors for steps whose tool acts on something other than what the request names."""
+    out = []
+    for said, tool, also, why in _NOT_FOR:
+        if said.search(utterance or "") and not also.search(utterance or "") and any(a.tool == tool for a in actions):
+            out.append(f"{tool}: {why}")
+    return out
+
+
+_TAB_NAMED = re.compile(r"\b(?!(?:this|that|the|a|new|same|current|my|its|in|one)\s)(?P<q>\w+)\s+tab\b", re.I)
+
+
+def repair_mismatched(utterance: str, actions: list[Action]) -> list[Action]:
+    """A step still acting on something other than what was said after the model was told: put right where the
+    request says plainly what it is. The volume set in a brightness request is the Brightness slider at that level;
+    Back in a "go back to the first tab" request is that tab."""
+    if not mismatched_steps(utterance, actions):
+        return actions
+    out: list[Action] = []
+    for a in actions:
+        if mismatched_steps(utterance, [a]):
+            if a.tool == "set_volume" and isinstance(a.args.get("level"), (int, float)):
+                app = "System Settings"
+                if not any(x.tool == "open_app" and x.args.get("name") == app for x in out):
+                    out.append(Action("open_app", {"name": app}, why=a.why))
+                out += [Action("click", {"app": app, "path": "Displays"}, why=a.why),
+                        Action("set_field", {"app": app, "path": "Brightness", "value": str(int(a.args["level"]))},
+                               why=a.why)]
+                continue
+            m = _TAB_NAMED.search(utterance or "")
+            if a.tool == "browser_nav" and m:
+                out.append(Action("switch_tab", {"query": m.group("q").lower()}, why=a.why))
+                continue
+            continue                        # nothing said to put in its place: not done at all
+        out.append(a)
+    return out
+
+
 # ------------------------------------------------------------------------------------------------ plan coverage
 # Which actions carry out a clause of each intent. A small model planning a chain often drops a part ("open chrome
 # and go to youtube" -> only open chrome) or merges two ("open a terminal ... then open another terminal ..." -> one

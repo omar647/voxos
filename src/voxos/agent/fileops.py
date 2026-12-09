@@ -176,7 +176,15 @@ _READ = re.compile(
     r"(?:(?:show|read|tell|give)\s+me|what(?:'s|\s+is|\s+are))\s+the\s+(?P<end>last|first|top|bottom|end)"
     r"(?:\s+(?:few|ten|\d+))?(?:\s+lines?)?\s+(?:of|in))\s+"
     r"(?P<what>.+?)(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?"
-    r"(?:\s+(?:say|says|said))?\s*[?.!]*$", re.I)
+    r"(?:\s+(?:say|says|said))?(?:\s+(?:to|for)\s+me|\s+out(?:\s+loud)?|\s+aloud)?\s*[?.!]*$", re.I)
+# "if there's a file called list.md in my documents, read it to me", "if notes.txt exists on my desktop, show it to
+# me": that file read when it is there; when it isn't, the reply says so (and nothing else is done)
+_IF_FILE = re.compile(
+    r"^(?:if|when|in\s+case)\s+(?:there(?:'s|\s+is|s)\s+(?:a|an|any)\s+(?:file\s+)?(?:called\s+|named\s+)?"
+    + _FILE.format(n="f") + r"|(?:the\s+file\s+)?" + _FILE.format(n="f2") + r"\s+(?:exists|is\s+there))"
+    + _IN.format(n="where") + r"(?:\s+(?:exists|is\s+there))?\s*,?\s*(?:then\s+)?"
+    r"(?:read|show|print|open\s+and\s+read|tell\s+me\s+what)\s+(?:me\s+)?(?:it|that(?:\s+file)?|the\s+file)"
+    r"(?:\s+says)?(?:\s+(?:to|for)\s+me|\s+out(?:\s+loud)?|\s+aloud)?\s*[?.!]*$", re.I)
 _LIST_DIR = re.compile(
     r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me)\s+(?:all\s+)?"
     r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
@@ -220,6 +228,12 @@ def _file_by_words(what: str, folder: str | None, fs: Files) -> str | None:
 def read_steps(text: str, fs: Files) -> list[Action] | None:
     t = _clean(text)
     why = (text or "").strip()
+    m = _IF_FILE.match(t)
+    if m:
+        f, where = m.group("f") or m.group("f2"), m.group("where")
+        got = read_steps(f"read {f}" + (f" in {where}" if where else ""), fs)
+        return [Action(a.tool, a.args, why=why) for a in got] if got else \
+            [Action("find_files", {"query": posixpath.basename(f)}, why=why)]
     m = _LIST_DIR.match(t) or _LIST_DIR2.match(t)
     if m:
         folder = fs.folder(m.group("where"))
@@ -277,6 +291,10 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
                                                                                      "directory", "project", "repo")]
             if path and not all(w in path.lower() for w in words):
                 path = None
+        if path is None and folder and "/" not in named.group("f"):
+            # "read config.json in my website project" and it isn't there: read where it was said to be, and the
+            # failure says so ("No such file"), instead of something else being done
+            path = posixpath.join(folder, named.group("f"))
     else:
         if where and not folder:
             return None

@@ -363,6 +363,10 @@ _LEADS = frozenset("the a an my your his her our their this that these those to 
                    "into".split())
 # words that join others in a sentence, never a piece of a name ("message is ...", "find er file")
 _GLUE = frozenset("is are was were be been am so then also just like um umm uh er erm ah hmm".split()) | FILLERS
+# a verb and the pronoun it acts on: "read it to me" is not Reddit ("go to red it" still is)
+_VERB_IT = re.compile(r"(?:read|open|play|show|send|close|quit|find|save|get|put|copy|do|make|take|give|tell|turn|try|"
+                      r"keep|leave|delete|move|text|email|check|fix|run|start|stop|let|help|call|bring|pull|push) "
+                      r"(?:it|me|him|them|us)")
 _DICT_PATH = "/usr/share/dict/words"
 _DICT: frozenset[str] | None = None
 
@@ -413,7 +417,8 @@ def sound_alike_terms(text: str, apps: list[str] | tuple[str, ...] = ()) -> str:
             if n > 1 and any(text[toks[j].end():toks[j + 1].start()] != " " for j in range(i, i + n - 1)):
                 continue
             joined = "".join(span)
-            if n > 1 and (span[0] in _LEADS or any(w in names or w in _GLUE for w in span)):
+            if n > 1 and (span[0] in _LEADS or any(w in names or w in _GLUE for w in span)
+                          or _VERB_IT.fullmatch(" ".join(span[:2]))):
                 continue                             # "the terminal" is Terminal already, said with "the"
             if joined in names:
                 if n > 1 and " ".join(span) != names[joined].lower():

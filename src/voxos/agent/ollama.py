@@ -19,7 +19,8 @@ from typing import Any
 import httpx
 
 from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
-                                   _uncovered, router_hint, uncovered_clauses, validate_action)
+                                   _uncovered, mismatched_steps, repair_mismatched, router_hint, uncovered_clauses,
+                                   validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -229,8 +230,10 @@ class OllamaPlanner:
 
     def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
                  client: httpx.Client | None = None, timeout: float = 45.0, num_ctx: int = 8192,
-                 keep_alive: str = "15m", max_actions: int = 15):
+                 keep_alive: str = "15m", max_actions: int = 15, examples=None, n_examples: int = 0):
         self.model = model
+        self.examples = examples        # an ExampleLibrary (agent/examples.py): similar requests done right
+        self.n_examples = n_examples
         self.host = host.rstrip("/")
         self.client = client or httpx.Client(timeout=timeout)
         self.timeout = timeout
@@ -264,7 +267,12 @@ class OllamaPlanner:
 
     # -- Planner protocol ---------------------------------------------------------------------------------------
     def plan(self, utterance: str, router: RouterResult | None, context, tools: list[dict] | None) -> Plan:
-        user = self._context_block(context) + f"\n\nRequest: \"{utterance}\""
+        user = self._context_block(context)
+        if self.examples is not None and self.n_examples > 0:
+            shown = self.examples.block(utterance, self.n_examples)
+            if shown:
+                user += "\n\n" + shown
+        user += f"\n\nRequest: \"{utterance}\""
         hint = router_hint(router)
         if hint:
             user += "\n\n" + hint
@@ -421,6 +429,7 @@ class OllamaPlanner:
             parsed = False
         else:
             parsed = True
+            errors += mismatched_steps(utterance, actions)      # brightness planned as the volume
         if errors:
             if self.calls:
                 self.calls[-1]["errors"] = errors[:4]       # what made it ask again (profiling)
@@ -461,6 +470,7 @@ class OllamaPlanner:
                         done = done or done2
             except PlannerError:
                 pass
+        actions = repair_mismatched(utterance, actions)
         actions = [a if a.why else Action(a.tool, a.args, why=utterance[:200], id=a.id) for a in actions]
         actions = actions[: self.max_actions]
         if done and not any(a.tool == "done" for a in actions):
