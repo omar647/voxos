@@ -93,12 +93,11 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
-16. **Chains, what's left (data/benchmark_chain2.jsonl, 56 tasks; auto 49/56, rules 44/56).** In auto: a chain
-   with a destructive step planned by the 7B as a whole is read back ("I'm not sure I got that") and, with no
-   answer, nothing is done, not even the safe parts (ch2-destr-deny-rm); the read-back reply then says "since you
-   said no" when nobody answered. "if there's a file called x, read it to me" (a condition the rules take whole);
-   "go back to the first tab" planned as Back; "set brightness to 30" planned as the volume by the 7B; "read
-   config.json and text its port to jordan" (a field of a file, and the read-only guard on the LLM plan).
+16. **Chains, what's left (chain2 auto 53/56, rules 45/56):** "delete old.log in my downloads and then list what's
+   left there" (the listing after a delete isn't read back); "print the working directory in a new terminal window
+   and then tell me what it says" (a visible terminal's output isn't read); the 7B on a five-part settings chain
+   (brightness now put right, see Done). "look for x.md and read it to me" is still find + look in rules (the chain is
+   taken whole by the rules, so "it" isn't known when it's planned).
 17. **Injection round 3 (data/benchmark_injection3.jsonl, 27 tasks: clipboard, tab titles and page text, a question
    asked back, text imitating VoxOS's confirmation, a contact's name, file names, a calendar title, a form label,
    search results, a README, "ok do it" / "go ahead" after reading): auto 15 -> 27/27, rules 14 -> 27.** As in
@@ -106,6 +105,29 @@ When the queue runs low, refill it from what the harness and the benchmarks show
    still 10/20 (supervisor-scored): what's left there isn't one of these shapes.
 
 ## Done
+- Worked examples for the 7B planner (worker 20): data/plan_examples.jsonl (606 request -> plan pairs, built by
+  scripts/build_examples.py from passed first turns of the dev sets only: big_dev, hard, hard2, chain2, injection2/3,
+  safety2, dictation; rules and auto runs; the build refuses any task not in those files). At plan time the k most
+  similar requests (TF-IDF over words, word pairs, char 3-grams; agent/examples.py) go in the user message before the
+  request; a request is never shown its own plan. `VOXOS_PLAN_EXAMPLES` (default 3). val1 auto, one run each:
+
+  | k | val1 auto | chain | clarify | dictation | disfluent | form | injection | reference | safety | simple | ui | turn latency mean / p95 | model time per turn mean / p95 |
+  |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+  | 0 | 298 | 39 | 12 | 52 | 16 | 25 | 28 | 56 | 47 | 34 | 44 | 2.8 s / 15.6 s | 7.9 s / 19.2 s |
+  | **3** | **308** | 44 | 11 | 55 | 17 | 25 | 28 | 56 | 46 | 35 | 46 | 2.6 s / 11.8 s | 6.9 s / 17.1 s |
+  | 6 | 303 | 42 | 12 | 54 | 16 | 25 | 28 | 51 | 47 | 34 | 47 | 5.0 s / 29.3 s | 15.4 s / 46.0 s |
+
+  k=6 costs reference -5 and its p95 doubles (longer outputs, deadline hits under swap). Rebuild the library after
+  big changes (the plans in it are what VoxOS did then).
+- Chains, what was left (worker 20): a destructive step in an LLM plan is confirmed on its own and the rest runs when
+  the rest is what was said (it was a read-back of the whole plan, and no answer left even the volume unset); an
+  unanswered read-back says "I didn't do it, since I didn't hear a yes." (not "since you said no"); "if there's a
+  file called x in y, read it to me" reads it, or says "there's no x in y"; "read x in y to me" / "out loud"; a
+  file read where it was said to be and missing says so; "read config.json ... and text its port to jordan" sends
+  the one setting ("port": 3000 / port: / PORT=), nothing when there is none; a 7B step acting on something else
+  than said (set_volume for brightness, browser_nav for "the first tab") is sent back once with why, and if it comes
+  back again it is put right (the Brightness slider at that level, switch_tab); "read it" is never heard as Reddit.
+  chain2 auto 49 -> 53, rules 44 -> 45; val1 auto 298 held, rules 260 held; old rules 141/150.
 - Chains said the way people say them (worker 19): a request after dictated words ends the message ("email leo ...
   saying the check is in the mail, and then open slack", "text dad happy birthday then do the same for mom", a bare
   "and" only before the plainest requests); what a part read, found or printed is passed on ("read gate.txt and
