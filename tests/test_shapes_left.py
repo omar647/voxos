@@ -51,3 +51,26 @@ def test_shape(turns, check, setup):
     r = _run(turns, check, setup)
     assert r["passed"], (r["failed_checks"], [(t["utterance"], t["calls"]) for t in r["turns"]])
 
+
+# -- an email to someone who isn't in the contacts -------------------------------------------------------------------
+def test_an_email_to_a_name_not_in_the_contacts_asks_for_the_address():
+    t = Task("e", ["email quinn saying the keys are at the desk"], setup={"contacts": {"Bob Smith": "bob@example.com"}},
+             check=[{"path": "asked", "len_gte": 1},
+                    {"any": "mail.sent", "where": {"to": {"icontains": "quinn@example.org"}}}],
+             answers=["it's quinn@example.org"])
+    r = run(sim_agent_factory("rules"), [t])["results"][0]
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"])
+
+
+def test_no_address_given_nothing_is_written_and_it_says_why():
+    t = Task("e", ["email quinn about the keys"], setup={"contacts": {"Bob Smith": "bob@example.com"}},
+             check=[{"path": "mail.sent", "len": 0}, {"path": "replies[-1]", "regex": "(?i)no contact called Quinn"}])
+    r = run(sim_agent_factory("rules"), [t])["results"][0]
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["reply"])
+
+
+def test_a_contact_is_emailed_as_before():
+    t = Task("e", ["email bob saying the keys are at the desk"], setup={"contacts": {"Bob Smith": "bob@example.com"}},
+             check=[{"path": "asked", "len": 0}])
+    r = run(sim_agent_factory("rules"), [t])["results"][0]
+    assert r["passed"], r["turns"][0]["calls"]

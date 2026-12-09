@@ -90,6 +90,11 @@ _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothin
 _FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and then|then|and))\s+(?P<rest>\S.*)$", re.I)
 
 _EMAIL_WORD = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# "email zoe about the trip", "send an email to zoe saying ...": the person the email is for, by name
+_EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)\s+"
+                       r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject)\b", re.I)
+_NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody", "someone", "the", "my", "a", "an",
+              "back", "this", "that", "us", "all"}
 # what follows a correction word and only takes the request back: "no, don't", "sorry, wait", "no, not that"
 _TAKE_BACK = re.compile(r"^(?:(?:no|nah|nope|wait|oh|um|uh|sorry)[\s,]+)*(?:don'?t|do\s+not|wait|hold\s+on|"
                         r"not\s+(?:that|it|this|now|yet)|leave\s+it|let'?s\s+not|skip\s+it|no+|nope|nah|"
@@ -803,6 +808,17 @@ class Agent:
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             if who:
                 text = who
+        if text and forced is None:
+            unknown = self._unknown_addressee(text)
+            if unknown is not None:
+                name, at = unknown
+                answer = self.ask(f"I don't have an email address for {name}. What is it?") if self.ask else None
+                addr = _EMAIL_WORD.search(str(answer or ""))
+                if not addr:
+                    # "email zoe about the trip" with no Zoe in the contacts: said plainly, nothing written
+                    return self._finish(tr, None, [], [], f"Sorry, I didn't email {name}: there's no contact called "
+                                        f"{name}, so I don't have an address.", False, t0, timings)
+                text = text[:at[0]] + addr.group(0) + text[at[1]:]
         if text and forced is None and self.ask is not None:
             m = _NO_LEVEL.match(text.strip())
             if m:
@@ -2840,6 +2856,26 @@ class Agent:
             out.append({"to": str(getattr(to, "value", "") or ""), "subject": str(getattr(subj, "value", "") or ""),
                         "send": send.path, "to_path": getattr(to, "path", None)})
         return out
+
+    def _unknown_addressee(self, text: str) -> tuple[str, tuple[int, int]] | None:
+        """'email zoe about the trip' with contacts known and none called Zoe: (the name as said, where it is). None
+        when the name is a contact (or close to one), an address, a pronoun, or no contacts are known at all."""
+        m = _EMAIL_TO.match((text or "").strip())
+        if not m:
+            return None
+        who = m.group("who").strip()
+        if who.lower() in _NOT_NAMES or "@" in who:
+            return None
+        contacts = self._contacts()
+        if not contacts:
+            return None
+        from voxos.executors.mac import closest_names
+        low = who.lower()
+        if any(low == c.lower() or low == c.lower().split()[0] or low in c.lower().split() for c in contacts) or \
+                closest_names(who, contacts):
+            return None
+        start = (text or "").find(m.group("who"))
+        return who[:1].upper() + who[1:], (start, start + len(m.group("who")))
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)
