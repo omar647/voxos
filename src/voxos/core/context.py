@@ -128,6 +128,7 @@ class Context:
         self.last_sent: str | None = None      # "text" or "email": what was sent last ("text him the same thing")
         self.folder_order: list[str] = []      # folders in the order they first came up in the conversation
         self.volumes: list[tuple] = []          # (before, after, delta) of each volume change ("more", "put it back")
+        self.last_read: str | None = None      # what the file read last says ("text what it says to sam" next)
 
     # -- memory -------------------------------------------------------------------------------------------------
     def push(self, kind: str, value: Any) -> None:
@@ -198,6 +199,11 @@ class Context:
             listed = _ls_paths(str(a.get("command") or ""), a.get("cwd"), output)
             if listed:
                 self.last_list = listed
+                self.push("folder", os.path.dirname(listed[0]))    # "open the second one": in the folder listed
+            read = re.fullmatch(r"\s*cat\s+(?P<p>'[^']+'|\S+)\s*", str(a.get("command") or ""))
+            if read and isinstance(output, dict) and not output.get("exit_code") and output.get("stdout"):
+                self.last_read = str(output.get("stdout"))
+                self.push("file", read.group("p").strip("'"))
         elif t == "create_note":
             self.push("app", "Notes")
             self.push("note", a.get("title"))

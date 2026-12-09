@@ -177,6 +177,19 @@ def _url_from_text(text: str) -> str | None:
     return None
 
 
+def _slot_end(c, label: str) -> int | None:
+    """Where the last slot of that label ends in the clause's text."""
+    ends = [sp.end for sp in c.slots if sp.label == label and getattr(sp, "end", None) is not None]
+    return max(ends) if ends else None
+
+
+def _is_app_name(said: str, installed: Iterable[str] | None = None) -> bool:
+    """Is this exactly an app's name (an alias or an installed / default app), not just close to one?"""
+    n = re.sub(r"^(?:the|my)\s+", "", (said or "").strip().lower())
+    n = re.sub(r"\s+app$", "", n)
+    return bool(n) and (n in APP_ALIASES or any(n == a.lower() for a in list(installed or []) + list(DEFAULT_APPS)))
+
+
 def canonical_app(name: str | None, installed: Iterable[str] | None = None) -> str | None:
     """Map a spoken app name to its real name ("chrome" -> "Google Chrome"); passes unknown names through."""
     if not name:
@@ -512,6 +525,22 @@ class RulePlanner:
                 b = where.group(1).lower()
                 browser = self.default_browser if b == "browser" else canonical_app(b, self.installed)
                 return [A("open_app", name=browser), A("web_search", query=app_phrase.strip())]
+            apps = [sp for sp in c.slots if sp.label == "app"]
+            gaps = [c.text[a.end:b.start] for a, b in zip(apps, apps[1:])] if all(
+                getattr(sp, "end", None) is not None for sp in apps) else []
+            if len(apps) >= 2 and gaps and all(re.fullmatch(r"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?:then\s+)?(?:open\s+)?(?:the\s+)?",
+                                                            g, re.I) for g in gaps) and \
+                    all(_is_app_name(sp.value, self.installed) for sp in apps):
+                # "open messages and notes": both, in the order said
+                names = list(dict.fromkeys(canonical_app(sp.value, self.installed) for sp in apps))
+                return [A("open_app", name=n) for n in names]
+            end = _slot_end(c, "app")
+            more = re.match(r"^\s*(?:,\s*|\s+)(?:and|&)\s+(?:then\s+)?(?:open\s+)?(?P<b>[a-z][\w .-]*?)"
+                            r"(?:\s+(?:too|as\s+well))?[\s.!]*$", c.text[end:] if end else "", re.I)
+            if more and _is_app_name(more.group("b"), self.installed) and \
+                    canonical_app(more.group("b"), self.installed) != name:
+                # "open messages and safari": the router heard one app; the second was said too
+                return [A("open_app", name=name), A("open_app", name=canonical_app(more.group("b"), self.installed))]
             return [A("open_app", name=name)]
         if i == "quit_app":
             if (not c.slot("app") or re.search(r"\btabs?\b", c.text, re.I)) and re.search(

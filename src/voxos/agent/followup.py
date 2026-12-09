@@ -63,6 +63,50 @@ _RUN_THERE = re.compile(r"^run\s+(?P<cmd>.+?)\s+(?:in\s+)?(?:there|in\s+that\s+(
 # "turn it back on", "switch that off again": the switch the last request flipped
 _BACK_ON = re.compile(r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?:back\s+)?(?P<s>on|off)(?:\s+again)?$|"
                       r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?P<s2>on|off)\s+again$", re.I)
+# "and bluetooth too" after "turn off wifi": the same switch the same way, for the one named
+_SWITCH_TOO = re.compile(r"^(?:the\s+)?(?P<x>wi-?\s?fi|bluetooth|airdrop|hotspot|personal\s+hotspot|airplane\s+mode|"
+                         r"night\s+shift|do\s+not\s+disturb)\s+(?:too|as\s+well|also)$", re.I)
+_SAME_BROWSER = re.compile(r"^(?:pull|bring|load)\s+(?:it|that|this)(?:\s+page)?\s+up\s+(?:in|on)\s+" + r"(?P<b>(?:google\s+)?"
+                           r"chrome|firefox|safari|arc|(?:microsoft\s+)?edge|brave)(?:\s+(?:too|instead|as\s+well))?$|"
+                           r"^(?:do\s+)?(?:the\s+)?same(?:\s+thing)?\s+(?:in|on|with)\s+(?P<b2>(?:google\s+)?chrome|firefox|"
+                           r"safari|arc|(?:microsoft\s+)?edge|brave)(?:\s+(?:too|as\s+well))?$", re.I)
+# "text that page to jordan", "send the link to sam", "text jordan this link"
+_WHO = r"(?!(?:a|an|the|this|that|it|text|link|page|with|to)\b)[a-z][\w'-]*(?:\s+(?!(?:a|an|the|this|that|it|text|link|page|with|to)\b)[a-z][\w'-]*)?"
+_SEND_PAGE = re.compile(r"^(?:text|send|message|txt)\s+(?:(?P<to1>" + _WHO + r")\s+)?(?:a\s+link\s+to\s+)?(?:that|this|the)\s+"
+                        r"(?:page|link|site|website|url|address|tab)(?:\s+to\s+(?P<to2>" + _WHO + r"))?(?:\s+too)?$", re.I)
+# "text it to leila" after a note: what the note says
+_SEND_IT = re.compile(r"^(?:text|send|message|txt)\s+(?:it|that|this|the\s+note|that\s+note)\s+to\s+(?P<to>[a-z][\w' -]*?)"
+                      r"(?:\s+(?:too|as\s+well))?$", re.I)
+# "text what it says to sam", "send sam what it said" after a file was read
+_SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w' -]*?)\s+)?what\s+(?:it|that|the\s+file)\s+"
+                        r"(?:says|said)(?:\s+to\s+(?P<to2>[a-z][\w' -]*?))?$", re.I)
+# "then delete it", "open it", "trash that file" after a file was made, found or read
+_FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|that\s+file|the\s+file|this\s+file)$", re.I)
+# "send the same email to nina@example.com", "forward that to bob@x.com" after an email was sent
+_SAME_EMAIL = re.compile(r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|message))?|that(?:\s+email)?|"
+                         r"it|this(?:\s+email)?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s+(?:too|as\s+well))?$", re.I)
+# "a little brighter" after the brightness was set
+_BRIGHT_MORE = re.compile(r"^(?:(?:make\s+it|go)\s+)?(?P<bit>a\s+(?:little\s+|tiny\s+)?bit\s+|a\s+little\s+|slightly\s+)?"
+                          r"(?P<d>brighter|dimmer|darker)(?:\s+(?:still|please))?$", re.I)
+# "run ls in the first one" / "in the other terminal" with several terminals open
+_RUN_IN_NTH = re.compile(r"^(?:run|type|do)\s+(?P<cmd>.+?)\s+in\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|other|previous)"
+                         r"(?:\s+(?:one|terminal|window|terminal\s+window|tab))?$", re.I)
+# "open another one in voxos", "and another in dotfiles" after a terminal was opened
+_ANOTHER_TERMINAL = re.compile(r"^(?:(?:open|start|launch|make)\s+)?another(?:\s+one|\s+terminal|\s+window|\s+terminal\s+window)?"
+                               r"\s+(?:in|for|at|inside)\s+(?P<x>(?:the\s+|my\s+)?[\w.-]+(?:\s+(?:folder|project|repo|directory))?)$",
+                               re.I)
+# "switch back to the first one" after opening pages
+_TAB_PICK = re.compile(r"^(?:switch|go|jump|flip)\s+(?:back\s+)?to\s+the\s+(?P<n>first|second|third|last|other|previous)"
+                       r"(?:\s+(?:one|tab|page))?$", re.I)
+# "quit them both", "close both of them" after opening two apps
+_BOTH = re.compile(r"^(?P<v>quit|close|kill|exit)\s+(?:them(?:\s+both|\s+all)?|both(?:\s+of\s+them)?|all\s+of\s+them)$", re.I)
+# "make a note called x with what i searched for", "save that link in a note called reading"
+_NOTE_OF = re.compile(r"^(?:make|create|start|write)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<t>.+?)\s+"
+                      r"(?:with|of|saying|that\s+says)\s+(?:what\s+i\s+(?:searched\s+for|looked\s+up|searched)|"
+                      r"(?P<page>(?:that|this|the)\s+(?:link|page|url|address)))$|"
+                      r"^(?:save|put|add|keep|jot\s+down|write\s+down)\s+(?P<page2>(?:that|this|the)\s+(?:link|page|url|address)|"
+                      r"what\s+i\s+(?:searched\s+for|looked\s+up))\s+(?:in|into|to|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
+                      r"(?:called|named|titled)\s+(?P<t2>.+)$", re.I)
 _URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
 
 
@@ -114,6 +158,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if label.lower() in ("dark", "light"):
             return f"switch to {'dark' if (label.lower() == 'dark') == on else 'light'} mode"
         return f"turn {'on' if on else 'off'} {label}"
+    fu = _more_followups(t, ctx, last, note)
+    if fu:
+        return fu
     if note:
         m = _ADD_TO_IT.match(t)
         if m:
@@ -209,6 +256,101 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if url:
             return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in {m.group('b')}"
     return None
+
+
+def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
+    """Switches, pages, notes, files and apps referred to the way the last request left them (worker 22)."""
+    acts = list(getattr(ctx, "last_actions", None) or [])
+    m = _SWITCH_TOO.match(t)
+    switched = [a for a in acts if a.tool == "set_toggle" and "on" in (a.args or {})]
+    if m and len(switched) == 1:
+        on = bool(switched[0].args.get("on"))
+        return f"turn {'on' if on else 'off'} {m.group('x')}"
+    url = ctx.last("url") if hasattr(ctx, "last") else None
+    paged = last is not None and last.tool in ("open_url", "web_search", "switch_tab", "browser_nav")
+    m = _SAME_BROWSER.match(t)
+    if m and url and paged:
+        return f"open {_bare(url)} in {m.group('b') or m.group('b2')}"
+    m = _SEND_PAGE.match(t)
+    if m and url and paged and (m.group("to1") or m.group("to2")):
+        return f"text {(m.group('to2') or m.group('to1')).strip()} {_bare(url)}"
+    m = _NOTE_OF.match(t)
+    if m:
+        title = (m.group("t") or m.group("t2") or "").strip(" .\"'")
+        page = m.group("page") or (m.group("page2") if m.group("page2") and not m.group("page2").lower().startswith("what")
+                                   else None)
+        body = _bare(url) if page else (ctx.last("query") if hasattr(ctx, "last") else None)
+        if title and body:
+            return f"create a note called {title} with the body {body}"
+    m = _SEND_IT.match(t)
+    if m and note and last is not None and last.tool in ("create_note", "add_to_note", "rename_note"):
+        body = (getattr(ctx, "note_text", {}) or {}).get(note) or note
+        return f"text {m.group('to').strip()} {' '.join(body.split())}"
+    m = _SEND_READ.match(t)
+    read = getattr(ctx, "last_read", None)
+    if m and read and (m.group("to1") or m.group("to2")) and last is not None and last.tool == "run_shell":
+        from voxos.executors.safety import detect_injection
+        lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
+        if lines and len(" ".join(lines)) <= 300:
+            return f"text {(m.group('to2') or m.group('to1')).strip()} {'; '.join(lines)}"
+    m = _FILE_IT.match(t)
+    f = ctx.last("file") if hasattr(ctx, "last") else None
+    top = ctx.last(None) if hasattr(ctx, "last") else None
+    if m and f and top == f and re.search(r"\.[a-z0-9]{1,5}$", f, re.I) and last is not None and \
+            last.tool in ("run_shell", "find_files", "open_file", "screenshot"):
+        v = m.group("v").lower()
+        name, folder = os.path.basename(f), os.path.basename(os.path.dirname(f))
+        if not folder:
+            return None
+        if v in ("open", "show me"):
+            return f"open {name} in my {folder.lower()}"
+        return f"delete {name} from my {folder.lower()}"
+    m = _SAME_EMAIL.match(t)
+    sent_mail = getattr(ctx, "last_email", None)
+    if m and sent_mail and getattr(ctx, "last_sent", None) == "email" and (sent_mail[2] or "").strip():
+        to, subject, body = sent_mail
+        return f"email {m.group('to').strip()}" + (f" with the subject {subject}" if subject else "") + \
+            f" saying {' '.join(body.split())}"
+    m = _BRIGHT_MORE.match(t)
+    if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
+        bit = "a bit " if m.group("bit") else ""
+        return f"make the screen {bit}brighter" if m.group("d").lower() == "brighter" else f"dim the screen {bit}".strip()
+    m = _RUN_IN_NTH.match(t)
+    terms = _terminal_folders(ctx)
+    if m and len(terms) >= 2:
+        n = _ORDINAL[m.group("n").lower()]
+        pick = terms[-2] if n == -2 else terms[n] if -len(terms) <= n < len(terms) else None
+        if pick:
+            # "run ls in the first one" with two terminals open: there (a new window in that folder; no tool
+            # brings one window of several forward)
+            return f"open a new terminal in {os.path.basename(pick.rstrip('/'))} and run {m.group('cmd').strip()}"
+    m = _ANOTHER_TERMINAL.match(t)
+    if m and last is not None and last.tool in ("new_terminal", "start_claude"):
+        return f"open a new terminal in {m.group('x').strip()}"     # "and another in dotfiles" after a terminal
+    m = _TAB_PICK.match(t)
+    if m and last is not None and last.tool in ("open_url", "web_search", "switch_tab", "close_tab", "browser_nav") \
+            and not _opened_apps_last(ctx):
+        return f"switch to the {m.group('n').lower()} tab"     # "switch back to the first one" after pages
+    m = _BOTH.match(t)
+    opened = [str(a.args.get("name")) for a in acts if a.tool in ("open_app", "focus_app") and (a.args or {}).get("name")]
+    opened = list(dict.fromkeys(opened))
+    if m and len(opened) == 1 and len(_apps_opened(ctx)) >= 2:
+        opened = _apps_opened(ctx)[-2:]     # "switch to slack", "now spotify", "quit both of them"
+    if m and len(opened) >= 2:
+        v = m.group("v").lower()
+        v = "quit" if v in ("kill", "exit") else v
+        return f"{v} {', '.join(opened[:-1])} and {opened[-1]}"
+    return None
+
+
+def _terminal_folders(ctx) -> list[str]:
+    """The folders of the terminals opened in this conversation, in the order they were opened."""
+    terms = {e.value for e in getattr(ctx, "entities", []) or [] if e.kind == "terminal" and e.value != "~"}
+    return [f for f in getattr(ctx, "folder_order", []) or [] if f in terms]
+
+
+def _bare(url: str) -> str:
+    return re.sub(r"^https?://(?:www[.])?", "", str(url)).rstrip("/")
 
 
 def _opened_apps_last(ctx) -> bool:

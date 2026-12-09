@@ -233,8 +233,12 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
                           r"@|\d", rest, re.I) or
                 any(re.search(_label_re(lab), rest, re.I) for lab in got)):
             return None
-        steps = [Action("fill_form", {"fields": rest}, why=why)]
         submit, held = said_actions(t, verbs)
+        if submit:
+            # "message: when do you open, then send it": the words that send it aren't the message
+            rest = re.sub(r"[\s,;]+(?:(?:and|then|now|ok(?:ay)?)[\s,]+)*(?:send|submit|post)\s+(?:it|that|the\s+form)"
+                          r"(?:\s+(?:off|now|please))*[\s.!]*$", "", rest, flags=re.I) or rest
+        steps = [Action("fill_form", {"fields": rest}, why=why)]
         if submit and not hold and not held:
             steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
         return steps

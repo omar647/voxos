@@ -38,7 +38,7 @@ _NUM = r"(?:\d+|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + r")
 _VERB = re.compile(r"^\s*(?:(?:please|and|then|also|now|ok(?:ay)?|so)\s+)*(?:fill\s+(?:it\s+|this\s+|that\s+|the\s+form\s+)?"
                    r"(?:in|out)(?:\s+with)?|put(?:\s+in)?|type|enter|write|add|use|set|change|make)\s+", re.I)
 _HEAD = re.compile(r"^(?:\s*(?:,|;|:|\band\b|\bthen\b|\bfield\b|\bbox\b))+\s*", re.I)
-_TAIL = re.compile(r"(?:\s*(?:,|;|:|\band\b|\bthe\b|\bmy\b|\bwith\b|\bin\b|\binto\b))+\s*$", re.I)
+_TAIL = re.compile(r"(?:\s*(?:,|;|:)|(?:^|\s+)(?:and|the|my|with|in|into)\b)+\s*$", re.I)    # (not ".in" of an address)
 _INTO = re.compile(r"\s+(?:in|into)\s+(?:the\s+|my\s+)?$", re.I)
 _FIELD = re.compile(r"^\s*(?:field|box)\b", re.I)
 # what comes right before a label the user is naming: the start, an article, a comma, "and", a fill verb

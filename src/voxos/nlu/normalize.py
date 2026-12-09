@@ -226,9 +226,14 @@ _POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|jus
                      r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\b[\s,.]*)+", re.I)
 
 
-_LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|hey|yo|please|kindly|"
-                        r"(?:can|could|would|will)\s+you(?:\s+please)?|i\s+(?:want|need)\s+you\s+to|"
+_LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|hey|yo|please|kindly|so|well|like|"
+                        r"(?:can|could|would|will)\s+you(?:\s+please)?(?:\s+like)?|i\s+(?:want|need)\s+you\s+to|"
                         r"go\s+ahead\s+and)\b[\s,.]*)+", re.I)
+# "it's so bright can you like do dark mode": a remark, then the request asked for
+_REMARK_THEN_ASK = re.compile(r"^(?P<remark>[^,.;?!]{3,60}?)[\s,.;]+(?:so\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:like\s+)?"
+                              r"(?:just\s+)?(?P<rest>\S.*)$", re.I)
+# "a terminal in like the voxos folder": "like" said as a filler before what is named
+_LIKE_FILLER = re.compile(r"\b(?P<p>in|on|to|at|for|into|from|with)\s+like\s+(?=(?:the|my|a|an|this|that)\b)", re.I)
 _MIND = re.compile(r"^(?:would|do|could)\s+you\s+mind\s+(?P<v>[a-z]+ing)\b(?P<rest>.*?)(?:[\s,]+for\s+me)?[\s,]*"
                    r"(?:please)?[?.!]*$", re.I)
 
@@ -271,7 +276,12 @@ def polite_off(text: str) -> str:
     """The request without the talk that leads into it: "uh can you text sam ..." -> "text sam ...", "yo text maya
     ..." -> "text maya ...", "would you mind closing spotify for me" -> "close spotify". Only when what is left starts
     like a request; otherwise the words stay as said."""
-    t = (text or "").strip()
+    t = _LIKE_FILLER.sub(lambda m: m.group("p") + " ", (text or "").strip())
+    r = _REMARK_THEN_ASK.match(t)
+    if r and not looks_like_request(r.group("remark")) and (
+            looks_like_request(r.group("rest")) or re.match(r"(?:do|make|put)\s+\w", r.group("rest"), re.I)) and \
+            not re.match(r"(?:text|txt|tell|ask|e-?mail|message|send|reply|write|remind)\b", r.group("remark"), re.I):
+        t = r.group("rest").strip()
     m = _MIND.match(t)
     if m:
         v = _base_verb(m.group("v"))
@@ -310,7 +320,13 @@ _NEW_TAB_WITH = re.compile(r"\b(?:open\s+)?(?:up\s+)?an?\s+new\s+tab\s+(?:with|f
                            r"(?P<x>[\w.-]+(?:\.[a-z]{2,}(?:/\S*)?)?)", re.I)
 
 
+# "go to wikipedia.org in a new tab": that page, opened (a page opens in a new tab); it was a tab switch
+_GO_NEW_TAB = re.compile(r"\b(?:go|navigate|head)\s+to\s+(?P<x>(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?)\s+in\s+(?:a\s+)?(?:new|another)\s+tab\b",
+                         re.I)
+
+
 def browser_page(text: str) -> str:
+    text = _GO_NEW_TAB.sub(lambda m: f"open {m.group('x')}", text or "")
     t = _BROWSER_TO.sub(lambda m: f"{m.group('v')} {m.group('u')} in {m.group('b')}", text or "")
     return _NEW_TAB_WITH.sub(lambda m: f"open {m.group('x')}", t)
 
