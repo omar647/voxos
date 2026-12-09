@@ -119,6 +119,11 @@ When the queue runs low, refill it from what the harness and the benchmarks show
   Rules: old 141/150, dev 461 -> 462, chain2 45 -> 47, hard 31, hard2 33, injection2 37, injection3 27. val1 auto
   308 -> 310 (disfluent 17 -> 18, form 25 -> 26, safety 46 -> 48; chain, reference, injection held, ui 46, dictation
   55); 246 model calls over 123 turns, turn latency 2.9 s / p95 14.5 s.
+- Library grown (worker 21): 606 -> 669 worked examples (passed first turns of a fresh dev auto run, data/
+  benchmark_shapes.jsonl rules and auto, and rules runs of every dev set; `build_examples.py --keep` keeps the old
+  ones). val1 auto 310 -> 310, every tag held; turn latency 2.9 -> 2.8 s, p95 14.5 s, 244 model calls over 127 turns.
+  Follow-ups as examples (166 later turns shown with "Said before: ..."): val1 auto 305 (reference 56 -> 54, safety
+  48 -> 44), so they are off (`--follow-ups` builds them).
 - Worked examples for the 7B planner (worker 20): data/plan_examples.jsonl (606 request -> plan pairs, built by
   scripts/build_examples.py from passed first turns of the dev sets only: big_dev, hard, hard2, chain2, injection2/3,
   safety2, dictation; rules and auto runs; the build refuses any task not in those files). At plan time the k most

@@ -6,8 +6,9 @@
 
 Only the dev sets listed in DEV_FILES may feed it: every task in a report must be a task of one of those files with
 the same first utterance, or the build stops (so no validation or locked task can reach the library). From each
-passed task every turn is taken whose steps none failed or was skipped; a later turn ("close it") keeps the turns
-said before it (the last MAX_BEFORE, as `before`), since what it means depends on them. Its steps become one plan:
+passed task the first turn is taken when none of its steps failed or was skipped; with --follow-ups every such turn,
+a later one ("close it") with the turns said before it (the last MAX_BEFORE, as `before`), since what it means
+depends on them (measured: val1 auto 310 -> 305 with them, reference -2, safety -4; so off by default). Its steps become one plan:
 - `wait` steps and an app opened again while it is already in front are left out;
 - the plan stops after a step whose result the rest depends on (a question asked, files found, apps listed, the
   screen looked at, a command whose output is read, a read_ui followed by clicks on path ids): "done" is false there,
@@ -79,7 +80,7 @@ def plan_of(calls: list[dict]) -> tuple[list[dict], bool] | None:
     return (acts, True) if acts else None
 
 
-def build(reports: list[Path]) -> list[dict]:
+def build(reports: list[Path], follow_ups: bool = False) -> list[dict]:
     tasks = dev_tasks()
     best: dict[str, tuple[int, dict]] = {}
     for p in reports:
@@ -91,6 +92,8 @@ def build(reports: list[Path]) -> list[dict]:
             if not r.get("passed"):
                 continue
             for k, turn in enumerate(r["turns"]):
+                if k and not follow_ups:
+                    break
                 got = plan_of(turn.get("calls") or [])
                 if got is None or len(got[0]) > MAX_ACTIONS:
                     continue
@@ -118,8 +121,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=ROOT / "data" / "plan_examples.jsonl")
     ap.add_argument("--keep", type=Path, default=None,
                     help="a library to grow: its examples stay, the reports add requests it doesn't have yet")
+    ap.add_argument("--follow-ups", action="store_true",
+                    help="also later turns, with the turns before them (val1 auto 310 -> 305 with them: off)")
     a = ap.parse_args(argv)
-    exs = build(a.reports)
+    exs = build(a.reports, follow_ups=a.follow_ups)
     if a.keep is not None and a.keep.exists():
         dev = {u for turns in dev_tasks().values() for u in turns}
         kept = [json.loads(x) for x in a.keep.read_text(encoding="utf-8").splitlines() if x.strip()]

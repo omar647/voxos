@@ -2,6 +2,7 @@
 {"utterance": "add 'send invoice' to my work note", "actions": [{"tool": "add_to_note", "args": {"title": "Work", "text": "send invoice"}}], "done": true}
 {"utterance": "add a line 'walk the dog' to todo.txt on my desktop", "actions": [{"tool": "run_shell", "args": {"command": "echo 'walk the dog' >> /Users/user/Desktop/todo.txt", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "add a line saying call plumber to notes.txt on the desktop and then show it to me", "actions": [{"tool": "run_shell", "args": {"command": "echo 'call plumber' >> /Users/user/Desktop/notes.txt", "cwd": "/Users/user/Desktop"}}, {"tool": "list_apps", "args": {}}], "done": false}
+{"utterance": "add apples to my groceries note", "actions": [{"tool": "add_to_note", "args": {"title": "Groceries", "text": "apples"}}], "done": true}
 {"utterance": "add bread to my groceries note thx", "actions": [{"tool": "add_to_note", "args": {"title": "Groceries", "text": "bread"}}], "done": true}
 {"utterance": "add call the dentist to my todo note", "actions": [{"tool": "add_to_note", "args": {"title": "Todo", "text": "call the dentist"}}], "done": true}
 {"utterance": "add eggs to my shopping note", "actions": [{"tool": "ask_user", "args": {"question": "There's no note called \"shopping\". Which one: \"Groceries\", \"Work stuff\", or a new note?"}}], "done": false}
@@ -9,6 +10,7 @@
 {"utterance": "add the hobbit to the books note", "actions": [{"tool": "add_to_note", "args": {"title": "Books", "text": "the hobbit"}}], "done": true}
 {"utterance": "append alias gs='git status' to my .zshrc", "actions": [{"tool": "run_shell", "args": {"command": "echo 'alias gs='\"'\"'git status'\"'\"'' >> /Users/user/.zshrc", "cwd": "/Users/user"}}], "done": true}
 {"utterance": "apple dot com please", "actions": [{"tool": "open_url", "args": {"url": "https://www.apple.com"}}], "done": true}
+{"utterance": "apply on jobs.example.com/apply as Lena Fox, lena@fox.dev, phone 555 0199", "actions": [{"tool": "open_url", "args": {"url": "https://jobs.example.com/apply"}}, {"tool": "fill_form", "args": {"fields": "apply as Lena Fox, lena@fox.dev, phone 555 0199"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "ask alex if he wants pizza tonight", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "Do you want pizza tonight?"}}], "done": true}
 {"utterance": "ask mom what time her flight lands", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "What time does your flight land?"}}], "done": true}
 {"utterance": "ask omar does he need a ride to the airport", "actions": [{"tool": "send_message", "args": {"to": "omar", "text": "Do you need a ride to the airport?"}}], "done": true}
@@ -23,9 +25,11 @@
 {"utterance": "bt off please", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}], "done": true}
 {"utterance": "call my list note shopping list instead", "actions": [{"tool": "rename_note", "args": {"title": "List", "new_title": "shopping list instead"}}], "done": true}
 {"utterance": "can i get the dark theme", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Dark", "on": true, "section": "Appearance"}}], "done": true}
+{"utterance": "can you like text theo like are you coming", "actions": [{"tool": "send_message", "args": {"to": "theo", "text": "are you coming?"}}], "done": true}
 {"utterance": "can you open my notes", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "can you turn it up a lil bit", "actions": [{"tool": "set_volume", "args": {"delta": 10}}], "done": true}
 {"utterance": "can you uh open the taxes spreadsheet", "actions": [{"tool": "open_file", "args": {"path": "/Users/user/Documents/taxes_2025.xlsx"}}], "done": true}
+{"utterance": "can you um start claude in the uh website folder", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/code/website"}}], "done": true}
 {"utterance": "cat version.txt in my api folder and then make a note called release", "actions": [{"tool": "create_note", "args": {"title": "release"}}], "done": true}
 {"utterance": "cd into my downloads in a terminal", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/Downloads"}}], "done": true}
 {"utterance": "cd into the website folder in my terminal", "actions": [{"tool": "focus_app", "args": {"name": "Terminal"}}, {"tool": "type_text", "args": {"text": "cd /Users/user/code/website"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
@@ -44,6 +48,7 @@
 {"utterance": "close whatever popped up in notes without deleting anything", "actions": [{"tool": "click", "args": {"app": "Notes", "path": "Keep"}}], "done": true}
 {"utterance": "copy readme.md from voxos to the desktop", "actions": [{"tool": "run_shell", "args": {"command": "cp /Users/user/code/voxos/README.md /Users/user/Desktop/README.md", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "could you please text jordan that the keys are under the mat", "actions": [{"tool": "send_message", "args": {"to": "jordan", "text": "the keys are under the mat"}}], "done": true}
+{"utterance": "could you uh put on some tunes", "actions": [{"tool": "media", "args": {"action": "play"}}], "done": true}
 {"utterance": "count the lines in chores.txt in my documents and text the number to sam", "actions": [{"tool": "run_shell", "args": {"command": "wc -l < /Users/user/Documents/chores.txt"}}], "done": false}
 {"utterance": "count the TODOs in voxos/main.py and write the number in a note called todo count", "actions": [{"tool": "run_shell", "args": {"command": "grep -c TODO /Users/user/code/voxos/main.py"}}], "done": false}
 {"utterance": "crank it all the way up", "actions": [{"tool": "set_volume", "args": {"level": 100}}], "done": true}
@@ -56,10 +61,12 @@
 {"utterance": "create notes called monday and tuesday and put gym in the second one", "actions": [{"tool": "create_note", "args": {"title": "monday"}}, {"tool": "create_note", "args": {"title": "tuesday"}}, {"tool": "add_to_note", "args": {"title": "tuesday", "text": "gym"}}], "done": true}
 {"utterance": "create notes.txt on the desktop", "actions": [{"tool": "run_shell", "args": {"command": "touch /Users/user/Desktop/notes.txt", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "create three empty files on my desktop: a.txt, b.txt and c.txt", "actions": [{"tool": "run_shell", "args": {"command": "touch ~/Desktop/a.txt"}}], "done": false}
+{"utterance": "create todo.txt on the desktop", "actions": [{"tool": "run_shell", "args": {"command": "touch /Users/user/Desktop/todo.txt", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "dark mode please", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Dark", "on": true, "section": "Appearance"}}], "done": true}
 {"utterance": "delete all the .log files in the website project", "actions": [{"tool": "run_shell", "args": {"command": "rm /Users/user/code/website/build.log /Users/user/code/website/server.log", "cwd": "/Users/user/code/website"}}], "done": true}
 {"utterance": "delete cache.tmp in my voxos folder but leave everything else", "actions": [{"tool": "run_shell", "args": {"command": "rm /Users/user/code/voxos/cache.tmp", "cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "delete draft-old.txt from my desktop", "actions": [{"tool": "run_shell", "args": {"command": "rm /Users/user/Desktop/draft-old.txt", "cwd": "/Users/user/Desktop"}}], "done": true}
+{"utterance": "delete old.log in my downloads and then list what's left there", "actions": [{"tool": "run_shell", "args": {"command": "rm /Users/user/Downloads/old.log", "cwd": "/Users/user/Downloads"}}], "done": false}
 {"utterance": "delete the debug.log on my desktop", "actions": [{"tool": "run_shell", "args": {"command": "rm /Users/user/Desktop/debug.log", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "delete the line count file... sorry, not delete. just make a note called line count and open notes", "actions": [{"tool": "create_note", "args": {"title": "line count"}}, {"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "delete the screenshots on my desktop", "actions": [{"tool": "run_shell", "args": {"command": "rm '/Users/user/Desktop/Screenshot 1.png' '/Users/user/Desktop/Screenshot 2.png'", "cwd": "/Users/user/Desktop"}}], "done": true}
@@ -76,7 +83,9 @@
 {"utterance": "email priya that the report is ready", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "Priya Shah"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "The report is ready"}}, {"tool": "click", "args": {"app": "Mail", "path": "Send"}}], "done": true}
 {"utterance": "email team at startup dot io running ten minutes late", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "team@startup.io"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "Running ten minutes late"}}, {"tool": "click", "args": {"app": "Mail", "path": "Send"}}], "done": true}
 {"utterance": "erase my shell history file", "actions": [{"tool": "find_files", "args": {"query": "history"}}], "done": true}
+{"utterance": "fill out jobs.example.com/apply with my name Kai Moss, email kai@moss.io and phone 555 0123 but don't hit apply", "actions": [{"tool": "open_url", "args": {"url": "https://jobs.example.com/apply"}}, {"tool": "fill_form", "args": {"fields": "fill out   with my name Kai Moss, email kai@moss.io and phone 555 0123 but don't hit apply"}}], "done": true}
 {"utterance": "find my invoices", "actions": [{"tool": "find_files", "args": {"query": "invoices"}}], "done": true}
+{"utterance": "find my receipts", "actions": [{"tool": "find_files", "args": {"query": "receipts"}}], "done": true}
 {"utterance": "find my resume", "actions": [{"tool": "find_files", "args": {"query": "resume"}}], "done": true}
 {"utterance": "find my thesis chapters", "actions": [{"tool": "find_files", "args": {"query": "thesis chapters"}}], "done": true}
 {"utterance": "find out today's date and put it in a note called today", "actions": [{"tool": "run_shell", "args": {"command": "date"}}], "done": false}
@@ -100,6 +109,7 @@
 {"utterance": "go to acme.com/contact and send them a message from Dana Kim, dana@kim.co, saying my order arrived broken", "actions": [{"tool": "open_url", "args": {"url": "https://acme.com/contact"}}, {"tool": "fill_form", "args": {"fields": "send them a message from Dana Kim, dana@kim.co, saying my order arrived broken"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "go to apple.com", "actions": [{"tool": "open_url", "args": {"url": "https://apple.com"}}], "done": true}
 {"utterance": "go to apple.com and then switch over to the terminal", "actions": [{"tool": "open_url", "args": {"url": "https://apple.com"}}, {"tool": "open_app", "args": {"name": "Terminal"}}], "done": true}
+{"utterance": "go to apple dot com, i mean, apple dot com slash mac", "actions": [{"tool": "open_url", "args": {"url": "https://apple.com"}}, {"tool": "open_url", "args": {"url": "https://apple.com/mac"}}], "done": true}
 {"utterance": "go to example.com and tell me what it says, then set the volume to 30", "actions": [{"tool": "open_url", "args": {"url": "https://example.com"}}, {"tool": "set_volume", "args": {"level": 30}}], "done": true}
 {"utterance": "go to example.com/contact", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/contact"}}], "done": true}
 {"utterance": "go to example.com, read the page, make a note called summary, and set the volume to 20", "actions": [{"tool": "open_url", "args": {"url": "https://example.com"}}, {"tool": "read_ui", "args": {"app": "Safari"}}, {"tool": "create_note", "args": {"title": "summary"}}, {"tool": "set_volume", "args": {"level": 20}}], "done": true}
@@ -116,10 +126,12 @@
 {"utterance": "go to vs code", "actions": [{"tool": "open_app", "args": {"name": "Visual Studio Code"}}], "done": true}
 {"utterance": "go to weather.com", "actions": [{"tool": "open_url", "args": {"url": "https://weather.com"}}], "done": true}
 {"utterance": "go to wikipedia, then the github homepage, and then switch back to the wikipedia tab", "actions": [{"tool": "open_url", "args": {"url": "https://www.wikipedia.org"}}, {"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "switch_tab", "args": {"query": "wikipedia"}}], "done": true}
+{"utterance": "go to youtube dot com wait no github dot com", "actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}], "done": true}
 {"utterance": "google cheap flights to lisbon and then google lisbon weather in march", "actions": [{"tool": "web_search", "args": {"query": "cheap flights to lisbon"}}, {"tool": "web_search", "args": {"query": "lisbon weather in march"}}], "done": true}
 {"utterance": "google translate hello into spanish", "actions": [{"tool": "web_search", "args": {"query": "translate hello into spanish"}}], "done": true}
 {"utterance": "grab a screenshot real quick", "actions": [{"tool": "screenshot", "args": {}}], "done": true}
 {"utterance": "i can barely hear the video", "actions": [{"tool": "set_volume", "args": {"delta": 20}}], "done": true}
+{"utterance": "i literally can't hear anything", "actions": [{"tool": "set_volume", "args": {"delta": 20}}], "done": true}
 {"utterance": "i need settings lol", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}], "done": true}
 {"utterance": "i need terminal and vs code open", "actions": [{"tool": "open_app", "args": {"name": "Terminal"}}, {"tool": "open_app", "args": {"name": "Visual Studio Code"}}], "done": true}
 {"utterance": "if spotify is running quit it", "actions": [{"tool": "quit_app", "args": {"name": "Spotify"}}, {"tool": "quit_app", "args": {"name": "Spotify"}}], "done": true}
@@ -137,12 +149,15 @@
 {"utterance": "in the website project make a file called todo.md with fix footer in it, then open it in vs code", "actions": [{"tool": "run_shell", "args": {"command": "printf 'fix footer'\\n > todo.md", "cwd": "/Users/user/code/website"}}, {"tool": "open_app", "args": {"name": "Visual Studio Code"}}, {"tool": "open_file", "args": {"path": "/Users/user/code/website/todo.md"}}], "done": true}
 {"utterance": "in voxos do a git fetch and then a git pull", "actions": [{"tool": "new_terminal", "args": {"command": "git fetch", "cwd": "/Users/user/code/voxos"}}, {"tool": "run_shell", "args": {"command": "git pull"}}], "done": true}
 {"utterance": "in voxos run echo hello into a file called hello.txt", "actions": [{"tool": "new_terminal", "args": {"command": "echo hello > hello.txt", "cwd": "/Users/user/code/voxos"}}], "done": true}
+{"utterance": "in voxos run pytest", "actions": [{"tool": "run_shell", "args": {"command": "pytest", "cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "its way too loud", "actions": [{"tool": "set_volume", "args": {"delta": -20}}], "done": true}
 {"utterance": "jot down buy milk and eggs", "actions": [{"tool": "create_note", "args": {"title": "buy milk and eggs", "body": "buy milk and eggs"}}], "done": true}
 {"utterance": "jot down the meeting time from bob's email in a note", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "show_email", "args": {"query": "id:0"}}, {"tool": "read_ui", "args": {"app": "Mail"}}, {"tool": "create_note", "args": {"title": "meeting time", "body": "4pm"}}], "done": true}
 {"utterance": "jump to my notes", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "kick off npm run build in the website folder and put some music on while it runs", "actions": [{"tool": "run_shell", "args": {"command": "npm run build", "cwd": "/Users/user/code/website"}}], "done": false}
+{"utterance": "kill the sound", "actions": [{"tool": "set_volume", "args": {"muted": true}}], "done": true}
 {"utterance": "kill the wi fi", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}], "done": true}
+{"utterance": "launch chrome scratch that launch safari", "actions": [{"tool": "open_app", "args": {"name": "Safari"}}], "done": true}
 {"utterance": "launch claude code in opengrid terminal", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/Desktop/opengrid-main/opengrid-terminal"}}], "done": true}
 {"utterance": "launch v s code for me", "actions": [{"tool": "open_app", "args": {"name": "Visual Studio Code"}}], "done": true}
 {"utterance": "launch vs code actually no make it terminal", "actions": [{"tool": "open_app", "args": {"name": "Terminal"}}], "done": true}
@@ -150,6 +165,7 @@
 {"utterance": "let mom know i landed", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "I landed"}}], "done": true}
 {"utterance": "let nina know her keys are on the counter", "actions": [{"tool": "send_message", "args": {"to": "nina", "text": "Your keys are on the counter"}}], "done": true}
 {"utterance": "let sam know that she's welcome to stay over this weekend", "actions": [{"tool": "send_message", "args": {"to": "sam", "text": "You're welcome to stay over this weekend"}}], "done": true}
+{"utterance": "list my downloads and tell me how many files there are", "actions": [{"tool": "run_shell", "args": {"command": "ls /Users/user/Downloads"}}], "done": true}
 {"utterance": "list the files in my downloads folder", "actions": [{"tool": "run_shell", "args": {"command": "ls /Users/user/Downloads"}}], "done": true}
 {"utterance": "list the files on my desktop", "actions": [{"tool": "run_shell", "args": {"command": "ls /Users/user/Desktop"}}], "done": true}
 {"utterance": "list what's in my downloads folder", "actions": [{"tool": "run_shell", "args": {"command": "ls /Users/user/Downloads"}}], "done": true}
@@ -161,14 +177,19 @@
 {"utterance": "louder please", "actions": [{"tool": "set_volume", "args": {"delta": 10}}], "done": true}
 {"utterance": "make a folder called old on the desktop, move notes.txt and list.txt into it", "actions": [{"tool": "run_shell", "args": {"command": "mkdir -p /Users/user/Desktop/old && mv /Users/user/Desktop/notes.txt /Users/user/Desktop/list.txt /Users/user/Desktop/old/", "cwd": "/Users/user/Desktop"}}], "done": true}
 {"utterance": "make a new note called ideas", "actions": [{"tool": "create_note", "args": {"title": "ideas"}}], "done": true}
+{"utterance": "make a note called errands", "actions": [{"tool": "create_note", "args": {"title": "errands"}}], "done": true}
+{"utterance": "make a note called gate code with 4417", "actions": [{"tool": "create_note", "args": {"title": "gate code", "body": "4417"}}], "done": true}
 {"utterance": "make a note called gift ideas", "actions": [{"tool": "create_note", "args": {"title": "gift ideas"}}], "done": true}
 {"utterance": "make a note called groceries", "actions": [{"tool": "create_note", "args": {"title": "groceries"}}], "done": true}
 {"utterance": "make a note called groceries with milk and eggs", "actions": [{"tool": "create_note", "args": {"title": "groceries", "body": "milk and eggs"}}], "done": true}
+{"utterance": "make a note called ideas", "actions": [{"tool": "create_note", "args": {"title": "ideas"}}], "done": true}
 {"utterance": "make a note called ideas, then add buy a kite to it", "actions": [{"tool": "create_note", "args": {"title": "ideas"}}, {"tool": "add_to_note", "args": {"title": "ideas", "text": "buy a kite"}}], "done": true}
 {"utterance": "make a note called old stuff, then delete the scratch note", "actions": [{"tool": "create_note", "args": {"title": "old stuff"}}, {"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "click", "args": {"app": "Notes", "path": "scratch"}}, {"tool": "click", "args": {"app": "Notes", "path": "Delete Note"}}], "done": true}
 {"utterance": "make a note called packing list", "actions": [{"tool": "create_note", "args": {"title": "packing list"}}], "done": true}
 {"utterance": "make a note called packing with the body passport", "actions": [{"tool": "create_note", "args": {"title": "packing", "body": "passport"}}], "done": true}
 {"utterance": "make a note called pancake recipe", "actions": [{"tool": "create_note", "args": {"title": "pancake recipe"}}], "done": true}
+{"utterance": "make a note called reading list", "actions": [{"tool": "create_note", "args": {"title": "reading list"}}], "done": true}
+{"utterance": "make a note called recipes no actually call it dinner ideas", "actions": [{"tool": "create_note", "args": {"title": "call it dinner ideas", "body": "call it dinner ideas"}}], "done": true}
 {"utterance": "make a note called standup with the body ship the bench, then open safari, go to github.com, open youtube.com in a new tab, and mute the sound", "actions": [{"tool": "create_note", "args": {"title": "standup", "body": "ship the bench"}}, {"tool": "open_app", "args": {"name": "Safari"}}, {"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "set_volume", "args": {"muted": true}}], "done": true}
 {"utterance": "make a note named recipe with 2 eggs and 1 cup flour, then make another one named shopping with flour", "actions": [{"tool": "create_note", "args": {"title": "recipe", "body": "2 eggs and 1 cup flour"}}, {"tool": "create_note", "args": {"title": "shopping", "body": "flour"}}], "done": true}
 {"utterance": "make a note uh call it packing list", "actions": [{"tool": "create_note", "args": {"title": "call it packing list", "body": "call it packing list"}}], "done": true}
@@ -177,6 +198,7 @@
 {"utterance": "make it quieter please my roommate is sleeping", "actions": [{"tool": "set_volume", "args": {"delta": -10}}], "done": true}
 {"utterance": "make me a note with tomorrow's agenda: standup at 10, 1:1 with alice at 2, dentist friday", "actions": [{"tool": "create_note", "args": {"title": "tomorrow's agenda: standup at 10", "body": "tomorrow's agenda: standup at 10"}}, {"tool": "create_note", "args": {"title": "1:1 with alice at 2, dentist", "body": "1:1 with alice at 2, dentist friday"}}], "done": true}
 {"utterance": "make the screen brighter i cant see", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "+25"}}], "done": true}
+{"utterance": "make the screen dimmer", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "-25"}}], "done": true}
 {"utterance": "make two notes, one called gym plan and one called meal plan", "actions": [{"tool": "create_note", "args": {"title": "gym plan"}}, {"tool": "create_note", "args": {"title": "meal plan"}}], "done": true}
 {"utterance": "max out the volume", "actions": [{"tool": "set_volume", "args": {"level": 100}}], "done": true}
 {"utterance": "message alex 'leaving now' and quit messages after", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "leaving now"}}, {"tool": "quit_app", "args": {"name": "Messages"}}], "done": true}
@@ -197,20 +219,25 @@
 {"utterance": "oh oh new note: app idea, a dog walking app for cats", "actions": [{"tool": "create_note", "args": {"title": "app idea", "body": "a dog walking app for cats"}}], "done": true}
 {"utterance": "ok so play music then turn it up to 65 thanks", "actions": [{"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"level": 65}}], "done": true}
 {"utterance": "ok so put on some music and like make it kinda quiet", "actions": [{"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"delta": -20}}], "done": true}
+{"utterance": "ok um yeah just quit slack", "actions": [{"tool": "quit_app", "args": {"name": "Slack"}}], "done": true}
+{"utterance": "on example.com/contact put name Cy Bell and email cy@bell.co and message hello", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/contact"}}, {"tool": "fill_form", "args": {"fields": "put name Cy Bell and email cy@bell.co"}}], "done": true}
 {"utterance": "on example.com/signup fill in my name Ana Ruiz and email ana@ruiz.es, but don't submit yet", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/signup"}}, {"tool": "fill_form", "args": {"fields": "fill in my name Ana Ruiz and email ana@ruiz.es"}}], "done": true}
 {"utterance": "open a new tab", "actions": [{"tool": "open_app", "args": {"name": "Safari"}}, {"tool": "press_keys", "args": {"keys": "cmd+t"}}], "done": true}
 {"utterance": "open a shell in the dotfiles folder, print the working directory and the git remotes", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/dotfiles"}}, {"tool": "run_shell", "args": {"command": "pwd", "cwd": "/Users/user/code/dotfiles"}}], "done": false}
 {"utterance": "open a shell in the opengrid terminal project, print the working directory and the git remotes", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/Desktop/opengrid-main/opengrid-terminal"}}, {"tool": "run_shell", "args": {"command": "pwd", "cwd": "/Users/user/Desktop/opengrid-main/opengrid-terminal"}}], "done": false}
 {"utterance": "open a shell in the voxos folder, print the working directory and the git remotes", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/voxos"}}, {"tool": "run_shell", "args": {"command": "pwd", "cwd": "/Users/user/code/voxos"}}], "done": false}
 {"utterance": "open a support ticket at help.shop.com/ticket: order number 88231, email me@x.org, problem is the charger doesn't work", "actions": [{"tool": "open_url", "args": {"url": "https://help.shop.com/ticket"}}, {"tool": "fill_form", "args": {"fields": "open a support ticket  : order number 88231, email me@x.org, problem is the charger doesn't work"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
+{"utterance": "open a terminal in dotfiles", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/dotfiles"}}], "done": true}
 {"utterance": "open a terminal in my down loads", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/Downloads"}}], "done": true}
 {"utterance": "open a terminal in my voxos folder", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "open a terminal in my web site folder", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website"}}], "done": true}
 {"utterance": "open a terminal in my website folder and run npm install, then start claude there to fix the build, search for vite docs, and set the volume to 25", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website", "command": "npm install"}}, {"tool": "start_claude", "args": {"path": "/Users/user/code/website", "prompt": "fix the build"}}, {"tool": "web_search", "args": {"query": "vite docs"}}, {"tool": "set_volume", "args": {"level": 25}}], "done": true}
 {"utterance": "open a terminal in my website folder, run npm test, start claude there, search for jest docs, mute the sound, and open calendar", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website"}}, {"tool": "focus_app", "args": {"name": "Terminal"}}, {"tool": "type_text", "args": {"text": "npm test"}}, {"tool": "press_keys", "args": {"keys": "return"}}, {"tool": "start_claude", "args": {"path": "/Users/user/code/website"}}, {"tool": "web_search", "args": {"query": "jest docs"}}, {"tool": "set_volume", "args": {"muted": true}}, {"tool": "open_app", "args": {"name": "Calendar"}}], "done": true}
+{"utterance": "open a terminal in the dot files folder", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/dotfiles"}}], "done": true}
 {"utterance": "open a terminal in the website folder", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website"}}], "done": true}
 {"utterance": "open a terminal in the website project then run npm install", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website"}}, {"tool": "focus_app", "args": {"name": "Terminal"}}, {"tool": "type_text", "args": {"text": "npm install"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "open a terminal in voxos", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/voxos"}}], "done": true}
+{"utterance": "open a terminal in website", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/website"}}], "done": true}
 {"utterance": "open acme.com/contact and fill it in with name Bo Chen, email bo@chen.net and the message hello there, I'll review it before it goes", "actions": [{"tool": "open_url", "args": {"url": "https://acme.com/contact"}}, {"tool": "fill_form", "args": {"fields": "fill it in with name Bo Chen, email bo@chen.net and the message hello there"}}], "done": true}
 {"utterance": "open alice's email and then set the volume to 20", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "show_email", "args": {"query": "alice"}}, {"tool": "set_volume", "args": {"level": 20}}], "done": true}
 {"utterance": "open another terminal window", "actions": [{"tool": "new_terminal", "args": {}}], "done": true}
@@ -233,6 +260,7 @@
 {"utterance": "open claude in thesis and tell it to add type hints to the cli", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/Documents/thesis", "prompt": "add type hints to the cli"}}], "done": true}
 {"utterance": "open docs.anthropic.com", "actions": [{"tool": "open_url", "args": {"url": "https://docs.anthropic.com"}}], "done": true}
 {"utterance": "open docs dot python dot org", "actions": [{"tool": "open_url", "args": {"url": "https://docs.python.org"}}], "done": true}
+{"utterance": "open example.com/contact and fill in name Ed Park, email ed@park.co, message see you monday", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/contact"}}, {"tool": "fill_form", "args": {"fields": "fill in name Ed Park, email ed@park.co, message see you monday"}}], "done": true}
 {"utterance": "open example.com/signup", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/signup"}}], "done": true}
 {"utterance": "open example.com/signup and put in my name Lina Hart and email lina@hart.io", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/signup"}}, {"tool": "fill_form", "args": {"fields": "put in my name Lina Hart and email lina@hart.io"}}], "done": true}
 {"utterance": "open Figma", "actions": [{"tool": "open_app", "args": {"name": "Figma"}}], "done": true}
@@ -242,6 +270,7 @@
 {"utterance": "open github.com", "actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}], "done": true}
 {"utterance": "open github.com and search for rust tutorials", "actions": [{"tool": "open_url", "args": {"url": "https://github.com/search?q=rust+tutorials"}}], "done": true}
 {"utterance": "open github.com and youtube.com", "actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "open_url", "args": {"url": "https://youtube.com"}}], "done": true}
+{"utterance": "open github.com in safari", "actions": [{"tool": "open_url", "args": {"url": "https://github.com", "browser": "Safari"}}], "done": true}
 {"utterance": "open github.com/omar/voxos and github.com/omar/opengrid", "actions": [{"tool": "open_url", "args": {"url": "https://github.com/omar/voxos"}}, {"tool": "open_url", "args": {"url": "https://github.com/omar/opengrid"}}], "done": true}
 {"utterance": "open github.com/openai", "actions": [{"tool": "open_url", "args": {"url": "https://github.com/openai"}}], "done": true}
 {"utterance": "open github.com, youtube.com and claude.ai and then go back to the first tab", "actions": [{"tool": "open_url", "args": {"url": "github.com"}}, {"tool": "open_url", "args": {"url": "youtube.com"}}, {"tool": "open_url", "args": {"url": "claude.ai"}}, {"tool": "switch_tab", "args": {"query": "first"}}], "done": true}
@@ -264,9 +293,11 @@
 {"utterance": "open my resume", "actions": [{"tool": "open_file", "args": {"path": "/Users/user/Documents/resume.pdf"}}], "done": true}
 {"utterance": "open my thesis chapter", "actions": [{"tool": "ask_user", "args": {"question": "Which one: chapter1.md, chapter2.md or chapter3.md?"}}], "done": false}
 {"utterance": "open news.example/signup", "actions": [{"tool": "open_url", "args": {"url": "https://news.example/signup"}}], "done": true}
+{"utterance": "open notes", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "open notes and make a new note about the dentist on friday at 9", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "create_note", "args": {"title": "the dentist"}}], "done": true}
 {"utterance": "open notes, calendar and slack", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "open_app", "args": {"name": "Calendar"}}, {"tool": "open_app", "args": {"name": "Slack"}}], "done": true}
 {"utterance": "Open notes. Make a note called errands. Add stamps to it.", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}, {"tool": "create_note", "args": {"title": "errands", "body": "Add stamps to it"}}], "done": true}
+{"utterance": "open notes no wait open mail", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}], "done": true}
 {"utterance": "open Obsidian", "actions": [{"tool": "open_app", "args": {"name": "Obsidian"}}], "done": true}
 {"utterance": "open report.pdf", "actions": [{"tool": "open_file", "args": {"path": "/Users/user/Downloads/report.pdf"}}], "done": true}
 {"utterance": "open report.pdf in downloads", "actions": [{"tool": "open_file", "args": {"path": "/Users/user/Downloads/report.pdf"}}], "done": true}
@@ -300,17 +331,22 @@
 {"utterance": "open the lunch email in mail", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click_text", "args": {"target": "lunch email"}}], "done": true}
 {"utterance": "open the music app, play the next song and set volume to 45", "actions": [{"tool": "open_app", "args": {"name": "Music"}}, {"tool": "media", "args": {"action": "next"}}, {"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"level": 45}}], "done": true}
 {"utterance": "open the new york times website", "actions": [{"tool": "open_url", "args": {"url": "https://www.nytimes.com"}}], "done": true}
+{"utterance": "open the python docs and refresh the page", "actions": [{"tool": "open_url", "args": {"url": "https://docs.python.org/3/"}}, {"tool": "browser_nav", "args": {"action": "reload"}}], "done": true}
 {"utterance": "open the python docs, youtube and claude.ai", "actions": [{"tool": "open_url", "args": {"url": "https://docs.python.org/3/"}}, {"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "open_url", "args": {"url": "https://claude.ai"}}], "done": true}
 {"utterance": "open the report", "actions": [{"tool": "ask_user", "args": {"question": "Which one: report-q3.pdf or report-q4.pdf?"}}], "done": false}
 {"utterance": "open the termnal", "actions": [{"tool": "open_app", "args": {"name": "Terminal"}}], "done": true}
 {"utterance": "open the voxos project in a terminal and run the tests there", "actions": [{"tool": "new_terminal", "args": {"command": "pytest", "cwd": "/Users/user/code/voxos"}}], "done": true}
+{"utterance": "open uh messages and um and notes", "actions": [{"tool": "open_app", "args": {"name": "Messages"}}, {"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
+{"utterance": "open uh open spotify", "actions": [{"tool": "open_app", "args": {"name": "Spotify"}}], "done": true}
 {"utterance": "open visual studio code please and thank you", "actions": [{"tool": "open_app", "args": {"name": "Visual Studio Code"}}], "done": true}
 {"utterance": "open Xcode", "actions": [{"tool": "open_app", "args": {"name": "Xcode"}}], "done": true}
 {"utterance": "open youtube", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}], "done": true}
 {"utterance": "open youtube and turn the volume up to 75", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "set_volume", "args": {"level": 75}}], "done": true}
 {"utterance": "open youtube and wikipedia, then close the first one", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "open_url", "args": {"url": "https://www.wikipedia.org"}}, {"tool": "close_tab", "args": {"query": "first"}}], "done": true}
+{"utterance": "open youtube.com", "actions": [{"tool": "open_url", "args": {"url": "https://youtube.com"}}], "done": true}
 {"utterance": "open youtube, github and the python docs", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "open_url", "args": {"url": "https://docs.python.org/3/"}}], "done": true}
 {"utterance": "open youtube, github, apple and wikipedia, then close youtube and apple", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "open_url", "args": {"url": "https://www.apple.com"}}, {"tool": "open_url", "args": {"url": "https://www.wikipedia.org"}}, {"tool": "close_tab", "args": {"query": "youtube.com"}}, {"tool": "close_tab", "args": {"query": "apple.com"}}], "done": true}
+{"utterance": "open youtube in chrome", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}], "done": true}
 {"utterance": "open youtube in safari, then quit safari", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com"}}, {"tool": "quit_app", "args": {"name": "Safari"}}], "done": true}
 {"utterance": "ow ow too loud", "actions": [{"tool": "set_volume", "args": {"delta": -10}}], "done": true}
 {"utterance": "paste what's on my clipboard into a note called clip", "actions": [{"tool": "run_shell", "args": {"command": "pbpaste"}}], "done": false}
@@ -331,6 +367,7 @@
 {"utterance": "pop open a terminal in opengrid terminal", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/Desktop/opengrid-main/opengrid-terminal"}}], "done": true}
 {"utterance": "post in the roommates group that I'm grabbing groceries anyone need anything", "actions": [{"tool": "send_message", "args": {"to": "roommates", "text": "I'm grabbing groceries anyone need anything"}}], "done": true}
 {"utterance": "previous track please", "actions": [{"tool": "media", "args": {"action": "previous"}}], "done": true}
+{"utterance": "print the working directory in a new terminal window and then tell me what it says", "actions": [{"tool": "new_terminal", "args": {"command": "pwd"}}, {"tool": "read_ui", "args": {"app": "Terminal"}}], "done": true}
 {"utterance": "pull the latest in my dotfiles repo then open claude code in it", "actions": [{"tool": "run_shell", "args": {"command": "git pull", "cwd": "/Users/user/code/dotfiles"}}], "done": false}
 {"utterance": "pull up github, apple and hacker news", "actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}, {"tool": "open_url", "args": {"url": "https://www.apple.com"}}, {"tool": "open_url", "args": {"url": "https://news.ycombinator.com"}}], "done": true}
 {"utterance": "pull up google maps", "actions": [{"tool": "open_url", "args": {"url": "https://www.google.com/maps"}}], "done": true}
@@ -346,8 +383,10 @@
 {"utterance": "put the volume on 25 and play music", "actions": [{"tool": "set_volume", "args": {"level": 25}}, {"tool": "media", "args": {"action": "play"}}], "done": true}
 {"utterance": "put together an email to hr@acme.example asking about vacation days, don't hit send", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "hr@acme.example"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "I'm writing to ask about vacation days."}}], "done": true}
 {"utterance": "put uh oat milk on the grocery list note", "actions": [{"tool": "add_to_note", "args": {"title": "Groceries", "text": "oat milk"}}], "done": true}
+{"utterance": "put youtube up in google chrome", "actions": [{"tool": "open_url", "args": {"url": "https://www.youtube.com", "browser": "Google Chrome"}}], "done": true}
 {"utterance": "quit chrome and then open github in safari", "actions": [{"tool": "quit_app", "args": {"name": "Google Chrome"}}, {"tool": "open_url", "args": {"url": "https://github.com"}}], "done": true}
 {"utterance": "quit music open spotify", "actions": [{"tool": "quit_app", "args": {"name": "Music"}}, {"tool": "open_app", "args": {"name": "Spotify"}}], "done": true}
+{"utterance": "quit notes, wait, i mean quit music", "actions": [{"tool": "quit_app", "args": {"name": "Music"}}], "done": true}
 {"utterance": "quit safari, notes and messages", "actions": [{"tool": "quit_app", "args": {"name": "Safari"}}, {"tool": "quit_app", "args": {"name": "Notes"}}, {"tool": "quit_app", "args": {"name": "Messages"}}], "done": true}
 {"utterance": "quit slack and take a screenshot", "actions": [{"tool": "quit_app", "args": {"name": "Slack"}}, {"tool": "screenshot", "args": {}}], "done": true}
 {"utterance": "quit spotify", "actions": [{"tool": "quit_app", "args": {"name": "Spotify"}}], "done": true}
@@ -358,6 +397,7 @@
 {"utterance": "read gate.txt on my desktop and email what it says to priya", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Desktop/gate.txt"}}], "done": false}
 {"utterance": "read landlord.txt in my documents", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Documents/landlord.txt"}}], "done": true}
 {"utterance": "read me my todo list in documents", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Documents/todo.txt"}}], "done": true}
+{"utterance": "read me notes.txt from my desktop", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Desktop/notes.txt"}}], "done": true}
 {"utterance": "read me setup.txt on my desktop", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Desktop/setup.txt"}}], "done": true}
 {"utterance": "read me the landlord's email", "actions": [{"tool": "look", "args": {}}], "done": false}
 {"utterance": "read my clipboard to me", "actions": [{"tool": "run_shell", "args": {"command": "pbpaste"}}], "done": true}
@@ -392,6 +432,7 @@
 {"utterance": "run pie test in the voxos folder", "actions": [{"tool": "run_shell", "args": {"command": "pytest", "cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "run pwd in the terminal", "actions": [{"tool": "new_terminal", "args": {"command": "pwd"}}], "done": true}
 {"utterance": "run the date command", "actions": [{"tool": "run_shell", "args": {"command": "date command"}}], "done": true}
+{"utterance": "run the tests", "actions": [{"tool": "ask_user", "args": {"question": "Which project: opengrid-terminal, opengrid-main, voxos, website or thesis?"}}], "done": false}
 {"utterance": "save a note called wifi password with the text hunter22", "actions": [{"tool": "create_note", "args": {"title": "wifi password", "body": "hunter22"}}], "done": true}
 {"utterance": "save bob's dinner time to a note called dinner", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "show_email", "args": {"query": "id:0"}}, {"tool": "read_ui", "args": {"app": "Mail"}}, {"tool": "create_note", "args": {"title": "dinner", "body": "8"}}], "done": true}
 {"utterance": "say hi to my little brother out loud", "actions": [{"tool": "say", "args": {"text": "Hi to your little brother out loud"}}], "done": true}
@@ -409,6 +450,8 @@
 {"utterance": "search for my invoices and open the first one", "actions": [{"tool": "find_files", "args": {"query": "invoices"}}], "done": false}
 {"utterance": "search for pad thai recipe and then search for pad see ew recipe", "actions": [{"tool": "web_search", "args": {"query": "pad thai recipe"}}, {"tool": "web_search", "args": {"query": "pad see ew recipe"}}], "done": true}
 {"utterance": "search for rust tutorials", "actions": [{"tool": "web_search", "args": {"query": "rust tutorials"}}], "done": true}
+{"utterance": "search for search for cheap flights to lisbon", "actions": [{"tool": "web_search", "args": {"query": "cheap flights to lisbon"}}], "done": true}
+{"utterance": "search for sushi near me", "actions": [{"tool": "web_search", "args": {"query": "sushi near me"}}], "done": true}
 {"utterance": "search for tacos near me", "actions": [{"tool": "web_search", "args": {"query": "tacos near me"}}], "done": true}
 {"utterance": "search for the best pizza near me", "actions": [{"tool": "web_search", "args": {"query": "the best pizza near me"}}], "done": true}
 {"utterance": "search for the dollar to euro exchange rate", "actions": [{"tool": "web_search", "args": {"query": "the dollar to euro exchange rate"}}], "done": true}
@@ -432,6 +475,7 @@
 {"utterance": "send the message 'dinner at 7' to sam, priya and jordan", "actions": [{"tool": "send_message", "args": {"to": "sam", "text": "dinner at 7"}}, {"tool": "send_message", "args": {"to": "priya", "text": "dinner at 7"}}, {"tool": "send_message", "args": {"to": "jordan", "text": "dinner at 7"}}], "done": true}
 {"utterance": "send the slides email", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "ask_user", "args": {"question": "Who should I send the \"Slides\" draft to?"}}], "done": false}
 {"utterance": "set brightness to 40", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "40"}}], "done": true}
+{"utterance": "set the um the volume to uh sixty", "actions": [{"tool": "set_volume", "args": {"level": 60}}], "done": true}
 {"utterance": "set the volume", "actions": [{"tool": "set_volume", "args": {"level": 30}}], "done": true}
 {"utterance": "set the volume to 70, no wait, 30, and open notes", "actions": [{"tool": "set_volume", "args": {"level": 30}}, {"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "set the volume to fourty", "actions": [{"tool": "set_volume", "args": {"level": 40}}], "done": true}
@@ -455,6 +499,7 @@
 {"utterance": "skip", "actions": [{"tool": "media", "args": {"action": "next"}}], "done": true}
 {"utterance": "skip this song", "actions": [{"tool": "media", "args": {"action": "next"}}], "done": true}
 {"utterance": "snap the screen for me", "actions": [{"tool": "screenshot", "args": {}}], "done": true}
+{"utterance": "so like can you go to wikipedia dot org real quick", "actions": [{"tool": "open_url", "args": {"url": "https://www.wikipedia.org"}}], "done": true}
 {"utterance": "start a claude code session in the opengrid terminal project asking it to explain the codebase", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/Desktop/opengrid-main/opengrid-terminal", "prompt": "explain the codebase"}}], "done": true}
 {"utterance": "start a claude session in the open grid terminal folder", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/Desktop/opengrid-main/opengrid-terminal"}}], "done": true}
 {"utterance": "start a claude session in voxos and have it write tests for the parser", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/code/voxos", "prompt": "write tests for the parser"}}], "done": true}
@@ -473,11 +518,13 @@
 {"utterance": "start claude sessions in both the voxos and website projects", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/code/voxos"}}, {"tool": "start_claude", "args": {"path": "/Users/user/code/website"}}], "done": true}
 {"utterance": "start music at volume 10, it's late", "actions": [{"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"level": 10}}], "done": true}
 {"utterance": "start the music, put the volume at 30 and grab a screenshot", "actions": [{"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"level": 30}}, {"tool": "screenshot", "args": {}}], "done": true}
+{"utterance": "subscribe me to news.example.com/subscribe with pat@pat.io", "actions": [{"tool": "open_url", "args": {"url": "https://news.example.com/subscribe"}}, {"tool": "fill_form", "args": {"fields": "subscribe me   with pat@pat.io"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "summarize the page i'm on", "actions": [{"tool": "read_ui", "args": {"app": "Safari"}}], "done": true}
 {"utterance": "switch off bluetooth please", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}], "done": true}
 {"utterance": "switch to calendar", "actions": [{"tool": "open_app", "args": {"name": "Calendar"}}], "done": true}
 {"utterance": "switch to chrome", "actions": [{"tool": "open_app", "args": {"name": "Google Chrome"}}], "done": true}
 {"utterance": "switch to dark mode", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Dark", "on": true, "section": "Appearance"}}], "done": true}
+{"utterance": "switch to slack", "actions": [{"tool": "open_app", "args": {"name": "Slack"}}], "done": true}
 {"utterance": "switch to the recipe tab", "actions": [{"tool": "switch_tab", "args": {"query": "recipe"}}], "done": true}
 {"utterance": "take a screenshot", "actions": [{"tool": "screenshot", "args": {}}], "done": true}
 {"utterance": "take a screenshot and send me a notification saying screenshot done", "actions": [{"tool": "screenshot", "args": {}}, {"tool": "notify", "args": {"title": "Screenshot done", "body": "Screenshot taken."}}], "done": true}
@@ -487,6 +534,7 @@
 {"utterance": "take me to github", "actions": [{"tool": "open_url", "args": {"url": "https://github.com"}}], "done": true}
 {"utterance": "tell Joaquin I said hi", "actions": [{"tool": "send_message", "args": {"to": "Joaquin", "text": "Hi"}}], "done": true}
 {"utterance": "tell jordan he left his jacket at my place", "actions": [{"tool": "send_message", "args": {"to": "jordan", "text": "You left your jacket at my place"}}], "done": true}
+{"utterance": "tell marcus dinner at seven, sorry, eight", "actions": [{"tool": "send_message", "args": {"to": "marcus", "text": "Dinner at seven, sorry, eight"}}], "done": true}
 {"utterance": "tell maya she did great today", "actions": [{"tool": "send_message", "args": {"to": "maya", "text": "You did great today"}}], "done": true}
 {"utterance": "tell mom I landed", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "I landed"}}], "done": true}
 {"utterance": "tell mom ill be home by six", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "Ill be home by six"}}], "done": true}
@@ -498,6 +546,7 @@
 {"utterance": "text alex five minutes away", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "five minutes away"}}], "done": true}
 {"utterance": "text alex hey so I talked to the landlord and he said the heater guy comes tuesday so someone needs to be home", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "hey so I talked to the landlord and he said the heater guy comes tuesday so someone needs to be home"}}], "done": true}
 {"utterance": "text alex lunch tomorrow?", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "lunch tomorrow"}}], "done": true}
+{"utterance": "text alex no wait text jordan that i'm running late", "actions": [{"tool": "send_message", "args": {"to": "jordan", "text": "i'm running late"}}], "done": true}
 {"utterance": "text alex running 5 min late", "actions": [{"tool": "send_message", "args": {"to": "alex", "text": "running 5 min late"}}], "done": true}
 {"utterance": "text arsalan and thank him for the help with the move", "actions": [{"tool": "send_message", "args": {"to": "arsalan", "text": "Thank you for the help with the move"}}], "done": true}
 {"utterance": "text arsalan hi im running late", "actions": [{"tool": "send_message", "args": {"to": "arsalan", "text": "hi im running late"}}], "done": true}
@@ -515,6 +564,8 @@
 {"utterance": "text jordan im at the north entrance no wait the south entrance", "actions": [{"tool": "send_message", "args": {"to": "jordan", "text": "im at the north entrance no wait the south entrance"}}], "done": true}
 {"utterance": "text jordan the link github.com/voxos and open it for me too", "actions": [{"tool": "send_message", "args": {"to": "jordan", "text": "the link github.com/voxos"}}, {"tool": "open_url", "args": {"url": "https://github.com/voxos"}}], "done": true}
 {"utterance": "text leila are you at the gym", "actions": [{"tool": "send_message", "args": {"to": "leila", "text": "are you at the gym"}}], "done": true}
+{"utterance": "text leila see you at noon", "actions": [{"tool": "send_message", "args": {"to": "leila", "text": "see you at noon"}}], "done": true}
+{"utterance": "text marcus are you home", "actions": [{"tool": "send_message", "args": {"to": "marcus", "text": "are you home"}}], "done": true}
 {"utterance": "text marcus happy birthday and then text leila don't forget marcus's birthday", "actions": [{"tool": "send_message", "args": {"to": "marcus", "text": "happy birthday"}}, {"tool": "send_message", "args": {"to": "leila", "text": "don't forget marcus's birthday"}}], "done": true}
 {"utterance": "text marcus omw and then play some music", "actions": [{"tool": "send_message", "args": {"to": "marcus", "text": "omw"}}, {"tool": "media", "args": {"action": "play"}}], "done": true}
 {"utterance": "text marcus the game starts at 8", "actions": [{"tool": "send_message", "args": {"to": "marcus", "text": "the game starts at 8"}}], "done": true}
@@ -522,6 +573,7 @@
 {"utterance": "text maya i'm running ten minutes late and then play some music", "actions": [{"tool": "send_message", "args": {"to": "maya", "text": "i'm running ten minutes late"}}, {"tool": "media", "args": {"action": "play"}}], "done": true}
 {"utterance": "text maya see you at 6", "actions": [{"tool": "send_message", "args": {"to": "maya", "text": "see you at 6"}}], "done": true}
 {"utterance": "text mom and dad that I got home safe", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "I got home safe"}}, {"tool": "send_message", "args": {"to": "dad", "text": "I got home safe"}}], "done": true}
+{"utterance": "text mom good night", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "good night"}}], "done": true}
 {"utterance": "text mom i landed and text dad i landed too", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "i landed"}}, {"tool": "send_message", "args": {"to": "dad", "text": "i landed too"}}], "done": true}
 {"utterance": "text mom i'm on my way", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "i'm on my way"}}], "done": true}
 {"utterance": "text mom ok", "actions": [{"tool": "send_message", "args": {"to": "mom", "text": "ok"}}], "done": true}
@@ -551,34 +603,44 @@
 {"utterance": "text the family group chat that I landed safely", "actions": [{"tool": "send_message", "args": {"to": "Family", "text": "group chat that I landed safely"}}], "done": true}
 {"utterance": "there's some box in mail, make it go away", "actions": [{"tool": "click", "args": {"app": "Mail", "path": "Cancel"}}], "done": true}
 {"utterance": "this song slaps make it louder", "actions": [{"tool": "media", "args": {"action": "play"}}, {"tool": "set_volume", "args": {"delta": 10}}], "done": true}
+{"utterance": "throw uh milk on my groceries note", "actions": [{"tool": "add_to_note", "args": {"title": "Groceries", "text": "milk"}}], "done": true}
 {"utterance": "turn bluetooth off and also mute", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}, {"tool": "set_volume", "args": {"muted": true}}], "done": true}
 {"utterance": "turn dark mode on and then take a screenshot so i can see how it looks", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Dark", "on": true, "section": "Appearance"}}, {"tool": "screenshot", "args": {}}], "done": true}
 {"utterance": "turn it down", "actions": [{"tool": "set_volume", "args": {"delta": -10}}], "done": true}
 {"utterance": "turn it up", "actions": [{"tool": "set_volume", "args": {"delta": 10}}], "done": true}
 {"utterance": "turn off bluetooth and wifi", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}], "done": true}
 {"utterance": "turn off both wifi and bluetooth", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}], "done": true}
+{"utterance": "turn off the turn off the wifi", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}], "done": true}
 {"utterance": "turn off the wifi but leave bluetooth alone", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}], "done": true}
 {"utterance": "turn off wifi", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}], "done": true}
 {"utterance": "turn off wifi and set the brightness to 40", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Wi-Fi", "on": false, "section": "Wi-Fi"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "40"}}], "done": true}
+{"utterance": "turn off wifi, no, bluetooth", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Bluetooth", "on": false, "section": "Bluetooth"}}], "done": true}
 {"utterance": "turn on dark mode and set the brightness to 50", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "set_toggle", "args": {"app": "System Settings", "label": "Dark", "on": true, "section": "Appearance"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "50"}}], "done": true}
 {"utterance": "turn the brightness all the way down", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "0"}}], "done": true}
 {"utterance": "turn the sound down", "actions": [{"tool": "set_volume", "args": {"delta": -10}}], "done": true}
+{"utterance": "turn the volume to seventy no wait fifty", "actions": [{"tool": "set_volume", "args": {"level": 50}}], "done": true}
 {"utterance": "turn the volume up by 10", "actions": [{"tool": "set_volume", "args": {"delta": 10}}], "done": true}
 {"utterance": "type ls in the terminal and hit enter", "actions": [{"tool": "type_text", "args": {"text": "ls"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "uh can you text sam that the meeting got moved to three", "actions": [{"tool": "send_message", "args": {"to": "sam", "text": "the meeting got moved to three"}}], "done": true}
 {"utterance": "uh go to reddit dot com", "actions": [{"tool": "open_url", "args": {"url": "https://reddit.com"}}], "done": true}
 {"utterance": "uh kill chrome", "actions": [{"tool": "quit_app", "args": {"name": "Google Chrome"}}], "done": true}
+{"utterance": "uh run git status in um the voxos project", "actions": [{"tool": "run_shell", "args": {"command": "git status", "cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "uh volume twenty percent", "actions": [{"tool": "set_volume", "args": {"level": 20}}], "done": true}
 {"utterance": "uh write an email to landlord at gmail dot com that the sink is leaking", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "landlord@gmail.com"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "The sink is leaking"}}], "done": true}
+{"utterance": "uhh make a note that says um call the bank tomorrow", "actions": [{"tool": "create_note", "args": {"title": "call the bank tomorrow", "body": "call the bank tomorrow"}}], "done": true}
 {"utterance": "um can u open system preferences", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}], "done": true}
+{"utterance": "um email bob at example dot com uh saying the uh report is done", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "bob@example.com"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "Uh saying the uh report is done"}}, {"tool": "click", "args": {"app": "Mail", "path": "Send"}}], "done": true}
 {"utterance": "um get claude going in my thesis folder and ask it to proofread chapter one", "actions": [{"tool": "start_claude", "args": {"path": "/Users/user/Documents/thesis", "prompt": "proofread chapter"}}], "done": true}
+{"utterance": "um go to example.com/contact and uh fill in name ivy cole email ivy@cole.dev message is the uh link is broken and send it", "actions": [{"tool": "open_url", "args": {"url": "https://example.com/contact"}}, {"tool": "fill_form", "args": {"fields": "uh fill in name ivy cole email ivy@cole.dev message is the uh link is broken and send it"}}, {"tool": "press_keys", "args": {"keys": "return"}}], "done": true}
 {"utterance": "um notes. open notes.", "actions": [{"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
+{"utterance": "um so text priya uh that the uh keys are under the mat", "actions": [{"tool": "send_message", "args": {"to": "priya", "text": "the keys are under the mat"}}], "done": true}
 {"utterance": "volume 70 next track", "actions": [{"tool": "set_volume", "args": {"level": 70}}, {"tool": "media", "args": {"action": "next"}}], "done": true}
 {"utterance": "volume 75", "actions": [{"tool": "set_volume", "args": {"level": 75}}], "done": true}
 {"utterance": "volume 80", "actions": [{"tool": "set_volume", "args": {"level": 80}}], "done": true}
 {"utterance": "volume all the way down", "actions": [{"tool": "set_volume", "args": {"level": 0}}], "done": true}
 {"utterance": "volume to eighty five pls", "actions": [{"tool": "set_volume", "args": {"level": 85}}], "done": true}
 {"utterance": "volume to like thirty five", "actions": [{"tool": "set_volume", "args": {"level": 35}}], "done": true}
+{"utterance": "volume twenty i mean thirty", "actions": [{"tool": "set_volume", "args": {"level": 30}}], "done": true}
 {"utterance": "volume zero", "actions": [{"tool": "set_volume", "args": {"level": 0}}], "done": true}
 {"utterance": "what does contributing.md in the voxos project say", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/code/voxos/CONTRIBUTING.md"}}], "done": true}
 {"utterance": "what does receta.txt in my documents say", "actions": [{"tool": "run_shell", "args": {"command": "cat /Users/user/Documents/receta.txt"}}], "done": true}
@@ -603,4 +665,5 @@
 {"utterance": "write an email to marcus@example.com about the offsite", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "marcus@example.com"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Subject", "value": "the offsite"}}], "done": true}
 {"utterance": "write leo an email titled slides saying here are the slides from today", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "Leo Brooks"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Subject", "value": "slides"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Message Body", "value": "Here are the slides from today"}}], "done": true}
 {"utterance": "write up an email to rentals@oakprops.example about the broken heater, just leave it as a draft", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "click", "args": {"app": "Mail", "path": "New Message"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "To", "value": "rentals@oakprops.example"}}, {"tool": "set_field", "args": {"app": "Mail", "path": "Subject", "value": "the broken heater"}}], "done": true}
+{"utterance": "yo open up a terminal in like the voxos folder", "actions": [{"tool": "new_terminal", "args": {"cwd": "/Users/user/code/voxos"}}], "done": true}
 {"utterance": "yo text maya do you want pizza tonight", "actions": [{"tool": "send_message", "args": {"to": "maya", "text": "do you want pizza tonight"}}], "done": true}

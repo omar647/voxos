@@ -141,6 +141,6 @@ def test_follow_ups_are_built_with_the_turns_before(tmp_path):
     rep = tmp_path / "auto_x.json"
     rep.write_text(json.dumps({"results": [{"id": tid, "passed": True, "turns": [
         {"utterance": u, "calls": [_c("open_app", name=f"App{k}")]} for k, u in enumerate(turns)]}]}))
-    exs = {e["utterance"]: e for e in build_examples.build([rep])}
+    exs = {e["utterance"]: e for e in build_examples.build([rep], follow_ups=True)}
     assert "before" not in exs[turns[0]]
     assert exs[turns[1]]["before"] == [turns[0]]
