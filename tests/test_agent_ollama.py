@@ -102,7 +102,10 @@ def test_plan_request_shape_and_result():
     assert [a.tool for a in plan.actions] == ["open_app", "done"]
     assert plan.source == "ollama" and plan.actions[0].why == "w"
     body = rec[0]
-    assert body["model"] == "qwen2.5:7b" and body["format"] == "json" and body["stream"] is False
+    assert body["model"] == "qwen2.5:7b" and body["stream"] is False
+    fmt = body["format"]        # structured output: the answer is decoded under the plan's JSON schema
+    assert fmt["required"] == ["actions", "done"]
+    assert "open_app" in fmt["properties"]["actions"]["items"]["properties"]["tool"]["enum"]
     assert body["options"]["temperature"] == 0
     assert body["messages"][0]["role"] == "system"
     user = body["messages"][1]["content"]
@@ -359,3 +362,27 @@ def test_a_garbled_end_of_the_answer_is_not_asked_again():
     assert [a.tool for a in acts] == ["quit_app"] and errors == [] and not done
     acts, done, errors = parse_plan('{"actions": ["done\': true}]}iska"]}')
     assert acts == [] and errors        # nothing that stands: asked again
+
+
+def test_plan_schema_modes():
+    from voxos.agent.ollama import plan_schema
+    from voxos.core.tools import TOOLS
+    loose = plan_schema(None)
+    item = loose["properties"]["actions"]["items"]
+    assert set(item["properties"]["tool"]["enum"]) == set(TOOLS)    # only real tools can be written
+    assert item["properties"]["args"] == {"type": "object"}         # args checked by validate_action as before
+    assert loose["properties"]["actions"]["maxItems"] == 15
+    only = plan_schema([TOOLS["open_app"].schema()])
+    assert only["properties"]["actions"]["items"]["properties"]["tool"]["enum"] == ["open_app", "done"]
+    strict = plan_schema([TOOLS["open_app"].schema()], "strict")
+    alt = strict["properties"]["actions"]["items"]["anyOf"][0]
+    assert alt["properties"]["tool"] == {"const": "open_app"} and alt["properties"]["args"]["required"] == ["name"]
+    assert plan_schema(None, "json") == "json"
+
+
+def test_json_mode_still_available():
+    rec = []
+    p = mock_planner(['{"actions": [{"tool": "open_app", "args": {"name": "Safari"}, "why": "w"}], "done": true}'], rec)
+    p.output_format = "json"
+    p.plan("open safari", None, Context(), None)
+    assert rec[0]["format"] == "json"

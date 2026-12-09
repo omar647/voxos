@@ -103,6 +103,22 @@ When the queue runs low, refill it from what the harness and the benchmarks show
    still 10/20 (supervisor-scored): what's left there isn't one of these shapes.
 
 ## Done
+- Structured output for the 7B (worker 23): the chat call's `format` is the plan's JSON schema (Ollama 0.34
+  structured outputs; agent/ollama.py plan_schema): `actions` a list (at most 15) of objects whose `tool` is one of
+  the listed tools and `args` a free object, then `done`, so a made-up tool or a garbled tail can't be written.
+  `VOXOS_OLLAMA_FORMAT`: schema (default), strict (each tool's own argument names and types), json (the old mode);
+  "+why" makes "why" required. val1 auto, one run each (runs at temperature 0 repeat exactly):
+
+  | format | val1 auto | chain | clarify | dictation | reference | ui | other tags | turn mean / p95 | calls (invalid / missing / replan) |
+  |---|---|---|---|---|---|---|---|---|---|
+  | json (before) | 313 | 44 | 11 | 56 | 59 | 46 | held | 2.73 s / 14.4 s | 242 (8 / 7 / 102) |
+  | **schema** | **313** | 44 | 12 | 55 | 59 | 45 | held | 2.59 s / 13.0 s | 239 (5 / 7 / 101) |
+  | strict | 313 | 44 | 12 | 55 | 59 | 45 | held | 2.65 s / 14.6 s | 239 (5 / 7 / 101) (same plans as schema) |
+  | schema+why | 313 | 43 | 12 | 55 | 58 | 47 | held | 2.31 s / 12.4 s | 224 (5 / 6 / 87) |
+
+  Dev dictation + ui (110 tasks) 93 -> 93 with no task moving, so the val1 one-task shifts are plans perturbed by
+  the grammar, not a kind of request lost. Retrieval can prefer diversity (`VOXOS_PLAN_MMR`, maximal marginal
+  relevance; off by default). scripts/score_locked.py --latency prints calls by reason.
 - Safety review of worker 21's changes, references across apps, shapes left (worker 22). Safety: a plan that ends
   "look, done" (ls) in a turn that asked for a change (delete, move, kill ...) goes back to the planner, so the change
   is proposed and confirmed (dev: "move everything in documents to the trash" ended on the look); `mv` into the

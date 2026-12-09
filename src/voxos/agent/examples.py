@@ -101,7 +101,8 @@ class ExampleLibrary:
         norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
         return {k: x / norm for k, x in v.items() if x}
 
-    def top(self, utterance: str, k: int, min_score: float = 0.15, prior: str | None = None) -> list[Example]:
+    def top(self, utterance: str, k: int, min_score: float = 0.15, prior: str | None = None,
+            mmr: float | None = None) -> list[Example]:
         """The k most similar examples, best first; never one whose request is this very request (for a follow-up:
         after the same turn). `prior` is the turn said just before this request, if any."""
         if k <= 0 or not self.examples:
@@ -124,12 +125,27 @@ class ExampleLibrary:
             if s >= min_score:
                 scored.append((s, i))
         scored.sort(key=lambda t: (-t[0], t[1]))
-        return [self.examples[i] for _, i in scored[:k]]
+        if mmr is None or mmr >= 1.0 or len(scored) <= 1:
+            return [self.examples[i] for _, i in scored[:k]]
+        # maximal marginal relevance: each next example is the most similar to the request less its likeness to the
+        # ones already picked, so three near-copies of one request don't fill the slots
+        pool = scored[: max(4 * k, 12)]
+        picked: list[tuple[float, int]] = [pool.pop(0)]
+        while pool and len(picked) < k:
+            def gain(t: tuple[float, int]) -> float:
+                v = self._vecs[t[1]]
+                like = max(sum(x * self._vecs[j].get(f, 0.0) for f, x in v.items()) for _, j in picked)
+                return mmr * t[0] - (1 - mmr) * like
+            best = max(pool, key=lambda t: (gain(t), -t[1]))
+            pool.remove(best)
+            picked.append(best)
+        return [self.examples[i] for _, i in picked]
 
-    def block(self, utterance: str, k: int, max_chars: int = 2400, prior: str | None = None) -> str:
+    def block(self, utterance: str, k: int, max_chars: int = 2400, prior: str | None = None,
+              mmr: float | None = None) -> str:
         """The examples as a prompt block (most similar last, next to the request), at most max_chars long."""
         picked, used = [], 0
-        for e in self.top(utterance, k, prior=prior):
+        for e in self.top(utterance, k, prior=prior, mmr=mmr):
             r = e.render()
             if used + len(r) > max_chars:
                 continue

@@ -48,6 +48,10 @@ def format_latency(report: dict) -> str:
     llm = [sum(c.get("total_ms") or 0 for c in t["llm_calls"]) for t in turns]
     with_llm = [x for x in llm if x > 0]
     calls = sum(len(t["llm_calls"]) for t in turns)
+    why: dict[str, int] = {}
+    for t in turns:
+        for c in t["llm_calls"]:
+            why[c.get("why") or "?"] = why.get(c.get("why") or "?", 0) + 1
 
     def pct(xs, q):
         xs = sorted(xs)
@@ -56,7 +60,8 @@ def format_latency(report: dict) -> str:
     lat = report["latency_ms"]
     return (f"  turns {len(turns)}: latency mean {lat['mean']:.0f} ms, p95 {lat['p95']:.0f} ms\n"
             f"  model time per turn with a model call ({len(with_llm)} turns, {calls} calls): "
-            f"mean {mean(with_llm):.0f} ms, p95 {pct(with_llm, 0.95):.0f} ms")
+            f"mean {mean(with_llm):.0f} ms, p95 {pct(with_llm, 0.95):.0f} ms\n"
+            f"  calls by reason: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items())))
 
 
 def main(argv: list[str] | None = None) -> int:

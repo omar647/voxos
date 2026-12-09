@@ -19,8 +19,8 @@ from typing import Any
 import httpx
 
 from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
-                                   _uncovered, mismatched_steps, repair_mismatched, router_hint, uncovered_clauses,
-                                   validate_action)
+                                   _uncovered, mismatched_steps, repair_mismatched, router_hint, tool_schemas,
+                                   uncovered_clauses, validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -61,6 +61,38 @@ Notes:
 - A search or address field does nothing until Return: after set_field / type_text into one to search or go
   somewhere, press_keys "return".
 - If an app isn't installed and you use its website instead, still do the rest of the request (e.g. media play)."""
+
+
+def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int = 15,
+                why_required: bool = False) -> dict | str:
+    """The JSON schema the answer is decoded under (Ollama's structured outputs: the grammar only lets the model
+    write what parses). "tool" is one of the tools listed, so a made-up tool, a garbled tail or an answer cut off
+    mid-object can't be written at all. mode "schema": args a free object (checked by validate_action as before);
+    "strict": each tool's own argument names and types; "json": plain JSON mode (the old behaviour)."""
+    if mode == "json":
+        return "json"
+    specs = tool_schemas(tools)
+    names = [s["name"] for s in specs]
+    if "done" in TOOLS and "done" not in names:
+        names.append("done")
+    need = ["tool", "args", "why"] if why_required else ["tool", "args"]
+    if mode == "strict":
+        items: dict = {"anyOf": [
+            {"type": "object",
+             "properties": {"tool": {"const": s["name"]},
+                            "args": {"type": "object", "properties": s.get("input_schema", {}).get("properties", {}),
+                                     "required": s.get("input_schema", {}).get("required", [])},
+                            "why": {"type": "string"}},
+             "required": need} for s in specs]}
+    else:
+        items = {"type": "object",
+                 "properties": {"tool": {"type": "string", "enum": names}, "args": {"type": "object"},
+                                "why": {"type": "string"}},
+                 "required": need}     # "why" as before: written when the model wants to
+    return {"type": "object",
+            "properties": {"actions": {"type": "array", "items": items, "maxItems": max_actions},
+                           "done": {"type": "boolean"}},
+            "required": ["actions", "done"]}
 
 
 def system_prompt(tools: list[dict] | None) -> str:
@@ -283,10 +315,14 @@ class OllamaPlanner:
 
     def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
                  client: httpx.Client | None = None, timeout: float = 45.0, num_ctx: int = 8192,
-                 keep_alive: str = "15m", max_actions: int = 15, examples=None, n_examples: int = 0):
+                 keep_alive: str = "15m", max_actions: int = 15, examples=None, n_examples: int = 0,
+                 output_format: str = "schema", examples_mmr: float | None = None):
         self.model = model
+        self.output_format = output_format     # "schema" | "strict" | "json" (plan_schema)
+        self._tools: list[dict] | None = None
         self.examples = examples        # an ExampleLibrary (agent/examples.py): similar requests done right
         self.n_examples = n_examples
+        self.examples_mmr = examples_mmr  # None: the k most similar; 0-1: maximal marginal relevance (diversity)
         self.host = host.rstrip("/")
         self.client = client or httpx.Client(timeout=timeout)
         self.timeout = timeout
@@ -324,7 +360,7 @@ class OllamaPlanner:
         if self.examples is not None and self.n_examples > 0:
             hist = getattr(context, "history", None)
             prior = hist[-1].utterance if hist else None
-            shown = self.examples.block(utterance, self.n_examples, prior=prior)
+            shown = self.examples.block(utterance, self.n_examples, prior=prior, mmr=self.examples_mmr)
             if shown:
                 user += "\n\n" + shown
         user += f"\n\nRequest: \"{utterance}\""
@@ -427,7 +463,9 @@ class OllamaPlanner:
 
     def _chat(self, messages: list[dict]) -> str:
         self._ensure_loaded()
-        body = {"model": self.model, "messages": messages, "stream": False, "format": "json",
+        body = {"model": self.model, "messages": messages, "stream": False,
+                "format": plan_schema(self._tools, self.output_format.removesuffix("+why"), self.max_actions,
+                                      why_required=self.output_format.endswith("+why")),
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "seed": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
             body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
@@ -477,6 +515,7 @@ class OllamaPlanner:
     def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
              history: list[StepResult] | None = None) -> Plan:
         messages = [{"role": "system", "content": system_prompt(tools)}, {"role": "user", "content": user}]
+        self._tools = tools
         self._why = "replan" if history else "plan"
         content = self._chat(messages)
         try:

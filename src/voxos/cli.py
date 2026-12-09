@@ -104,7 +104,10 @@ def make_llm_planners(mode: str = "auto", ollama_model: str | None = None) -> di
         from voxos.agent.examples import ExampleLibrary
         k = int(os.environ.get("VOXOS_PLAN_EXAMPLES", "3") or 0)     # worked examples per plan (0: none; val1 k=3 best)
         planners["ollama"] = OllamaPlanner(model=ollama_model or os.environ.get("VOXOS_OLLAMA_MODEL", "qwen2.5:7b"),
-                                           examples=ExampleLibrary.load() if k > 0 else None, n_examples=k)
+                                           examples=ExampleLibrary.load() if k > 0 else None, n_examples=k,
+                                           output_format=os.environ.get("VOXOS_OLLAMA_FORMAT", "schema"),
+                                           examples_mmr=float(os.environ["VOXOS_PLAN_MMR"])
+                                           if os.environ.get("VOXOS_PLAN_MMR") else None)
     return planners
 
 

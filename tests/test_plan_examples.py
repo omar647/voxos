@@ -144,3 +144,15 @@ def test_follow_ups_are_built_with_the_turns_before(tmp_path):
     exs = {e["utterance"]: e for e in build_examples.build([rep], follow_ups=True)}
     assert "before" not in exs[turns[0]]
     assert exs[turns[1]]["before"] == [turns[0]]
+
+
+def test_mmr_prefers_examples_that_differ():
+    near = [Example(u, [{"tool": "set_volume", "args": {"level": 20}}])
+            for u in ("set the volume to 20", "set volume to 20 now", "set the volume to 20 please")]
+    lib = ExampleLibrary(near + [BRIGHT, TAB, Example("open safari", []), Example("play some music", [])])
+    q = "set the volume to 20 now and dim brightness"
+    plain = lib.top(q, 3)
+    assert BRIGHT not in plain                           # three near-copies of one request
+    diverse = lib.top(q, 3, mmr=0.5)
+    assert diverse[0] is plain[0] and diverse[1] is BRIGHT   # the best match stays; the next one differs from it
+    assert lib.top(q, 3, mmr=1.0) == plain
