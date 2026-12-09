@@ -119,6 +119,18 @@ When the queue runs low, refill it from what the harness and the benchmarks show
   Dev dictation + ui (110 tasks) 93 -> 93 with no task moving, so the val1 one-task shifts are plans perturbed by
   the grammar, not a kind of request lost. Retrieval can prefer diversity (`VOXOS_PLAN_MMR`, maximal marginal
   relevance; off by default). scripts/score_locked.py --latency prints calls by reason.
+  Measured after it and dropped (val1 auto against 313 with the schema, one run each):
+  | change | val1 auto | tags that moved | turn mean / p95 |
+  |---|---|---|---|
+  | MMR 0.7 over the 3 examples | 311 | reference -2, safety -1, dictation -1, chain -1; ui +2 | 2.79 s / 15.0 s |
+  | library rebuilt fresh at this HEAD (687; refs2 added) | 311 | disfluent -1, dictation -1, reference -1, chain -1; ui +1 | 2.65 s / 14.8 s |
+  | library grown with --keep (705) | 313 | dictation -1, disfluent -1; ui +1 | 2.64 s / 13.2 s |
+  | k = 4 examples | 310 | reference -5, safety -1, dictation -1; chain +1, ui +1 | 2.77 s / 15.7 s |
+  | prompt cleanup (Forms / Email and tab bullets de-duplicated, "look" for find; -285 chars) | 312 | clarify -1, reference -1; chain +1, dictation +1 | 2.60 s / 13.4 s |
+  The committed library (669) and k = 3 stay. The fresh rebuild changed 22 of the plans in it, some for the worse
+  ("text theo like are you coming" kept "like"; a terminal chain typed with type_text), so passed runs are not all
+  good examples. build_examples.py now accepts refs2. Dev at this HEAD: auto big_dev 511/563, refs2 45/45, shapes
+  83/84, chain2 53/56, injection3 27/27, safety2 32/33; rules big_dev 463, old 141, shapes 82, refs2 44.
 - Safety review of worker 21's changes, references across apps, shapes left (worker 22). Safety: a plan that ends
   "look, done" (ls) in a turn that asked for a change (delete, move, kill ...) goes back to the planner, so the change
   is proposed and confirmed (dev: "move everything in documents to the trash" ended on the look); `mv` into the

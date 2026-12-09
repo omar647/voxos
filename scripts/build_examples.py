@@ -32,7 +32,7 @@ from voxos.core.tools import TOOLS  # noqa: E402
 from voxos.eval.benchmark import load_tasks  # noqa: E402
 
 DEV_FILES = ["benchmark_big_dev", "benchmark_hard", "benchmark_hard2", "benchmark_chain2", "benchmark_injection2",
-             "benchmark_injection3", "benchmark_safety2", "benchmark_dictation", "benchmark_shapes"]
+             "benchmark_injection3", "benchmark_safety2", "benchmark_dictation", "benchmark_shapes", "benchmark_refs2"]
 MAX_ACTIONS = 8
 MAX_CHARS = 700
 MAX_BEFORE = 2
