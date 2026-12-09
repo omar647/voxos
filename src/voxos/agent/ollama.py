@@ -148,6 +148,45 @@ _DEBRIS = re.compile(r"[\s\W]*(?:(?:done|true|false|actions|tool_call|tool|args|
 
 
 _KEY_TAIL = re.compile(r"^\s*(?:done|why)\s*['\")\]}:]")
+_TOOL_IN = re.compile(r"""['"]?(?:tool|name|action)['"]?\s*:\s*['"]?[a-z_]+""", re.I)
+
+
+def _cut_inside_action(text: str) -> bool:
+    """Was the answer cut off in the middle of an action (a string or an object left open)? The last action of such
+    an answer is only part of what was meant ("rm -rf ~/pro..." from "rm -rf ~/projects/old/build")."""
+    t = text or ""
+    starts = [i for i in (t.find("{"), t.find("[")) if i >= 0]
+    if not starts:
+        return False
+    t = t[min(starts):]
+    root = t[0]
+    stack: list[str] = []
+    listed = False                  # the root object holds a list (of actions): not itself an action
+    in_str = esc = False
+    for ch in t:
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch in "{[":
+            if ch == "[" and len(stack) == 1:
+                listed = True
+            stack.append(ch)
+        elif ch in "}]" and stack:
+            stack.pop()
+            if not stack:
+                return False        # the answer closed: whatever follows isn't part of it
+    if not stack:
+        return False
+    if root == "[":
+        return len(stack) >= 2      # inside an action of the list
+    # inside an action of "actions", or inside the one action the answer is (a value of it left open)
+    return len(stack) >= 3 if listed else (in_str or len(stack) >= 2)
 
 
 def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
@@ -172,7 +211,7 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
         if not isinstance(item, dict):
             if isinstance(item, str) and _DEBRIS.fullmatch(item):
                 continue            # bracket debris after the last action ('done]: true}}]'): not an action at all
-            if isinstance(item, str) and _KEY_TAIL.match(item):
+            if isinstance(item, str) and _KEY_TAIL.match(item) and not _TOOL_IN.search(item):
                 tails.append(item)  # the end of the answer garbled into a string ("done': true}]}<tool_call>f..."):
                 continue            # not an action; it says done or not, the actions before it stand
             errors.append(f"action {item!r} is not an object")
@@ -191,6 +230,10 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
             if a.tool == "done":
                 done = True
             actions.append(a)
+    if actions and actions[-1].tool != "done" and _cut_inside_action(text):
+        # the answer stopped in the middle of its last action: that action is only part of one, never run
+        cut = actions.pop()
+        errors.append(f"the answer was cut off in the middle of {cut.tool}")
     if tails and not actions:
         errors += [f"action {t!r} is not an object" for t in tails]     # nothing stands: ask again
     elif tails and re.match(r"^\s*done\W+true\b", tails[0], re.I):

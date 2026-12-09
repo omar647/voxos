@@ -179,8 +179,45 @@ _BARE_REFERENCES = {"it", "that", "this", "him", "her", "them", "they", "he", "s
                     "the other one", "that one", "this one", "the same", "same"}
 
 
+def _q(path: str) -> str:
+    """A path quoted for the shell, with a leading ~/ left to expand."""
+    import shlex
+    p = str(path).strip()
+    if p == "~":
+        return "~"
+    return "~/" + shlex.quote(p[2:]) if p.startswith("~/") else shlex.quote(p)
+
+
+def _made_up_tool(tool: str, args: Any) -> tuple[str, dict] | str | None:
+    """A tool the model made up that says plainly what it wants: the real tool that does it, or (a string) why there
+    is none, so the re-ask knows what to do instead (count_lines, count_files, list_files, read_file, attach_file:
+    each re-asked the whole plan with only "unknown tool")."""
+    g = args if isinstance(args, dict) else {}
+    path = next((str(g[k]) for k in ("path", "file", "file_path", "filename", "folder", "directory", "dir")
+                 if isinstance(g.get(k), str) and g[k].strip()), "")
+    t = tool.lower().strip()
+    if t in ("count_lines", "line_count", "wc", "count_lines_in_file") and path:
+        return "run_shell", {"command": f"wc -l < {_q(path)}"}
+    if t in ("count_files", "file_count", "count_items", "count_files_in_folder") and path:
+        return "run_shell", {"command": f"ls {_q(path)} | wc -l"}
+    if t in ("list_files", "list_directory", "list_folder", "ls", "list_dir") and path:
+        return "run_shell", {"command": f"ls {_q(path)}"}
+    if t in ("read_file", "cat", "show_file", "print_file") and path:
+        return "run_shell", {"command": f"cat {_q(path)}"}
+    if t in ("attach_file", "add_attachment", "attach"):
+        return (f"unknown tool {tool!r}: there is no way to attach a file. Do the rest of the request and say "
+                "with done's summary that attaching files isn't something you can do.")
+    return None
+
+
 def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None, str | None]:
     """Check a proposed tool call against core/tools.py. Returns (action, None) or (None, error)."""
+    if isinstance(tool, str) and tool not in TOOLS:
+        real = _made_up_tool(tool, args)
+        if isinstance(real, str):
+            return None, real
+        if real is not None:
+            tool, args = real
     if not isinstance(tool, str) or tool not in TOOLS:
         return None, f"unknown tool {tool!r}"
     spec = TOOLS[tool]

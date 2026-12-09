@@ -90,6 +90,23 @@ _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothin
 _FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and then|then|and))\s+(?P<rest>\S.*)$", re.I)
 
 _EMAIL_WORD = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# what follows a correction word and only takes the request back: "no, don't", "sorry, wait", "no, not that"
+_TAKE_BACK = re.compile(r"^(?:(?:no|nah|nope|wait|oh|um|uh|sorry)[\s,]+)*(?:don'?t|do\s+not|wait|hold\s+on|"
+                        r"not\s+(?:that|it|this|now|yet)|leave\s+it|let'?s\s+not|skip\s+it|no+|nope|nah|"
+                        r"don'?t\s+(?:do|bother|worry)(?:\s+(?:it|that|about\s+it))?)(?:[\s,]+(?:please|then|now|"
+                        r"thanks|thank\s+you))*[.!]*$", re.I)
+# "don't delete the groceries note", "please never empty the trash": a request said not to be done
+_DONT_DO = re.compile(r"^(?:(?:please|ok(?:ay)?|and|but|so)[\s,]+)*(?:don'?t|dont|do\s+not|never)\s+"
+                      r"(?!forget\b|let\s+me\s+forget\b|mind\b|disturb\b)(?P<rest>\S.*)$", re.I)
+_DONT_THEN = re.compile(r"^[^,]+?\s*,\s*(?:(?:but|just|instead|only)\s+)*(?P<do>\w.*)$", re.I)
+def _your(words: str) -> str:
+    """'delete my notes' said back: 'delete your notes'."""
+    swap = {"my": "your", "me": "you", "mine": "yours", "i": "you", "myself": "yourself"}
+    return re.sub(r"\b(my|me|mine|i|myself)\b", lambda m: swap[m.group(1).lower()], words, flags=re.I)
+
+
+_NOT_THIS = re.compile(r"^(?:not|don'?t|do\s+not|never)\s+(?P<x>\S.*)$", re.I)
+_ALL_OF = re.compile(r"\b(?:all|every|everything|each)\b", re.I)
 _NOT_A_FIX = {"is", "was", "it", "that", "this", "to", "by", "and", "but", "so", "i", "you", "we", "they", "he", "she",
               "like", "well"}
 
@@ -106,6 +123,22 @@ def apply_correction(text: str) -> str:
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
         return text
+    if before and (is_cancel_phrase(after) or _TAKE_BACK.match(after)):
+        # "delete the logs folder, no, don't", "empty the trash, no, never mind", "..., sorry, wait": the request is
+        # taken back, not fixed (it was "delete the logs don't", "empty never mind")
+        return "never mind"
+    neg = _NOT_THIS.match(after)
+    if before and neg:
+        # "quit all my apps, no, not chrome": everything but that; any other "no, not X" takes the request back
+        # (it quit Chrome: the one thing said not to)
+        x = neg.group("x")
+        if _ALL_OF.search(before) and len(x.split()) <= 4 and "," not in x and not _NOT_THIS.match(x):
+            return f"{before} except {x}"
+        then = re.match(r"^[^,]+?\s*,\s*(?:but\s+|rather\s+|instead\s+)?(?P<y>\w.*)$", x)
+        if then and not _NOT_THIS.match(then.group("y")) and not _TAKE_BACK.match(then.group("y")):
+            # "quit slack, no, not slack, spotify": the fix is what follows
+            return apply_correction(f"{before} I mean {then.group('y')}")
+        return "never mind"
     first = after.split()[0].strip(",.;") if after.split() else ""
     olds = _EMAIL_WORD.findall(before)
     if _EMAIL_WORD.fullmatch(first) and olds:
@@ -342,6 +375,12 @@ _SPOKEN_COMMAND = re.compile(r"\b(?:print|show)\s+(?:the\s+)?(?:working|current)
 
 
 _MAX_TOOL_FAILS = 3
+_MAX_PROBES = 4
+# a request that changes something (a look alone doesn't finish it)
+_CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
+                           r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
+                           r"touch|write|save|change|chmod|chown|shut\s*down|restart|reboot|purge|prune|unsubscribe|"
+                           r"close|quit|force|get\s+rid\s+of|nuke|wipe)\b", re.I)
 # commands run for what they do, not for what they print: the steps after them don't wait on their output
 _ACTS = re.compile(r"^(?:mkdir|touch|cp|mv|rm|rmdir|ln|chmod|chown|kill|pkill|killall|open|say|"
                    r"git\s+(?:add|commit|push|pull|fetch|checkout|switch|clone|stash|merge|rebase|tag|init|restore|mv|rm)|"
@@ -728,6 +767,17 @@ class Agent:
         if text:
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
+        if text and not is_cancel_phrase(text):
+            m = _DONT_DO.match(text.strip())
+            if m and looks_like_request(m.group("rest")):
+                then = _DONT_THEN.match(m.group("rest"))
+                if then and looks_like_request(then.group("do")):
+                    text = then.group("do")     # "don't delete anything, just list them": the second part
+                else:
+                    # "don't delete the groceries note", "never empty the trash": nothing to do (the rules made a
+                    # note called groceries; the planners read past the "don't")
+                    what = _your(m.group("rest").strip(" .!"))
+                    return self._finish(tr, None, [], [], f"Okay, I won't {what}.", True, t0, timings)
         if text:
             text = remember_as_note(text)   # "remember i parked on level three": a note
         if text:
@@ -950,6 +1000,7 @@ class Agent:
         asked: dict[str, int] = {}
         failures: dict[str, int] = {}
         tool_fails: dict[str, int] = {}     # failed steps of an LLM plan, by tool (guessed paths one after another)
+        probes = 0                          # LLM plans in a row that only ran read-only commands
         observed: dict[str, int] = {}       # observing step -> when it last ran (a step count)
         changed_at = -1                     # when a step last changed something
 
@@ -977,6 +1028,7 @@ class Agent:
             plans.append(plan)
             self._emit("plan", plan)
             need_replan = finished = False
+            before_plan = len(steps)
             prior_sigs = set(done_sigs)     # repeats inside one plan are fine ("tab, tab"); across plans they loop
             typed_again = False
             repeats = 0
@@ -1127,7 +1179,8 @@ class Agent:
                     break
                 if spec is not None and spec.observes and pname not in ("rules", "replay"):
                     rest = plan.actions[ai + 1:]
-                    if action.tool in ("run_shell", "applescript") and rest and all(a.tool == "done" for a in rest):
+                    if action.tool in ("run_shell", "applescript") and rest and all(a.tool == "done" for a in rest) \
+                            and not self._looked_before_acting(action, text, steps, refused):
                         # the plan ends with this command and says it is done: nothing more to plan (asking again
                         # only returned "done", a model call per command). What it printed is said by the reply,
                         # not a summary written before it ran.
@@ -1138,6 +1191,15 @@ class Agent:
                     need_replan = True
                     break
             real = [a for a in plan.actions if a.tool != "done"]
+            if pname not in ("rules", "replay", "game"):
+                mine = [st for st in steps[before_plan:] if not st.skipped]
+                from voxos.learn.guard import _reads_only
+                probes = probes + 1 if mine and all(st.ok and _reads_only(st.action) for st in mine) else 0
+                if probes >= _MAX_PROBES and not finished:
+                    # ls, then cd and ls, then find ...: each plan only looked somewhere else, never got closer.
+                    # Stop and say so (live: nine listings of guessed folders in one turn)
+                    done_summary, stuck = ("Sorry, I didn't get that done: I looked in several places and didn't "
+                                           "find what I needed."), True
             if real and repeats == len(real):
                 finished = True                     # nothing new in this plan: the planner is going in circles
             if finished or cancelled or limit_hit or stuck or token.cancelled:
@@ -2073,6 +2135,19 @@ class Agent:
         return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
+
+    @staticmethod
+    def _looked_before_acting(action: Action, text: str, steps: list, refused: set) -> bool:
+        """A command that only looks (ls, find, cat ...) at the end of a plan that says it is done, in a turn that
+        asked for something to be changed and where nothing that changes anything was run or asked about yet: the
+        look comes before the change ("delete the logs in downloads": ls, done), so the planner is asked again with
+        what it printed, instead of the turn ending with the change never proposed (and never confirmed)."""
+        from voxos.learn.guard import _reads_only
+        if action.tool != "run_shell" or not _reads_only(action) or not _CHANGE_ASKED.search(text or ""):
+            return False
+        acted = bool(refused) or any(
+            s.ok and not s.skipped and s.action.tool in _DRIVES and not _reads_only(s.action) for s in steps)
+        return not acted
 
     def _find_then_read(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'look for plan.md and read it to me': the search, then the one file it found read (cat) and said. Several

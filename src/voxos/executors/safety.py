@@ -548,6 +548,9 @@ class ShellClassifier:
                 return Risk.BLOCKED, f"moves {targets[0]} away"
             if targets and targets[-1] == "/dev/null" and name == "mv":
                 return Risk.DANGEROUS, "moves files to /dev/null"
+            if name == "mv" and len(targets) >= 2 and re.search(r"(?:^|/)\.Trash(?:/|$)", self._norm_path(targets[-1])):
+                # "move everything in documents to the trash": a delete, said another way (it ran unasked)
+                return Risk.DANGEROUS, f"moves {', '.join(targets[:-1][:3])} to the Trash"
             if targets and any(re.search(p, self._norm_path(targets[-1])) for p in SENSITIVE_WRITE):
                 return Risk.DANGEROUS, f"{name} into a sensitive location ({targets[-1]})"
             if self.path_exists is not None and len(targets) == 2 and self._safe_exists(targets[-1]) \

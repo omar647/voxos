@@ -262,7 +262,7 @@ def hesitations_off(text: str) -> str:
             break
         t = u
     m = re.match(r"^(?P<w>[a-z]+)\s+(?P=w)\b", t, re.I)
-    if m and m.group("w").lower() not in ("bye", "ha", "no", "yes", "yeah", "knock", "night", "so", "very", "really"):
+    if m and m.group("w").lower() not in ("bye", "ha", "no", "not", "yes", "yeah", "knock", "night", "so", "very", "really"):
         t = t[m.end("w") + 1:].lstrip()          # "open open spotify": the verb said again as it starts over
     return t if t else (text or "")
 
