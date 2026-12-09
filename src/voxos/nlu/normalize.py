@@ -245,6 +245,28 @@ def _base_verb(w: str) -> str | None:
     return None
 
 
+_HESITATION = re.compile(r"(?:^|(?<=[\s,]))(?:u+m+|u+h+|uhm+|e+r+m*|hm+)(?:[\s,]+|$)", re.I)
+_FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
+_RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})\s+(?P=x)\b", re.I)
+
+
+def hesitations_off(text: str) -> str:
+    """The request without the sounds people make while thinking and the words they start over with: "set the um
+    the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
+    "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
+    t = _HESITATION.sub(" ", text or "")
+    t = re.sub(r"\s*,\s*,", ",", re.sub(r"\s{2,}", " ", t)).strip(" ,")
+    for _ in range(3):
+        u = _RESTART.sub(lambda m: m.group("x"), t)
+        if u == t:
+            break
+        t = u
+    m = re.match(r"^(?P<w>[a-z]+)\s+(?P=w)\b", t, re.I)
+    if m and m.group("w").lower() not in ("bye", "ha", "no", "yes", "yeah", "knock", "night", "so", "very", "really"):
+        t = t[m.end("w") + 1:].lstrip()          # "open open spotify": the verb said again as it starts over
+    return t if t else (text or "")
+
+
 def polite_off(text: str) -> str:
     """The request without the talk that leads into it: "uh can you text sam ..." -> "text sam ...", "yo text maya
     ..." -> "text maya ...", "would you mind closing spotify for me" -> "close spotify". Only when what is left starts

@@ -59,3 +59,21 @@ def test_a_switch_turned_back():
 def test_an_email_about_something_is_never_a_note():
     r = _run(["email quinn about the recital"], [{"path": "notes", "len": 0}], {"contacts": {"Mom": "+15550100"}})
     assert r["passed"] and not any(c["tool"] == "create_note" for c in r["turns"][0]["calls"]), r["turns"][0]
+
+
+@pytest.mark.parametrize("said,meant", [
+    ("put the um the brightness to uh forty", "put the brightness to forty"),
+    ("quit the quit the music app", "quit the music app"),
+    ("look up look up train times", "look up train times"),
+    ("close close slack", "close slack"),
+    ("uhh, open notes", "open notes"),
+])
+def test_hesitations_and_restarts_off(said, meant):
+    from voxos.nlu.normalize import hesitations_off
+    assert hesitations_off(said) == meant
+
+
+def test_words_said_twice_on_purpose_stay():
+    from voxos.nlu.normalize import hesitations_off
+    for said in ("text mom bye bye", "tell sam that that works", "text jo ha ha", "umbrella stand", "no no no"):
+        assert hesitations_off(said) == said

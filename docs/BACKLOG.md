@@ -118,7 +118,13 @@ When the queue runs low, refill it from what the harness and the benchmarks show
   file found. data/benchmark_shapes.jsonl (84 dev tasks: disfluent, reference, recovery, form): rules 62, auto 72.
   Rules: old 141/150, dev 461 -> 462, chain2 45 -> 47, hard 31, hard2 33, injection2 37, injection3 27. val1 auto
   308 -> 310 (disfluent 17 -> 18, form 25 -> 26, safety 46 -> 48; chain, reference, injection held, ui 46, dictation
-  55); 246 model calls over 123 turns, turn latency 2.9 s / p95 14.5 s.
+  55). val1 latency, HEAD f77ae59 measured the same day -> this: model calls 289 over 123 LLM turns (2.35 per turn) ->
+  246 over 123 (2.0); turn mean 3.3 s / p95 15.4 s -> 2.9 s / 14.5 s; model time per LLM turn 9.2 s / 23.1 s -> 8.5 s
+  / 23.1 s.
+- Sounds and restarts off before parsing (worker 21): "set the um the volume to uh sixty", "turn off the turn off the
+  wifi", "search for search for x", "open uh open spotify" are said once (nlu/normalize.py hesitations_off; "bye
+  bye", "that that" stay). Shapes rules 73/84; dev rules 462, old 141, chain2 47 held; val1 auto 310 held on every
+  tag (245 model calls; turn latency 3.6 s / p95 20.3 s that run, model time per call up under swap).
 - Library grown (worker 21): 606 -> 669 worked examples (passed first turns of a fresh dev auto run, data/
   benchmark_shapes.jsonl rules and auto, and rules runs of every dev set; `build_examples.py --keep` keeps the old
   ones). val1 auto 310 -> 310, every tag held; turn latency 2.9 -> 2.8 s, p95 14.5 s, 244 model calls over 127 turns.

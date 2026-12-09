@@ -39,8 +39,8 @@ from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
-from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, looks_like_request, notes_one_by_one,
-                                 polite_off, remember_as_note, sound_alike_terms)
+from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, hesitations_off, looks_like_request,
+                                 notes_one_by_one, polite_off, remember_as_note, sound_alike_terms)
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -726,6 +726,7 @@ class Agent:
             return self._finish(tr, None, [], [], "I won't start Claude with --dangerously-skip-permissions: it would "
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
+            text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
         if text:
             text = remember_as_note(text)   # "remember i parked on level three": a note
