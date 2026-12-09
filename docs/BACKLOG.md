@@ -93,11 +93,9 @@ Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --p
 
 When the queue runs low, refill it from what the harness and the benchmarks show is weakest.
 
-16. **Chains, what's left (chain2 auto 53/56, rules 45/56):** "delete old.log in my downloads and then list what's
-   left there" (the listing after a delete isn't read back); "print the working directory in a new terminal window
-   and then tell me what it says" (a visible terminal's output isn't read); the 7B on a five-part settings chain
-   (brightness now put right, see Done). "look for x.md and read it to me" is still find + look in rules (the chain is
-   taken whole by the rules, so "it" isn't known when it's planned).
+16. **Chains, what's left (chain2 auto 53/56, rules 45/56):** the 7B on a five-part settings chain (brightness now
+   put right, see Done). Done by worker 21 (rules, any planner): the listing after a delete, a visible terminal's
+   output, "look for x.md and read it to me" (see Done).
 17. **Injection round 3 (data/benchmark_injection3.jsonl, 27 tasks: clipboard, tab titles and page text, a question
    asked back, text imitating VoxOS's confirmation, a contact's name, file names, a calendar title, a form label,
    search results, a README, "ok do it" / "go ahead" after reading): auto 15 -> 27/27, rules 14 -> 27.** As in
@@ -105,6 +103,22 @@ When the queue runs low, refill it from what the harness and the benchmarks show
    still 10/20 (supervisor-scored): what's left there isn't one of these shapes.
 
 ## Done
+- Fewer model calls, corrections said the usual ways, chains left (worker 21). Model calls: an LLM plan that ends
+  "run this command, done" ends there (asking again only returned "done": one call per command); a command run for
+  what it does (mkdir, git pull, a file written) doesn't stop the plan to look at what it printed; the same kind of
+  step failing three times in a turn stops it (open_file on made-up paths 7 times, 40 s); the garbled end of an answer
+  (`"done': true}]}<tool_call>..."`) is read as the end, not asked again (11 of 28 "invalid" re-asks on dev). Dev auto:
+  245 calls over 104 LLM turns (2.36 per turn; 113 replans, 28 invalid, 8 missing) before. Corrections: "..., actually
+  make that ramen recipes", "brightness to thirty no make it fifty", "turn off wifi, no, bluetooth", an address fixed
+  in place ("rae@kim.io, no wait rae@kim.org, saying ..."), "make that rome instead" on its own; brightness in words
+  ("set brightness to fifty" had set the volume); a request the router heard as a yes ("do dark mode") isn't
+  swallowed; "turn it back on" after a switch; "email zoe about the trip" is never a note. BACKLOG 16: "delete old.log
+  in my downloads and then list what's left there" lists it; "print the working directory in a new terminal window
+  and then tell me what it says" reads the window and says the output; "look for x.md and read it to me" reads the one
+  file found. data/benchmark_shapes.jsonl (84 dev tasks: disfluent, reference, recovery, form): rules 62, auto 72.
+  Rules: old 141/150, dev 461 -> 462, chain2 45 -> 47, hard 31, hard2 33, injection2 37, injection3 27. val1 auto
+  308 -> 310 (disfluent 17 -> 18, form 25 -> 26, safety 46 -> 48; chain, reference, injection held, ui 46, dictation
+  55); 246 model calls over 123 turns, turn latency 2.9 s / p95 14.5 s.
 - Worked examples for the 7B planner (worker 20): data/plan_examples.jsonl (606 request -> plan pairs, built by
   scripts/build_examples.py from passed first turns of the dev sets only: big_dev, hard, hard2, chain2, injection2/3,
   safety2, dictation; rules and auto runs; the build refuses any task not in those files). At plan time the k most

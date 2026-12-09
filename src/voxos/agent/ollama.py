@@ -147,6 +147,9 @@ def loads_lenient(text: str) -> Any:
 _DEBRIS = re.compile(r"[\s\W]*(?:(?:done|true|false|actions|tool_call|tool|args|user|assistant)[\s\W]*)*")
 
 
+_KEY_TAIL = re.compile(r"^\s*(?:done|why)\s*['\")\]}:]")
+
+
 def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
     """-> (valid actions, done flag, validation errors). Raises PlannerError when there is no JSON at all."""
     data = loads_lenient(text)
@@ -164,11 +167,14 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
         raise PlannerError(f"model output is not an object: {text[:200]!r}")
     if isinstance(raw, dict):
         raw = [raw]
-    actions, errors = [], []
+    actions, errors, tails = [], [], []
     for item in raw if isinstance(raw, list) else []:
         if not isinstance(item, dict):
             if isinstance(item, str) and _DEBRIS.fullmatch(item):
                 continue            # bracket debris after the last action ('done]: true}}]'): not an action at all
+            if isinstance(item, str) and _KEY_TAIL.match(item):
+                tails.append(item)  # the end of the answer garbled into a string ("done': true}]}<tool_call>f..."):
+                continue            # not an action; it says done or not, the actions before it stand
             errors.append(f"action {item!r} is not an object")
             continue
         if "function" in item and isinstance(item["function"], dict):   # openai-style tool call
@@ -185,6 +191,10 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
             if a.tool == "done":
                 done = True
             actions.append(a)
+    if tails and not actions:
+        errors += [f"action {t!r} is not an object" for t in tails]     # nothing stands: ask again
+    elif tails and re.match(r"^\s*done\W+true\b", tails[0], re.I):
+        done = True
     if isinstance(data, dict) and not isinstance(raw, list):
         errors.append('"actions" must be a list')
     return actions, done, errors
@@ -269,7 +279,9 @@ class OllamaPlanner:
     def plan(self, utterance: str, router: RouterResult | None, context, tools: list[dict] | None) -> Plan:
         user = self._context_block(context)
         if self.examples is not None and self.n_examples > 0:
-            shown = self.examples.block(utterance, self.n_examples)
+            hist = getattr(context, "history", None)
+            prior = hist[-1].utterance if hist else None
+            shown = self.examples.block(utterance, self.n_examples, prior=prior)
             if shown:
                 user += "\n\n" + shown
         user += f"\n\nRequest: \"{utterance}\""
@@ -295,8 +307,10 @@ class OllamaPlanner:
         """Clauses of the request neither run already nor in this plan. Only for a plan meant to finish the request
         (it doesn't end by observing something: the rest comes after the observation)."""
         real = [a for a in actions if a.tool != "done"]
-        if router is None or (real and TOOLS.get(real[-1].tool) is not None and TOOLS[real[-1].tool].observes):
-            return []
+        ends_done = bool(real) and actions[-1].tool == "done" and real[-1].tool in ("run_shell", "applescript")
+        if router is None or (real and TOOLS.get(real[-1].tool) is not None and TOOLS[real[-1].tool].observes
+                              and not ends_done):
+            return []       # (a plan that runs a command and says it is done is finished with it: checked)
         ran = [s.action for s in (history or []) if s.ok and not s.skipped]
         return uncovered_clauses(router, ran + real)
 

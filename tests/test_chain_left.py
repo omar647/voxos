@@ -129,3 +129,30 @@ def test_a_step_still_mismatched_is_put_right_where_the_request_says_what():
         == [("switch_tab", {"query": "second"})]
     keep = [_A("set_volume", level=20)]
     assert repair_mismatched("turn it down to 20", keep) == keep
+
+
+# -- the rest of BACKLOG 16 (rules): a listing after a delete, a terminal's output, a file found and read -------------
+def test_the_folder_is_listed_after_a_delete_there():
+    r = _one("remove draft.tmp from my desktop and then show me what's left there",
+             {"files": {"~/Desktop/draft.tmp": "x", "~/Desktop/plan.key": "y"}},
+             [{"path": "files[\"/Users/user/Desktop/draft.tmp\"]", "exists": False},
+              {"path": "replies[-1]", "regex": "plan\\.key"}, {"path": "replies[-1]", "regex": "^(?![\\s\\S]*draft)"}])
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"], r["turns"][0]["reply"])
+
+
+def test_what_a_terminal_window_shows_is_said():
+    r = _one("show the current directory in a new terminal window, then tell me what it says", {},
+             [{"any": "terminal.windows", "where": {"commands": {"icontains": "pwd"}}},
+              {"path": "replies[-1]", "regex": "/Users/user"}])
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"], r["turns"][0]["reply"])
+    r = _one("run whoami in a new terminal and read me the output", {}, [{"path": "replies[-1]", "regex": "user"}])
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"], r["turns"][0]["reply"])
+
+
+def test_a_file_found_is_read_when_it_is_the_only_one():
+    r = _one("find recipe.md and read it to me", {"files": {"~/Documents/recipe.md": "two eggs\n"}},
+             [{"path": "replies[-1]", "regex": "two eggs"}])
+    assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"], r["turns"][0]["reply"])
+    two = {"files": {"~/Documents/recipe-a.md": "x", "~/Desktop/recipe-b.md": "y"}}
+    r = _one("look for recipe and read it out loud", two, [{"path": "replies[-1]", "regex": "^(?![\\s\\S]*says)"}])
+    assert r["passed"] and not any(c["tool"] == "run_shell" for c in r["turns"][0]["calls"]), r["turns"][0]

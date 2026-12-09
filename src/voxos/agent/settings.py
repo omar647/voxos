@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import re
 
+from voxos.nlu.normalize import words_to_int
+
 from voxos.core.types import Action
 
 APP = "System Settings"
@@ -38,7 +40,8 @@ _SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set|shut)\s+(?P<s1>on|
                      r"(?P<x4>[\w -]+?)\s+(?:both\s+)?(?P<s4>on|off))$", re.I)
 _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|mac))|move|put\s+it)\s+(?:over\s+)?"
                    r"(?:back\s+)?to\s+(?:the\s+)?(?P<m1>dark|light|auto(?:matic)?)\s+(?:mode|theme|appearance)|"
-                   r"^(?:turn\s+on|enable|use|activate|put\s+on|switch\s+on)\s+(?:the\s+)?(?P<m2>dark|light)\s+(?:mode|theme)|"
+                   r"^(?:turn\s+on|enable|use|activate|put\s+on|switch\s+on|do|go|go\s+with|give\s+me|i\s+want)\s+(?:the\s+)?"
+                   r"(?P<m2>dark|light)\s+(?:mode|theme)|"
                    r"^(?:make\s+it|go)\s+(?P<m3>dark|light)$|"
                    r"^(?:put|set|switch|change)\s+(?:it|the\s+(?:mac|computer|screen|laptop)|my\s+(?:mac|computer|screen|laptop))"
                    r"\s+(?:in|into|to)\s+(?:the\s+)?(?P<m4>dark|light)\s+(?:mode|theme)|"
@@ -71,6 +74,11 @@ def brightness_steps(text: str) -> list[Action] | None:
     barely see the screen"): the Displays pane's Brightness slider (a step is relative: "-15", "+25")."""
     t = _TRAIL.sub("", _LEAD.sub("", (text or "").strip(" ,.!?"))).strip(" ,.!?")
     t = re.sub(r"\s+i\s+(?:can't|cant|cannot)\s+see(?:\s+anything)?$", "", t, flags=re.I)
+    said = re.search(r"\b(?:to|at)\s+(?P<w>[a-z][a-z -]*?)(?:\s*(?:percent|%))?$", t, re.I) or \
+        re.search(r"\bbrightness\s+(?P<w>[a-z][a-z -]*?)(?:\s*(?:percent|%))?$", t, re.I)
+    if said and words_to_int(said.group("w")) is not None:
+        # "set brightness to fifty", "brightness at seventy five percent": the number said in words
+        t = t[:said.start("w")] + str(words_to_int(said.group("w"))) + t[said.end("w"):]
     value = None
     m = _BRIGHT_SET.match(t)
     if m:

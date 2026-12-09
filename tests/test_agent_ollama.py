@@ -348,3 +348,14 @@ def test_a_whole_plan_again_is_taken_as_it_is_and_repeats_are_dropped():
     p.new_turn()
     plan = p._run(rr.text, None, "u", router=rr)
     assert [a.tool for a in plan.actions] == ["open_app", "set_volume", "done"]
+
+
+def test_a_garbled_end_of_the_answer_is_not_asked_again():
+    from voxos.agent.ollama import parse_plan
+    acts, done, errors = parse_plan('{"actions": [{"tool": "set_volume", "args": {"level": 20}}, '
+                                    '"done\': true}]}<tool_call>f\\u00fcg"]}')
+    assert [a.tool for a in acts] == ["set_volume"] and errors == [] and done
+    acts, done, errors = parse_plan('{"actions": [{"tool": "quit_app", "args": {"name": "Slack"}}, "why): quit it"]}')
+    assert [a.tool for a in acts] == ["quit_app"] and errors == [] and not done
+    acts, done, errors = parse_plan('{"actions": ["done\': true}]}iska"]}')
+    assert acts == [] and errors        # nothing that stands: asked again

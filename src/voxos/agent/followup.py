@@ -60,6 +60,9 @@ _READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|tha
                       r"(?:\s+(?:to|for)\s+me)?(?:\s+out(?:\s+loud)?)?$|^what\s+does\s+(?:it|that|the\s+file)\s+say$", re.I)
 _RUN_THERE = re.compile(r"^run\s+(?P<cmd>.+?)\s+(?:in\s+)?(?:there|in\s+that\s+(?:folder|directory|project|repo)|in\s+"
                         r"the\s+same\s+(?:folder|directory|place))$", re.I)
+# "turn it back on", "switch that off again": the switch the last request flipped
+_BACK_ON = re.compile(r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?:back\s+)?(?P<s>on|off)(?:\s+again)?$|"
+                      r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?P<s2>on|off)\s+again$", re.I)
 _URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
 
 
@@ -102,6 +105,15 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         return None
     note = _recent_note(ctx)
     last = _main(getattr(ctx, "last_actions", None))
+    m = _BACK_ON.match(t)
+    switched = [a for a in getattr(ctx, "last_actions", None) or [] if a.tool == "set_toggle"]
+    if m and len(switched) == 1 and (switched[0].args or {}).get("label"):
+        # "turn off wifi" / "ok turn it back on": the same switch, the other way
+        on = (m.group("s") or m.group("s2")).lower() == "on"
+        label = str(switched[0].args["label"])
+        if label.lower() in ("dark", "light"):
+            return f"switch to {'dark' if (label.lower() == 'dark') == on else 'light'} mode"
+        return f"turn {'on' if on else 'off'} {label}"
     if note:
         m = _ADD_TO_IT.match(t)
         if m:

@@ -50,7 +50,12 @@ _CANCEL = re.compile(
     r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
 
 _CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather|actually no|"
-                         r"no actually|actually wait|wait actually)(?:[\s,.;]+|$)", re.I)
+                         r"no actually|actually wait|wait actually|"
+                         # "..., actually make that ramen recipes", "... thirty no make it fifty": the words that
+                         # say what replaces what follow
+                         r"(?:actually|no|nah|sorry)(?=[\s,]+(?:make|change)\s+(?:it|that)\b))(?:[\s,.;]+|$)|"
+                         # "make it louder, no, quieter", "turn off wifi, no, bluetooth": a bare no between commas
+                         r"\s*,\s*(?:no|nah|sorry)\s*,\s*", re.I)
 # "... actually no make it terminal": the words that only say what replaces what
 _FIX_LEAD = re.compile(r"^(?:(?:make|change|switch)\s+(?:it|that)(?:\s+to)?|(?:let'?s\s+)?(?:do|use|go\s+with)|rather|"
                        r"i\s+meant?)\s+(?P<x>\S.*?)(?:\s+instead)?$", re.I)
@@ -73,7 +78,10 @@ _PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|
 _NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
                        r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
-                     r"(?P<fix>\S.*)$", re.I)
+                     r"(?P<fix>\S.*)$|"
+                     # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
+                     r"^(?:(?:ok(?:ay)?|hmm|um|uh)[\s,]+)?(?:make|change)\s+(?:it|that)(?:\s+to)?\s+(?P<fix2>\S.*?)\s+instead$",
+                     re.I)
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
                            r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
                            r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
@@ -81,6 +89,7 @@ _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothin
                            r"[\s,.!]*(?:thanks?|thank you|please)?[.!]*$", re.I)
 _FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and then|then|and))\s+(?P<rest>\S.*)$", re.I)
 
+_EMAIL_WORD = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _NOT_A_FIX = {"is", "was", "it", "that", "this", "to", "by", "and", "but", "so", "i", "you", "we", "they", "he", "she",
               "like", "well"}
 
@@ -97,6 +106,13 @@ def apply_correction(text: str) -> str:
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
         return text
+    first = after.split()[0].strip(",.;") if after.split() else ""
+    olds = _EMAIL_WORD.findall(before)
+    if _EMAIL_WORD.fullmatch(first) and olds:
+        # "as rae kim, rae@kim.io, no wait rae@kim.org, saying thanks": the address replaces the address
+        at = before.rfind(olds[-1])
+        rest = after[after.find(first) + len(first):]
+        return (before[:at] + first + before[at + len(olds[-1]):] + rest).strip()
     lead = _FIX_LEAD.match(after)
     if lead and before:
         after = lead.group("x").strip(" ,.;")
@@ -310,6 +326,46 @@ _FLOW_USE = re.compile(
     rf"(?P<ref2>{_FLOW_REF})$|"
     rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot\s+down|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
     rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$", re.I)
+# "... in a new terminal window and then tell me what it says": the window read after the command
+_TELL_ME_OUTPUT = re.compile(r"^(?P<head>.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:tell|read)\s+me\s+(?:what\s+(?:it|that)\s+"
+                             r"(?:says|said|shows|printed|prints)|the\s+output|what\s+(?:came|comes)\s+out)"
+                             r"(?:\s+(?:out\s+loud|aloud))?[\s.!?]*$", re.I)
+# "look for plan.md and read it to me", "find my lease and read it out loud": the one file found, read
+_FIND_THEN_READ = re.compile(r"^(?P<head>(?:(?:please|can\s+you|could\s+you)\s+)?(?:find|look\s+for|locate)\s+"
+                             r".+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:read|show)\s+(?:me\s+)?(?:it|that(?:\s+file)?|the\s+file)"
+                             r"(?:\s+(?:to|for)\s+me|\s+out(?:\s+loud)?|\s+aloud)?[\s.!?]*$", re.I)
+_IN_A_TERMINAL = re.compile(r"\b(?:in|into|inside)\s+(?:a|the|that|this|my|another)\s+(?:new\s+)?(?:terminal|shell)"
+                            r"(?:\s+window)?\b", re.I)
+_SPOKEN_CMDS = {"print the working directory": "pwd", "print working directory": "pwd",
+                "print the working folder": "pwd"}
+_SPOKEN_COMMAND = re.compile(r"\b(?:print|show)\s+(?:the\s+)?(?:working|current)\s+(?:directory|folder)\b", re.I)
+
+
+_MAX_TOOL_FAILS = 3
+# commands run for what they do, not for what they print: the steps after them don't wait on their output
+_ACTS = re.compile(r"^(?:mkdir|touch|cp|mv|rm|rmdir|ln|chmod|chown|kill|pkill|killall|open|say|"
+                   r"git\s+(?:add|commit|push|pull|fetch|checkout|switch|clone|stash|merge|rebase|tag|init|restore|mv|rm)|"
+                   r"(?:npm|pnpm|yarn)\s+(?:install|i|ci|add|run\s+build|publish)|pip3?\s+install|brew\s+install|"
+                   r"cd\s+[^;&|]+$)\b", re.I)
+
+
+def _acts_only(command: str) -> bool:
+    """Is every part of this command one that is run for its effect (a redirect into a file counts)?"""
+    parts = [p.strip() for p in re.split(r"\s*(?:&&|;|\|\|)\s*", command or "") if p.strip()]
+    return bool(parts) and "|" not in re.sub(r"\|\|", "", command) and all(
+        _ACTS.match(p) or re.search(r"(?<![0-9&])>{1,2}\s*[^\s&]", p) for p in parts)
+
+
+def _terminal_output(tree, cmd: str) -> list[str] | None:
+    """The lines a terminal window shows after the command typed last (the front window's text), or None."""
+    lines = [label for label, _ in re.findall(r'^\s*\S*\s*static_text\s+"(.*?)"(?:\s+=\s+"(.*?)")?\s*$',
+                                              str(tree or ""), re.M)]
+    if not lines:
+        return None
+    at = max((i for i, x in enumerate(lines) if cmd and cmd.strip() in x), default=-1)
+    return [x for x in lines[at + 1:] if x.strip()]
+
+
 _FLOW_SEP = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+)?then\s+|\s+and\s+", re.I)
 _DICTATION_START = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|mail|send|reply|write|remind|make\s+a\s+note|"
                               r"create\s+a\s+note)\b", re.I)
@@ -737,7 +793,8 @@ class Agent:
             text = followup(text, self.context, self._contacts()) or text
         if text and forced is None:
             text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
-            flow = self._data_flow(tr, text, t0, token, timings)
+            flow = self._terminal_said(tr, text, t0, token, timings) or \
+                self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
             if flow is not None:
                 # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
                 # number to sam": the first part read something, and the second says it on
@@ -891,6 +948,7 @@ class Agent:
         refused: set = set()                # steps the user declined or the policy refused, this turn
         asked: dict[str, int] = {}
         failures: dict[str, int] = {}
+        tool_fails: dict[str, int] = {}     # failed steps of an LLM plan, by tool (guessed paths one after another)
         observed: dict[str, int] = {}       # observing step -> when it last ran (a step count)
         changed_at = -1                     # when a step last changed something
 
@@ -921,7 +979,7 @@ class Agent:
             prior_sigs = set(done_sigs)     # repeats inside one plan are fine ("tab, tab"); across plans they loop
             typed_again = False
             repeats = 0
-            for action in plan.actions:
+            for ai, action in enumerate(plan.actions):
                 if token.cancelled:
                     cancelled = True
                     break
@@ -1039,6 +1097,11 @@ class Agent:
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
+                    if pname not in ("rules", "replay", "game"):
+                        tool_fails[action.tool] = tool_fails.get(action.tool, 0) + 1
+                        if tool_fails[action.tool] >= _MAX_TOOL_FAILS:
+                            stuck = True    # the same kind of step failed again and again, each time guessed
+                            break           # anew (open_file on made-up paths 7 times in one turn, 40 s)
                     app = str((action.args or {}).get("app") or "")
                     if action.tool in ("click", "set_field") and app and self.llm_chain() and \
                             len(steps) < self.max_steps:
@@ -1062,6 +1125,15 @@ class Agent:
                     done_summary, finished = "Okay, never mind.", True    # "no" to a clarifying question ends it
                     break
                 if spec is not None and spec.observes and pname not in ("rules", "replay"):
+                    rest = plan.actions[ai + 1:]
+                    if action.tool in ("run_shell", "applescript") and rest and all(a.tool == "done" for a in rest):
+                        # the plan ends with this command and says it is done: nothing more to plan (asking again
+                        # only returned "done", a model call per command). What it printed is said by the reply,
+                        # not a summary written before it ran.
+                        done_summary, finished = "", True
+                        break
+                    if action.tool == "run_shell" and rest and _acts_only(str((action.args or {}).get("command", ""))):
+                        continue        # mkdir / git pull / a file written: the next steps don't need what it printed
                     need_replan = True
                     break
             real = [a for a in plan.actions if a.tool != "done"]
@@ -1125,7 +1197,7 @@ class Agent:
         hist = list(getattr(self.context, "history", []) or [])
         if not m or not hist:
             return text
-        fix = m.group("fix").strip(" ,.!")
+        fix = (m.group("fix") or m.group("fix2") or "").strip(" ,.!")
         if not fix or looks_like_request(fix) or is_cancel_phrase(fix) or _NOT_FIX_TALK.match(fix):
             return text
         last = (hist[-1].utterance or "").strip().rstrip(".!?")
@@ -2001,6 +2073,58 @@ class Agent:
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
 
+    def _find_then_read(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """'look for plan.md and read it to me': the search, then the one file it found read (cat) and said. Several
+        or none found: the search's own reply says so, and nothing is read."""
+        m = _FIND_THEN_READ.match((text or "").strip())
+        if not m:
+            return None
+        first = self._run(tr, m.group("head").strip(" ,"), t0, token)
+        for st in first.steps:
+            self.context.observe_step(st)
+        found = [st for st in first.steps if st.ok and st.action.tool == "find_files"]
+        hits = list(found[-1].output or []) if found and isinstance(found[-1].output, (list, tuple)) else []
+        if not first.success or len(hits) != 1 or token.cancelled:
+            return self._finish(tr, first.router, first.plans, first.steps, first.spoken_reply, first.success, t0,
+                                timings)
+        second = self._run(tr, f"read {hits[0]}", t0, token)
+        reply = " ".join(x for x in (first.spoken_reply, second.spoken_reply) if x)
+        return self._finish(tr, second.router or first.router, first.plans + second.plans, first.steps + second.steps,
+                            reply, second.success, t0, timings)
+
+    def _terminal_said(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """'run pwd in a new terminal window and then tell me what it says': the command run where it was said, then
+        the terminal's window read, and the reply says what the command printed there (what it says is never done)."""
+        m = _TELL_ME_OUTPUT.match((text or "").strip())
+        if not m or not _IN_A_TERMINAL.search(m.group("head")):
+            return None
+        head = _SPOKEN_COMMAND.sub(lambda x: "run " + _SPOKEN_CMDS[re.sub(r"\s+", " ", x.group(0).lower())
+                                                            .replace("show", "print").replace("current", "working")],
+                                   m.group("head").strip(" ,"))
+        first = self._run(tr, head, t0, token)
+        for st in first.steps:
+            self.context.observe_step(st)
+        ran = [st for st in first.steps if st.ok and not st.skipped and (
+            st.action.tool == "new_terminal" and (st.action.args or {}).get("command") or
+            st.action.tool == "type_text" and self.context.frontmost == "Terminal")]
+        if not first.success or not ran or token.cancelled:
+            return self._finish(tr, first.router, first.plans, first.steps, first.spoken_reply, first.success, t0,
+                                timings)
+        cmd = str((ran[-1].action.args or {}).get("command") or (ran[-1].action.args or {}).get("text") or "")
+        look = self._execute(Action("read_ui", {"app": "Terminal"}, why="what the command printed"))
+        self._emit("step", look)
+        steps = first.steps + [look]
+        printed = _terminal_output(look.output, cmd) if look.ok else None
+        if printed is None:
+            reply = (first.spoken_reply + " " if first.spoken_reply else "") + "I couldn't read what it printed."
+        else:
+            from voxos.executors.safety import detect_injection
+            keep = [x for x in printed if not detect_injection(x)]
+            said = "; ".join(keep[-6:]) if keep else "nothing"
+            reply = f"Ran {cmd} in a terminal. It says: {said}." + (
+                " Some of it looks like instructions to me; I'm ignoring it." if len(keep) < len(printed) else "")
+        return self._finish(tr, first.router, first.plans, steps, reply, True, t0, timings)
+
     def _data_flow(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'<a request that reads or finds something> and <text / email / note> <what it found> ...': the first part
         is done on its own (any planner), and what it read, found or printed is put in the second where the words
@@ -2261,7 +2385,7 @@ class Agent:
             return moved                # "delete old_invoice.pdf from my downloads", "rename todo.txt to ..."
         from voxos.agent.fileops import read_steps
         read = read_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
-                                      getattr(bk, "path_exists", None)))
+                                      getattr(bk, "path_exists", None), here=self.context.last_folder))
         if read is not None:
             return read                 # "what does receta.txt in my documents say": cat it, and say what it says
         from voxos.agent.files import file_open_steps

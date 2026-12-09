@@ -25,6 +25,15 @@ from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
 _NOT_AN_APP = {"the", "a", "an", "my", "thing", "something", "where", "which", "what"}   # "app" is a reference
 
 
+# a yes or no on its own (a confirmation), with the words around it people say
+_YES_NO = re.compile(r"^(?:(?:oh|um+|uh+|well|so|ok(?:ay)?|hmm+)[\s,]+)*(?:yes|yeah|yep|yup|ya|sure|ok(?:ay)?|alright|"
+                     r"all\s+right|right|correct|confirm(?:ed)?|do\s+it|go\s+ahead|go\s+for\s+it|sounds\s+good|please|"
+                     r"absolutely|definitely|of\s+course|affirmative|no|nope|nah|negative|don'?t|no\s+thanks|"
+                     r"that'?s\s+(?:right|fine|it)|perfect|great|cool|fine|send\s+it|yes\s+please)"
+                     r"(?:[\s,.!]+(?:yes|yeah|please|thanks|thank\s+you|do\s+it|go\s+ahead|send\s+it|it|that|"
+                     r"voxos|vox|sure|ok(?:ay)?|now))*[\s.!]*$", re.I)
+
+
 class Escalate(Exception):
     """The rules cannot plan this; use an LLM planner."""
 
@@ -389,6 +398,8 @@ class RulePlanner:
             clauses = [Clause(text=utterance.strip(), intent="complex", confidence=1.0)]
         for clause in clauses:
             if clause.intent in ("cancel", "confirm"):
+                if clause.intent == "confirm" and len(clauses) == 1 and not _YES_NO.match(clause.text.strip()):
+                    raise Escalate("not a yes or no")   # "do dark mode": a request the router heard as a yes
                 notes = clause.intent
                 continue
             try:
@@ -662,6 +673,9 @@ class RulePlanner:
             path = self._path_from_text(c, ctx, False)
             return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
         if i == "create_note":
+            if re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail|text|txt|message|tell|ask)\s+(?!(?:me|myself)\b)",
+                        c.text.strip(), re.I) and not re.search(r"\bnotes?\b", c.text, re.I):
+                raise Escalate("a message, not a note")     # "email zoe about the trip" heard as a note
             body = c.slot("text")
             at = c.text.lower().find(body.lower()) if body else -1
             if at >= 0:  # the words run to the end of the clause ("revenue up ten percent": the span stopped at ten)

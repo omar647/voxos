@@ -39,12 +39,16 @@ class Files:
     """What the steps need from the machine: a folder from the words, and the files in it."""
 
     def __init__(self, folders: Iterable[str], resolve_dir: Callable[[str], str] | None,
-                 find: Callable[[str], Iterable[str]] | None, exists: Callable[[str], bool] | None):
+                 find: Callable[[str], Iterable[str]] | None, exists: Callable[[str], bool] | None,
+                 here: str | None = None):
         self.folders, self.resolve_dir, self.find, self.exists = list(folders or []), resolve_dir, find, exists
+        self.here = here            # the folder the conversation is in ("there", "in it"), when one is known
 
     def folder(self, phrase: str | None) -> str | None:
         if not phrase:
             return None
+        if re.fullmatch(r"\s*(?:in\s+)?(?:there|that\s+folder|the\s+same\s+folder)\s*", phrase, re.I):
+            return self.here
         p = re.sub(r"^(?:my|the|our)\s+", "", phrase.strip().lower())
         p = re.sub(r"\s+(?:folder|directory|dir)$", "", p)
         if p in _HOME_DIRS and self.resolve_dir:
@@ -190,8 +194,11 @@ _LIST_DIR = re.compile(
     r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
     r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
 # "check what's in my downloads folder", "list my downloads", "see what's on my desktop": the folder listed too
+# "... and then list what's left there", "show me what's still in my downloads": the folder listed after a change
 _LIST_DIR2 = re.compile(
-    r"^(?:(?:check|see|look\s+at|find\s+out|tell\s+me)\s+what(?:'s|\s+is|s)\s+(?:in|on|inside)\s+|"
+    r"^(?:(?:(?:list|show\s+me|tell\s+me|check|see)\s+)?what(?:'s|\s+is|s)\s+(?:left|still|remaining)\s+"
+    r"(?:(?:in|on|inside)\s+)?(?=\S)|"
+    r"(?:check|see|look\s+at|find\s+out|tell\s+me)\s+what(?:'s|\s+is|s)\s+(?:in|on|inside)\s+|"
     r"(?:list|show\s+me)\s+(?:what(?:'s|\s+is)\s+in\s+|the\s+contents\s+of\s+)?)"
     r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
 # "count the lines in chores.txt in my documents", "how many TODOs are in voxos/main.py", "count the words in x.md"

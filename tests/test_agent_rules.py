@@ -71,7 +71,7 @@ def test_every_intent(rp, intent):
         with pytest.raises(Escalate):
             plan1(rp, intent, **slots)
         return
-    p = plan1(rp, intent, utt=f"say {intent.replace('_', ' ')}", **slots)
+    p = plan1(rp, intent, utt="yes" if intent == "confirm" else f"say {intent.replace('_', ' ')}", **slots)
     assert p.source == "rules"
     assert calls(p) == expected
     for a in p.actions:
