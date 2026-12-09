@@ -7,6 +7,11 @@ before the request, so a small model sees how a request of that shape is done ("
 Settings' Displays slider, not the volume). A request identical to one in the library (after normalising case and
 punctuation) is never shown its own plan: the library is built from benchmark tasks, and showing a task its own
 answer would only score that task, not plan better.
+
+A follow-up ("close it", "send that to theo too") is shown with what was said before it (`before`, the turns that
+came first, compactly), since its plan depends on them; it is retrieved by its own words, ranked a little below a
+first request when nothing was said before the request being planned, and a little above when what was said before
+is alike.
 """
 
 from __future__ import annotations
@@ -22,7 +27,10 @@ from typing import Iterable
 DEFAULT_PATH = Path(__file__).resolve().parents[3] / "data" / "plan_examples.jsonl"
 _WORD = re.compile(r"[a-z0-9']+")
 _STOP = {"the", "a", "an", "to", "and", "of", "my", "me", "i", "it", "is", "please", "can", "you", "for", "on", "in",
-         "that", "this", "so", "um", "uh", "like", "just", "hey", "vox", "voxos", "then"}
+         "that", "this", "so", "um", "uh", "like", "just", "hey", "vox", "voxos", "then",
+         # talk around a request: not what it asks for ("yo can you like uh open ...", "... real quick lol")
+         "umm", "uhh", "uhm", "er", "erm", "hmm", "oh", "ah", "yo", "ok", "okay", "yeah", "lol", "pls", "plz",
+         "kinda", "literally", "basically", "would", "could", "real", "quick", "thanks", "thx"}
 
 
 def normalize(text: str) -> str:
@@ -50,24 +58,30 @@ class Example:
     utterance: str
     actions: list            # [{"tool": ..., "args": {...}}]
     done: bool = True
+    before: tuple = ()       # the earlier turns of the conversation, oldest first (a follow-up)
 
     def render(self) -> str:
         acts = ", ".join(json.dumps({"tool": a["tool"], "args": a.get("args") or {}}, ensure_ascii=False)
                          for a in self.actions)
-        return f'Request: "{self.utterance}"\n{{"actions": [{acts}], "done": {"true" if self.done else "false"}}}'
+        said = ("Said before: " + ", ".join(f'"{b}"' for b in self.before) + "\n") if self.before else ""
+        return (f'{said}Request: "{self.utterance}"\n'
+                f'{{"actions": [{acts}], "done": {"true" if self.done else "false"}}}')
 
 
 class ExampleLibrary:
     def __init__(self, examples: Iterable[Example]):
         self.examples = list(examples)
         self._keys = [normalize(e.utterance) for e in self.examples]
+        self._before = [normalize(e.before[-1]) if e.before else "" for e in self.examples]
         feats = [_features(e.utterance) for e in self.examples]
+        bfeats = [_features(b) for b in self._before if b]
         df: Counter = Counter()
-        for f in feats:
+        for f in feats + bfeats:          # what was said before is matched with the same weights
             df.update(f.keys())
-        n = max(1, len(feats))
+        n = max(1, len(feats) + len(bfeats))
         self._idf = {k: math.log((n + 1) / (v + 0.5)) for k, v in df.items()}
         self._vecs = [self._weigh(f) for f in feats]
+        self._bvecs = [self._weigh(_features(b)) if b else {} for b in self._before]
 
     @classmethod
     def load(cls, path: str | Path = DEFAULT_PATH) -> "ExampleLibrary | None":
@@ -78,7 +92,8 @@ class ExampleLibrary:
         for line in p.read_text(encoding="utf-8").splitlines():
             if line.strip():
                 d = json.loads(line)
-                out.append(Example(d["utterance"], d["actions"], bool(d.get("done", True))))
+                out.append(Example(d["utterance"], d["actions"], bool(d.get("done", True)),
+                                   tuple(d.get("before") or ())))
         return cls(out)
 
     def _weigh(self, f: Counter) -> dict[str, float]:
@@ -86,26 +101,35 @@ class ExampleLibrary:
         norm = math.sqrt(sum(x * x for x in v.values())) or 1.0
         return {k: x / norm for k, x in v.items() if x}
 
-    def top(self, utterance: str, k: int, min_score: float = 0.15) -> list[Example]:
-        """The k most similar examples, best first; never one whose request is this very request."""
+    def top(self, utterance: str, k: int, min_score: float = 0.15, prior: str | None = None) -> list[Example]:
+        """The k most similar examples, best first; never one whose request is this very request (for a follow-up:
+        after the same turn). `prior` is the turn said just before this request, if any."""
         if k <= 0 or not self.examples:
             return []
         key = normalize(utterance)
+        pkey = normalize(prior) if prior else ""
         q = self._weigh(_features(utterance))
+        pq = self._weigh(_features(prior)) if prior else {}
         scored = []
         for i, v in enumerate(self._vecs):
-            if self._keys[i] == key:
+            if self._keys[i] == key and (not self._before[i] or self._before[i] == pkey):
                 continue
             s = sum(x * v.get(t, 0.0) for t, x in q.items())
+            if self._before[i]:
+                if not pq:
+                    s *= 0.7          # a follow-up, for a request said first
+                else:
+                    b = self._bvecs[i]
+                    s *= 0.85 + 0.3 * sum(x * b.get(t, 0.0) for t, x in pq.items())
             if s >= min_score:
                 scored.append((s, i))
         scored.sort(key=lambda t: (-t[0], t[1]))
         return [self.examples[i] for _, i in scored[:k]]
 
-    def block(self, utterance: str, k: int, max_chars: int = 2400) -> str:
+    def block(self, utterance: str, k: int, max_chars: int = 2400, prior: str | None = None) -> str:
         """The examples as a prompt block (most similar last, next to the request), at most max_chars long."""
         picked, used = [], 0
-        for e in self.top(utterance, k):
+        for e in self.top(utterance, k, prior=prior):
             r = e.render()
             if used + len(r) > max_chars:
                 continue

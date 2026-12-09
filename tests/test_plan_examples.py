@@ -114,7 +114,33 @@ def test_committed_library_loads_and_has_no_duplicates():
     lib = ExampleLibrary.load(DEFAULT_PATH)
     if lib is None:
         return
-    keys = [normalize(e.utterance) for e in lib.examples]
+    keys = [(normalize(e.utterance), normalize(e.before[-1]) if e.before else "") for e in lib.examples]
     assert len(keys) == len(set(keys)) and len(keys) > 100
-    dev = set(build_examples.dev_tasks().values())
-    assert all(e.utterance in dev for e in lib.examples)
+    dev = {u for turns in build_examples.dev_tasks().values() for u in turns}
+    assert all(e.utterance in dev and all(b in dev for b in e.before) for e in lib.examples)
+
+
+FOLLOW = Example("close it", [{"tool": "quit_app", "args": {"name": "Spotify"}}], before=("open spotify",))
+CLOSE_TAB = Example("close it", [{"tool": "close_tab", "args": {"query": "github"}}], before=("go to github.com",))
+
+
+def test_follow_ups_show_what_was_said_before():
+    lib = ExampleLibrary([FOLLOW, CLOSE_TAB, VOLUME])
+    assert 'Said before: "open spotify"\nRequest: "close it"' in FOLLOW.render()
+    # after another turn, the same words are another request: shown; after the same turn, never
+    assert lib.top("close it", 1, prior="open slack") == [FOLLOW]
+    assert lib.top("close it", 1, prior="open github.com") == [CLOSE_TAB]
+    assert FOLLOW not in lib.top("close it", 2, prior="open spotify")
+    # a first request is shown a follow-up only below a first request as close
+    first = Example("close spotify", [{"tool": "quit_app", "args": {"name": "Spotify"}}])
+    assert ExampleLibrary([FOLLOW, first]).top("close spotify now", 1) == [first]
+
+
+def test_follow_ups_are_built_with_the_turns_before(tmp_path):
+    tid, turns = next((i, t) for i, t in build_examples.dev_tasks().items() if len(t) >= 2)
+    rep = tmp_path / "auto_x.json"
+    rep.write_text(json.dumps({"results": [{"id": tid, "passed": True, "turns": [
+        {"utterance": u, "calls": [_c("open_app", name=f"App{k}")]} for k, u in enumerate(turns)]}]}))
+    exs = {e["utterance"]: e for e in build_examples.build([rep])}
+    assert "before" not in exs[turns[0]]
+    assert exs[turns[1]]["before"] == [turns[0]]

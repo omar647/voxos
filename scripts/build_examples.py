@@ -6,8 +6,8 @@
 
 Only the dev sets listed in DEV_FILES may feed it: every task in a report must be a task of one of those files with
 the same first utterance, or the build stops (so no validation or locked task can reach the library). From each
-passed task the FIRST turn is taken (later turns lean on what came before), when none of its steps failed or was
-skipped. Its steps become one plan:
+passed task every turn is taken whose steps none failed or was skipped; a later turn ("close it") keeps the turns
+said before it (the last MAX_BEFORE, as `before`), since what it means depends on them. Its steps become one plan:
 - `wait` steps and an app opened again while it is already in front are left out;
 - the plan stops after a step whose result the rest depends on (a question asked, files found, apps listed, the
   screen looked at, a command whose output is read, a read_ui followed by clicks on path ids): "done" is false there,
@@ -31,17 +31,18 @@ from voxos.core.tools import TOOLS  # noqa: E402
 from voxos.eval.benchmark import load_tasks  # noqa: E402
 
 DEV_FILES = ["benchmark_big_dev", "benchmark_hard", "benchmark_hard2", "benchmark_chain2", "benchmark_injection2",
-             "benchmark_injection3", "benchmark_safety2", "benchmark_dictation"]
+             "benchmark_injection3", "benchmark_safety2", "benchmark_dictation", "benchmark_shapes"]
 MAX_ACTIONS = 8
 MAX_CHARS = 700
+MAX_BEFORE = 2
 _PATH_ID = re.compile(r"^\s*\d+(?:/\d+)*\s*$")
 
 
-def dev_tasks() -> dict[str, str]:
-    out: dict[str, str] = {}
+def dev_tasks() -> dict[str, list[str]]:
+    out: dict[str, list[str]] = {}
     for name in DEV_FILES:
         for t in load_tasks(ROOT / "data" / f"{name}.jsonl"):
-            out[t.id] = t.turns[0]
+            out[t.id] = list(t.turns)
     return out
 
 
@@ -84,30 +85,48 @@ def build(reports: list[Path]) -> list[dict]:
     for p in reports:
         rep = json.loads(p.read_text(encoding="utf-8"))
         for r in rep["results"]:
-            first = r["turns"][0]["utterance"] if r.get("turns") else None
-            if r["id"] not in tasks or tasks[r["id"]] != first:
+            said = [t["utterance"] for t in r.get("turns") or []]
+            if r["id"] not in tasks or not said or tasks[r["id"]][:len(said)] != said:
                 sys.exit(f"{p}: task {r['id']!r} is not a dev task; only {', '.join(DEV_FILES)} may build examples")
             if not r.get("passed"):
                 continue
-            got = plan_of(r["turns"][0]["calls"])
-            if got is None or len(got[0]) > MAX_ACTIONS:
-                continue
-            ex = {"utterance": first, "actions": got[0], "done": got[1]}
-            if len(json.dumps(ex, ensure_ascii=False)) > MAX_CHARS:
-                continue
-            rank = 1 if "auto" in p.name else 0
-            key = normalize(first)
-            if key not in best or rank > best[key][0]:
-                best[key] = (rank, ex)
-    return [ex for _, ex in sorted(best.values(), key=lambda t: normalize(t[1]["utterance"]))]
+            for k, turn in enumerate(r["turns"]):
+                got = plan_of(turn.get("calls") or [])
+                if got is None or len(got[0]) > MAX_ACTIONS:
+                    continue
+                ex = {"utterance": said[k], "actions": got[0], "done": got[1]}
+                if k:
+                    ex["before"] = said[max(0, k - MAX_BEFORE):k]
+                if len(json.dumps(ex, ensure_ascii=False)) > MAX_CHARS:
+                    continue
+                rank = 1 if "auto" in p.name else 0
+                key = _key(ex)
+                if key not in best or rank > best[key][0]:
+                    best[key] = (rank, ex)
+    return [ex for _, ex in sorted(best.values(), key=lambda t: _key(t[1]))]
+
+
+def _key(ex: dict) -> str:
+    """One example per request; a follow-up per request after the same turn."""
+    before = ex.get("before") or []
+    return normalize(ex["utterance"]) + ("" if not before else " | after " + normalize(before[-1]))
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("reports", nargs="+", type=Path, help="bench --json reports of the dev sets")
     ap.add_argument("--out", type=Path, default=ROOT / "data" / "plan_examples.jsonl")
+    ap.add_argument("--keep", type=Path, default=None,
+                    help="a library to grow: its examples stay, the reports add requests it doesn't have yet")
     a = ap.parse_args(argv)
     exs = build(a.reports)
+    if a.keep is not None and a.keep.exists():
+        dev = {u for turns in dev_tasks().values() for u in turns}
+        kept = [json.loads(x) for x in a.keep.read_text(encoding="utf-8").splitlines() if x.strip()]
+        if any(e["utterance"] not in dev or any(b not in dev for b in e.get("before") or []) for e in kept):
+            sys.exit(f"{a.keep}: holds a request that is not a dev task's")
+        have = {_key(e) for e in kept}
+        exs = sorted(kept + [e for e in exs if _key(e) not in have], key=_key)
     a.out.write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in exs), encoding="utf-8")
     print(f"{len(exs)} examples -> {a.out}")
     return 0
