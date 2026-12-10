@@ -8,6 +8,34 @@ Fix the general cause; never special-case a benchmark task or a single phrase.
 
 Gate: the full test suite must pass, and the rules benchmark (`./voxos bench --planner rules`) must not regress.
 
+## Decisions (2026-12-10; the user delegated these: "you decide what gets done")
+
+These settle every "user's call" / "pending decision" below. Implement them; tasks in any set that assumed the
+other outcome should be changed to match (or accept both while the change lands).
+
+- D1 **Missing app -> website:** don't substitute silently. Ask once: "X isn't installed. Open X's website instead?"
+  Yes opens the site; no / no answer does nothing.
+- D2 **"go to X" with a browser open:** load X in the current tab (as a person typing in the address bar does), so
+  "go back" works. "open X in a new tab" / "a new tab with X" still opens a new tab.
+- D3 **Spoken question in a text:** add "?" when the dictated words are clearly a question (starts with a question
+  word or an auxiliary: will/can/are/do/did/is/what/when/where/who/why/how ...).
+- D4 **Running a streamed plan's first step before the read-back:** no. Nothing runs before a read-back is answered.
+- D5 **Replying to an email without "send":** write the reply and leave it open as a draft; send only when "send" is
+  said (in the same request or the next one: "send it").
+- D6 **"email X about Y" with no message words:** ask what to say, like "tell X about Y". The answer is the body,
+  Y is the subject; then send, confirmed as now.
+- D7 **Reported speech pronouns ("tell sara I'll call her"):** the recipient becomes "you" ("I'll call you"), as the
+  existing rule does when the recipient is the one referred to.
+- D8 **`>` that overwrites an existing file:** confirm first. Writing a new file doesn't ask.
+- D9 **replace_in_note tool:** build it (Notes body edit; SimBackend support). "sorry I meant mark, not mike"
+  right after adding a line replaces the word in that line.
+- D10 **Plan read-back answered "no":** that is a real no: nothing runs, reply "Okay, I won't do that." No answer at
+  all keeps "I didn't hear a yes".
+- D11 **Wake word:** accept both "Hey Vox" and "Vox" (with the existing sound-alikes).
+- D12 **"oops go back" / "undo that":** undo the last reversible action VoxOS did (browser back, re-open a closed tab,
+  restore a deleted note from Recently Deleted, put back a switch); if the last action can't be undone, say so.
+- D13 **Default planner model:** stays qwen2.5:7b (best score and speed measured on this Mac).
+
 ## Queue (top first)
 
 1. **Rules benchmark, what's left (141/150):** the 9 recovery tasks (an app that isn't installed -> its website or
