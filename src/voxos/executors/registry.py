@@ -264,7 +264,7 @@ class ToolRegistry:
 
     # ------------------------------------------------------------------ public API
     def tools(self) -> list[dict]:
-        return [s.schema() for s in TOOL_SPECS]
+        return [s.schema() for s in TOOL_SPECS if s.planner]
 
     def new_turn(self) -> None:
         self.policy.new_turn()
@@ -445,7 +445,8 @@ class ToolRegistry:
             self._resolved[("click_at", args["x"], args["y"])] = {"label": label}
             if label:
                 hint.update(label=label, role="screen text")
-        elif tool in ("run_shell", "new_terminal") and hasattr(b, "path_exists"):
+        if tool in ("run_shell", "new_terminal", "press_keys") and hasattr(b, "path_exists"):
+            # "> notes.txt" over a file that is there is confirmed (decision D8); typed: when Return runs it
             cwd = args.get("cwd")
 
             def exists(p: str, _cwd=cwd) -> bool:
@@ -723,12 +724,14 @@ class ToolRegistry:
         return f"{'double-' if double else ''}clicked ({float(x):.0f},{float(y):.0f})" + (
             f" on {label!r}" if label else "")
 
-    def _t_open_url(self, url: str, browser: str | None = None) -> str:
+    def _t_open_url(self, url: str, browser: str | None = None, tab: str | None = None) -> str:
+        """tab 'current': in the tab in front ("go to X" with a browser open, decision D2), so Back returns."""
+        extra = {"tab": "current"} if str(tab or "").strip().lower() == "current" else {}
         if browser:
-            self.backend.open_url(url, browser=browser)
-            return f"opened {url} in {browser}"
-        self.backend.open_url(url)
-        return f"opened {url}"
+            self.backend.open_url(url, browser=browser, **extra)
+            return f"opened {url} in {browser}" + (" (in the current tab)" if extra else "")
+        self.backend.open_url(url, **extra)
+        return f"opened {url}" + (" in the current tab" if extra else "")
 
     def _t_switch_tab(self, query: str) -> str:
         out = self._need("switch_tab")(query)
@@ -836,6 +839,14 @@ class ToolRegistry:
     def _t_add_to_note(self, title: str, text: str) -> str:
         self._need("add_to_note")(str(title), str(text))
         return f"added to note {title!r}"
+
+    def _t_replace_in_note(self, title: str, old: str, new: str) -> str:
+        self._need("replace_in_note")(str(title), str(old), str(new))
+        return f"changed {old!r} to {new!r} in note {title!r}" if new else f"took {old!r} out of note {title!r}"
+
+    def _t_restore_note(self, title: str) -> str:
+        self._need("restore_note")(str(title))
+        return f"put note {title!r} back from Recently Deleted"
 
     def _t_rename_note(self, title: str, new_title: str) -> str:
         self._need("rename_note")(str(title), str(new_title))

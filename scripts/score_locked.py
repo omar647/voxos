@@ -37,6 +37,10 @@ def score(path: Path, planner: str) -> dict:
 def format_totals(report: dict, planner: str) -> str:
     lines = [f"planner {planner}: {report['passed']}/{report['n']} passed ({report['success_rate']:.1%}); "
              f"harness errors {report['errors']}"]
+    down = sum(1 for r in report.get("results", []) for t in r["turns"] if t.get("llm_down"))
+    if planner != "rules" and down:
+        lines.append(f"  WARNING: the LLM planner wasn't answering for {down} turns (rules used instead): "
+                     "don't count this run")
     for tag, v in report["per_tag"].items():
         lines.append(f"  {tag:<10} {v['passed']:>4}/{v['n']:<4} ({v['rate']:.0%})")
     return "\n".join(lines)

@@ -64,7 +64,7 @@ def test_plan_maps_tool_use_and_request_has_caching():
     assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert kw["tools"][-1]["cache_control"] == {"type": "ephemeral"}
     assert all("cache_control" not in t for t in kw["tools"][:-1])
-    assert {t["name"] for t in kw["tools"]} == set(TOOLS)
+    assert {t["name"] for t in kw["tools"]} == {n for n, t in TOOLS.items() if t.planner}
     assert kw["tool_choice"] == {"type": "auto"}
     assert kw["betas"] == [FALLBACK_BETA] and kw["fallbacks"] == "default"
     assert "temperature" not in kw and "thinking" not in kw

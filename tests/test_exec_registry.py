@@ -48,7 +48,7 @@ def run(r, tool, **args) -> StepResult:
 def test_tools_schemas_cover_catalogue():
     r, _ = reg()
     schemas = r.tools()
-    assert [s["name"] for s in schemas] == list(TOOLS)
+    assert [s["name"] for s in schemas] == [n for n, t in TOOLS.items() if t.planner]   # VoxOS-only tools left out
     for s in schemas:
         assert s["input_schema"]["type"] == "object" and "properties" in s["input_schema"]
 
@@ -343,6 +343,22 @@ def t_add_to_note(r, b):
     run(r, "create_note", title="groceries", body="milk")
     assert run(r, "add_to_note", title="Groceries", text="bread").ok
     assert b.notes == [{"title": "groceries", "body": "milk\nbread"}]
+
+
+@case
+def t_replace_in_note(r, b):
+    assert not run(r, "replace_in_note", title="todo", old="mike", new="mark").ok        # no such note
+    run(r, "create_note", title="todo", body="call mike")
+    assert run(r, "replace_in_note", title="todo", old="mike", new="mark").ok
+    assert b.notes[-1]["body"] == "call mark"
+    assert not run(r, "replace_in_note", title="todo", old="zed", new="x").ok            # not in it
+
+
+@case
+def t_restore_note(r, b):
+    assert not run(r, "restore_note", title="todo").ok                                    # nothing deleted
+    b.notes_deleted.append({"title": "todo", "body": "x"})
+    assert run(r, "restore_note", title="todo").ok and b.notes[-1]["title"] == "todo"
 
 
 @case

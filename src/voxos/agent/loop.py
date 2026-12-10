@@ -197,6 +197,9 @@ _DECLINE = re.compile(r"^\W*(?:no|nope|nah|never ?mind|cancel|stop|forget it|no 
 
 _DRIVES = {"click", "set_field", "type_text", "press_keys", "hold_keys", "start_claude", "new_terminal", "run_shell",
            "applescript", "quit_app", "click_text", "click_at", "send_message"}
+_GO_TO = re.compile(r"\b(?:(?:go|head|navigate|hop|jump|take\s+me|bring\s+me)\s+(?:over\s+)?to|visit)\s+"
+                    r"(?:the\s+)?(?P<what>[\w.-]+(?:\s+[\w.-]+){0,2})", re.I)
+_NEW_TAB = re.compile(r"\bnew\s+(?:browser\s+)?tab\b|\banother\s+tab\b|\bnew\s+window\b", re.I)
 _YESISH = re.compile(r"\b(yes|yeah|yep|sure|ok|okay|do it|go ahead|please)\b", re.I)
 
 
@@ -538,6 +541,14 @@ _ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd"
              "oldest"}
 _BROWSERS = {"Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge"}
 
+LLM_DOWN_NOTE = ("My language model isn't answering right now, so I'm using my simpler rules: some requests may not "
+                 "work until it's back.")
+
+
+def _plain_join_words(parts: list[str]) -> str:
+    return parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " or " + parts[-1]
+
+
 def _available(p: Any) -> bool:
     f = getattr(p, "available", None)
     if f is None:
@@ -598,6 +609,8 @@ class Agent:
         self._lock = threading.Lock()
         self._pending: dict | None = None   # a "which one?" left unanswered last turn: the options and how to go on
         self._pre_steps: list[StepResult] = []  # questions asked before a plan this turn (shown with its steps)
+        self._substitutes: dict[str, bool] = {}   # app not installed -> whether the user said to use something else
+        self._undo_record: tuple | None = None     # (steps that take the last change back, what can't be, its steps)
         self._token: CancelToken | None = None
         self._busy = threading.Event()
 
@@ -627,6 +640,9 @@ class Agent:
             try:
                 pending, self._pending = self._pending, None
                 self._pre_steps = []
+                self._substitutes = {}      # app not installed -> whether the user said to use something else
+                self._llm_down_turn = False
+                self._said = text           # the words as said ("... then a new tab with wikipedia")
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
                 if result is None:
                     result = self._run(tr, text, t0, self._token)
@@ -634,6 +650,21 @@ class Agent:
                 self._busy.clear()
         try:
             self.context.update(result)
+        except Exception:
+            pass
+        if getattr(self, "_llm_down_turn", False):
+            # the LLM planner is configured but not answering (Ollama down, or swapped out past every retry): said
+            # once, so a drop in what VoxOS understands isn't silent; said again only after it was back
+            result.llm_down = True
+            if not getattr(self, "_llm_down_said", False):
+                self._llm_down_said = True
+                result.spoken_reply = (result.spoken_reply.rstrip() + " " + LLM_DOWN_NOTE).strip()
+        try:
+            from voxos.agent.undo import plan_undo
+            acts, cant = plan_undo(result.steps)
+            if acts or cant:
+                # what "undo that" takes back next: this request's changes (a turn that only looked keeps the last)
+                self._undo_record = (acts, cant, list(result.steps))
         except Exception:
             pass
         if self.logger is not None and text:
@@ -783,6 +814,21 @@ class Agent:
                     # note called groceries; the planners read past the "don't")
                     what = _your(m.group("rest").strip(" .!"))
                     return self._finish(tr, None, [], [], f"Okay, I won't {what}.", True, t0, timings)
+        if text and self._undo_record is not None:
+            from voxos.agent.undo import is_undo, word_fix
+            if is_undo(text):
+                # "undo that", "oops go back": the last request's changes taken back (decision D12)
+                return self._take_back(tr, t0, timings)
+            fix = word_fix(text)
+            fixed = self._fix_note_word(tr, fix, t0, timings) if fix else None
+            if fixed is not None:
+                # "sorry I meant mark, not mike" right after "add call mike to my todo note": the word fixed in
+                # that line (decision D9)
+                return fixed
+        elif text:
+            from voxos.agent.undo import is_undo
+            if is_undo(text) and not re.search(r"\bgo\s+back\b", text, re.I):
+                return self._finish(tr, None, [], [], "There's nothing to undo.", False, t0, timings)
         if text:
             text = remember_as_note(text)   # "remember i parked on level three": a note
         if text:
@@ -1032,6 +1078,7 @@ class Agent:
         timings["plan_ms"] += self._ms(t)
 
         replans = 0
+        instead_reply = None                # said instead of the usual reply: an app that isn't installed, not used
         while plan is not None:
             if pname not in ("rules", "replay", "game") and not self._plan_ok(plan, steps):
                 plans.append(plan)
@@ -1075,6 +1122,9 @@ class Agent:
                             for s in steps):
                     repeats += 1                   # the terminal that shows it is already open
                     continue
+                if pname not in ("rules", "replay", "game") and self._reply_send_unsaid(action, text, steps):
+                    repeats += 1                   # a reply is a draft until "send" is said (decision D5)
+                    continue
                 if sig in refused:
                     repeats += 1                   # declined or refused once this turn: never asked again (live:
                     continue                       # the same four declined set_fields replanned 13 times, 100 s)
@@ -1091,6 +1141,12 @@ class Agent:
                         done_summary, finished = "Sorry, I didn't get that. Try again, starting with Vox.", True
                         break           # live: the same "Could you provide more details?" six times in a row
                     asked[q] = 1
+                action = self._in_current_tab(action, text)
+                if pname not in ("rules", "replay", "game") and self.ask is not None:
+                    instead = self._ask_before_standing_in(action, text)
+                    if instead is not None:
+                        instead_reply, finished = instead, True
+                        break
                 t = self.clock()
                 if pname not in ("rules", "replay", "game"):
                     action = self._known_folder(action)
@@ -1130,6 +1186,16 @@ class Agent:
                     step = self._ask_which_tab(action, tabs, steps)
                 else:
                     step = StepResult(action, False, error=guess) if guess else self._execute(action)
+                if not step.ok and not step.skipped and not token.cancelled and \
+                        action.tool in ("open_app", "focus_app") and self.ask is not None:
+                    # "open zoom" with no Zoom: its website, or another browser for a browser, only if the user
+                    # says so (decision D1); no, or no answer: nothing more is done
+                    swap, instead = self._instead_of_missing(step, plan.actions[ai + 1:], steps)
+                    if instead is not None:
+                        instead_reply, finished = instead, True
+                        break
+                    if swap is not None:
+                        step = swap
                 if not step.ok and not step.skipped and not token.cancelled:
                     # "put it in dark mode" planned as the switch alone, with System Settings closed: open it first,
                     # the way a person would, then the same step
@@ -1240,6 +1306,9 @@ class Agent:
         success = self._success(plans, steps, cancelled, limit_hit, done_summary)
         reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None,
                            read_only=bool(getattr(self.guard, "read_only", False)))
+        if instead_reply:
+            done = [st for st in steps if st.ok and not st.skipped]
+            reply = (make_reply(done) + " " if done else "") + instead_reply
         if unanswered and reply != unanswered and not cancelled:
             # "Opened Mail." alone hides that the reply wasn't written: say what was left undone too
             rest = re.sub(r"^okay,\s*", "", unanswered, flags=re.I)
@@ -1272,8 +1341,16 @@ class Agent:
         """'no, to rome' right after 'search for flights to paris', 'no, the second one' after 'open the first
         one': a correction of the last request, said on its own. It is that request with the fix in place, as
         apply_correction reads it within one sentence. Anything that is a request of its own stays as said."""
-        m = _NO_FIX.match(text.strip())
         hist = list(getattr(self.context, "history", []) or [])
+        from voxos.agent.undo import fixed_line, word_fix
+        fix = word_fix(text)
+        if fix and hist:
+            # "sorry I meant 1pm, not noon" after "text sam see you at noon": the last request with that word fixed
+            last = (hist[-1].utterance or "").strip().rstrip(".!?")
+            again = fixed_line(last, *fix) if last and looks_like_request(last) else None
+            if again:
+                return again
+        m = _NO_FIX.match(text.strip())
         if not m or not hist:
             return text
         fix = (m.group("fix") or m.group("fix2") or "").strip(" ,.!")
@@ -1996,7 +2073,17 @@ class Agent:
             return [self.mode] if self.mode in self.planners else []
         if self.mode == "rules":
             return []
-        return [n for n in LLM_ORDER if n in self.planners and _available(self.planners[n])]
+        configured = [n for n in LLM_ORDER if n in self.planners]
+        up = [n for n in configured if _available(self.planners[n])]
+        if up:
+            self._llm_down_said = False     # it is back: if it goes away again, that is said again
+        self._llm_configured_down = bool(configured) and not up
+        return up
+
+    def _needed_llm(self) -> None:
+        """This turn would have gone to the LLM planner, and it isn't answering: the rules did what they could."""
+        if getattr(self, "_llm_configured_down", False):
+            self._llm_down_turn = True
 
     def _chain(self, router: RouterResult | None) -> list[str]:
         if self.mode == "rules":
@@ -2007,6 +2094,8 @@ class Agent:
         confident = router is not None and router.is_simple and router.confidence >= self.threshold
         if confident:
             return ["rules"] + llms
+        if not llms:
+            self._needed_llm()
         return llms or ["rules"]
 
     def _first_plan(self, chain: list[str], text: str, router, errors: list[str]) -> tuple[Plan | None, str]:
@@ -2038,6 +2127,8 @@ class Agent:
 
     def _replan(self, pname: str, text: str, steps: list[StepResult], errors: list[str]) -> tuple[Plan | None, str]:
         llms = self.llm_chain()
+        if not llms and self.mode == "auto":
+            self._needed_llm()
         if pname in llms:
             order = llms[llms.index(pname):]
         else:
@@ -2811,7 +2902,10 @@ class Agent:
                 return len(emails_that_fit(q, [m for m in (b.mail_messages() or []) if isinstance(m, dict)]))
             except Exception:
                 return 0
-        steps = new_email_steps(text, address_of) or reply_email_steps(text, fits)
+        steps = new_email_steps(text, address_of)
+        if steps and self.ask is not None:
+            steps = self._ask_email_body(steps)
+        steps = steps or reply_email_steps(text, fits)
         if steps is None and is_draft_request(text):
             def ask_to(d: dict) -> str | None:
                 if self.ask is None:
@@ -2826,6 +2920,168 @@ class Agent:
             if steps == []:
                 steps = [Action("done", {"summary": "Okay, I didn't send the draft."}, why="no recipient given")]
         return steps
+
+    def _take_back(self, tr, t0: float, timings: dict) -> TurnResult:
+        acts, cant, _ = self._undo_record
+        steps: list[StepResult] = []
+        for a in acts:
+            st = self._execute(Action(a.tool, dict(a.args), why=a.why))
+            steps.append(st)
+            self._emit("step", st)
+        self._undo_record = None
+        if not acts:
+            what = cant[0] if cant else "that"
+            return self._finish(tr, None, [], [], f"Sorry, I can't undo {what}.", False, t0, timings)
+        reply = make_reply(steps)
+        if cant:
+            reply += f" I can't undo {_plain_join_words(cant)}."
+        plan = Plan(acts, "rules", tr.text, notes="undo")
+        return self._finish(tr, None, [plan], steps, reply, all(s.ok for s in steps), t0, timings)
+
+    def _fix_note_word(self, tr, fix: tuple[str, str], t0: float, timings: dict) -> TurnResult | None:
+        """The line just written in a note (add_to_note, or a new note's body) with the word fixed in place."""
+        from voxos.agent.undo import fixed_line
+        new, old = fix
+        _, _, last = self._undo_record
+        for s in reversed(last):
+            if not s.ok or s.skipped or s.action.tool not in ("add_to_note", "create_note", "replace_in_note"):
+                continue
+            g = s.action.args or {}
+            title = str(g.get("title") or "")
+            line = str(g.get("text") if s.action.tool == "add_to_note" else
+                       g.get("new") if s.action.tool == "replace_in_note" else g.get("body") or "")
+            if not title or not line:
+                return None
+            changed = fixed_line(line, new, old)
+            if changed is None:
+                return None
+            act = Action("replace_in_note", {"title": title, "old": line, "new": changed},
+                         why=f"the user meant {new!r}, not {old!r}")
+            st = self._execute(act)
+            self._emit("step", st)
+            plan = Plan([act], "rules", tr.text, notes="word fix")
+            reply = f'Changed it to "{changed}" in {title}.' if st.ok else make_reply([st])
+            return self._finish(tr, None, [plan], [st], reply, st.ok, t0, timings)
+        return None
+
+    def _in_current_tab(self, action: Action, text: str) -> Action:
+        """"go to X" with a browser open loads X in the tab in front, as a person typing it in the address bar does,
+        so "go back" returns to the page before (decision D2). "open X", "in a new tab" / "a new tab with X" open a
+        new tab as before."""
+        said = getattr(self, "_said", "") or ""
+        if action.tool != "open_url" or (action.args or {}).get("tab") or _NEW_TAB.search(text or "") or \
+                _NEW_TAB.search(said):
+            return action
+        from urllib.parse import urlparse
+        url = str(action.args.get("url") or "")
+        host = (urlparse(url if "//" in url else "https://" + url).hostname or "").lower().removeprefix("www.")
+        name = host.split(".")[0] if host else ""
+        if not name or not any(name in re.sub(r"[\s.]", "", m.group("what").lower()) or
+                               m.group("what").lower().split()[0] in host
+                               for m in _GO_TO.finditer(text or "")):
+            return action                  # this page wasn't the one said with "go to" ("go back to github" isn't)
+        try:
+            tabs = list(self.registry.backend.list_tabs() or [])
+        except Exception:
+            return action
+        if not tabs:
+            return action
+        return Action("open_url", {**action.args, "tab": "current"}, why=action.why, id=action.id)
+
+    def _instead_of_missing(self, step: StepResult, rest: list[Action],
+                            steps: list[StepResult]) -> tuple[StepResult | None, str | None]:
+        """open_app failed for an app that isn't installed: ask once whether to use its website (or the browser that
+        is installed); yes: (that step, None), and the rest of the plan goes on there; no or no answer: (None, what to
+        say). (None, None): nothing to offer, the failure stands."""
+        from voxos.agent import missing
+        app = missing.missing_app(step.error)
+        if not app:
+            return None, None
+        installed = self._installed()
+        offer = missing.substitute(app, installed)
+        if offer is None:
+            return None, None
+        question, instead = offer
+        said = self._substitutes.get(app.lower())
+        if said is None:
+            answer = self._asked(question, f"{app} isn't installed")
+            said = bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
+            self._substitutes[app.lower()] = said
+            if not said:
+                name = missing.spoken(app)
+                return None, (f"Okay, I won't open {name}." if answer else
+                              f"{name} isn't installed, so I didn't do anything.")
+        elif not said:
+            return None, "Okay."
+        swap = self._execute(instead)
+        if swap.ok and instead.tool == "open_app":
+            missing.retarget(rest, app, str(instead.args["name"]))
+        return swap, None
+
+    def _ask_before_standing_in(self, action: Action, text: str) -> str | None:
+        """An LLM step that uses something else for an app the user named and that isn't installed (its website, the
+        other browser, Music for Spotify): asked first, once (decision D1). None: go on; else what to say instead."""
+        if action.tool not in ("open_url", "open_app", "focus_app"):
+            return None
+        from voxos.agent import missing
+        from voxos.agent.rules import APP_ALIASES, SITES
+        installed = self._installed()
+        if not installed:
+            return None
+        # apps people name; a site said by its name ("open youtube", "chatgpt") is a website, not a missing app
+        catalog = {**{k: v for k, v in APP_ALIASES.items() if k not in SITES},
+                   **{k: k.title() if k != "zoom.us" else k for k in missing.WEBSITES
+                      if k not in APP_ALIASES and k not in SITES}}
+        for app in missing.named_missing(text, installed, catalog):
+            if not missing.stands_in_for(action, app, installed):
+                continue
+            said = self._substitutes.get(app.lower())
+            if said is None:
+                name = missing.spoken(app)
+                what = (f"Open {name}'s website instead?" if action.tool == "open_url" else
+                        f"Use {missing.spoken(str(action.args.get('name')))} instead?")
+                answer = self._asked(f"{name} isn't installed. {what}", f"{app} isn't installed")
+                said = bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
+                self._substitutes[app.lower()] = said
+                if not said:
+                    return (f"Okay, I won't open {name}." if answer else
+                            f"{name} isn't installed, so I didn't do anything.")
+            elif not said:
+                return "Okay."
+        return None
+
+    @staticmethod
+    def _reply_send_unsaid(action: Action, text: str, steps: list[StepResult]) -> bool:
+        """An LLM's Send on a reply this turn, when the user didn't say "send": the reply is written and left open
+        as a draft; "send it" next sends it (decision D5)."""
+        a = action.args or {}
+        label = str(a.get("path") or a.get("target") or "").strip().lower()
+        if action.tool not in ("click", "click_text") or label != "send" or \
+                str(a.get("app") or "Mail").strip().lower() != "mail":
+            return False
+        if re.search(r"\bsen[dt]\b", text or "", re.I):
+            return False
+        return any(s.ok and not s.skipped and s.action.tool == "click" and
+                   str((s.action.args or {}).get("path") or "").strip().lower() in ("reply", "reply all")
+                   for s in steps)
+
+    def _ask_email_body(self, steps: list[Action]) -> list[Action]:
+        """'email zoe about the trip': an email to send with no words for it. What to say is asked, like "tell zoe
+        about the trip"; the answer is the body (what it is about stays the subject), then it is sent, confirmed as
+        any send. No answer: nothing is written (decision D6)."""
+        fields = {str(a.args.get("path", "")).lower(): a for a in steps if a.tool == "set_field"}
+        send = next((i for i, a in enumerate(steps) if a.tool == "click" and str(a.args.get("path", "")) == "Send"), None)
+        if send is None or "message body" in fields or "to" not in fields:
+            return steps
+        to = str(fields["to"].args.get("value") or "them")
+        answer = self._asked(f"What should I say to {to}?", "the email has nothing in it to send yet")
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            return [Action("done", {"summary": f"Okay, I didn't email {to}."}, why="nothing to say was given")]
+        from voxos.agent.mail import _body_of
+        body = _body_of(strip_wake(answer).strip() or answer, to)
+        why = steps[send].why
+        return steps[:send] + [Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why)] + \
+            steps[send:]
 
     def _draft_in_closed_mail(self, text: str) -> bool:
         from voxos.agent.mail import is_draft_request
@@ -3046,6 +3302,8 @@ class Agent:
             if not answer or _declines(answer):
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
+            from voxos.agent.messaging import question_mark, spoken_punctuation
+            body = question_mark(spoken_punctuation(body))      # "are you coming" -> "are you coming?" (D3)
         to, body = self._rejoin_recipient(to, body)
         page = self.context.last_url
         if page and _THE_LINK.match(body.strip().rstrip(".!")):
@@ -3247,12 +3505,22 @@ class Agent:
             return StepResult(action, False, error=f"unknown tool {action.tool!r}", duration_ms=self._ms(t))
         if self.registry is None:
             return StepResult(action, False, error="no tool registry", duration_ms=self._ms(t))
+        was_running = None
+        if action.tool == "open_app":
+            try:     # whether "undo that" quits it: only an app that wasn't open before
+                from voxos.executors.apps import resolve_app
+                running = list(self.registry.backend.running_apps() or [])
+                was_running = resolve_app(str(action.args.get("name") or ""), running) is not None
+            except Exception:
+                was_running = None
         try:
             step = self.registry.execute(action)
         except Exception as e:
             return StepResult(action, False, error=f"{type(e).__name__}: {e}", duration_ms=self._ms(t))
         if not isinstance(step, StepResult):
             step = StepResult(action, True, output=step)
+        if was_running is not None:
+            step.was_running = was_running
         if not step.duration_ms:
             step.duration_ms = self._ms(t)
         return step
@@ -3268,7 +3536,8 @@ class Agent:
                 v = None
             if isinstance(v, list) and v and isinstance(v[0], dict):
                 return v
-        return [t.schema() for t in TOOLS.values()]
+        from voxos.core.tools import planner_schemas
+        return planner_schemas()
 
     def _emit(self, kind: str, payload: Any) -> None:
         if self.on_event is not None:

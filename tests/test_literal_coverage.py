@@ -29,7 +29,7 @@ def plan(said):
     ("open chrome and search for rust docs", [("open_app", {"name": "Google Chrome"}),
                                               ("web_search", {"query": "rust docs"})]),
     ("open safari, go to github and click sign in", [("open_app", {"name": "Safari"}),
-                                                     ("open_url", {"url": "https://github.com"}),
+                                                     ("open_url", {"url": "https://github.com", "tab": "current"}),
                                                      ("click_text", {"target": "sign in"})]),
     ("in notes type buy milk", [("open_app", {"name": "Notes"}), ("type_text", {"text": "buy milk"})]),
     ("in notes, press cmd n", [("open_app", {"name": "Notes"}), ("press_keys", {"keys": "cmd+n"})]),

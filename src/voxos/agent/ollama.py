@@ -330,6 +330,9 @@ class OllamaPlanner:
         self.keep_alive = keep_alive
         self.max_actions = max_actions
         self._available: tuple[float, bool] | None = None
+        self._last_answer: float | None = None      # when a chat call last answered (the model is loaded)
+        self._clock = time.monotonic
+        self._sleep = time.sleep
         self.last_raw: str = ""
         self.calls: list[dict] = []     # recent model calls: why, tokens in/out, time (bench --json, profiling)
         self.n_calls = 0
@@ -339,20 +342,55 @@ class OllamaPlanner:
     def new_turn(self) -> None:
         self._asked_missing = set()     # a clause sent back once this turn isn't sent back again
 
+    # The up-check under memory pressure: on this Mac with ~18 GB of swap in use, /api/tags once took longer than 3 s
+    # mid-run, the planner was marked down, and every turn after it silently fell back to the rules. So: a slow reply
+    # is retried with a longer allowance (longer still while the model is known to be loaded and answering), with a
+    # short backoff in between, and a server that was up stays up through one slow check. Only a refused connection,
+    # a wrong answer (no such model), or every try timing out marks it down.
+    UP_TRIES = (3.0, 6.0)            # seconds allowed per try of /api/tags
+    UP_TRIES_LOADED = (5.0, 10.0, 15.0)   # while the model was answering in the last few minutes
+    UP_BACKOFF = (0.5, 1.5)          # seconds between tries
+    UP_CACHE_S = 30.0                # an answer holds this long
+    DOWN_RECHECK_S = 10.0            # a server found down is asked again after this long
+    LOADED_FOR_S = 600.0             # a chat answered this recently: the model is in memory
+
     def available(self) -> bool:
-        """Is the Ollama server up with our model? Cached for 30 s."""
-        now = time.monotonic()
-        if self._available and now - self._available[0] < 30:
-            return self._available[1]
-        ok = False
-        try:
-            r = self.client.get(f"{self.host}/api/tags", timeout=3.0)
-            names = {m.get("name") for m in r.json().get("models", [])}
-            ok = r.status_code == 200 and (self.model in names or f"{self.model}:latest" in names)
-        except Exception:
-            ok = False
-        self._available = (now, ok)
+        """Is the Ollama server up with our model? Cached (30 s when up, 10 s when down)."""
+        now = self._clock()
+        if self._available:
+            at, ok = self._available
+            if now - at < (self.UP_CACHE_S if ok else self.DOWN_RECHECK_S):
+                return ok
+        was_up = bool(self._available and self._available[1])
+        loaded = self._last_answer is not None and now - self._last_answer < self.LOADED_FOR_S
+        tries = self.UP_TRIES_LOADED if loaded else self.UP_TRIES
+        ok, slow = False, False
+        for i, allowed in enumerate(tries):
+            try:
+                r = self.client.get(f"{self.host}/api/tags", timeout=allowed)
+                names = {m.get("name") for m in r.json().get("models", [])}
+                ok = r.status_code == 200 and (self.model in names or f"{self.model}:latest" in names)
+                slow = False
+                break                       # an answer, yes or no, settles it
+            except httpx.TimeoutException:
+                slow = True                 # busy (swapping, loading): try again with more time
+            except httpx.HTTPError:
+                slow = False
+                break                       # refused / unreachable: it is down
+            except Exception:
+                slow = False
+                break
+            if i < len(tries) - 1:
+                self._sleep(self.UP_BACKOFF[min(i, len(self.UP_BACKOFF) - 1)])
+        if slow and (was_up or loaded):
+            ok = True                       # it answered before and is only slow now: one slow check isn't down
+        self._available = (self._clock(), ok)
         return ok
+
+    def note_answer(self) -> None:
+        """A chat call answered: the server is up and the model loaded."""
+        self._last_answer = self._clock()
+        self._available = (self._last_answer, True)
 
     # -- Planner protocol ---------------------------------------------------------------------------------------
     def plan(self, utterance: str, router: RouterResult | None, context, tools: list[dict] | None) -> Plan:
@@ -478,6 +516,7 @@ class OllamaPlanner:
         except (ValueError, KeyError, TypeError) as e:
             raise PlannerError(f"unexpected ollama response: {r.text[:200]}") from e
         self.last_raw = content
+        self.note_answer()
         ns = 1e-6
         self.n_calls += 1
         del self.calls[:-100]

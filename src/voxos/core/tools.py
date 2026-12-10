@@ -20,10 +20,13 @@ class ToolSpec:
     required: tuple[str, ...]
     risk: Risk
     observes: bool = False  # returns information the planner should see before continuing (triggers replan)
+    planner: bool = True    # listed for the LLM planners (False: only VoxOS's own steps use it)
+    hidden: tuple[str, ...] = ()   # arguments VoxOS sets itself, not listed for the planners
 
     def schema(self) -> dict:
+        props = {k: v for k, v in self.params.items() if k not in self.hidden}
         return {"name": self.name, "description": self.description,
-                "input_schema": {"type": "object", "properties": self.params, "required": list(self.required)}}
+                "input_schema": {"type": "object", "properties": props, "required": list(self.required)}}
 
 
 S = {"type": "string"}
@@ -66,7 +69,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
              {"x": {"type": "number"}, "y": {"type": "number"}, "double": {"type": "boolean"}}, ("x", "y"),
              Risk.MODERATE),
     ToolSpec("open_url", "Open a URL in the default browser, or in a named browser ('Google Chrome').",
-             {"url": S, "browser": S}, ("url",), Risk.SAFE),
+             {"url": S, "browser": S, "tab": S}, ("url",), Risk.SAFE, hidden=("tab",)),
     ToolSpec("switch_tab", "Bring forward a browser tab: the one whose address or title matches the words (e.g. "
              "'opengrid terminal'), or one by position: 'first', 'second', 'last', 'other', 'next', 'previous'.", {"query": S}, ("query",), Risk.SAFE),
     ToolSpec("close_tab", "Close a browser tab: the current one, the one whose address or title matches query "
@@ -92,6 +95,11 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("create_note", "Create a note in Notes.", {"title": S, "body": S}, ("title",), Risk.MODERATE),
     ToolSpec("add_to_note", "Add text to the end of an existing note in Notes, found by its title.",
              {"title": S, "text": S}, ("title", "text"), Risk.MODERATE),
+    ToolSpec("replace_in_note", "Replace words in an existing note in Notes, found by its title: the last place "
+             "'old' appears becomes 'new' ('' takes it out).", {"title": S, "old": S, "new": S}, ("title", "old", "new"),
+             Risk.MODERATE, planner=False),
+    ToolSpec("restore_note", "Put a deleted note back from Notes' Recently Deleted, found by its title.",
+             {"title": S}, ("title",), Risk.MODERATE, planner=False),
     ToolSpec("rename_note", "Rename an existing note in Notes, found by its title.",
              {"title": S, "new_title": S}, ("title", "new_title"), Risk.MODERATE),
     ToolSpec("show_email", "Select an email in Mail's inbox by words of its sender or subject (e.g. 'sara', 'lunch "
@@ -114,3 +122,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
 )
 
 TOOLS: dict[str, ToolSpec] = {t.name: t for t in TOOL_SPECS}
+
+
+def planner_schemas() -> list[dict]:
+    """The tools the LLM planners are shown (VoxOS's own steps, such as replace_in_note for "I meant X", left out)."""
+    return [t.schema() for t in TOOL_SPECS if t.planner]

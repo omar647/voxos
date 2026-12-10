@@ -174,6 +174,7 @@ class SimBackend:
         self.terminal_windows: list[dict] = []
         self.claude_sessions: list[dict] = []
         self.notes: list[dict] = []
+        self.notes_deleted: list[dict] = []     # Notes' Recently Deleted, newest last
         for n in setup.get("notes") or []:
             if isinstance(n, str):
                 self.notes.append({"title": n, "body": ""})
@@ -820,18 +821,26 @@ class SimBackend:
         self.active_tab = max(0, min(self.active_tab, len(self.tabs) - 1))
         return f"{tab['url']} in {app or 'the browser'}"
 
-    def open_url(self, url: str, browser: str | None = None) -> None:
+    def open_url(self, url: str, browser: str | None = None, tab: str | None = None) -> None:
+        """tab 'current': load it in the tab in front, as typing it in the address bar does (Back goes to the page
+        before); otherwise a new tab (the start page of a browser just opened is reused)."""
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")
         url = self._to_url(url.strip())
         if browser and browser not in self.installed:
             raise BackendError(f"no app named {browser!r} is installed")
+        if not browser and tab == "current":
+            browser = next((a for a in reversed(self.running) if KIND.get(a) == "browser"), None)
         browser = browser or ("Safari" if "Safari" in self.installed else next(
             (a for a in self.installed if KIND.get(a) == "browser"), None))
         if browser is None:
             raise BackendError("no browser installed")
         launching = browser not in self.running
         self._set_front(browser)
+        if tab == "current" and self.tabs and not launching:
+            self._navigate(url)
+            self.address_buffer = None
+            return
         if self.tabs and self._active()["url"] == START_PAGE and (launching or len(self.tabs) == 1):
             self._active().update(self._tab(url))
         else:
@@ -966,7 +975,7 @@ class SimBackend:
 
     def _delete_note(self) -> None:
         if 0 <= self.selected_note < len(self.notes):
-            self.notes.pop(self.selected_note)
+            self.notes_deleted.append(self.notes.pop(self.selected_note))
             self.selected_note = min(self.selected_note, len(self.notes) - 1)
 
     def contact_names(self) -> list[str]:
@@ -1023,6 +1032,42 @@ class SimBackend:
         n = self.notes[hits[-1]]
         n["body"] = (n["body"].rstrip("\n") + "\n" + str(text)) if n["body"] else str(text)
         self.selected_note = hits[-1]
+        self._cache.pop("Notes", None)
+
+    def _note_index(self, title: str) -> int:
+        want = str(title).strip().lower()
+        hits = [i for i, n in enumerate(self.notes) if n["title"].strip().lower() == want] or \
+            [i for i, n in enumerate(self.notes) if want and want in n["title"].lower()]
+        if not hits:
+            raise BackendError(f"no note called {title!r}")
+        return hits[-1]
+
+    def replace_in_note(self, title: str, old: str, new: str) -> None:
+        """The last place old is in the note's body becomes new (case as written in the note, matched without)."""
+        i = self._note_index(title)
+        n = self.notes[i]
+        k = n["body"].lower().rfind(str(old).lower()) if str(old) else -1
+        if k < 0:
+            raise BackendError(f"the note {n['title']!r} doesn't have {old!r} in it")
+        b = n["body"]
+        body = b[:k] + str(new) + b[k + len(str(old)):]
+        if not str(new):
+            start, end = b.rfind("\n", 0, k) + 1, b.find("\n", k + len(str(old)))
+            end = len(b) if end < 0 else end
+            if not (b[start:k] + b[k + len(str(old)):end]).strip():
+                # the whole line taken out: the line goes with it
+                body = (b[:max(0, start - 1)] + b[end:]) if start else b[end + 1:]
+        n["body"] = body
+        self.selected_note = i
+        self._cache.pop("Notes", None)
+
+    def restore_note(self, title: str) -> None:
+        want = str(title).strip().lower()
+        hits = [i for i, n in enumerate(self.notes_deleted) if n["title"].strip().lower() == want]
+        if not hits:
+            raise BackendError(f"no deleted note called {title!r} in Recently Deleted")
+        self.notes.append(self.notes_deleted.pop(hits[-1]))
+        self.selected_note = len(self.notes) - 1
         self._cache.pop("Notes", None)
 
     def note_titles(self) -> list[str]:
@@ -1515,6 +1560,7 @@ class SimBackend:
                                      for w in self.terminal_windows]},
             "claude_sessions": self.claude_sessions,
             "notes": [{"title": n["title"], "body": n["body"]} for n in self.notes],
+            "notes_deleted": [{"title": n["title"], "body": n["body"]} for n in self.notes_deleted],
             "mail": {"drafts": self.drafts, "sent": self.sent},
             "messages": {"sent": self.messages_sent},
             "files": dict(sorted(self.files.items())),

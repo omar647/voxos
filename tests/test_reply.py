@@ -64,6 +64,6 @@ def test_the_planners_summary_is_said_only_when_it_answers():
 
 def test_a_declined_plan_says_it_wont():
     no = StepResult(Action("done", {"summary": "declined plan"}), False, skipped=True, error="user declined the plan")
-    assert make_reply([no], "Okay, I won't.") == "Okay, I won't do that, since you said no."
+    assert make_reply([no], "Okay, I won't.") == "Okay, I won't do that."
     found = _ok("find_files", query=".env")
-    assert make_reply([found, no], "Okay, I won't.") == "Looked for .env. I won't do that, since you said no."
+    assert make_reply([found, no], "Okay, I won't.") == "Looked for .env. I won't do that."

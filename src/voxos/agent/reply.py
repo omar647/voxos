@@ -71,6 +71,11 @@ def describe(a: Action) -> str | None:
         return f"renamed {g.get('title')} to {g.get('new_title')}"
     if t == "add_to_note":
         return f"added that to {g.get('title')}"
+    if t == "replace_in_note":
+        return (f'changed "{g.get("old")}" to "{g.get("new")}" in {g.get("title")}' if g.get("new") else
+                f'took "{g.get("old")}" out of {g.get("title")}')
+    if t == "restore_note":
+        return f"put the {g.get('title')} note back"
     if t == "show_email":
         q = str(g.get("query") or "").strip()
         return "opened that email" if not q or q.lower().startswith("id:") else f"opened the {q} email"
@@ -159,7 +164,7 @@ def _skipped_tail(skipped: list[StepResult]) -> str:
     if no:
         out += f" I didn't {_plain_join([_named(s) for s in no])}, since you said no."
     elif plan:
-        out += " I won't do that, since you said no."
+        out += " I won't do that."              # a "no" to the plan read-back is a real no: nothing ran
     elif unheard:
         out += " I didn't do it, since I didn't hear a yes."     # nobody answered: nobody said no
     if blocked:
@@ -231,7 +236,20 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     if not ok:
         return (("Okay," + tail) if skipped else "Okay.") if not error else f"Sorry, {error}"
     seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
-    return _couldnt(steps) + _join(ok) + tail + seen
+    return _couldnt(steps) + _join(ok) + tail + seen + _draft_left(steps)
+
+
+def _draft_left(steps: list[StepResult]) -> str:
+    """' It's open as a draft.' after a reply written in Mail and not sent: it waits for "send it" (decision D5)."""
+    def label(s: StepResult) -> str:
+        a = s.action.args or {}
+        return str(a.get("path") or a.get("target") or "").strip().lower()
+    replied = any(s.ok and not s.skipped and s.action.tool == "click" and label(s) in ("reply", "reply all")
+                  for s in steps)
+    body = any(s.ok and not s.skipped and s.action.tool == "set_field" and label(s) in ("message body", "body")
+               for s in steps)
+    send = any(s.action.tool in ("click", "click_text") and label(s) == "send" for s in steps)
+    return " It's open as a draft." if replied and body and not send else ""
 
 
 _READERS = ("cat", "head", "tail", "ls", "pbpaste")

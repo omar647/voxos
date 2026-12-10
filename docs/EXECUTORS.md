@@ -150,7 +150,10 @@ switches (Wi-Fi, Bluetooth) and Appearance options expose labels the above finds
 selecting a sidebar row opens its pane; whether AXValue on web form fields reaches React-style pages (`fill_form`);
 Cmd+[ inside a focused web text field (it may indent instead of going back); Notes `set name of` for a title the
 `<h1>` swap didn't find; Safari's `set index of window` bringing that window to `front window` before close_tab; Mail's
-`set selected messages` of the front viewer (show_email) for a message picked by id.
+`set selected messages` of the front viewer (show_email) for a message picked by id; `replace_in_note` (the body's
+HTML split on the escaped words, a whole `<div>` line first when taking one out) and `restore_note` (`move` out of
+Recently Deleted to the default account's default folder); `open_url` with tab "current" (`set URL of current tab`
+in Safari, `of active tab` in Chrome-family browsers; no window or another browser: a new tab as before).
 `./voxos selfcheck --live` (src/voxos/selfcheck.py, run by the user) checks each of these on scratch notes, tabs, a
 local form, read-only Settings panes and a scratch folder, and writes ~/.voxos/selfcheck.txt.
 

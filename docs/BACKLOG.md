@@ -36,11 +36,21 @@ other outcome should be changed to match (or accept both while the change lands)
   restore a deleted note from Recently Deleted, put back a switch); if the last action can't be undone, say so.
 - D13 **Default planner model:** stays qwen2.5:7b (best score and speed measured on this Mac).
 
+Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
+Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
+for an app said and missing is asked the same first; Mac-only apps and file names offer nothing), D2 (open_url's
+hidden `tab` "current" when "go to X" names that page and a browser has a tab; Sim navigates, Mac sets the front tab's
+URL), D3 (messaging.question_mark), D4 (unchanged: read-backs come before any step), D5 (a reply says "It's open as a
+draft."; an LLM Send on a reply without "send" is left out), D6 (Agent._ask_email_body), D7 (messaging._reported),
+D8 (also a command typed into Terminal when Return runs it), D9 (replace_in_note / restore_note tools, Sim + Mac,
+not listed for the planners; agent/undo.py word_fix), D10 ("Okay, I won't do that."; the bench answers a yes/no
+question from the task's `confirm` when no scripted answer is left), D11 ("Hey Vox", "Heyvox"), D12 (agent/undo.py).
+Answers to questions are the user's words for the injection guard (they were taken as screen text). Dev tasks changed
+for D5: the 13 big_dev replies without "send" now expect a draft and nothing sent.
+
 ## Queue (top first)
 
-1. **Rules benchmark, what's left (141/150):** the 9 recovery tasks (an app that isn't installed -> its website or
-   another app). The LLM planner does these (10/10); doing it in rules would substitute what was said, so it needs
-   the user's call.
+1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
 2. **Dictation quality.** Bias toward contact names and app names, number words, spelled names, punctuation
    for dictated text. Measure with the harness's WER (scripts/voice_e2e.py).
 3. **Robustness.** Wake word not heard at all under chatter (11/72 "Vox, ..." chatter clips); a spoken wake
@@ -53,9 +63,7 @@ other outcome should be changed to match (or accept both while the change lands)
 5. **Rules on the hard set (28/39 with `--planner rules`):** what's left needs the LLM (git commit and push,
    open the report / search for it with a question, create a file with text in a folder, a page read back) or is
    the pending "missing app -> website" decision (zoom).
-6. **"go to X" with the browser open opens a new tab** (Sim and `open URL` on the Mac), so "go back" after it has
-   no page to go back to. A person would type X into the current tab's address bar. Doing that changes what
-   "go to" does everywhere: the user's call.
+6. **"go to X" in the current tab: done (D2).** Left: "open X" still opens a new tab, as before.
 7. **Messaging, the rest.** Phrasings not in tests/test_messaging_corpus.py yet: collect them from session logs
    and the voice harness ("ask X for Y" now sends "Can I get Y?": check it reads right to the user). A spoken
    question is sent without a "?" ("text Will will you be home" -> "will you be home"), as the corpus has it;
@@ -79,9 +87,8 @@ other outcome should be changed to match (or accept both while the change lands)
    can't be told apart in the question (nor by add_to_note / rename_note, which take the newest). Needs a note id
    through the tools, or naming them by their first line.
 
-11. **Editing a note's text (needs a tool):** "sorry I meant call mark, not mike" right after adding "call mike" can
-   only add the fixed line; there is no tool that replaces text in a note. A replace_in_note tool (Notes AppleScript
-   body) is the user's call.
+11. **Editing a note's text: done (D9).** Left: the 7B doesn't see replace_in_note (kept out of its prompt so val2 plans
+   don't shift); "change mike to mark in my todo note" said whole goes to the LLM.
 12. **Clarify in auto, val1 12/23:** dev clarify 15/16, val1 held at 12; what's left there isn't visible
    (locked). Done: "text him the same thing" after an email and "email it to her too" after a text (worker 16).
    Left on dev: a reply to an inbox email sent without "send" (pending decision).

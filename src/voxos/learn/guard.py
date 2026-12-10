@@ -86,6 +86,12 @@ class InjectionGuard:
         self.untrusted = []
 
     def observe(self, step: StepResult) -> None:
+        if step.action.tool == "ask_user":
+            if step.ok and step.output is not None:
+                # the answer to a question is the user speaking, not text on the screen ("What should I say to
+                # Zoe?" -> "can we meet friday" is typed as said, not confirmed as copied from somewhere)
+                self.utterance = f"{self.utterance} {step.output}".strip()
+            return
         if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
             self.untrusted.extend(_strings(step.output))
         elif not step.ok and not step.skipped:

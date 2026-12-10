@@ -369,7 +369,7 @@ def test_plan_schema_modes():
     from voxos.core.tools import TOOLS
     loose = plan_schema(None)
     item = loose["properties"]["actions"]["items"]
-    assert set(item["properties"]["tool"]["enum"]) == set(TOOLS)    # only real tools can be written
+    assert set(item["properties"]["tool"]["enum"]) == {n for n, t in TOOLS.items() if t.planner}    # only real tools can be written
     assert item["properties"]["args"] == {"type": "object"}         # args checked by validate_action as before
     assert loose["properties"]["actions"]["maxItems"] == 15
     only = plan_schema([TOOLS["open_app"].schema()])

@@ -189,6 +189,57 @@ def rename_note_script(title: str, new_title: str) -> str:
             "end tell")
 
 
+def replace_in_note_script(title: str, old: str, new: str) -> str:
+    """The last place old is in the newest note named title becomes new. With new '' a whole line (<div>old</div>)
+    goes with its line."""
+    tries = ([f"<div>{html.escape(old)}</div>"] if not new else []) + [html.escape(old)]
+    lines = ['tell application "Notes"',
+             f"    set found to (notes whose name is {applescript_quote(title)})", _LIVE_NOTE.rstrip("\n"),
+             "    set b to body of n"]
+    for t in tries:
+        lines += [f"    set AppleScript's text item delimiters to {applescript_quote(t)}",
+                  "    set parts to text items of b",
+                  "    if (count of parts) > 1 then",
+                  "        set head to (items 1 thru -2 of parts) as text",
+                  "        set AppleScript's text item delimiters to \"\"",
+                  f"        set body of n to head & {applescript_quote(html.escape(new))} & (item -1 of parts)",
+                  '        return "ok"',
+                  "    end if"]
+    lines += ["    set AppleScript's text item delimiters to \"\"", '    return "absent"', "end tell"]
+    return "\n".join(lines)
+
+
+def restore_note_script(title: str) -> str:
+    """Move the newest note named title out of Recently Deleted, back to the default folder."""
+    return ('tell application "Notes"\n'
+            f"    set found to (notes whose name is {applescript_quote(title)})\n"
+            "    repeat with x in found\n"
+            '        if name of container of x is "Recently Deleted" then\n'
+            "            move x to default folder of default account\n"
+            '            return "ok"\n'
+            "        end if\n"
+            "    end repeat\n"
+            '    return "missing"\n'
+            "end tell")
+
+
+def current_tab_script(browser: str, url: str) -> str | None:
+    """Load url in the front window's tab in front (as typing it in the address bar does), or None for a browser
+    without that in its AppleScript."""
+    q = applescript_quote(url)
+    if browser == "Safari":
+        tab = "current tab"
+    elif browser in ("Google Chrome", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi", "Arc"):
+        tab = "active tab"
+    else:
+        return None
+    return (f'tell application "{browser}"\n'
+            f'    if (count of windows) is 0 then return "none"\n'
+            f"    set URL of {tab} of front window to {q}\n"
+            '    return "ok"\n'
+            "end tell")
+
+
 # every live note's title (Recently Deleted left out), one per line
 NOTE_TITLES_SCRIPT = ('tell application "Notes"\n    set out to {}\n    repeat with n in notes\n'
                       '        if name of container of n is not "Recently Deleted" then set end of out to (name of n)\n'
@@ -923,12 +974,24 @@ class MacBackend:
         self.run_applescript(close)
         return f"{url or 'the tab'} in {target}"
 
-    def open_url(self, url: str, browser: str | None = None) -> None:
+    def open_url(self, url: str, browser: str | None = None, tab: str | None = None) -> None:
         if not isinstance(url, str) or not url.strip():
             raise BackendError("empty URL")
         url = url.strip()
         if "://" not in url and not url.startswith(("mailto:", "tel:")):
             url = "https://" + url
+        if tab == "current":
+            # "go to X" with a browser open: in its tab in front, so Back returns (decision D2); no window: as usual
+            front = self.frontmost_app()
+            target = self._resolve(browser) if browser else front
+            script = current_tab_script(target or "", url) if target and self._running(target) is not None else None
+            if script is not None:
+                try:
+                    if self.run_applescript(script, timeout=10).strip() == "ok":
+                        self.focus_app(target)
+                        return
+                except BackendError:
+                    pass
         if browser:
             self._exec(["open", "-a", self._resolve(browser), url], timeout=15)
         else:
@@ -1037,6 +1100,17 @@ class MacBackend:
         out = self.run_applescript(add_to_note_script(str(title), str(text)))
         if out.strip() == "missing":
             raise BackendError(f"no note called {title!r} (create_note makes a new one)")
+
+    def replace_in_note(self, title: str, old: str, new: str) -> None:
+        out = self.run_applescript(replace_in_note_script(str(title), str(old), str(new))).strip()
+        if out == "missing":
+            raise BackendError(f"no note called {title!r}")
+        if out == "absent":
+            raise BackendError(f"the note {title!r} doesn't have {old!r} in it")
+
+    def restore_note(self, title: str) -> None:
+        if self.run_applescript(restore_note_script(str(title))).strip() != "ok":
+            raise BackendError(f"no deleted note called {title!r} in Recently Deleted")
 
     def note_titles(self) -> list[str]:
         """Every note's title (not Recently Deleted): to tell which note was meant."""

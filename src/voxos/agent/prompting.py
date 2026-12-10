@@ -6,7 +6,7 @@ import json
 import re
 from typing import Any, Iterable
 
-from voxos.core.tools import TOOLS
+from voxos.core.tools import TOOLS, planner_schemas
 from voxos.core.types import Action, RouterResult, StepResult
 
 
@@ -72,7 +72,7 @@ How to do common things:
 def tool_schemas(tools: Iterable[dict] | None = None) -> list[dict]:
     if tools:
         return list(tools)
-    return [t.schema() for t in TOOLS.values()]
+    return planner_schemas()
 
 
 def describe_tools(tools: Iterable[dict] | None = None) -> str:

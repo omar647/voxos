@@ -3,7 +3,8 @@
 data/benchmark.jsonl, one task per line:
   {"id": str, "utterance": str | "turns": [str, ...], "setup": {SimBackend setup}, "check": [predicate, ...],
    "tags": [str, ...], "confirm": "allow" | "deny" (default allow) | ["allow", "deny", ...] (one per confirmation
-   in order; past the end, the last one), "answers": [str, ...] (for ask_user),
+   in order; past the end, the last one), "answers": [str, ...] (for ask_user; a yes/no question with no answer
+   left, such as a plan read back, is answered by the next confirmation),
    "interrupt_after": int (the user says "stop" after that many steps of the last turn: barge-in)}
 
 The snapshot that is checked also has "replies": what VoxOS said back after each turn, in order.
@@ -16,6 +17,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import re
 import statistics
 import time
 from collections import Counter, defaultdict
@@ -143,6 +146,7 @@ def run(agent_factory: Callable[[Task], tuple[Any, Any]], tasks: list[Task],
                 r["turns"].append({"utterance": text, "latency_ms": tr.total_ms, "steps": len(tr.steps),
                                    "sources": [p.source for p in tr.plans], "reply": tr.spoken_reply,
                                    "success": tr.success, "llm_calls": [dict(c) for c in llm],
+                                   "llm_down": bool(getattr(tr, "llm_down", False)),
                                    "timings": dict(getattr(tr, "timings", {}) or {}),
                                    "actions": [f"{s.action.tool}{'' if s.ok else '!'}" for s in tr.steps],
                                    # the transcript, for reading why a task failed (bench --json)
@@ -228,6 +232,15 @@ def write_results(report: dict, planner: str, path: str | Path = "docs/RESULTS.m
     return p
 
 
+_YES_NO = re.compile(r"(?:\b(?:should|shall)\s+i\b|\bdo\s+you\s+want\b|\binstead)\b[^?]*\?\s*$", re.I)
+
+
+def is_yes_no(question: str) -> bool:
+    """A question answered yes or no ("... Should I?", "Open Zoom's website instead?"), not "which one?"."""
+    q = str(question or "").strip()
+    return bool(_YES_NO.search(q)) and not re.match(r"^(?:which|what|who|where|when|how)\b", q, re.I)
+
+
 def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=None, planners: dict | None = None,
                       max_steps: int = 25) -> Callable[[Task], tuple[Any, Any]]:
     """Default factory: a fresh SimBackend + ToolRegistry + Agent per task (real components, lazily imported)."""
@@ -252,7 +265,13 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
         def ask(q):
             if hasattr(backend, "record_question"):
                 backend.record_question(q)
-            return answers.pop(0) if answers else None
+            if answers:
+                return answers.pop(0)
+            if is_yes_no(q) and os.environ.get("VOXOS_BENCH_YESNO", "1") != "0":
+                # a yes/no question (a plan read back, "X isn't installed. Open its website instead?") is a
+                # confirmation: the task's scripted confirmations answer it, a "deny" a real no (decision D10)
+                return "yes" if (allows.pop(0) if len(allows) > 1 else allows[0]) else "no"
+            return None
 
         registry = cli.make_registry(backend, policy, confirm=confirm, dry_run=False)
         ctx = Context(known_folders=BENCH_FOLDERS)
