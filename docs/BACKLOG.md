@@ -47,6 +47,12 @@ not listed for the planners; agent/undo.py word_fix), D10 ("Okay, I won't do tha
 question from the task's `confirm` when no scripted answer is left), D11 ("Hey Vox", "Heyvox"), D12 (agent/undo.py).
 Answers to questions are the user's words for the injection guard (they were taken as screen text). Dev tasks changed
 for D5: the 13 big_dev replies without "send" now expect a draft and nothing sent.
+Measured (one run each, HEAD 28a20a0 -> after): val2 auto 323 -> 325 (chain 55, clarify 14, dictation 30, disfluent
+60, form 10, injection 22 -> 23, recovery 18, reference 36 -> 37, safety 39 -> 40, simple 54, ui 32), val2 rules
+240 -> 241; val1 auto 313 -> 318, val1 rules 266; old set rules 141 -> 150/150; dev rules big_dev 463 -> 476, hard
+31 -> 32, the other sets held. The bench's yes/no answer from `confirm` alone was worth +1 on val2 auto (321 without
+it at this code). A first try offered "<name>.com" for any unknown app ("i'm gonna sleep" opened sleep.com: dev
+big-dis-gonna-sleep); only known web apps are offered now. val2 auto turn latency 2.8 s mean / 13.4 s p95.
 
 ## Queue (top first)
 
