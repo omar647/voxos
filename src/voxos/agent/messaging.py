@@ -68,7 +68,8 @@ _SUBJECT = [
 _AFTER_OBJECT = {"up", "back", "down", "out", "off", "in", "on", "at", "to", "for", "with", "about", "from", "later",
                  "tomorrow", "today", "tonight", "soon", "now", "again", "too", "so", "and", "or", "but", "when", "if",
                  "that", "a", "an", "the", "some", "very", "much", "more", "already", "yet", "there", "here", "know",
-                 "home", "around", "over", "this", "next", "every", "all"}
+                 "home", "around", "over", "this", "next", "every", "all", "yesterday", "earlier", "last", "once",
+                 "twice", "before", "after", "lots", "loads"}
 
 _IRREGULAR_PAST = {
     "left": "leave", "went": "go", "ate": "eat", "got": "get", "saw": "see", "came": "come", "made": "make",
@@ -354,7 +355,13 @@ def _reported(body: str, to: str) -> str:
         out = to_second_person(body, to)
         if out != body:
             return out
-    return _cap(body)                      # "I saw him at the gym": as said, "him" is someone else
+    if not re.search(r"\b(?:he|she|he's|she's|he'll|she'll|he'd|she'd)\b", body, re.I):
+        # reported speech: "tell sara I'll call her" -> "I'll call you", the recipient is the one referred to, as
+        # for "tell sara she's late" (decision D7). Not a pronoun of the other gender than a role word's ("tell dad
+        # I saw her": someone else), and not when he/she names someone in the message ("I think she's right").
+        g = _role_gender(to)
+        return _cap(objects_to_you(body, {g} if g else {"m", "f"}))
+    return _cap(body)
 
 
 def _reminder(body: str, to: str, sep: str) -> str:
@@ -534,10 +541,60 @@ def _unglue(word: str, contacts: list[str]) -> tuple[str, str] | None:
     return None
 
 
+_WH_WORDS = {"what", "when", "where", "who", "why", "how", "which", "whose", "whom"}
+_WH_CONTRACTED = {"what's", "where's", "who's", "how's", "when's", "why's", "whats", "wheres", "whos", "hows",
+                  "what're", "where're", "who're", "how're", "how'd", "what'd", "where'd", "who'd", "why'd"}
+_Q_AUX = {"will", "would", "can", "could", "should", "shall", "may", "might", "are", "is", "am", "was", "were", "do",
+          "does", "did", "have", "has", "had", "won't", "can't", "isn't", "aren't", "don't", "didn't", "doesn't",
+          "wasn't", "weren't", "haven't", "hasn't", "wouldn't", "couldn't", "shouldn't", "wanna"}
+_Q_SUBJECT = {"you", "u", "ya", "i", "we", "they", "he", "she", "it", "there", "this", "that", "these", "those", "the",
+              "my", "your", "our", "his", "her", "their", "anyone", "anybody", "someone", "somebody", "everyone",
+              "everybody", "a", "an", "mom", "dad", "y'all", "yall"}
+_PERSONAL = {"you", "u", "ya", "i", "we", "they", "he", "she", "y'all", "yall"}
+
+
+def is_spoken_question(msg: str) -> bool:
+    """'will you be home', 'what time is dinner', 'are we still on': dictated words that are plainly a question.
+    Not 'when you get home call me', 'do the dishes', 'have fun', 'what a day'."""
+    toks = re.findall(r"[\w']+", msg or "")
+    if len(toks) < 2:
+        return False
+    first, second = toks[0].lower(), toks[1]
+    if first in _WH_CONTRACTED:
+        return True
+    if first in _WH_WORDS:
+        if second.lower() in ("about", "come", "if") and first in ("how", "what"):
+            return True                                  # "how about pizza", "what if it rains", "how come"
+        if any(w.lower() in _Q_AUX for w in toks[1:4]):
+            return True                                  # "what time is it", "when will you be back"
+        return first == "who" and second.lower().endswith(("s", "ed"))   # "who wants pizza"
+    if first in _Q_AUX:
+        nxt = second.lower()
+        if first in ("do", "don't", "have", "had", "wanna"):
+            return nxt in _PERSONAL                      # "do you want", not "do the dishes" / "have fun"
+        return nxt in _Q_SUBJECT or second[:1].isupper()
+    return False
+
+
+def question_mark(msg: str) -> str:
+    """'will you be home' -> 'will you be home?' (decision D3); anything already ending in . ! ? stays."""
+    m = (msg or "").rstrip()
+    if not m or m[-1] in ".!?)\"'”’" or not is_spoken_question(m):
+        return msg
+    return m + "?"
+
+
 def parse_message(text: str, contacts: list[str] | None = None,
                   chats: list[str] | None = None) -> tuple[str, str] | None:
     """(recipient, message) if the utterance is a request to text someone, else None. The recipient can name
-    several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks)."""
+    several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks). A
+    spoken question gets its question mark ("text will will you be home" -> "will you be home?")."""
+    found = _parse_message(text, contacts, chats)
+    return (found[0], question_mark(found[1])) if found and found[1] else found
+
+
+def _parse_message(text: str, contacts: list[str] | None = None,
+                   chats: list[str] | None = None) -> tuple[str, str] | None:
     t = _LEAD.sub("", text.strip().rstrip("!?.").strip())
     if re.match(r"^(?:reply|respond|answer|write\s+back)\b", t, re.I) and \
             re.search(r"\be-?mails?\b|^\S+(?:\s+back)?\s+to\s+(?:it|that|this)\b", t, re.I):
