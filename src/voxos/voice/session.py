@@ -248,7 +248,7 @@ class VoiceSession:
                     tr, w = tr2, w2
             if w is None:
                 if now > self._awake_until and not (now <= self._maybe_awake_until and looks_like_request(tr.text)):
-                    self._emit("ignored", (tr, 'no wake word (start with "Vox")'))
+                    self._emit("ignored", (tr, 'no wake word (start with "Vox" or "Hey Vox")'))
                     return None
             elif not w.rest:
                 if w.sure:          # "Vox." alone: answer and listen

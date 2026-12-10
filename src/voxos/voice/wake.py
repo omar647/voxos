@@ -1,6 +1,6 @@
 """The "Vox" wake word, shared by the voice session and the agent (answers like "Vox, hi").
 
-"Vox" itself (and its spellings) wakes VoxOS anywhere a request starts. The speech model often mishears it, most
+"Vox" itself (and its spellings), or "Hey Vox", wakes VoxOS anywhere a request starts. The speech model often mishears it, most
 often with other people talking: "Box", "Fox", "Boss", "Vosk"... Those sound-alikes (learned across voices by
 scripts/learn_wake_aliases.py, stored in wake_aliases.json) count only at the start of an utterance and only when
 what follows starts like a request ("Box, open Safari"), never in ordinary talk ("Box it up and send it back",
@@ -18,7 +18,8 @@ from voxos.nlu.normalize import REQUEST_STARTS, looks_like_request  # noqa: F401
 
 ALIASES_PATH = Path(__file__).with_name("wake_aliases.json")
 STRICT = re.compile(r"vox(?:\s?os)?|voxos|vocs|vocks|vox's|vaux", re.I)
-_LEAD = r"^\W*(?:(?:hey|hi|ok|okay|yo)[\s,]+)?"
+# "Hey Vox" and "Vox" both wake it (decision D11); "Heyvox" is how the speech model often writes the first
+_LEAD = r"^\W*(?:(?:hey|hay|heyy)[\s,.!-]*|(?:hi|ok|okay|yo)[\s,]+)?"
 _TAIL = r"\b[\s,.!?:-]*"
 _STRICT_RE = re.compile(_LEAD + r"(?:" + STRICT.pattern + r")" + _TAIL, re.I)
 
