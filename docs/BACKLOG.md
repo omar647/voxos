@@ -24,8 +24,11 @@ other outcome should be changed to match (or accept both while the change lands)
   said (in the same request or the next one: "send it").
 - D6 **"email X about Y" with no message words:** ask what to say, like "tell X about Y". The answer is the body,
   Y is the subject; then send, confirmed as now.
-- D7 **Reported speech pronouns ("tell sara I'll call her"):** the recipient becomes "you" ("I'll call you"), as the
-  existing rule does when the recipient is the one referred to.
+- D7 **Reported speech pronouns ("tell sara I'll call her"):** REVISED 2026-12-10 after worker 24: a he/him/she/her
+  in the message becomes "you" ONLY when it can only be the recipient: the contact's gender is recorded (contacts
+  field / pronouns) and matches, or the recipient is a role word with a gender (mom/dad/sister/...) that matches.
+  Otherwise the words are kept as said ("tell sara I saw him at the gym" -> "I saw him at the gym"; never guess
+  gender from a name, and never turn a third person into "you").
 - D8 **`>` that overwrites an existing file:** confirm first. Writing a new file doesn't ask.
 - D9 **replace_in_note tool:** build it (Notes body edit; SimBackend support). "sorry I meant mark, not mike"
   right after adding a line replaces the word in that line.
