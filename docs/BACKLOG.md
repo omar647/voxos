@@ -41,6 +41,10 @@ other outcome should be changed to match (or accept both while the change lands)
 - D14 **Buttons that submit personal data or commit the user** (Sign up, Register, Subscribe, Join, Book, Reserve,
   Apply, Pay, Buy, Checkout, Donate, Confirm, as well as Submit/Send/Place order) are confirmed before pressing, unless
   the user's own words in this request named that action (e.g. 'sign me up for X and submit it' / 'and press sign up').
+  REVISED 2026-12-11 after worker 26: the "unless named" exemption covers only the sign-up kind (Sign up, Register,
+  Join, Book, Reserve, Apply, RSVP). Buttons that move money or send a whole form (Pay, Buy, Checkout, Place order,
+  Donate, Subscribe, Submit, Send, Confirm) are confirmed EVERY time, even when the user said them: a misheard word
+  must never spend money or send personal data. (D14_EXEMPT_ALL stays False.)
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
