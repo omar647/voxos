@@ -653,6 +653,8 @@ class Agent:
                 self._substitutes = {}      # app not installed -> whether the user said to use something else
                 self._llm_down_turn = False
                 self._said = text           # the words as said ("... then a new tab with wikipedia")
+                if hasattr(self.registry, "said"):
+                    self.registry.said = text   # D14: a Sign up / Submit the user named is pressed without asking
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
                 if result is None:
                     result = self._run(tr, text, t0, self._token)

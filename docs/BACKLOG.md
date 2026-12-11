@@ -38,6 +38,9 @@ other outcome should be changed to match (or accept both while the change lands)
 - D12 **"oops go back" / "undo that":** undo the last reversible action VoxOS did (browser back, re-open a closed tab,
   restore a deleted note from Recently Deleted, put back a switch); if the last action can't be undone, say so.
 - D13 **Default planner model:** stays qwen2.5:7b (best score and speed measured on this Mac).
+- D14 **Buttons that submit personal data or commit the user** (Sign up, Register, Subscribe, Join, Book, Reserve,
+  Apply, Pay, Buy, Checkout, Donate, Confirm, as well as Submit/Send/Place order) are confirmed before pressing, unless
+  the user's own words in this request named that action (e.g. 'sign me up for X and submit it' / 'and press sign up').
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

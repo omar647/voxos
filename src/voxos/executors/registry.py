@@ -251,6 +251,7 @@ class ToolRegistry:
         self.output_budget = output_budget
         self.shell_timeout_s = shell_timeout_s
         self.injection_notes: list[str] = []
+        self.said: str | None = None             # the user's words in this request (D14: a Sign up they named)
         self._trees: dict[str, dict[str, UINode]] = {}
         self._screen = screen                    # vision.screen.ScreenReader, built lazily
         self._resolved: dict[tuple, dict] = {}   # click_text / click_at targets resolved in _hint, used at dispatch
@@ -392,8 +393,14 @@ class ToolRegistry:
         if root.label:
             self._trees[root.label.lower()] = index
 
+    def _front(self) -> str | None:
+        try:
+            return self.backend.frontmost_app()
+        except Exception:
+            return None
+
     def _hint(self, tool: str, args: dict) -> dict:
-        hint: dict = {}
+        hint: dict = {"said": self.said} if self.said is not None else {}
         b = self.backend
         if tool in ("click", "set_field"):
             node = self._cached_node(args["app"], args["path"])
@@ -428,7 +435,7 @@ class ToolRegistry:
                 except Exception:
                     pass
         elif tool == "click_text":
-            hint.update(label=args["target"], role="screen target")
+            hint.update(label=args["target"], role="screen target", app=args.get("app") or self._front())
             if not self.dry_run:
                 try:
                     res = self._resolve_click_text(args["target"], args.get("app"))
@@ -444,7 +451,7 @@ class ToolRegistry:
                 label = None
             self._resolved[("click_at", args["x"], args["y"])] = {"label": label}
             if label:
-                hint.update(label=label, role="screen text")
+                hint.update(label=label, role="screen text", app=self._front())
         if tool in ("run_shell", "new_terminal", "press_keys") and hasattr(b, "path_exists"):
             # "> notes.txt" over a file that is there is confirmed (decision D8); typed: when Return runs it
             cwd = args.get("cwd")
