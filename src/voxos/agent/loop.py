@@ -276,6 +276,10 @@ _PICK_MANY = re.compile(
     r"(?:the\s+)?(?P<a>" + _ORD + r")(?:\s+one)?\s*(?:,|and|&)\s*(?:the\s+)?(?P<b>" + _ORD + r"))"
     r"(?:\s+(?:ones?|files?|results?|matches))?(?:\s+(?:of\s+them|from\s+(?:the|that)\s+list|on\s+(?:the|that)\s+list))?"
     r"(?:\s+(?:too|please))?[.!]*$", re.I)
+# "summarize report.pdf in my documents", "give me a summary of notes.txt": the file read (the reply keeps it short)
+_SUMMARIZE_FILE = re.compile(r"^(?:(?:can|could)\s+you\s+|please\s+)?(?:summari[sz]e|sum\s+up|give\s+me\s+(?:a\s+|the\s+)?"
+                             r"(?:summary|gist|rundown)\s+of|tl;?dr|skim)\s+(?P<f>(?:the\s+|my\s+)?[\w .-]*?\w\.[a-z0-9]{1,5}"
+                             r"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?[\w -]+?)?)(?:\s+for\s+me)?\s*[?.!]*$", re.I)
 _K = {"two": 2, "three": 3, "four": 4, "five": 5, "2": 2, "3": 3, "4": 4, "5": 5}
 _NUM_WORD = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
              "nine": "9", "ten": "10"}
@@ -951,6 +955,9 @@ class Agent:
             text = self._correct_last(text)
         if text and forced is None:
             text = self._voxos_refs(text)
+            m = _SUMMARIZE_FILE.match(text.strip())
+            if m:
+                text = f"read me {m.group('f')}"    # "summarize report.pdf in my documents": read out (cut short)
         if text and forced is None:
             # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
             # about put in (agent/followup.py)
@@ -1012,6 +1019,10 @@ class Agent:
             first = self._run(tr, pre, t0, token)           # "open safari and text Arsalan hi": the rest first
             for s in first.steps:
                 self.context.observe_step(s)
+            if self.guard is not None:
+                # "read the message on screen and text alex ok": the first part only read, but the request as a
+                # whole sends the user's own words (the message is still confirmed like any other)
+                self.guard.start_turn(text)
             done = [s.action for s in first.steps if s.ok and not s.skipped and
                     s.action.tool not in ("done", "ask_user", "say")]
             if done:

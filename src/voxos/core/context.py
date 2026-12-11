@@ -116,6 +116,7 @@ class Context:
         self.max_entities = max_entities
         self.entities: list[Entity] = []
         self.history: deque[TurnRecord] = deque(maxlen=max_turns)
+        self.turn_actions: list[Action] = []   # the steps that ran in the latest turn that ran any (follow-ups)
         self.last_actions: list[Action] = []   # actions of the last successful turn (for "again")
         self.last_utterance: str | None = None
         self.turn = 0
@@ -129,6 +130,15 @@ class Context:
         self.folder_order: list[str] = []      # folders in the order they first came up in the conversation
         self.volumes: list[tuple] = []          # (before, after, delta) of each volume change ("more", "put it back")
         self.last_read: str | None = None      # what the file read last says ("text what it says to sam" next)
+
+    @property
+    def last_actions(self) -> list[Action]:
+        return self._last_actions
+
+    @last_actions.setter
+    def last_actions(self, value: list[Action]) -> None:
+        self._last_actions = list(value or [])
+        self.turn_actions = list(self._last_actions)    # set mid-request too ("open safari and text ..."): the latest
 
     # -- memory -------------------------------------------------------------------------------------------------
     def push(self, kind: str, value: Any) -> None:
@@ -280,6 +290,10 @@ class Context:
         tools = [s.action.tool for s in turn_result.steps if s.ok and not s.skipped]
         src = "+".join(dict.fromkeys(p.source for p in turn_result.plans)) if turn_result.plans else ""
         self.history.append(TurnRecord(text, bool(turn_result.success), tools, turn_result.spoken_reply, src))
+        ran = [s.action for s in turn_result.steps
+               if s.ok and not s.skipped and s.action.tool not in ("done", "ask_user", "say")]
+        if ran or turn_result.success:
+            self.turn_actions = ran        # what the latest request did, even if a step of it was stopped
         if not self.is_repeat(text):
             self.last_utterance = text
             if turn_result.success:

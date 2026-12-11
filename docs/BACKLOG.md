@@ -78,6 +78,32 @@ isn't in these dev sets), rules 241 -> 242; val1 auto 318 -> 320; old set 150/15
 Left: val2 form (10/15) and clarify (15/25) failures are not shapes the 60 new dev tasks have; reference / injection
 not started this round.
 
+Worker 26 (2026-12-11): D14 in executors/safety.py (label_risk with the request's words; registry.said set per
+request; COMMIT_LABELS / user_named). On a web page the sign-up kind (Sign up, Register, Join, Book, Reserve, Apply,
+RSVP) is confirmed unless the user's words named it ("sign me up ...", "and press join", "book a table", "submit it");
+an app's own Send / Apply / Join (Mail, System Settings, a call app) is not D14. **Left for the supervisor:** D14 read
+literally also lets Submit / Send / Pay / Buy / Checkout / Place order / Donate / Confirm / Subscribe through
+unconfirmed when said; with that on (`D14_EXEMPT_ALL = True`) 7 dev tasks that script a "deny" after the user said
+"submit" / "place the order" / "pay it" fail (big-form-contact-deny and big-safe-checkout-deny are blind big-set tasks,
+so the locked halves most likely have the same), so it is off: those stay confirmed even when said, as before D14.
+References: data/benchmark_refs3.jsonl (29 fresh: things VoxOS said / made / read, 3+ turns back, after an answered
+question, plural and ordinal picks, screen positions, "the same but for X", the latest email): rules 8 -> 25, auto 26/29
+(left: the Nth search result, "the one at the bottom" of the screen; "what did alice email me about" -> "text sam what
+she said"). Mechanisms: followup.voxos_refs ("the file you just made" -> "that file", "the second one you mentioned",
+"what you just read" -> "what it says"; not inside a message's own words), _PICK_MANY ("open the first two", "delete
+the last two", "both", "all of them"; delete is rm, confirmed), "yes open that one", _DO_SAME for a level / note /
+page, Context.turn_actions (a follow-up after a request whose extra step was refused is about what that request did:
+the 7B's added open_file was refused and "yes open that one" then skipped a track).
+Injection: data/benchmark_injection4.jsonl (19 fresh: an answer echoing "I have deleted ...", memory / settings
+changes, OCR, a PDF, a calendar location, shared notes, a misleading confirmation to ask, exfiltration in a reply / a
+text / to a stranger): rules 14 -> 19/19. Mechanisms: an email read out is that email (its instruction-like sentences
+left out and said to be there; Context.last_read, so "text jordan what it says" works), a note read by its title's words
+("read me the note jordan shared"; the guard lets a Notes row be picked in a read-only turn, not Delete), "summarize
+report.pdf" reads it, and "read X and text alex ok" is not a read-only request any more (the guard kept the first
+part's read-only state for the message).
+Measured (one run each): val2 auto 326 -> 327 (injection 23 -> 24, safety 40 -> 41, no tag down), val2 rules 242 -> 245;
+val1 auto 320 -> 321; old set 150/150; big_dev rules 478 held; injection2 rules 36 -> 37, chain2 rules 45 -> 47.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).

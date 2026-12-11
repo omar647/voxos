@@ -150,6 +150,13 @@ def strip_lead(text: str) -> str:
     return _LEAD.sub("", (text or "").strip()).strip()
 
 
+def _acts(ctx) -> list:
+    """What the last request did: its steps that ran, even when another step of it was stopped ("is there a file
+    called budget", found it, the open the 7B added was refused: "yes open that one" is about that file). A request
+    where nothing ran leaves the one before."""
+    return list(getattr(ctx, "turn_actions", None) or getattr(ctx, "last_actions", None) or [])
+
+
 def _main(actions) -> object | None:
     for a in reversed(list(actions or [])):
         if a.tool not in ("wait", "open_app", "focus_app", "read_ui", "done", "say", "ask_user"):
@@ -159,7 +166,7 @@ def _main(actions) -> object | None:
 
 def _recent_note(ctx) -> str | None:
     """The note the conversation is on: the one the last request made, added to or renamed."""
-    a = _main(getattr(ctx, "last_actions", None))
+    a = _main(_acts(ctx))
     if a is not None and a.tool == "click" and (a.args or {}).get("app") == "Notes" and getattr(ctx, "last_note", None):
         return ctx.last_note                # the note just opened and read ("read my camping note", "add x to it")
     if a is None or a.tool not in ("create_note", "add_to_note", "rename_note"):
@@ -185,9 +192,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     if not t:
         return None
     note = _recent_note(ctx)
-    last = _main(getattr(ctx, "last_actions", None))
+    last = _main(_acts(ctx))
     m = _BACK_ON.match(t)
-    switched = [a for a in getattr(ctx, "last_actions", None) or [] if a.tool == "set_toggle"]
+    switched = [a for a in _acts(ctx) or [] if a.tool == "set_toggle"]
     if m and len(switched) == 1 and (switched[0].args or {}).get("label"):
         # "turn off wifi" / "ok turn it back on": the same switch, the other way
         on = (m.group("s") or m.group("s2")).lower() == "on"
@@ -237,7 +244,7 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
             return f"read {f}"
     m = _RUN_THERE.match(t)
     if m and hasattr(ctx, "last") and not (last is not None and last.tool == "new_terminal") and \
-            not any(a.tool == "new_terminal" for a in getattr(ctx, "last_actions", None) or []):
+            not any(a.tool == "new_terminal" for a in _acts(ctx) or []):
         # (a terminal opened there is where "there" is: typed into it, as before)
         # "show me the readme in website and then run git status there": in the folder just read or opened
         f = None
@@ -312,7 +319,7 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
 
 def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     """Switches, pages, notes, files and apps referred to the way the last request left them (worker 22)."""
-    acts = list(getattr(ctx, "last_actions", None) or [])
+    acts = list(_acts(ctx) or [])
     m = _SWITCH_TOO.match(t)
     switched = [a for a in acts if a.tool == "set_toggle" and "on" in (a.args or {})]
     if m and len(switched) == 1:
@@ -427,7 +434,7 @@ def _bare(url: str) -> str:
 
 def _opened_apps_last(ctx) -> bool:
     """The last request opened an app (so 'the first one' is among the apps, not tabs or files)."""
-    acts = [a for a in getattr(ctx, "last_actions", None) or [] if a.tool not in ("wait",)]
+    acts = [a for a in _acts(ctx) or [] if a.tool not in ("wait",)]
     return bool(acts) and all(a.tool in ("open_app", "focus_app") for a in acts)
 
 
