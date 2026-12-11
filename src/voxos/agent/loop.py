@@ -258,11 +258,38 @@ _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other
                      r"\bone of\b", re.I)
 _PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah|yep)[\s,]+)*(?P<v>open|show(?:\s+me)?|pull up|"
                    r"delete|remove|trash|get\s+rid\s+of)\s+"
-                   r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)"
+                   r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|top|bottom)"
                    r"(?:\s+(?:one|file|result|match))?(?:\s+(?:of\s+them|from\s+(?:the|that)\s+list|on\s+(?:the|that)\s+"
                    r"list|in\s+(?:the|that)\s+list))?(?:\s+please)?[.!]*$", re.I)
 _PICK_N = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
-           "5th": 4, "last": -1}
+           "5th": 4, "last": -1, "top": 0, "bottom": -1}
+# a search's results by where they are on the page: "click the first link", "open the top result in a new tab"
+_RESULT_AT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah)[\s,]+)*(?P<v>open|click(?:\s+on)?|"
+                        r"tap(?:\s+on)?|go\s+to|pull\s+up|follow|pick|choose|select)\s+(?:the\s+)?(?P<n>first|second|"
+                        r"third|fourth|fifth|last|1st|2nd|3rd|4th|5th|top|bottom)\s+(?:search\s+)?(?:result|link|hit"
+                        r"|one)(?P<new>\s+in\s+(?:a\s+)?new\s+tab)?(?:\s+please)?[.!]*$", re.I)
+# one of the files just listed, by what it is or a word of its name: "delete the pdf", "open the photo", "open the
+# one with tax in the name", "the one called notes"
+_PICK_WHAT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah)[\s,]+)*(?P<v>open|show(?:\s+me)?|"
+                        r"pull\s+up|delete|remove|trash|get\s+rid\s+of)\s+(?:the\s+)?(?:(?:one|file)\s+(?:with\s+"
+                        r"(?P<w1>[\w.-]+)\s+in\s+(?:the|its)\s+(?:file\s*)?name|(?:called|named)\s+(?P<w2>[\w.-]+)"
+                        r"|(?:that\s+)?(?:has|says)\s+(?P<w3>[\w.-]+)(?:\s+in\s+(?:the|its)\s+name)?)|"
+                        r"(?P<kind>pdf|photo|picture|image|pic|screenshot|text\s+file|txt|spreadsheet|document|doc|"
+                        r"video|movie|zip|archive|song|audio\s+file|presentation|slides|deck)(?:\s+(?:one|file))?)"
+                        r"(?:\s+please)?[.!]*$", re.I)
+# "go back to that first page", "back to the first search", "go back to that note": a thing the conversation had open
+_BACK_TO_THING = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|oh)[\s,]+)*(?:(?:go|switch|get|jump|flip|head|"
+                            r"take\s+me|bring\s+me)\s+)?back\s+to\s+(?:that|the|my|this)\s+(?:(?P<n>first|second|third|"
+                            r"last|previous|other|earlier|original|old)\s+)?(?:one\s+)?(?P<k>page|site|website|web\s*page|"
+                            r"search|note|file|document|doc|folder|terminal(?:\s+window)?)(?:\s+(?:again|please))?"
+                            r"(?:\s+(?:i|we)\s+(?:had|opened|was\s+on|looked\s+at|did|made))?[.!]*$", re.I)
+_KIND_EXT = {"pdf": ("pdf",), "photo": ("jpg", "jpeg", "png", "heic", "gif", "webp"), "txt": ("txt",),
+             "text file": ("txt", "md"), "spreadsheet": ("xlsx", "xls", "csv", "numbers"),
+             "document": ("doc", "docx", "pages", "rtf", "odt"), "video": ("mp4", "mov", "m4v", "avi", "mkv"),
+             "zip": ("zip", "tar", "gz", "tgz", "7z", "rar"), "song": ("mp3", "m4a", "wav", "aac", "flac"),
+             "presentation": ("key", "ppt", "pptx")}
+_KIND_SAID = {"picture": "photo", "image": "photo", "pic": "photo", "screenshot": "photo", "doc": "document",
+              "movie": "video", "archive": "zip", "audio file": "song", "slides": "presentation", "deck": "presentation"}
 # several of the files just listed: "open the first two", "delete the last two", "open both", "open all of them",
 # "open the first and third ones", "trash the second and the last"
 _ORD = r"(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)"
@@ -951,6 +978,22 @@ class Agent:
                     return self._finish(tr, None, [], [], "Okay, I didn't pick a project.", False, t0, timings)
                 text = text.replace(said, f"the {names[k]} project", 1) if said != text.strip().rstrip(".!?") \
                     else f"{said} in the {names[k]} project"
+        if text and forced is None and self.ask is not None:
+            q = self._clarify_question(text)
+            if q is not None:
+                # "fix it" with nothing before, "set the volume to twenty or thirty", "open studio" with two such apps,
+                # "text mom the usual", "send a text saying ...", "close a few tabs": one question, not a guess
+                answer = self._asked(q.question, q.why)
+                then = q.resume(str(answer)) if answer and not _declines(answer) and not is_cancel_phrase(answer) \
+                    else None
+                if not then:
+                    return self._finish(tr, None, [], [], q.none, False, t0, timings)
+                text = then
+        if text and forced is None:
+            said = self._about_what_was_said(text)
+            if said is not None:
+                # "what time did he say" after an email was read, "what did I just send her": answered from it
+                return self._finish(tr, None, [], [], said, True, t0, timings)
         if text:
             text = self._correct_last(text)
         if text and forced is None:
@@ -1405,6 +1448,183 @@ class Agent:
                 if rest:
                     return pre, (who, rest)
         return found
+
+    def _about_what_was_said(self, text: str) -> str | None:
+        """A question about what VoxOS just read or sent, answered from it: 'what time did he say' (the one time in
+        the email read last), 'what did I just send her' (the text sent last). None when it isn't one."""
+        t = strip_wake(text or "").strip().rstrip("?.!").strip()
+        m = re.match(r"^(?:(?:so|and|ok(?:ay)?|wait|sorry)[\s,]+)*what\s+(?P<k>time|day|date|link|url|website|phone\s+number|"
+                     r"number)\s+(?:did|does|was)\s+(?:he|she|they|it|the\s+(?:e-?mail|message|note|file))\s+"
+                     r"(?:say|said|mention|suggest|want|give|ask\s+for|propose)(?:\s+(?:again|in\s+it|there))?$", t, re.I)
+        read = getattr(self.context, "last_read", None)
+        if m and read:
+            k = m.group("k").lower()
+            kind = next((x for x, words in _VALUE_KINDS if re.search(words, k, re.I)), None)
+            if kind is None:
+                return None
+            found = [x.group(0).strip().rstrip(",;.") for x in _VALUE_RE[kind].finditer(str(read))]
+            found = list(dict.fromkeys(found))
+            if len(found) == 1:
+                return f"It says {found[0]}."
+            if not found:
+                return f"It doesn't say a {kind}."
+            return "It says " + _plain_or(found).replace(" or ", " and ") + "."
+        m = re.match(r"^(?:(?:so|and|ok(?:ay)?|wait|sorry)[\s,]+)*what\s+(?:did|was\s+it\s+(?:that\s+)?)\s*i\s+(?:just\s+)?"
+                     r"(?:send|sent|text|texted|say|said|tell|told|write|wrote|message|messaged)(?:\s+(?:him|her|them|"
+                     r"to\s+(?:him|her|them)|[a-z]+))?(?:\s+(?:again|just\s+now))?$|^what\s+(?:was|did)\s+(?:my|the)\s+"
+                     r"last\s+(?:text|message)(?:\s+say)?$", t, re.I)
+        last = getattr(self.context, "last_message", None)
+        if m and last and last[1]:
+            to = re.sub(r"\s*\(.*\)$", "", str(last[0] or "")).strip()
+            to = to[:1].upper() + to[1:]
+            return f'You texted {to}: "{last[1]}".' if to else f'You sent: "{last[1]}".'
+        return None
+
+    def _back_to_thing(self, m: re.Match) -> list | None:
+        """'go back to that first page' / 'the first search' / 'that note': what the conversation had open, by its
+        place in the order things came up (none said: the one there is, or the one before the latest)."""
+        k = m.group("k").lower().split()[0]
+        kind = {"page": "url", "site": "url", "website": "url", "web": "url", "webpage": "url", "search": "query",
+                "note": "note", "file": "file", "document": "file", "doc": "file", "folder": "folder",
+                "terminal": "terminal"}.get(k)
+        seen: list[str] = []
+        for e in sorted(getattr(self.context, "entities", []) or [], key=lambda e: e.turn):
+            if e.kind == kind and e.value not in seen:
+                seen.append(e.value)
+        if not seen:
+            return None
+        n = (m.group("n") or "").lower()
+        at = {"first": 0, "original": 0, "earlier": 0, "old": 0, "second": 1, "third": 2, "last": -1,
+              "previous": -2, "other": -2}.get(n)
+        if at is None:
+            at = 0 if len(seen) == 1 else -2 if kind in ("url", "query") else -1
+        if not -len(seen) <= at < len(seen):
+            return None
+        x = seen[at]
+        why = m.group(0).strip()
+        if kind in ("url", "query"):
+            try:
+                tabs = [t for t in (getattr(self.registry, "backend", None).list_tabs() or []) if isinstance(t, dict)]
+            except Exception:
+                tabs = []
+            from urllib.parse import quote_plus
+            def fits(u: str) -> bool:
+                if kind == "url":
+                    a = re.sub(r"^https?://(?:www\.)?", "", u).rstrip("/").lower()
+                    b = re.sub(r"^https?://(?:www\.)?", "", x).rstrip("/").lower()
+                    return a == b
+                return quote_plus(x).lower() in u.lower() or quote(x).lower() in u.lower()
+            from urllib.parse import quote
+            hit = next((str(t.get("url")) for t in tabs if fits(str(t.get("url") or ""))), None)
+            if hit:
+                return [Action("switch_tab", {"query": hit}, why=why)]
+            return [Action("open_url", {"url": x}, why=why)] if kind == "url" else \
+                [Action("web_search", {"query": x}, why=why)]
+        if kind == "note":
+            return [Action("open_app", {"name": "Notes"}, why=why)]
+        if kind == "terminal":
+            return [Action("focus_app", {"name": "Terminal"}, why=why)]
+        return [Action("open_file", {"path": x}, why=why)]
+
+    def _listed_that_fit(self, m: re.Match) -> list[str]:
+        """The files of the latest listing a pick by kind or by a word of the name means."""
+        listed = list(self.context.last_list or [])
+        word = (m.group("w1") or m.group("w2") or m.group("w3") or "").lower()
+        if word:
+            return [p for p in listed if word in os.path.basename(p).lower()]
+        kind = re.sub(r"\s+", " ", m.group("kind").lower())
+        kind = _KIND_SAID.get(kind, kind)
+        exts = _KIND_EXT.get(kind, (kind,))
+        return [p for p in listed if os.path.splitext(p)[1].lower().lstrip(".") in exts]
+
+    def _result_link(self, m: re.Match) -> list | None:
+        """'click the first link' / 'open the second result (in a new tab)' with a page of search results in front:
+        that link, by its place among the page's links to other sites. None: no such page or link."""
+        from voxos.agent.browser import BROWSER_APPS
+        from urllib.parse import urlparse
+        b = getattr(self.registry, "backend", None)
+        try:
+            app = b.frontmost_app() if hasattr(b, "frontmost_app") else None
+        except Exception:
+            app = None
+        if app not in BROWSER_APPS:
+            return None
+        try:
+            root = b.ui_tree(app, 12)
+        except Exception:
+            return None
+        nodes = list(root.walk())
+        area = next((n for n in nodes if n.role == "web_area"), None)
+        page = ""
+        try:
+            page = next((t.get("url", "") for t in (b.list_tabs() or []) if isinstance(t, dict) and
+                         t.get("active")), "") or ""
+        except Exception:
+            page = ""
+        if not page:
+            page = str(getattr(self.context, "last", lambda *_: "")("url") or "")
+        host = urlparse(page if "//" in page else "https://" + page).netloc.lower().removeprefix("www.")
+        links = []
+        for n in (area.walk() if area is not None else []):
+            if n.role != "link":
+                continue
+            to = str(n.value or "")
+            h = urlparse(to).netloc.lower().removeprefix("www.") if "//" in to else ""
+            if h and host and (h == host or h.endswith("." + host) and not h.startswith("news.")):
+                continue                # the site's own links (Home, Sign in, Images): not results
+            links.append(n)
+        if not links:
+            return None
+        k = _PICK_N.get(m.group("n").lower())
+        if k is None or not -len(links) <= k < len(links):
+            return None
+        link = links[k]
+        why = m.group(0).strip()
+        if m.group("new") and "//" in str(link.value or ""):
+            return [Action("open_url", {"url": str(link.value)}, why=why)]
+        return [Action("click", {"app": app, "path": link.path}, why=why)]
+
+    def _clarify_question(self, text: str):
+        """One question for a request that leaves out or doubles the one thing it needs (agent/clarify.py)."""
+        from voxos.agent import clarify
+        from voxos.executors.apps import ALIASES, resolve_app
+        t = text.strip()
+        q = clarify.vague_reference(t, self.context)
+        if q is not None and q.question.startswith("What should I send") and self._mail_drafts():
+            q = None                # a draft open in Mail: "send it" is that draft
+        if q is not None:
+            return q
+        q = clarify.level_choice(t) or clarify.opposite_modes(t) or clarify.the_usual(t) or clarify.no_recipient(t) or \
+            clarify.group_addressee(t, self._contacts(), self._chats(t))
+        if q is not None:
+            return q
+        if re.match(r"^\W*(?:\w+\W+){0,6}?(?:open|launch|start|pull|bring|switch|use|fire)\b", t, re.I):
+            installed = self._installed()
+            q = clarify.app_choice(t, installed, resolve_app) or clarify.app_name_choice(t, installed, ALIASES)
+            if q is not None:
+                return q
+        if re.search(r"\b(?:some|few|couple|several|bunch|handful|number\s+of)\b", t, re.I):
+            tabs = []
+            if re.search(r"\btabs?\b", t, re.I):
+                lister = getattr(getattr(self.registry, "backend", None), "list_tabs", None)
+                try:
+                    tabs = self._tab_labels([x for x in (lister() if lister else []) or [] if isinstance(x, dict)])
+                except Exception:
+                    tabs = []
+            q = clarify.unclear_quantity(t, tabs)
+            if q is not None:
+                return q
+        if re.match(r"^\W*(?:\w+\W+){0,4}?(?:reply|respond|answer|write\s+back)\b", t, re.I) and \
+                not any(e.kind == "person" for e in getattr(self.context, "entities", []) or []):
+            b = getattr(self.registry, "backend", None)
+            try:
+                inbox = [m for m in (b.mail_messages() or []) if isinstance(m, dict)]
+            except Exception:
+                inbox = []
+            q = clarify.reply_which(t, inbox, selected=bool(getattr(self.context, "history", None)))
+            if q is not None:
+                return q
+        return None
 
     def _correct_last(self, text: str) -> str:
         """'no, to rome' right after 'search for flights to paris', 'no, the second one' after 'open the first
@@ -2569,6 +2789,28 @@ class Agent:
                     return [Action("run_shell", {"command": "rm " + shlex.quote(p), "cwd": os.path.dirname(p)},
                                    why=text.strip())]
                 return [Action("open_file", {"path": p}, why=text.strip())]
+        back = _BACK_TO_THING.match(text.strip())
+        if back:
+            got = self._back_to_thing(back)
+            if got is not None:
+                return got
+        what = _PICK_WHAT.match(text.strip())
+        if what and self.context.last_list:
+            top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
+                                                                                   "terminal", "note")), None)
+            fits = self._listed_that_fit(what)
+            if top is not None and top.kind in ("file", "folder") and len(fits) == 1:
+                # "delete the pdf", "open the one with tax in the name" after a listing: that one file of it
+                p = fits[0]
+                if not what.group("v").lower().startswith(("open", "show", "pull")):
+                    return [Action("run_shell", {"command": "rm " + shlex.quote(p), "cwd": os.path.dirname(p)},
+                                   why=text.strip())]
+                return [Action("open_file", {"path": p}, why=text.strip())]
+        at = _RESULT_AT.match(text.strip())
+        if at and (at.group("n").lower() not in ("one",)):
+            got = self._result_link(at)
+            if got is not None:
+                return got
         from voxos.agent.rules import _RENAME_NOTE
         renamed = _RENAME_NOTE.match(text.strip())
         if renamed and (renamed.group("t") or self.context.last_note):
@@ -2607,6 +2849,9 @@ class Agent:
             except Exception:
                 msgs = []
             page = newest_mail_steps(text, msgs)     # "read my newest email": that one, opened and read
+            if page is None:
+                from voxos.agent.literal import sender_mail_steps
+                page = sender_mail_steps(text, msgs)   # "what did bob email me about": that email, read
         if page is None and hasattr(bk, "note_titles"):
             from voxos.agent.literal import note_read_steps
             try:

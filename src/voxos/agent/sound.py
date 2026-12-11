@@ -153,7 +153,7 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         if m and after is not None:
             level = after // 2 if m.group("f") == "half" else min(100, after * 2)
             return [_vol(why, level=level)]
-        if before is not None and re.search(r"\b(?:put|set|turn|bring|change|move)\s+it\s+back\b(?:\s+(?:to\s+)?(?:what|where|how)"
+        if before is not None and re.search(r"\b(?:put|set|turn|bring|change|move)\s+(?:it|the\s+(?:volume|sound))\s+back\b(?:\s+(?:to\s+)?(?:what|where|how)"
                                             r"\s+it\s+was)?|\bback\s+to\s+(?:what|where|how)\s+it\s+was\b|\bundo\s+that\b",
                                             low) and not re.search(r"\b(?:tab|page|note|file|app|mode|wi-?fi|bluetooth)\b",
                                                                    low):

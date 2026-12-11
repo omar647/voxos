@@ -270,6 +270,34 @@ _NEWEST_MAIL = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show)(?:\s+me
                           r"(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
 
 
+# "read me bob's email", "what did bob email me about", "what was the github email about", "read the email from alice":
+# that one email (one fits the words said), opened and read
+_MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read)(?:\s+me)?\s+(?:(?P<a>[\w.' -]+?)'s"
+                      r"\s+(?:latest\s+|last\s+|new\s+)?e-?mail|the\s+(?:latest\s+|last\s+|new\s+)?e-?mail\s+(?:from|"
+                      r"about)\s+(?P<b>[\w.' -]+?))|what\s+did\s+(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:e-?mail|send|write)"
+                      r"(?:\s+(?:me|to\s+me))?(?:\s+about)?|what(?:'s|\s+is|\s+was)\s+(?:the\s+|(?P<e>[\w.'-]+)'s\s+)?"
+                      r"(?P<d>[\w.' -]+?\s+)?e-?mail\s+(?:about|say(?:ing)?)|what\s+does\s+(?P<f>[\w.'-]+)'s\s+e-?mail"
+                      r"\s+say)(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
+
+
+def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
+    m = _MAIL_OF.match((text or "").strip())
+    if not m or not messages:
+        return None
+    who = next((m.group(k) for k in "abcefd" if m.group(k)), "") or ""
+    who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
+    if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
+        return None
+    from voxos.executors.named import emails_that_fit
+    hits = emails_that_fit(who, [x for x in messages if isinstance(x, dict)])
+    if len(hits) != 1:
+        return None                     # none, or several: not this path (the agent asks which elsewhere)
+    why = text.strip()
+    return [Action("open_app", {"name": "Mail"}, why=why),
+            Action("show_email", {"query": f"id:{hits[0].get('id')}"}, why=why),
+            Action("read_ui", {"app": "Mail"}, why=why)]
+
+
 def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
     if not messages or not _NEWEST_MAIL.match((text or "").strip()):
         return None

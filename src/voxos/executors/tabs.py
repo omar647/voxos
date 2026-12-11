@@ -39,8 +39,12 @@ def tab_position(query: str | None) -> str | None:
         return "-1"
     if key in ("second to last", "second last", "next to last", "penultimate"):
         return "-2"
-    if key in ("leftmost", "left most"):
+    if key in ("leftmost", "left most", "left", "on left", "far left", "on far left", "left hand", "left side"):
         return "1"
+    if key in ("right", "on right", "far right", "on far right", "right hand", "right side"):
+        return "-1"
+    if key in ("middle", "in middle", "center", "centre", "in center", "in centre"):
+        return "middle"
     if key in ("other", "another"):
         return "other"
     if key in ("next", "following"):
@@ -68,6 +72,10 @@ def tab_index(position: str, count: int, active: int) -> int:
         if count == 1:
             raise BackendError("only one tab is open")
         raise BackendError(f"which tab? {count} tabs are open")
+    if position == "middle":
+        if count % 2 == 0 or count < 3:
+            raise BackendError(f"which tab? {count} tabs are open, so none is in the middle")
+        return count // 2
     n = int(position)
     i = n - 1 if n > 0 else count + n
     if not 0 <= i < count:

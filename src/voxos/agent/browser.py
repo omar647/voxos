@@ -46,8 +46,13 @@ _CLOSE = re.compile(
     rf"{_POS}\s+(?P<noun>tab|one)$|"
     r"^(?:close|shut|close out)\s+tab\s+(?P<num>\d|one|two|three|four|five|six|seven|eight|nine)$", re.I)
 _CLOSE_NAMED = re.compile(r"^(?:close|shut|get rid of|close out)\s+(?:the\s+|my\s+)?(?P<name>[\w .'-]+?)\s+tab$", re.I)
-_POS_ONE = re.compile(r"^(?:take\s+me|go|switch|jump|flip|get\s+me)\s+(?:over\s+)?to\s+(?:the\s+)?"
-                      r"(?P<pos>first|second|third|fourth|fifth|last)\s+one$", re.I)
+_POS_ONE = re.compile(r"^(?:take\s+me|go|switch|jump|flip|get\s+me)\s+(?:back\s+)?(?:over\s+)?to\s+(?:the\s+)?"
+                      r"(?P<pos>first|second|third|fourth|fifth|last|middle|left|right)\s+one$", re.I)
+# "close the one on the left", "the right one", "the middle tab": a tab by where it is in the tab bar
+_SIDE = re.compile(r"^(?P<v>close|shut|get rid of|kill|switch\s+to|go\s+to|go\s+back\s+to|take\s+me\s+to|show\s+me|"
+                   r"pick|select)\s+(?:the\s+)?(?:(?:one|tab)\s+(?P<a>on\s+the\s+(?:far\s+)?(?:left|right)|in\s+the\s+"
+                   r"middle)|(?P<b>left|right|middle|leftmost|rightmost|left-?hand|right-?hand)(?:\s*most)?\s+(?:one|tab))$",
+                   re.I)
 _CLOSE_ONE = re.compile(r"^(?:(?:close|shut|get rid of|kill)\s+(?:the\s+)?(?P<n1>[\w.'-]+)\s+one(?:\s+too)?|"
                         r"(?P<cont>(?:the\s+)?(?P<n2>[\w.'-]+)\s+one\s+too))$", re.I)
 _RESULT = re.compile(
@@ -153,6 +158,12 @@ def _browser_step(text: str, ctx: Context | None) -> list[Action] | None:
         if pos in ("this", "that", "current", "same"):
             return [Action("close_tab", {**app_of(m)}, why=why)]
         return [Action("close_tab", {"query": pos, **app_of(m)}, why=why)]
+    m = _SIDE.match(t)
+    if m and (in_use or re.search(r"\btab\b", t, re.I)):
+        side = (m.group("a") or m.group("b")).lower()
+        q = "middle" if "middle" in side else "left" if "left" in side else "right"
+        tool = "close_tab" if m.group("v").lower() in ("close", "shut", "get rid of", "kill") else "switch_tab"
+        return [Action(tool, {"query": q, **(app_of(m) if tool == "close_tab" else {})}, why=why)]
     m = _POS_ONE.match(t)
     if m and in_use:
         return [Action("switch_tab", {"query": m.group("pos").lower()}, why=why)]   # "take me to the third one"

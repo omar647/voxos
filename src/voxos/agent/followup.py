@@ -157,6 +157,25 @@ def _acts(ctx) -> list:
     return list(getattr(ctx, "turn_actions", None) or getattr(ctx, "last_actions", None) or [])
 
 
+_IN_TOO = re.compile(r"^(?:(?:do\s+(?:it|that|the\s+same)|the\s+same|same\s+thing|same)\s+)?in\s+(?:the\s+|my\s+)?"
+                     r"(?P<x>[\w.-]+)(?:\s+(?:folder|project|repo|directory))?\s+(?:too|as\s+well|also)$", re.I)
+
+
+def _last_command(actions) -> str | None:
+    """The command the last request ran: run_shell's, a new terminal's, or one typed into Terminal and run."""
+    acts = list(actions or [])
+    for i in range(len(acts) - 1, -1, -1):
+        a, g = acts[i], acts[i].args or {}
+        if a.tool in ("run_shell", "new_terminal") and g.get("command"):
+            return str(g["command"])
+        if a.tool == "type_text" and g.get("text") and i + 1 < len(acts) and acts[i + 1].tool == "press_keys" and \
+                str((acts[i + 1].args or {}).get("keys", "")).lower() in ("return", "enter") and \
+                any(x.tool in ("focus_app", "open_app", "new_terminal") and "terminal" in
+                    str((x.args or {}).get("name", "terminal")).lower() for x in acts[:i]):
+            return str(g["text"])
+    return None
+
+
 def _main(actions) -> object | None:
     for a in reversed(list(actions or [])):
         if a.tool not in ("wait", "open_app", "focus_app", "read_ui", "done", "say", "ask_user"):
@@ -256,6 +275,13 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         f = f or ctx.last("folder") or (os.path.dirname(ctx.last("file")) if ctx.last("file") else None)
         if f:
             return f"run {m.group('cmd').strip()} in the {os.path.basename(f.rstrip('/'))} folder"
+    m = _IN_TOO.match(t)
+    cmd = _last_command(_acts(ctx))
+    if m and cmd:
+        # "run git status there", "and in website too": that command, in the folder named now
+        if any(a.tool in ("new_terminal", "type_text") for a in _acts(ctx)):
+            return f"open a terminal in {m.group('x')} and run {cmd}"     # it ran in a terminal: so does this one
+        return f"run {cmd} in the {m.group('x')} folder"
     m = _DO_SAME.match(t)
     if m and last is not None:
         # "do the same for mom" after a text, "do the same in website" after a command: the last request again,
@@ -275,6 +301,10 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 return f"set the brightness to {level}"
             if re.fullmatch(r"volume|sound", what) and last.tool != "set_volume":
                 return f"set the volume to {level}"
+        if last.tool == "set_toggle" and g.get("label") and prep in ("for", "with", "to") and \
+                str(g["label"]).lower() not in ("dark", "light") and len(what.split()) <= 2:
+            # "turn off wifi", "do that again for bluetooth": that switch the same way
+            return f"turn {'on' if g.get('on') else 'off'} {what}"
         if last.tool == "create_note" and g.get("body") and prep in ("for", "with"):
             # "make a note called monday with call the bank", "the same but for tuesday": that note, named so
             title = re.sub(r"^(?:a\s+note\s+)?(?:called|named|titled)\s+", "", who, flags=re.I)
