@@ -656,6 +656,10 @@ class RulePlanner:
             # a window: bring the app it belongs to forward first, so Cmd+W can't land in another app
             return ([A("focus_app", name=last)] if last else []) + [A("press_keys", keys="cmd+w")]
         if i == "screenshot":
+            if re.match(r"^\W*(?:(?:please|can\s+you|could\s+you)\s+)?(?:delete|remove|trash|erase|move|rename|open|send|"
+                        r"e-?mail|text|find|show|where|copy|attach|share|upload|read|crop|edit|print)\b", c.text, re.I):
+                # "delete the screenshot on my desktop": a screenshot that exists is what it is about, not a new one
+                raise Escalate("a request about an existing screenshot")
             return [A("screenshot")]
         if i == "type_text":
             text = c.slot("text")

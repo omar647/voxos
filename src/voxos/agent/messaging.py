@@ -461,6 +461,7 @@ def _plausible(to: str, contacts: list[str] | None, strict: bool) -> bool:
     return True
 
 
+ANY_GROUP = "the group"      # "text the group ..." with several group chats: which one is asked
 _SEP = r"(?:\s*(?P<punct>[,:])\s*|\s+(?P<sep>saying|that says|and say|to say|that)\s+)"
 _GROUP = re.compile(r"^(?:the|my|our)\s+(?P<name>[\w' -]+?)\s+(?:group\s+chat|group\s+text|group|chat)\b(?P<rest>.*)$",
                     re.I)
@@ -484,7 +485,12 @@ def _split_recipient(rest: str, contacts: list[str] | None, strict: bool,
         # a named conversation, said by its name ("text the family dinner's ready" with a chat called Family)
         m = re.match(rf"^(?:(?:the|my|our)\s+)?{re.escape(name)}\b(?P<rest>.*)$", rest.strip(), re.I | re.S)
         if m and name.strip() and (m.group("rest").strip() or not strict):
-            return (name, *_after_recipient(m.group("rest")))
+            after = re.sub(r"^\s+(?:group\s+chat|group\s+text|group|chat)\b", "", m.group("rest"), flags=re.I)
+            return (name, *_after_recipient(after))      # "text the roommates group I'll bring snacks"
+    m = re.match(r"^(?:the|my|our)\s+(?:group\s+chat|group\s+text|group|chat)\b(?P<rest>.+)$", rest.strip(), re.I | re.S)
+    if m and chats:
+        # "text the group I'll bring snacks": the one group chat, or, with several, the agent asks which (ANY_GROUP)
+        return (chats[0] if len(chats) == 1 else ANY_GROUP, *_after_recipient(m.group("rest")))
     rest = re.sub(r"^(?:my|our)\s+(?!.*\b(?:group|chat)\b)", "", rest.strip(), flags=re.I)  # "text my mom ..."
     m = _GROUP.match(rest)
     if m and m.group("name").lower() not in _NOT_A_NAME:
@@ -693,6 +699,9 @@ def _parse_message(text: str, contacts: list[str] | None = None,
 
 _OPEN_MESSAGES = re.compile(r"^(?:please\s+)?(?:open|launch|go to|pull up)\s+(?:the\s+)?(?:i\s?messages?|messages?)"
                             r"(?:\s+app)?$", re.I)
+# a form being filled in before "and message ...": the form's Message field, not a text to someone
+_FORM_FILL = re.compile(r"\bfill\s+(?:it\s+|this\s+|that\s+|the\s+form\s+)?(?:in|out)\b|\bform\b|"
+                        r"\b(?:sign\s+(?:me\s+|us\s+)?up|register|rsvp)\b", re.I)
 _CLAUSE_SPLIT = re.compile(r"\s*,?\s+(?:and then|and|then)\s+(?=(?:please\s+)?(?:text|message|imessage|send|tell|ask|"
                            r"remind|let|wish|say)\b)", re.I)
 
@@ -748,6 +757,8 @@ def split_message(text: str, contacts: list[str] | None = None,
         return "", whole
     for part in _CLAUSE_SPLIT.finditer(text.strip()):
         pre, tail = text.strip()[:part.start()], text.strip()[part.end():]
+        if _FORM_FILL.search(pre) and re.match(r"(?:please\s+)?(?:message|say)\b", tail, re.I):
+            continue        # "fill in acme.com/contact with name Bo Li, email bo@li.co and message call me": a field
         msg = parse_message(tail, contacts, chats)
         if msg:
             pre = pre.strip().rstrip(",.")

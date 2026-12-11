@@ -91,8 +91,9 @@ _FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and
 
 _EMAIL_WORD = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # "email zoe about the trip", "send an email to zoe saying ...": the person the email is for, by name
-_EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)\s+"
-                       r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject)\b", re.I)
+_EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)(?:\s+"
+                       r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject|the|my|our|this|"
+                       r"these|those)\b|\s*[:,])", re.I)
 _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody", "someone", "the", "my", "a", "an",
               "back", "this", "that", "us", "all"}
 # what follows a correction word and only takes the request back: "no, don't", "sorry, wait", "no, not that"
@@ -279,6 +280,14 @@ def shlex_split(c: str) -> list[str]:
         return c.split()
 
 
+def option_names(paths: list[str]) -> list[str]:
+    """How files are named in "which one?": by their names, and by their folders too when two have the same name
+    ("report.pdf in Documents or report.pdf in Downloads")."""
+    base = [os.path.basename(p.rstrip("/")) for p in paths]
+    return [f"{b} in {os.path.basename(os.path.dirname(p.rstrip('/'))) or '/'}" if base.count(b) > 1 else b
+            for b, p in zip(base, paths)]
+
+
 def pick_option(answer: str, options: list[str], paths: bool = True) -> int | None:
     """Which of the options (file paths or names; paths=False: names or titles taken whole) an answer to "which
     one?" names: by the words that tell them apart ("chapter 2", "the q4 one"), else by position ("the second",
@@ -290,8 +299,9 @@ def pick_option(answer: str, options: list[str], paths: bool = True) -> int | No
         k = _PICK_N.get(w)
         if k is not None and -len(options) <= k < len(options):
             return k % len(options)
-    said = _pieces(answer)
-    names = [_pieces(os.path.basename(o.rstrip("/")) if paths else o) for o in options]
+    # "the final one": that "one" is the option, not the number 1 ("chapter one", "one" alone still are)
+    said = _pieces(re.sub(r"\b((?:the|that|this)\s+(?:[\w.-]+\s+){1,3}?)one\b", r"\1", answer.lower()))
+    names = [_pieces((option_names(options)[i] if paths else o)) for i, o in enumerate(options)]
     common = set.intersection(*(set(n) for n in names)) if names else set()
     score = [len((set(n) - common) & set(said)) for n in names]
     best = max(score)
@@ -1726,7 +1736,7 @@ class Agent:
         No answer or "never mind": nothing is opened and the turn ends there."""
         if len(options) == 1:
             return self._execute(Action("open_file", {"path": options[0]}, why=action.why, id=action.id))
-        names = [os.path.basename(o.rstrip("/")) for o in options]
+        names = option_names(options)
         listed = ", ".join(names[:-1]) + " or " + names[-1]
         ask = self._execute(Action("ask_user", {"question": f"Which one: {listed}?"},
                                    why="several files fit and the user didn't say which"))
@@ -2583,7 +2593,7 @@ class Agent:
                                  list(installed) + list(SITES) + list(APP_ALIASES))
         if several and 2 <= len(several) <= 6 and self.ask is not None:
             # "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx: which one, then that one
-            names = [os.path.basename(h) for h in several]
+            names = option_names(several)
             answer = self._asked("Which one: " + ", ".join(names[:-1]) + " or " + names[-1] + "?",
                                  "several files fit and the user didn't say which")
             k = pick_option(str(answer or ""), several) if answer and not _declines(answer) and \
@@ -2889,12 +2899,22 @@ class Agent:
         from voxos.agent.mail import is_draft_request, new_email_steps, reply_email_steps, send_draft_steps
         from voxos.executors.named import emails_that_fit
         contacts = self._contacts()
+        picked: dict[str, str | None] = {}
 
         def address_of(name: str) -> str | None:
             n = name.strip().lower()
             hits = [c for c in contacts if c.lower() == n] or \
                 [c for c in contacts if any(w == n for w in c.lower().split())] or \
                 [c for c in contacts if c.lower().startswith(n + " ")]
+            if len(hits) > 1 and self.ask is not None and not any(c.lower() == n for c in hits):
+                # "email jo ..." with Jo Park and Jo Diaz: one question naming them, then the one picked
+                if n not in picked:
+                    listed = ", ".join(hits[:5][:-1]) + " or " + hits[:5][-1]
+                    answer = self._asked(f"Which {name.strip()}: {listed}?", "several contacts fit the name")
+                    k = pick_option(str(answer or ""), hits[:5], paths=False) \
+                        if answer and not _declines(answer) and not is_cancel_phrase(answer) else None
+                    picked[n] = hits[k] if k is not None else None
+                return picked[n]
             return hits[0] if len(hits) == 1 else None
         b = getattr(self.registry, "backend", None)
 
@@ -2904,6 +2924,9 @@ class Agent:
             except Exception:
                 return 0
         steps = new_email_steps(text, address_of)
+        unpicked = [n for n, v in picked.items() if v is None]
+        if unpicked and not steps:
+            return [Action("done", {"summary": f"Okay, I didn't email {unpicked[0].title()}."}, why="no one picked")]
         if steps and self.ask is not None:
             steps = self._ask_email_body(steps)
         steps = steps or reply_email_steps(text, fits)
@@ -2917,7 +2940,17 @@ class Agent:
                 if not answer or _declines(answer) or is_cancel_phrase(answer):
                     return None
                 return strip_wake(str(answer)).strip() or None
-            steps = send_draft_steps(text, self._mail_drafts(), address_of, ask_to)
+            def ask_which(pool: list[dict]) -> int | None:
+                if self.ask is None:
+                    return None
+                names = [" to ".join(x for x in (f'"{(d.get("subject") or "").strip() or "no subject"}"',
+                                                 (d.get("to") or "").strip()) if x) for d in pool]
+                listed = ", ".join(names[:-1]) + " or " + names[-1]
+                answer = self._asked(f"Which draft: {listed}?", "several drafts fit and the user didn't say which")
+                if not answer or _declines(answer) or is_cancel_phrase(answer):
+                    return None
+                return pick_option(str(answer), [n.replace('"', "") for n in names], paths=False)
+            steps = send_draft_steps(text, self._mail_drafts(), address_of, ask_to, ask_which)
             if steps == []:
                 steps = [Action("done", {"summary": "Okay, I didn't send the draft."}, why="no recipient given")]
         return steps
@@ -3317,6 +3350,18 @@ class Agent:
         page = self.context.last_url
         if page and _THE_LINK.match(body.strip().rstrip(".!")):
             body = str(page)    # "send alex a text with the link to this page": the page's address is the message
+        from voxos.agent.messaging import ANY_GROUP
+        if to == ANY_GROUP:
+            # "text the group ..." with several group chats: which one, by their names
+            chats = self._chats(text)
+            listed = ", ".join(chats[:5][:-1]) + " or " + chats[:5][-1]
+            answer = self._asked(f"Which group: {listed}?", "several group chats fit") if self.ask else None
+            k = pick_option(str(answer or ""), chats[:5], paths=False) \
+                if answer and not _declines(answer) and not is_cancel_phrase(answer) else None
+            if k is None:
+                return self._finish(tr, None, [], [], "Okay, I didn't text the group.", False, t0,
+                                    timings)
+            to = chats[k]
         contacts = self._contacts()
         names = [to] if to in contacts else role_group(to, contacts) or recipients(to) or [to]
         if self.ask is not None:

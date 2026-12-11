@@ -226,11 +226,13 @@ def is_draft_request(text: str) -> bool:
 
 
 def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], str | None] | None = None,
-                     ask_to: Callable[[dict], str | None] | None = None) -> list[Action] | None:
+                     ask_to: Callable[[dict], str | None] | None = None,
+                     ask_which: Callable[[list[dict]], int | None] | None = None) -> list[Action] | None:
     """'send the draft I have open', 'send the draft to leo that's sitting in mail', 'send the draft to alice, not the
     other one', 'send the numbers draft': the Send button of the one draft (a compose window) those words pick.
     drafts: [{"to", "subject", "send"}] where send is the path of that window's Send button. A draft with no
-    recipient, no draft, or several that fit: None (the planners / the agent's question take it). A draft with no
+    recipient, no draft, or several that fit: None (the planners / the agent's question take it), or with ask_which
+    (ask_which(drafts) -> the index of the one meant, None: no answer, nothing sent) that question. A draft with no
     recipient and ask_to: who it goes to is asked (ask_to(draft) -> an address or name, None: no answer), put in its
     To field, then Send."""
     t = _LEAD.sub("", (text or "").strip()).rstrip(" .!")
@@ -248,6 +250,11 @@ def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], 
     if words:
         pool = [d for d in pool if all(w.lower() in (d.get("subject", "") + " " + d.get("to", "")).lower()
                                        for w in words)]
+    if 2 <= len(pool) <= 5 and ask_which is not None and all(d.get("send") for d in pool):
+        k = ask_which(pool)      # "send my draft" with two drafts: which one, by subject and recipient
+        if k is None:
+            return []            # no answer: nothing is sent
+        pool = [pool[k]]
     if len(pool) != 1 or not pool[0].get("send"):
         return None
     why = (text or "").strip()
