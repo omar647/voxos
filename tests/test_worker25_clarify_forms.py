@@ -150,3 +150,19 @@ def test_sign_me_up_on_an_empty_form_asks_for_each_field():
     sub = b.snapshot()["forms"]["submitted"]
     assert len(sub) == 1 and sub[0]["values"] == {"Name": "Nora Bly", "Email": "nora@bly.net"}
     assert len(b.snapshot()["asked"]) == 2
+
+
+def test_form_names_before_a_date_and_request_a_call():
+    from voxos.executors.forms import button_verbs, said_actions
+    assert match_fields("book an appointment for Lia Moss next tuesday at 3pm", ["Name", "Date", "Time"], ["book"]) \
+        == {"Name": "Lia Moss", "Date": "next tuesday", "Time": "3pm"}
+    assert said_actions("name Ann Vu, phone (312) 555-0100, request a call", button_verbs(["Request call"])) == \
+        (True, False)
+
+
+def test_spelled_name_fix_in_a_form():
+    agent, b = _agent({"web_forms": {"example.com/signup": {"fields": ["Name", "Email"], "submit": "Sign Up"}}})
+    agent.handle("open example.com/signup and put in name Jon Pike and email jon@pike.net")
+    agent.handle("oops it's John with an h")
+    agent.handle("ok sign up")
+    assert b.snapshot()["forms"]["submitted"][0]["values"] == {"Name": "John Pike", "Email": "jon@pike.net"}

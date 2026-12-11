@@ -2587,7 +2587,8 @@ class Agent:
         drafted = self._mail_steps(text) if is_draft_request(text) else None
         nav = (drafted or browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
                web_form_steps(text, self._page_labels, self._page_buttons) or
-               submit_steps(text, self._page_values, self._page_buttons) or self._window_form_steps(text) or
+               submit_steps(text, self._page_values, self._page_buttons) or self._spelled_fix(text) or
+               self._window_form_steps(text) or
                email_steps(text) or reply_steps(text, mail) or (None if drafted is not None or is_draft_request(text)
                                                                 else self._mail_steps(text)) or settings_steps(text) or
                sound_steps(text, self.context))
@@ -2870,6 +2871,35 @@ class Agent:
             if step:
                 steps.append(step)
         return steps
+
+    _SPELLED = re.compile(r"^(?:(?:oops|sorry|no|nope|actually|wait|um|uh)[\s,]+)*(?:it'?s|that'?s|it\s+is|that\s+is)\s+"
+                          r"(?:spelled\s+)?(?P<w>[a-z][\w'-]+)\s+with\s+(?:an?|two|one)\s+[a-z]+(?:'?s)?[.!]*$", re.I)
+
+    def _spelled_fix(self, text: str) -> list[Action] | None:
+        """"oops it's John with an h" after the form was filled with "Jon": the one word in the page's fields that
+        is that name spelled another way, put right in its field."""
+        m = self._SPELLED.match((text or "").strip())
+        if not m:
+            return None
+        import difflib
+        word = m.group("w")
+        hits = []
+        for lab, val in (self._page_values() or {}).items():
+            if "@" in str(val or ""):
+                continue                    # an address isn't a spelled name
+            for w in re.findall(r"[\w'-]+", str(val or "")):
+                if w.lower() != word.lower() and \
+                        difflib.SequenceMatcher(None, w.lower(), word.lower()).ratio() >= 0.75:
+                    hits.append((lab, val, w))
+        if len(hits) != 1:
+            return None
+        lab, val, w = hits[0]
+        b = getattr(self.registry, "backend", None)
+        app = b.frontmost_app() if b is not None else None
+        if not app:
+            return None
+        fixed = re.sub(rf"\b{re.escape(w)}\b", word[:1].upper() + word[1:] if w[:1].isupper() else word, str(val), count=1)
+        return [Action("set_field", {"app": app, "path": lab, "value": fixed}, why=f"the user spelled it {word}")]
 
     def _page_buttons(self) -> list[str]:
         """The labels of the buttons on the web page in front."""

@@ -60,6 +60,7 @@ _STOP = {"the", "a", "an", "my", "your", "our", "of", "in", "on", "at", "to", "f
 _DO = (r"(?:submit|send|post|book|reserve|register|join|subscribe|apply|order|place|check\s*out|sign|rsvp|confirm|"
        r"finish|complete|save|request|file|enroll|hit|press|click|tap|push)")
 _DO_REST = (r"(?:\s+(?:on|it|that|this|them|off|me|us|up|now|in|out|please|too|already|for\s+(?:me|us)|enter|return|"
+            r"an?\s+(?:call|callback|call\s*back|quote|demo|refund)|"
             r"submit|send|go|(?:the\s+)?[\w-]+\s+button|the\s+[\w-]+(?:\s+[\w-]+)?|"
             r"(?:the\s+)?(?:form|order|ticket|request|booking|reservation|application))\b)*")
 _HOLD = (r"(?:(?:don'?t|do\s+not|dont|not)\s+(?:\w+\s+){0,2}?(?:submit|send|sign|press|hit|click|post|book|place|"
@@ -316,9 +317,9 @@ _NAME_LEAD = (r"\b(?:from|as|for|i'm|i am|im|my name is|my name's|name's|this is
 _NAME_BODY = (r"(?!(?:me|my|the|a|an|us|it|you|him|her|them|this|that|someone|today|tomorrow|tonight|next|"
               + _WEEKDAY + "|" + _NUM + r")\b)"
               r"(?P<n>[a-z][\w'-]*(?:\s+(?!(?:and|with|at|on|email|e-mail|saying|but|to|for|please|then|from|in|by|who|"
-              r"is|phone|bringing|plus)\b)[a-z][\w'-]*){0,2})"
+              r"is|phone|bringing|plus|next|this|coming|today|tomorrow|tonight|" + _WEEKDAY + r")\b)[a-z][\w'-]*){0,2})"
               r"(?=\s*(?:,|;|:|\.|$|\s+(?:and|with|at|on|email|e-mail|saying|but|to|please|then|for|in|by|phone|"
-              r"bringing|plus|[\w.+-]+@|\d)))")
+              r"bringing|plus|next|this|coming|today|tomorrow|tonight|" + _WEEKDAY + r"|[\w.+-]+@|\d)))")
 
 
 def _person(t: str, spans: list) -> tuple[int, int, str] | None:
