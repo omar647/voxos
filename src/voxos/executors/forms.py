@@ -339,6 +339,10 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     """{label: value} for each form label the words give a value to (see the module docstring). verbs: the
     form's button words, said as what to do with it ("renew it")."""
     labels = [x for x in labels if x and x.strip()]
+    text = _without_cleared(text or "", labels)            # "leave the company empty": no value (cleared_fields)
+    if any(_kind(x) == "email" for x in labels) and "@" not in (text or ""):
+        from voxos.agent.mail import spoken_addresses
+        text = spoken_addresses(text or "", always=True)     # "sam at hill dot com" for an Email field
     t = " " + (text or "").strip().rstrip(".!? ") + " "
     t = _strip_actions(t, verbs)
     pre: dict[str, str] = {}
@@ -539,10 +543,37 @@ _COMPLETE = re.compile(r"^\s*(?:(?:please|can\s+you|could\s+you|would\s+you|i\s+
                        r"leave\s+(?:a|them)|make\s+a\s+(?:reservation|booking|request|complaint))\b", re.I)
 
 
-def said_actions(text: str, verbs=()) -> tuple[bool, bool]:
+# "leave the company empty", "clear the message field", "make the phone blank": that field is emptied
+_CLEAR = re.compile(r"\b(?:leave|make|keep)\s+(?:the\s+|my\s+)?(?P<a>[\w' -]{2,30}?)\s+(?:field\s+|box\s+)?(?:empty|blank)\b|"
+                    r"\b(?:clear|erase|blank)\s+(?:out\s+)?(?:the\s+|my\s+)?(?P<b>[\w' -]{2,30}?)(?:\s+(?:field|box))?"
+                    r"(?=\s*(?:[,.;]|$|\band\b|\bthen\b))", re.I)
+
+
+def cleared_fields(text: str, labels) -> list[str]:
+    """The form's labels the words say to empty ("actually leave the company empty")."""
+    out = []
+    for m in _CLEAR.finditer(text or ""):
+        said = _words(m.group("a") or m.group("b") or "")
+        for lab in labels or ():
+            w = _words(lab)
+            if w and (said == w or said == w[-1:] or "".join(said) == "".join(w)) and lab not in out:
+                out.append(lab)
+    return out
+
+
+def _without_cleared(text: str, labels) -> str:
+    if not labels:
+        return text
+    def cut(m: re.Match) -> str:
+        return " ," if cleared_fields(m.group(0), labels) else m.group(0)
+    return _CLEAR.sub(cut, text or "")
+
+
+def said_actions(text: str, verbs=(), labels=()) -> tuple[bool, bool]:
     """(submit, hold): whether the words say to send the form ("..., then submit it", "sign me up with ...", "book
-    a table ...", "file a bug ...") and whether they say not to yet ("but don't send it", "hold off")."""
-    t = " " + (text or "").strip().rstrip(".!? ") + " "
+    a table ...", "file a bug ...") and whether they say not to yet ("but don't send it", "hold off"). labels: the
+    form's own, so "leave the company empty" is a field emptied, not a hold."""
+    t = " " + _without_cleared((text or "").strip().rstrip(".!? "), labels) + " "
     submit = hold = False
     for m in _action_re(verbs).finditer(t):
         if re.search(_HOLD, m.group(0), re.I) and not re.match(r"[\s,.;!:]*(?:(?:and|then|but|so|ok(?:ay)?|now|please|"

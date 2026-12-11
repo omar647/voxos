@@ -606,7 +606,7 @@ class ToolRegistry:
     def _t_fill_form(self, fields: str, app: str | None = None) -> str:
         """The user's words split over the form's own labels (executors/forms.py), one field each. On a web page
         only the page's fields count (not the address bar). Password fields are never filled."""
-        from voxos.executors.forms import match_fields
+        from voxos.executors.forms import cleared_fields, match_fields
         b = self.backend
         app = app or getattr(self, "_turn_app", None) or b.frontmost_app()
         if not app:
@@ -623,6 +623,8 @@ class ToolRegistry:
         buttons = [n.label for n in nodes if n.role == "button" and n.label and pages and
                    any((n.path or "").startswith(p + "/") for p in pages)]   # a web form's own buttons only
         values = match_fields(fields, [n.label for n in inputs], button_verbs(buttons))
+        for lab in cleared_fields(fields, [n.label for n in inputs]):
+            values.setdefault(lab, "")              # "leave the company empty"
         if not values:
             raise BackendError(f"fill_form: the words name none of the fields in {app} ("
                                + ", ".join(repr(n.label) for n in inputs[:8]) + ")")
@@ -632,7 +634,7 @@ class ToolRegistry:
                 b.set_value(app, n.path, values[n.label])
                 done.append(n.label)
         self._trees.pop(app.lower(), None)
-        empty = [n.label for n in inputs if n.label not in values]
+        empty = [n.label for n in inputs if not values.get(n.label)]
         return (f"filled {', '.join(done)} in {app}" + (f"; left empty: {', '.join(empty)}" if empty else ""))
 
     _TOGGLES = {"checkbox", "switch", "radio", "toggle"}

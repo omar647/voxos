@@ -222,24 +222,28 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
         labels = page_labels() or []
         if not labels:
             return None
-        from voxos.executors.forms import _label_re, button_verbs, match_fields, said_actions
+        from voxos.executors.forms import _label_re, button_verbs, cleared_fields, match_fields, said_actions
         verbs = button_verbs(page_buttons() if page_buttons is not None else [])
+        cleared = cleared_fields(t, labels)
+        if cleared:
+            # "actually leave the company empty and submit it": the hold-like "leave ... empty" names a field
+            rest = t
         got = match_fields(rest, labels, verbs)
-        if not got:
+        if not got and not cleared:
             return None
         # the words are about this form: a fill verb, a value only a form takes, or one of the form's own labels
         if not (re.search(r"\b(?:fill|put|enter|type|change|set|make|use|name|email|sign|submit|send|register|rsvp|"
                           r"guests?|card|message|i'm|i am|my|book|reserve|order|apply|join|subscribe|request|file)\b|"
                           r"@|\d", rest, re.I) or
-                any(re.search(_label_re(lab), rest, re.I) for lab in got)):
+                any(re.search(_label_re(lab), rest, re.I) for lab in got) or cleared):
             return None
-        submit, held = said_actions(t, verbs)
+        submit, held = said_actions(t, verbs, labels)
         if submit:
             # "message: when do you open, then send it": the words that send it aren't the message
             rest = re.sub(r"[\s,;]+(?:(?:and|then|now|ok(?:ay)?)[\s,]+)*(?:send|submit|post)\s+(?:it|that|the\s+form)"
                           r"(?:\s+(?:off|now|please))*[\s.!]*$", "", rest, flags=re.I) or rest
         steps = [Action("fill_form", {"fields": rest}, why=why)]
-        if submit and not hold and not held:
+        if submit and not held and (not hold or cleared):
             steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
         return steps
     else:
