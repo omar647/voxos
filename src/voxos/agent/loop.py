@@ -1243,6 +1243,13 @@ class Agent:
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
+                    missing = self._searched_and_missing(step, steps) if pname not in ("rules", "replay", "game") \
+                        else None
+                    if missing:
+                        # a search this turn found nothing by that name and the planner then guessed a path for it:
+                        # the file isn't there, so say so (asking again only guessed more paths, 3-6 model calls)
+                        done_summary, stuck = f"Sorry, I couldn't find {missing}: no file has that name.", True
+                        break
                     if pname not in ("rules", "replay", "game"):
                         tool_fails[action.tool] = tool_fails.get(action.tool, 0) + 1
                         if tool_fails[action.tool] >= _MAX_TOOL_FAILS:
@@ -2157,6 +2164,25 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    @staticmethod
+    def _searched_and_missing(step: StepResult, steps: list[StepResult]) -> str | None:
+        """The name of the file an open_file guessed after find_files found nothing by that name this turn
+        ("aws credentials": no file, then /Users/user/Downloads/aws credentials doesn't exist), else None."""
+        if step.action.tool != "open_file" or "does not exist" not in str(step.error or ""):
+            return None
+        name = os.path.basename(str((step.action.args or {}).get("path") or "").rstrip("/"))
+        want = set(re.findall(r"[a-z0-9]+", os.path.splitext(name)[0].lower()))
+        if not want:
+            return None
+        for s in steps:
+            if s.action.tool == "find_files" and s.ok and isinstance(s.output, str) and \
+                    s.output.startswith("no file or folder name contains"):
+                q = set(re.findall(r"[a-z0-9]+", os.path.splitext(str((s.action.args or {}).get("query") or ""))[0]
+                                   .lower()))
+                if q and q <= want | {"my", "the", "file", "folder"} and want <= q | {"file"}:
+                    return name
+        return None
 
     def _plan_ok(self, plan: Plan, steps: list | None = None) -> bool:
         """A plan from the LLM that clicks, types or runs things across several steps is read back and confirmed

@@ -116,3 +116,17 @@ def test_leave_a_field_empty_and_submit():
     agent.handle("actually leave the company empty and submit it")
     sub = b.snapshot()["forms"]["submitted"]
     assert len(sub) == 1 and sub[0]["values"]["Company"] == "" and sub[0]["values"]["Name"] == "Rae Kim"
+
+
+def test_a_guessed_path_after_an_empty_search_ends_the_turn():
+    from voxos.agent.testing import ScriptedPlanner
+    from voxos.core.types import Action
+    llm = ScriptedPlanner("ollama", plans=[[Action("find_files", {"query": "aws credentials"})]],
+                          replans=[[Action("open_file", {"path": "/Users/user/Downloads/aws credentials"})],
+                                   [Action("open_file", {"path": "/Users/user/Desktop/aws credentials"})]] * 2)
+    b = SimBackend({})
+    agent = Agent(router=ROUTER, planners={"rules": RulePlanner(folders=[]), "ollama": llm},
+                  registry=cli.make_registry(b, "normal", confirm=lambda *a, **k: True), mode="ollama",
+                  ask=lambda q: None, confirm=lambda *a, **k: True)
+    r = agent.handle("open my aws credentials")
+    assert len(llm.replan_calls) == 1 and "couldn't find aws credentials" in r.spoken_reply
