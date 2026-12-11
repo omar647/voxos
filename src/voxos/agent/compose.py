@@ -263,7 +263,8 @@ _PAGE_NAV = re.compile(r"(?:\b(?:(?:go|head|navigate|hop|jump)\s+(?:over\s+)?to|
                        r"(?:\s+(?:page|site|website|form))?", re.I)
 _PAGE_REST = re.compile(r"\b(?:fill|put|enter|type|sign|submit|send|register|rsvp|book|reserve|enroll|subscribe|join|"
                         r"apply|order|request|file|check\s*out|ticket|form|contact|my\s+name|i'm|i\s+am|name|email|"
-                        r"phone|address|message|subject|comments?|guests?|code|ship|buy|leave)\b|@|\d", re.I)
+                        r"phone|address|message|subject|comments?|guests?|code|ship|buy|leave|save|city|state|country|zip|postal|"
+                        r"street|company|surname|birthday)\b|@|\d", re.I)
 
 
 def page_and_rest(text: str) -> tuple[str, str] | None:

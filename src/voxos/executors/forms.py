@@ -32,7 +32,8 @@ import re
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d ().-]{6,}\d")
 _NUMBER_WORDS = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7",
-                 "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "a couple": "2"}
+                 "eight": "8", "nine": "9", "ten": "10", "eleven": "11", "twelve": "12", "a couple": "2",
+                 "half a dozen": "6", "a dozen": "12", "dozen": "12"}
 _NUM = r"(?:\d+|" + "|".join(sorted(_NUMBER_WORDS, key=len, reverse=True)) + r")"
 
 _VERB = re.compile(r"^\s*(?:(?:please|and|then|also|now|ok(?:ay)?|so)\s+)*(?:fill\s+(?:it\s+|this\s+|that\s+|the\s+form\s+)?"
@@ -240,6 +241,7 @@ def _mentions(t: str, labels: list[str], skip: list) -> list[tuple[int, int, str
             if _kind(lab) == "email" and not re.match(r"[\s,]*(?:(?:field|box)\s*)?(?:'s\s+|is\s+|as\s+|to\s+|:\s*|"
                                                       r"address\s+(?:is\s+)?|should\s+be\s+)?(?:the\s+|my\s+)?"
                                                       r"[\w.+-]+@", t[e:], re.I) and \
+                    not re.match(r"[\s,]*(?:is\s+|should\s+be\s+|:\s*)?(?:the\s+|just\s+)?same\b", t[e:], re.I) and \
                     not (_FIELD.match(t[e:]) and _INTO.search(before) and _EMAIL.search(before)):
                 continue                       # "please email me back" is in a message: Email takes an address
             found.append((s, e, lab))
@@ -343,7 +345,11 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     text = _without_cleared(text or "", labels)            # "leave the company empty": no value (cleared_fields)
     if any(_kind(x) == "email" for x in labels) and "@" not in (text or ""):
         from voxos.agent.mail import spoken_addresses
+        # "z e d at ash dot io": letters spelled one by one are the one word
+        text = re.sub(r"\b(?:[a-z]\s+){1,}[a-z](?=\s+at\s)", lambda m: m.group(0).replace(" ", ""), text or "",
+                      flags=re.I)
         text = spoken_addresses(text or "", always=True)     # "sam at hill dot com" for an Email field
+    text = said_as_labels(text or "", labels)               # "surname Lowe" for Last name, "my mobile is" for Phone
     t = " " + (text or "").strip().rstrip(".!? ") + " "
     t = _strip_actions(t, verbs)
     pre: dict[str, str] = {}
@@ -381,7 +387,14 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     out.update(pre)
     spans = [(s, e) for s, e, _ in found] + list(used) + list(vspans.values())
     _by_kind(t, labels, out, vspans, spans)
+    before = set(out)
+    _split_address(t, labels, out)                          # "12 Elm Street, Chicago, IL 60614" into its fields
+    for lab in set(out) - before:
+        i0 = t.find(out[lab])
+        if i0 >= 0:
+            spans.append((i0, i0 + len(out[lab])))
     _leftover(t, labels, out, spans)
+    _same_as(out, labels)                                   # "billing address same as above"
     return {k: v for k, v in out.items() if v}
 
 
@@ -586,3 +599,134 @@ def said_actions(text: str, verbs=(), labels=()) -> tuple[bool, bool]:
                                                               + "|".join(map(re.escape, verbs)) + r")\b", t, re.I)):
         submit = True
     return submit and not hold, hold
+
+
+# ---------------------------------------------------------------------- the user's word for a field, not its label
+# (what people say, what a label for it looks like): "surname Lowe" for Last name, "organization Fjord AB" for
+# Company, "my mobile is ..." for Telephone, "date of birth ..." for Birthday, "note window seat" for Special requests
+_SAID_FOR = (
+    (r"surname|family\s+name|last\s+name", lambda lab: _kind(lab) == "last"),
+    (r"given\s+name|forename|first\s+name", lambda lab: _kind(lab) == "first"),
+    (r"organi[sz]ation|employer|company|business|firm|workplace",
+     lambda lab: bool(re.search(r"\b(?:company|organi[sz]ation|employer|business|firm|workplace)\b", lab, re.I))),
+    (r"mobile(?:\s+number)?|cell(?:\s*phone)?(?:\s+number)?|phone\s+number|phone|telephone(?:\s+number)?",
+     lambda lab: _kind(lab) == "phone"),
+    (r"date\s+of\s+birth|birth\s*date|birthday|dob|d\.o\.b\.?",
+     lambda lab: bool(re.search(r"\b(?:birth|birthday|dob)\b", lab, re.I))),
+    (r"notes?|comments?|special\s+requests?|requests?|remarks?",
+     lambda lab: _kind(lab) == "long" or bool(re.search(r"\b(?:requests?|instructions|remarks|notes?)\b", lab, re.I))),
+    (r"(?:street\s+)?address|street", lambda lab: _kind(lab) == "address"),
+    (r"zip(?:\s*code)?|postal\s+code|post\s*code", lambda lab: _kind(lab) == "zip"),
+    (r"town|city", lambda lab: bool(re.search(r"\b(?:city|town|locality)\b", lab, re.I))),
+)
+
+
+def said_as_labels(text: str, labels: list[str]) -> str:
+    """The user's word for a field put as the field's own label, when the form has exactly one field of that kind
+    and its own label isn't said ("surname Lowe" -> "Last name Lowe" on a form with First name / Last name)."""
+    t = text or ""
+    for said, fits in _SAID_FOR:
+        labs = [lab for lab in labels if fits(lab)]
+        addr = [(m.start(), m.end()) for m in _ADDRESS.finditer(t)]
+        if len(labs) != 1 or any(not any(a <= m.start() < b for a, b in addr)
+                                 for m in re.finditer(_label_re(labs[0]), t, re.I)):
+            continue                # the label's own words are said ("Street" inside "12 Elm Street" isn't)
+        lab = labs[0]
+        # the word as a label: after the start, a comma, "and", "my", "the", "your"; before its value
+        rx = re.compile(rf"(?:(?<=^)|(?<=[,;:]\s)|(?<=\band\s)|(?<=\bmy\s)|(?<=\bthe\s)|(?<=\byour\s)|(?<=\bwith\s)|"
+                        rf"(?<=\bplus\s)|(?<=\balso\s)|(?<=^\s))(?:{said})\b(?=\s*(?:is\b|:|should\s+be\b|as\b)?\s*\S)",
+                        re.I)
+        t, n = rx.subn(lab, t, count=1)
+    return t
+
+
+# ------------------------------------------------------------------------------- "same as above", "the same"
+_SAME = re.compile(r"^(?:(?:it'?s|is|use|just)\s+)?(?:the\s+)?same(?:\s+(?:one|thing|address|as\s+(?:above|before|the\s+"
+                   r"(?P<as>[\w ]+?)|(?:the\s+)?(?:first|other|previous)\s+one)|as\s+(?:above|before|that)))?"
+                   r"(?:\s+(?:one|please))?$", re.I)
+
+
+def _same_as(out: dict[str, str], labels: list[str]) -> None:
+    """A value said as "same as above" / "the same" / "same as the shipping address": that field's value."""
+    order = [lab for lab in labels]
+    for lab in order:
+        v = out.get(lab)
+        m = _SAME.match((v or "").strip()) if v else None
+        if not m:
+            continue
+        src = None
+        if m.group("as"):
+            want = set(_words(m.group("as"))) - {"address", "one", "field"}
+            src = next((x for x in order if x != lab and x in out and want & set(_words(x))), None)
+        if src is None:
+            i = order.index(lab)
+            mine = set(_words(lab))
+            before = [x for x in order[:i] if x in out and not _SAME.match(out[x].strip())]
+            # "billing address same as above": the field above of the same kind (the shipping address), else the
+            # one just before
+            src = next((x for x in reversed(before) if _kind(x) == _kind(lab) and _kind(lab)), None) or \
+                next((x for x in reversed(before) if mine & set(_words(x)) - {"name", "the", "your"}), None) or \
+                (before[-1] if before else None)
+        if src is not None:
+            out[lab] = out[src]
+        else:
+            out.pop(lab, None)          # nothing to copy: left empty, so it is asked for
+
+
+# ---------------------------------------------------------------- an address said whole, the form in its parts
+_STATES = ("alabama al alaska ak arizona az arkansas ar california ca colorado co connecticut ct delaware de florida fl "
+           "georgia ga hawaii hi idaho id illinois il indiana in iowa ia kansas ks kentucky ky louisiana la maine me "
+           "maryland md massachusetts ma michigan mi minnesota mn mississippi ms missouri mo montana mt nebraska ne "
+           "nevada nv ohio oh oklahoma ok oregon or pennsylvania pa tennessee tn texas tx utah ut vermont vt virginia "
+           "va washington wa wisconsin wi wyoming wy").split()
+_TWO_WORD_STATES = ("new hampshire", "new jersey", "new mexico", "new york", "north carolina", "north dakota",
+                    "rhode island", "south carolina", "south dakota", "west virginia")
+_STATE_ABBR = {"nh", "nj", "nm", "ny", "nc", "nd", "ri", "sc", "sd", "wv", "dc"}
+
+
+def _state_at_end(words: list[str]) -> int:
+    """How many of the last words are a US state's name or abbreviation (0: none)."""
+    if len(words) >= 2 and " ".join(words[-2:]).lower() in _TWO_WORD_STATES:
+        return 2
+    if words and (words[-1].lower() in _STATES or words[-1].lower() in _STATE_ABBR):
+        return 1
+    return 0
+
+
+def _split_address(t: str, labels: list[str], out: dict[str, str]) -> None:
+    """'12 Elm Street, Chicago, IL 60614' on a form with Street / City / State / ZIP: each part in its field."""
+    city = next((x for x in labels if re.search(r"\b(?:city|town|locality)\b", x, re.I)), None)
+    state = next((x for x in labels if re.search(r"\b(?:state|province|region)\b", x, re.I)), None)
+    if not city and not state:
+        return
+    street = next((x for x in labels if _kind(x) == "address"), None)
+    m = _ADDRESS.search(t)
+    if not m:
+        return
+    tail = re.match(r"\s*,?\s*(?P<rest>[A-Za-z][A-Za-z .,'-]*?)\s*,?\s*(?P<zip>\d{5}(?:-\d{4})?)(?![\w-])", t[m.end():]) or \
+        re.match(r"\s*,\s*(?P<rest>[A-Za-z][A-Za-z .'-]*?(?:,\s*[A-Za-z][A-Za-z .'-]*?)?)(?P<zip>)(?=\s*(?:[;.]|\band\b|"
+                 r"\bthen\b|$))", t[m.end():])
+    if not tail or not tail.group("rest").strip():
+        return
+    rest = tail.group("rest").strip(" ,")
+    if re.search(r"\b(?:and|then|submit|send|save|sign|please)\b", rest, re.I):
+        rest = re.split(r"\s*\b(?:and|then|submit|send|save|sign|please)\b", rest, flags=re.I)[0].strip(" ,")
+    parts = [p.strip() for p in rest.split(",") if p.strip()]
+    c = s = None
+    if len(parts) >= 2:
+        c, s = parts[0], parts[1]
+    elif parts:
+        w = parts[0].split()
+        k = _state_at_end(w)
+        if k and len(w) > k:
+            c, s = " ".join(w[:-k]), " ".join(w[-k:])
+        elif k:
+            s = parts[0]
+        else:
+            c = parts[0]
+    if street and (street not in out or out[street].startswith(m.group(0).strip(" ,")) and
+                   len(out[street]) > len(m.group(0).strip(" ,"))):
+        out[street] = m.group(0).strip(" ,")
+    for lab, v in ((city, c), (state, s)):
+        if lab and v and lab not in out:
+            out[lab] = v
