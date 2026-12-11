@@ -312,7 +312,16 @@ def submit_steps(text: str, page_values, page_buttons=None) -> list[Action] | No
         return None
     values = page_values() or {}
     if not any(str(v or "").strip() for v in values.values()):
-        return None
+        # nothing filled in yet: only "sign me up" / "register" / the form's own button word is for this form (a bare
+        # "send it" may be about something else). The form then says what it needs, and that is asked for.
+        own = r"sign\s+(?:me\s+|us\s+)?up|register(?:\s+me)?|rsvp|subscribe(?:\s+me)?|join"
+        if not values or not re.search(r"\b(?:" + own + "|" + "|".join(map(re.escape, verbs or ["x^"])) + r")\b", t, re.I):
+            return None
+        buttons = list(page_buttons() if page_buttons is not None else [])
+        said = [b for b in buttons if re.search(r"\b" + re.escape(b.split()[0]) + r"\b", t, re.I)] if buttons else []
+        target = said[0] if len(said) == 1 else buttons[0] if len(buttons) == 1 else None
+        # Return with no field focused does nothing: the form's own button is pressed
+        return [Action("click_text", {"target": target}, why=t)] if target else None
     return [Action("press_keys", {"keys": "return"}, why=t)]
 
 

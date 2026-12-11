@@ -2601,6 +2601,19 @@ class Agent:
         bk = getattr(self.registry, "backend", None)
         moved = file_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
                                        getattr(bk, "path_exists", None)), self.context.last("file"))
+        from voxos.agent.fileops import Which
+        if isinstance(moved, Which):
+            # "delete the screenshot on my desktop" with two there: which one, by name, then only that one
+            if self.ask is None:
+                return None
+            names = option_names(moved.options)
+            answer = self._asked("Which one: " + ", ".join(names[:-1]) + " or " + names[-1] + "?",
+                                 "several files fit and the user didn't say which")
+            k = pick_option(str(answer or ""), moved.options) if answer and not _declines(answer) and \
+                not is_cancel_phrase(answer) else None
+            if k is None:
+                return [Action("done", {"summary": "Okay, I didn't delete anything."}, why=text.strip())]
+            return moved.build(moved.options[k])
         if moved is not None:
             return moved                # "delete old_invoice.pdf from my downloads", "rename todo.txt to ..."
         from voxos.agent.fileops import read_steps

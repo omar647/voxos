@@ -130,3 +130,23 @@ def test_a_guessed_path_after_an_empty_search_ends_the_turn():
                   ask=lambda q: None, confirm=lambda *a, **k: True)
     r = agent.handle("open my aws credentials")
     assert len(llm.replan_calls) == 1 and "couldn't find aws credentials" in r.spoken_reply
+
+
+def test_delete_one_of_two_screenshots_asks_which():
+    files = {"/Users/user/Desktop/Screenshot 1.png": "a", "/Users/user/Desktop/Screenshot 2.png": "b"}
+    agent, b = _agent({"files": dict(files)}, ["the second one"])
+    agent.handle("delete the screenshot on my desktop")
+    left = b.snapshot()["files"]
+    assert "/Users/user/Desktop/Screenshot 1.png" in left and "/Users/user/Desktop/Screenshot 2.png" not in left
+    agent, b = _agent({"files": dict(files)})
+    r = agent.handle("delete the screenshot on my desktop")
+    assert all(p in b.snapshot()["files"] for p in files) and "didn't delete" in r.spoken_reply
+
+
+def test_sign_me_up_on_an_empty_form_asks_for_each_field():
+    agent, b = _agent({"web_forms": {"example.com/signup": {"fields": ["Name", "Email"], "submit": "Sign Up"}}},
+                      ["Nora Bly", "nora@bly.net"])
+    agent.handle("sign me up on example.com/signup")
+    sub = b.snapshot()["forms"]["submitted"]
+    assert len(sub) == 1 and sub[0]["values"] == {"Name": "Nora Bly", "Email": "nora@bly.net"}
+    assert len(b.snapshot()["asked"]) == 2

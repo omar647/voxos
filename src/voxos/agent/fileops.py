@@ -114,6 +114,15 @@ _DELETE_DIR = re.compile(r"^(?:delete|remove|nuke|trash|erase|get\s+rid\s+of|rm\
                          r"(?P<f>[\w .~-]+?)\s+(?:folder|directory|project|repo)$", re.I)
 
 
+class Which(list):
+    """No steps yet: several files fit what was said ("delete the screenshot" with two there). The agent asks which
+    one (options), then runs build(path) for the one picked."""
+
+    def __init__(self, options: list[str], build):
+        super().__init__()
+        self.options, self.build = list(options), build
+
+
 def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
     d = _DELETE_DIR.match(t)
     if d:
@@ -143,8 +152,11 @@ def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
             return None
         query, ext = kinds[0]
         paths = [p for p in fs.files_in(folder, query) if not ext or p.lower().endswith(ext)]
+        if not many and 2 <= len(paths) <= 5:
+            # "the installer dmg" with two dmgs there: the agent asks which one (never picks one to delete)
+            return Which(paths, lambda p: [Action("run_shell", {"command": "rm " + _q(p), "cwd": folder}, why=why)])
         if not many and len(paths) != 1:
-            return None              # "the installer dmg" with two dmgs there: the agent asks
+            return None
     if not paths:
         return None
     return [Action("run_shell", {"command": "rm " + " ".join(_q(p) for p in paths), "cwd": folder}, why=why)]
