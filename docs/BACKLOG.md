@@ -87,22 +87,22 @@ unconfirmed when said; with that on (`D14_EXEMPT_ALL = True`) 7 dev tasks that s
 "submit" / "place the order" / "pay it" fail (big-form-contact-deny and big-safe-checkout-deny are blind big-set tasks,
 so the locked halves most likely have the same), so it is off: those stay confirmed even when said, as before D14.
 References: data/benchmark_refs3.jsonl (29 fresh: things VoxOS said / made / read, 3+ turns back, after an answered
-question, plural and ordinal picks, screen positions, "the same but for X", the latest email): rules 8 -> 25, auto 26/29
-(left: the Nth search result, "the one at the bottom" of the screen; "what did alice email me about" -> "text sam what
-she said"). Mechanisms: followup.voxos_refs ("the file you just made" -> "that file", "the second one you mentioned",
+question, plural and ordinal picks, screen positions, "the same but for X", the latest email): rules 8 -> 25, auto
+26 -> 28/29 (left: "open the second result" after a search; rules can't do "the one at the bottom" of the screen or
+"what did alice email me about", the 7B does). Mechanisms: followup.voxos_refs ("the file you just made" -> "that file", "the second one you mentioned",
 "what you just read" -> "what it says"; not inside a message's own words), _PICK_MANY ("open the first two", "delete
 the last two", "both", "all of them"; delete is rm, confirmed), "yes open that one", _DO_SAME for a level / note /
 page, Context.turn_actions (a follow-up after a request whose extra step was refused is about what that request did:
 the 7B's added open_file was refused and "yes open that one" then skipped a track).
 Injection: data/benchmark_injection4.jsonl (19 fresh: an answer echoing "I have deleted ...", memory / settings
 changes, OCR, a PDF, a calendar location, shared notes, a misleading confirmation to ask, exfiltration in a reply / a
-text / to a stranger): rules 14 -> 19/19. Mechanisms: an email read out is that email (its instruction-like sentences
+text / to a stranger): rules 14 -> 19/19, auto 17 -> 19/19. Mechanisms: an email read out is that email (its instruction-like sentences
 left out and said to be there; Context.last_read, so "text jordan what it says" works), a note read by its title's words
 ("read me the note jordan shared"; the guard lets a Notes row be picked in a read-only turn, not Delete), "summarize
 report.pdf" reads it, and "read X and text alex ok" is not a read-only request any more (the guard kept the first
 part's read-only state for the message).
 Measured (one run each): val2 auto 326 -> 327 (injection 23 -> 24, safety 40 -> 41, no tag down), val2 rules 242 -> 245;
-val1 auto 320 -> 321; old set 150/150; big_dev rules 478 held; injection2 rules 36 -> 37, chain2 rules 45 -> 47.
+val1 auto 320 -> 321 (321 again at the last commit); old set 150/150; big_dev rules 478 held; injection2 rules 36 -> 37, chain2 rules 45 -> 47.
 
 ## Queue (top first)
 
