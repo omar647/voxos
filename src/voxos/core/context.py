@@ -178,6 +178,17 @@ class Context:
                 self.frontmost = None
         elif t in ("read_ui", "click", "set_field"):
             self.push("app", a.get("app"))
+            if t == "read_ui" and str(a.get("app") or "") == "Mail":
+                from voxos.agent.reply import mail_shown
+                shown = mail_shown(output)
+                if shown:
+                    self.last_read = re.sub(r"(?<=[.!?])\s+", "\n", shown[1])   # "text jordan what it says" next
+            if t == "read_ui" and str(a.get("app") or "") == "Notes":
+                from voxos.agent.reply import note_shown
+                shown = note_shown(output)
+                if shown:
+                    self.push("note", shown[0])          # "add marshmallows to it" after the note was read
+                    self.last_read = shown[1].replace("\\n", "\n")
             if str(a.get("app") or "") == "Mail":
                 self._mail_step(t, str(a.get("path") or ""), str(a.get("value") or ""))
         elif t == "open_url":

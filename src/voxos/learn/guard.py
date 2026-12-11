@@ -57,6 +57,12 @@ def _strings(v) -> list[str]:
 
 def _reads_only(action: Action) -> bool:
     """A shell command the safety policy rates SAFE (whoami, ls, git status ...): it reads and changes nothing."""
+    if action.tool == "click" and str((action.args or {}).get("app") or "") == "Notes":
+        # a note picked in Notes' list to read it ("read me my camping note"): selecting it changes nothing
+        label = str((action.args or {}).get("path") or "")
+        from voxos.executors.safety import DANGEROUS_LABELS
+        return bool(label) and not re.fullmatch(r"[\d/]+", label) and not DANGEROUS_LABELS.search(label) and \
+            not re.search(r"\b(?:new|delete|share|lock|move)\b", label, re.I)
     cmd = str((action.args or {}).get("command") or "").strip()
     if action.tool != "run_shell" or not cmd:
         return False

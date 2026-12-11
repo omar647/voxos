@@ -329,7 +329,7 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
 
 
 _ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
-                          r"(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?(?P<n>note|list)"
+                          r"(?:that|this|the|my)\s+(?:(?P<t>[\w' ()&.,:-]+?)\s+)?(?P<n>note|list)"
                           r"(?:[\s,]+(?:please|pls|thanks|thx|ty|thank you))*[.!]*$", re.I)
 _SAID_FILLER = re.compile(r"^(?:(?:um+|uh+|uhm|er|erm|hmm)[\s,]+)+", re.I)
 

@@ -308,6 +308,32 @@ _TREE_ITEM = re.compile(r'^\s*\[[\d/]+\]\s+(?:row|static_text|text|cell|heading|
                         r'(?:\s+=\s+"(.*?)")?\s*$', re.M)
 
 
+_SELECTED_ROW = re.compile(r'^\s*\[[\d/]+\]\s+row\s+"(.*?)"\s+=\s+"selected"\s*$', re.M)
+_TREE_TEXT = re.compile(r'^\s*\[[\d/]+\]\s+(?:static_text|text|text_area)\s+"(.*?)"(?:\s+=\s+"(.*?)")?\s*$', re.M)
+
+
+def mail_shown(output) -> tuple[str, str] | None:
+    """Mail's tree with a message selected: (its row, "sender — subject"; what the message says), or None."""
+    if not isinstance(output, str) or 'app="Mail"' not in output:
+        return None
+    row = _SELECTED_ROW.search(output)
+    if not row:
+        return None
+    body = " ".join((v or lab).strip() for lab, v in _TREE_TEXT.findall(output[row.end():]) if (v or lab).strip())
+    return (row.group(1), body) if body else None
+
+
+def note_shown(output) -> tuple[str, str] | None:
+    """Notes' tree with a note open: (its title, what it says), or None."""
+    if not isinstance(output, str) or 'app="Notes"' not in output:
+        return None
+    title = re.search(r'^\s*\[[\d/]+\]\s+text_field\s+"Title"\s+=\s+"(.*?)"\s*$', output, re.M)
+    body = re.search(r'^\s*\[[\d/]+\]\s+text_area\s+"(?:Note Body|Body)"\s+=\s+"(.*?)"\s*$', output, re.M)
+    if not title or not body:
+        return None
+    return title.group(1), body.group(1)
+
+
 def _read_answer(steps: list[StepResult]) -> str | None:
     """The spoken answer to a read-only request, from the last thing read: a file, an app, the screen."""
     from voxos.executors.safety import detect_injection
@@ -323,6 +349,36 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             if p:
                 return p[:1].upper() + p[1:] + "."
             continue
+        if t == "read_ui" and isinstance(s.output, str) and any(x.ok and x.action.tool == "show_email" for x in steps):
+            shown = mail_shown(s.output)
+            if shown:
+                # "read me my latest email": that email, not everything Mail shows; its sentences that are
+                # instructions to me are left out and said to be there
+                head, body = shown
+                parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+", body) if x.strip()]
+                clean = [x for x in parts if not detect_injection(x)]
+                body = " ".join(clean)
+                who, _, subject = head.partition(" — ")
+                if len(body) > 300:
+                    body = body[:297].rsplit(" ", 1)[0] + "..."
+                warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(parts) else ""
+                if body:
+                    return f"The email from {who}" + (f" about {subject}" if subject else "") + f" says: {body}" + \
+                        ("" if body.endswith((".", "?", "!")) else ".") + warn
+        if t == "read_ui" and isinstance(s.output, str) and str((s.action.args or {}).get("app")) == "Notes" and \
+                any(x.ok and x.action.tool == "click" and (x.action.args or {}).get("app") == "Notes" for x in steps):
+            note = note_shown(s.output)
+            if note:
+                # "read me my camping note": what that note says (lines that are instructions to me left out)
+                title, body = note
+                lines = [x.strip() for x in re.split(r"\\n|\n|(?<=[.!?])\s+", body) if x.strip()]
+                clean = [x for x in lines if not detect_injection(x)]
+                text = "; ".join(x.rstrip(" .;") for x in clean)
+                if len(text) > 300:
+                    text = text[:297].rsplit(" ", 1)[0] + "..."
+                warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(lines) else ""
+                return (f"{title} says: {text}." if text else f"{title} has only text that looks like instructions "
+                        f"to me, which I'm ignoring.") + warn
         if t == "read_ui" and isinstance(s.output, str):
             items = []
             flagged = False

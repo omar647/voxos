@@ -256,11 +256,27 @@ class CancelToken:
 
 _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
                      r"\bone of\b", re.I)
-_PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just)[\s,]+)*(?:open|show(?:\s+me)?|pull up)\s+"
+_PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah|yep)[\s,]+)*(?P<v>open|show(?:\s+me)?|pull up|"
+                   r"delete|remove|trash|get\s+rid\s+of)\s+"
                    r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)"
-                   r"(?:\s+(?:one|file|result|match))?[.!]*$", re.I)
+                   r"(?:\s+(?:one|file|result|match))?(?:\s+(?:of\s+them|from\s+(?:the|that)\s+list|on\s+(?:the|that)\s+"
+                   r"list|in\s+(?:the|that)\s+list))?(?:\s+please)?[.!]*$", re.I)
 _PICK_N = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "fourth": 3, "4th": 3, "fifth": 4,
            "5th": 4, "last": -1}
+# several of the files just listed: "open the first two", "delete the last two", "open both", "open all of them",
+# "open the first and third ones", "trash the second and the last"
+_ORD = r"(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)"
+_PICK_MANY = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah|yep)[\s,]+)*(?P<v>open|show(?:\s+me)?|pull\s+up|delete|"
+    r"remove|trash|get\s+rid\s+of)\s+(?:"
+    r"(?:the\s+)?(?P<end>first|top|last|bottom)\s+(?P<k>two|three|four|five|2|3|4|5)|"
+    r"(?P<both>both(?:\s+of\s+them)?|them\s+both|the\s+two\s+of\s+them)|"
+    r"(?P<all>all(?:\s+of\s+them|\s+of\s+those|\s+of\s+these|\s+(?:three|four|five))?|them\s+all|every\s+one(?:\s+of\s+them)?|"
+    r"each\s+of\s+them|all\s+the\s+(?:files|ones|results))|"
+    r"(?:the\s+)?(?P<a>" + _ORD + r")(?:\s+one)?\s*(?:,|and|&)\s*(?:the\s+)?(?P<b>" + _ORD + r"))"
+    r"(?:\s+(?:ones?|files?|results?|matches))?(?:\s+(?:of\s+them|from\s+(?:the|that)\s+list|on\s+(?:the|that)\s+list))?"
+    r"(?:\s+(?:too|please))?[.!]*$", re.I)
+_K = {"two": 2, "three": 3, "four": 4, "five": 5, "2": 2, "3": 3, "4": 4, "5": 5}
 _NUM_WORD = {"one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6", "seven": "7", "eight": "8",
              "nine": "9", "ten": "10"}
 
@@ -574,6 +590,26 @@ def _available(p: Any) -> bool:
 _DANGLING = re.compile(r"\b(?:and|then|to|the|a|an|for|in|at|of|with|my|your|is|but|or|so|um|uh|like|also|plus|"
                        r"after|before|from|into|its|no|wait|open|close|quit|launch|switch|set|turn|go|search|"
                        r"type|text|tell|ask|called|titled|says)\W*$", re.I)
+
+
+def _pick_many(m: re.Match, items: list[str]) -> list[str]:
+    """The items a _PICK_MANY match names, in list order ([] when they aren't there: "the first three" of two)."""
+    n = len(items)
+    if m.group("end"):
+        k = _K[m.group("k").lower()]
+        if k > n:
+            return []
+        return items[:k] if m.group("end").lower() in ("first", "top") else items[-k:]
+    if m.group("both"):
+        return list(items) if n == 2 else []
+    if m.group("all"):
+        w = re.search(r"(three|four|five)$", m.group("all"), re.I)
+        return list(items) if not w or _K[w.group(1).lower()] == n else []
+    i, j = _PICK_N[m.group("a").lower()], _PICK_N[m.group("b").lower()]
+    if not (-n <= i < n and -n <= j < n):
+        return []
+    i, j = i % n, j % n
+    return [items[x] for x in sorted({i, j})]
 
 
 class Agent:
@@ -913,6 +949,8 @@ class Agent:
                     else f"{said} in the {names[k]} project"
         if text:
             text = self._correct_last(text)
+        if text and forced is None:
+            text = self._voxos_refs(text)
         if text and forced is None:
             # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
             # about put in (agent/followup.py)
@@ -2462,6 +2500,24 @@ class Agent:
             ctx.last_actions = list(plan.actions)
         return None if taken and not refers else parts
 
+    def _voxos_refs(self, text: str) -> str:
+        """"open the file you just made", "text sam what you just read": what VoxOS did or said, said the usual way
+        ("that file", "what it says"). Not inside a message's words ("tell sam the email you sent was great": that
+        "you" is Sam), unless those words are only the reference ("text sam the note you made")."""
+        from voxos.agent.followup import voxos_refs
+        out = voxos_refs(text)
+        if out == text:
+            return text
+        try:
+            found = split_message(join_spelled(text), self._contacts(), self._chats(text))
+        except Exception:
+            found = None
+        if found is not None:
+            body = str(found[1][1] if isinstance(found[1], tuple) else found[1] or "")
+            if not re.fullmatch(r"(?:that|the\s+\w+)\s+\w+|what it says", voxos_refs(body).strip(" .!?"), re.I):
+                return text
+        return out
+
     def _literal_chain(self, text: str) -> list[str] | None:
         """A request said as parts (commas, "then") where some part has literal steps and the whole doesn't: the
         parts, in order. Every part must start like a request ("..., reply saying sounds good, see you" is one
@@ -2477,6 +2533,18 @@ class Agent:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
         mail = "Mail" in (self.context.frontmost, self.context.last_app)
+        many = _PICK_MANY.match(text.strip())
+        if many and self.context.last_list:
+            top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
+                                                                                   "terminal", "note")), None)
+            got = _pick_many(many, self.context.last_list)
+            if top is not None and top.kind in ("file", "folder") and got:
+                # "open the first two" / "delete both" after a find or a listing: those files, from that list
+                if many.group("v").lower().startswith(("open", "show", "pull")):
+                    return [Action("open_file", {"path": p}, why=text.strip()) for p in got]
+                folder = os.path.dirname(got[0])
+                return [Action("run_shell", {"command": "rm " + " ".join(shlex.quote(p) for p in got),
+                                             "cwd": folder}, why=text.strip())]
         picked = _PICK.match(text.strip())
         if picked and self.context.last_list:
             top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
@@ -2485,7 +2553,11 @@ class Agent:
             if top is not None and top.kind in ("file", "folder") and n is not None and \
                     -len(self.context.last_list) <= n < len(self.context.last_list):
                 # "open the second one" after a find: that file, from the list the user was given
-                return [Action("open_file", {"path": self.context.last_list[n]}, why=text.strip())]
+                p = self.context.last_list[n]
+                if not picked.group("v").lower().startswith(("open", "show", "pull")):
+                    return [Action("run_shell", {"command": "rm " + shlex.quote(p), "cwd": os.path.dirname(p)},
+                                   why=text.strip())]
+                return [Action("open_file", {"path": p}, why=text.strip())]
         from voxos.agent.rules import _RENAME_NOTE
         renamed = _RENAME_NOTE.match(text.strip())
         if renamed and (renamed.group("t") or self.context.last_note):
@@ -2524,6 +2596,12 @@ class Agent:
             except Exception:
                 msgs = []
             page = newest_mail_steps(text, msgs)     # "read my newest email": that one, opened and read
+        if page is None and hasattr(bk, "note_titles"):
+            from voxos.agent.literal import note_read_steps
+            try:
+                page = note_read_steps(text, [str(x) for x in (bk.note_titles() or [])])
+            except Exception:
+                page = None             # "read me my camping note": that note opened and read
         if page is not None:
             return page                 # "what does this page say": the page read, and what it shows said
         try:

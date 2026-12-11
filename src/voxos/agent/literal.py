@@ -279,6 +279,37 @@ def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
             Action("read_ui", {"app": "Mail"}, why=why)]
 
 
+# "read me my camping note", "what does the shopping note say", "what's in my work note", "read me the note jordan
+# shared", "read the note called ideas": that note opened in Notes and read (one note whose title has the words)
+_NOTE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read)(?:\s+me)?|what(?:'s|\s+is)\s+in|"
+                        r"what\s+does|tell\s+me\s+what(?:'s|\s+is)\s+in)\s+(?:my|the)\s+(?:(?P<a>[\w' -]+?)\s+note|"
+                        r"note\s+(?:called\s+|named\s+|titled\s+|(?:that\s+)?)?(?P<b>[\w' -]+?))"
+                        r"(?:\s+say)?(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
+_NOTE_SKIP = {"my", "the", "a", "an", "that", "this", "me", "to", "out", "loud", "new", "latest", "last", "called",
+              "named", "titled", "by", "from", "of", "with", "say", "says"}
+
+
+def _stem(w: str) -> str:
+    w = w.lower()
+    return w[:-1] if len(w) > 3 and w.endswith("s") else w
+
+
+def note_read_steps(text: str, titles: list[str] | None) -> list[Action] | None:
+    m = _NOTE_READ.match((text or "").strip())
+    if not m or not titles:
+        return None
+    words = {_stem(w) for w in re.findall(r"[a-z0-9']+", (m.group("a") or m.group("b") or "").lower())} - \
+        {_stem(w) for w in _NOTE_SKIP}
+    if not words:
+        return None
+    hits = [t for t in titles if words <= {_stem(w) for w in re.findall(r"[a-z0-9']+", t.lower())}]
+    if len(hits) != 1:
+        return None                         # none, or several: not this path (the agent asks which elsewhere)
+    why = text.strip()
+    return [Action("open_app", {"name": "Notes"}, why=why), Action("click", {"app": "Notes", "path": hits[0]}, why=why),
+            Action("read_ui", {"app": "Notes"}, why=why)]
+
+
 def page_read_steps(text: str, browser: str | None) -> list[Action] | None:
     if browser and _PAGE_READ.match((text or "").strip()):
         return [Action("read_ui", {"app": browser}, why=text.strip())]

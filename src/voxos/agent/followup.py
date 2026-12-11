@@ -20,7 +20,7 @@ from voxos.nlu.normalize import looks_like_request
 
 # "ok", "now", "and", "so" before a request: talk, not part of it ("ok now rename it to reading list")
 _LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|and|also|so|then|alright|all\s+right|great|cool|perfect|nice|right|oh|um+|"
-                   r"uh+|well|next|plus)\b[\s,]*)+", re.I)
+                   r"uh+|well|next|plus|yes|yeah|yep|yup|sure)\b[\s,]*)+", re.I)
 _ADD_VERB = (r"(?:add|put|throw|write|stick|jot(?:\s+down)?|include|append|toss|pop|type|drop|list|stick|note"
              r"(?:\s+down)?|chuck|slap)")
 # "in there", "to it", "on that list", "into this note"
@@ -51,7 +51,7 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
                         + _BROWSER + r"(?:\s+(?:too|instead|as\s+well))?$", re.I)
 
 
-_DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
+_DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
                       r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
                       r"(?P<p2>for|to|with|in)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
 _OPEN_LINK = re.compile(r"^(?:open|pull\s+up|load|show)\s+(?:it|that|the\s+link|that\s+link|the\s+page|that\s+page)"
@@ -78,10 +78,12 @@ _SEND_PAGE = re.compile(r"^(?:text|send|message|txt)\s+(?:(?P<to1>" + _WHO + r")
 _SEND_IT = re.compile(r"^(?:text|send|message|txt)\s+(?:it|that|this|the\s+note|that\s+note)\s+to\s+(?P<to>[a-z][\w' -]*?)"
                       r"(?:\s+(?:too|as\s+well))?$", re.I)
 # "text what it says to sam", "send sam what it said" after a file was read
-_SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w' -]*?)\s+)?what\s+(?:it|that|the\s+file)\s+"
-                        r"(?:says|said)(?:\s+to\s+(?P<to2>[a-z][\w' -]*?))?$", re.I)
+_SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w' -]*?)\s+)?what\s+(?:it|that|the\s+file|"
+                        r"(?P<who>the\s+email|the\s+message|she|he|they))\s+(?:says|said|wrote|asked|wants)"
+                        r"(?:\s+to\s+(?P<to2>[a-z][\w' -]*?))?$", re.I)
 # "then delete it", "open it", "trash that file" after a file was made, found or read
-_FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|that\s+file|the\s+file|this\s+file)$", re.I)
+_FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|that\s+file|the\s+file|this\s+file|"
+                      r"that\s+one|this\s+one|the\s+one)(?:\s+(?:up|please|for\s+me))?$", re.I)
 # "send the same email to nina@example.com", "forward that to bob@x.com" after an email was sent
 _SAME_EMAIL = re.compile(r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|message))?|that(?:\s+email)?|"
                          r"it|this(?:\s+email)?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s+(?:too|as\s+well))?$", re.I)
@@ -103,11 +105,44 @@ _BOTH = re.compile(r"^(?P<v>quit|close|kill|exit)\s+(?:them(?:\s+both|\s+all)?|b
 # "make a note called x with what i searched for", "save that link in a note called reading"
 _NOTE_OF = re.compile(r"^(?:make|create|start|write)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<t>.+?)\s+"
                       r"(?:with|of|saying|that\s+says)\s+(?:what\s+i\s+(?:searched\s+for|looked\s+up|searched)|"
-                      r"(?P<page>(?:that|this|the)\s+(?:link|page|url|address)))$|"
+                      r"(?P<page>(?:that|this|the)\s+(?:link|page|url|address))|"
+                      r"(?P<read>what\s+(?:it|that|the\s+file)\s+(?:says|said)))$|"
                       r"^(?:save|put|add|keep|jot\s+down|write\s+down)\s+(?P<page2>(?:that|this|the)\s+(?:link|page|url|address)|"
                       r"what\s+i\s+(?:searched\s+for|looked\s+up))\s+(?:in|into|to|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
                       r"(?:called|named|titled)\s+(?P<t2>.+)$", re.I)
 _URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
+
+
+# "the file you just made", "the note you created", "the one you just read", "the second one you mentioned": something
+# VoxOS did or said, referred to by that; said the usual way ("that file", "the second one") for what follows
+_YOU_DID = (r"(?:that\s+|which\s+)?(?:you|u|vox(?:os)?)\s+(?:just\s+|already\s+|have\s+|had\s+|did\s+|were\s+)?"
+            r"(?:made|make|created|create|wrote|write|written|saved|save|read(?:\s+out)?(?:\s+(?:to\s+)?me)?|opened|open|"
+            r"found|find|took|take|taken|mentioned|mention|listed|list|named|name|showed(?:\s+me)?|shown(?:\s+me)?|"
+            r"said|told\s+me(?:\s+about)?|pulled\s+up|brought\s+up|gave\s+me|came\s+up\s+with|started|renamed|"
+            r"sent|texted|emailed|added|put)"
+            r"(?:\s+(?:it|that))?(?:\s+(?:earlier|before|a\s+(?:minute|moment|second)\s+ago|just\s+now))?")
+_YOU_THING = re.compile(r"\b(?:the|that|this)\s+(?P<n>(?:first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|"
+                        r"other)\s+)?(?P<k>file|note|page|tab|link|site|website|email|e-mail|message|text|screenshot|"
+                        r"picture|image|folder|document|doc|one|thing|search|result|list|terminal|window)s?\s+"
+                        + _YOU_DID + r"\b", re.I)
+_YOU_SAID = re.compile(r"\bwhat\s+(?:you|u)\s+(?:just\s+)?(?:said|read(?:\s+out)?(?:\s+(?:to\s+)?me)?|told\s+me|"
+                       r"found|came\s+up\s+with)(?:\s+(?:earlier|before|just\s+now))?\b", re.I)
+
+
+def voxos_refs(text: str) -> str:
+    """References to what VoxOS made, read, found or said, put the way the rest reads them: "open the file you just
+    made" -> "open that file", "open the second one you mentioned" -> "open the second one", "text sam what you
+    just read" -> "text sam what it says"."""
+    t = text or ""
+
+    def one(m: re.Match) -> str:
+        n, k = m.group("n"), m.group("k").lower()
+        if n:
+            return f"the {n.strip().lower()} {k}"
+        return f"that {k}"
+    t = _YOU_THING.sub(one, t)
+    t = _YOU_SAID.sub("what it says", t)
+    return t
 
 
 def strip_lead(text: str) -> str:
@@ -125,6 +160,8 @@ def _main(actions) -> object | None:
 def _recent_note(ctx) -> str | None:
     """The note the conversation is on: the one the last request made, added to or renamed."""
     a = _main(getattr(ctx, "last_actions", None))
+    if a is not None and a.tool == "click" and (a.args or {}).get("app") == "Notes" and getattr(ctx, "last_note", None):
+        return ctx.last_note                # the note just opened and read ("read my camping note", "add x to it")
     if a is None or a.tool not in ("create_note", "add_to_note", "rename_note"):
         return None
     return str((a.args or {}).get("new_title") or (a.args or {}).get("title") or "") or None
@@ -144,7 +181,7 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     raw = (text or "").strip().rstrip(".!")
     if not raw or ctx is None:
         return None
-    t = strip_lead(raw)
+    t = voxos_refs(strip_lead(raw))
     if not t:
         return None
     note = _recent_note(ctx)
@@ -223,6 +260,21 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
             return f"send the same to {who}"
         if last.tool in ("run_shell", "new_terminal") and g.get("command") and prep in ("in", "for"):
             return f"run {g['command']} in the {re.sub(r'^(?:the|my)\s+', '', who, flags=re.I)} folder"
+        what = re.sub(r"^(?:the|my)\s+", "", who, flags=re.I).lower()
+        level = _level_set(last)
+        if level is not None and prep in ("for", "with", "to"):
+            # "set the volume to 30", "same for brightness": that level, for the other one
+            if re.fullmatch(r"(?:screen\s+)?brightness|the\s+screen|screen|display", what) and last.tool == "set_volume":
+                return f"set the brightness to {level}"
+            if re.fullmatch(r"volume|sound", what) and last.tool != "set_volume":
+                return f"set the volume to {level}"
+        if last.tool == "create_note" and g.get("body") and prep in ("for", "with"):
+            # "make a note called monday with call the bank", "the same but for tuesday": that note, named so
+            title = re.sub(r"^(?:a\s+note\s+)?(?:called|named|titled)\s+", "", who, flags=re.I)
+            return f"create a note called {title} with the body {' '.join(str(g['body']).split())}"
+        if last.tool == "open_url" and prep == "for" and _URL_IN.fullmatch(who.strip()):
+            tab = " in a new tab" if str(g.get("tab") or "").lower() != "current" else ""
+            return f"open {who.strip()}{tab}"
     m = _OPEN_LINK.match(t)
     if m and last is not None:
         # "text jordan the link github.com/voxos and open it for me too": the address that request carried
@@ -280,6 +332,12 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         page = m.group("page") or (m.group("page2") if m.group("page2") and not m.group("page2").lower().startswith("what")
                                    else None)
         body = _bare(url) if page else (ctx.last("query") if hasattr(ctx, "last") else None)
+        if m.group("read"):
+            # "make a note called plan with what you just read": the words read out last (not instructions in them)
+            from voxos.executors.safety import detect_injection
+            read = getattr(ctx, "last_read", None) or ""
+            lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
+            body = "; ".join(lines) if lines and len(" ".join(lines)) <= 300 else None
         if title and body:
             return f"create a note called {title} with the body {body}"
     m = _SEND_IT.match(t)
@@ -288,7 +346,8 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         return f"text {m.group('to').strip()} {' '.join(body.split())}"
     m = _SEND_READ.match(t)
     read = getattr(ctx, "last_read", None)
-    if m and read and (m.group("to1") or m.group("to2")) and last is not None and last.tool == "run_shell":
+    if m and read and (m.group("to1") or m.group("to2")) and last is not None and \
+            (last.tool == "run_shell" and not m.group("who") or last.tool == "show_email"):
         from voxos.executors.safety import detect_injection
         lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
         if lines and len(" ".join(lines)) <= 300:
@@ -340,6 +399,19 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         v = m.group("v").lower()
         v = "quit" if v in ("kill", "exit") else v
         return f"{v} {', '.join(opened[:-1])} and {opened[-1]}"
+    return None
+
+
+def _level_set(a) -> int | None:
+    """The level a set_volume / brightness step set (None for a step up or down)."""
+    g = a.args or {}
+    if a.tool == "set_volume" and g.get("level") is not None:
+        return int(g["level"])
+    if a.tool == "set_field" and str(g.get("path", "")).lower() == "brightness":
+        try:
+            return int(float(g.get("value")))
+        except (TypeError, ValueError):
+            return None
     return None
 
 
