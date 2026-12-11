@@ -78,13 +78,13 @@ CORPUS = [
     ("text Will that he's late", ("Will", "You're late")),
     ("tell Will he's late", ("Will", "You're late")),
     ("text Rose saying I love her", ("Rose", "I love her")),
-    ("tell Rose I love her", ("Rose", "I love you")),                        # reported speech: the recipient is "you" (D7)
-    ("tell John I'll call him later", ("John", "I'll call you later")),
-    ("tell Sara I have her keys", ("Sara", "I have your keys")),
-    ("tell Sara I saw him at the gym", ("Sara", "I saw you at the gym")),
-    ("tell John I saw her", ("John", "I saw you")),
+    ("tell Rose I love her", ("Rose", "I love her")),                       # no gender recorded: as said (D7)
+    ("tell John I'll call him later", ("John", "I'll call him later")),
+    ("tell Sara I have her keys", ("Sara", "I have her keys")),
+    ("tell Sara I saw him at the gym", ("Sara", "I saw him at the gym")),
+    ("tell John I saw her", ("John", "I saw her")),
     ("text Arsalan I miss him", ("Arsalan", "I miss him")),
-    ("tell Will we met her yesterday", ("Will", "We met you yesterday")),
+    ("tell Will we met her yesterday", ("Will", "We met her yesterday")),
     ("tell Mark he left his keys", ("Mark", "You left your keys")),        # about the recipient: "his" is theirs
     ("tell Mark that he left his keys at my place", ("Mark", "You left your keys at my place")),
     ("ask Will if he left his jacket here", ("Will", "Did you leave your jacket here?")),

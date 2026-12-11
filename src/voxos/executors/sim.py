@@ -8,7 +8,7 @@ Construction and snapshot shape are a contract with the benchmark (docs/ARCHITEC
 
     SimBackend(setup)   setup keys (all optional): installed, running, frontmost, volume, files, notes,
                         mail_drafts, cwd, app_text, screen, contacts, chats, dialogs, web_forms, inbox, tabs,
-                        clipboard
+                        clipboard, contact_pronouns (name -> "she/her")
     snapshot()          running, frontmost, volume, muted, media, browser, terminal, claude_sessions, notes, mail,
                         messages, files, shell_history, typed, keys, screenshots, notifications, spoken, clicks,
                         screen, opened, settings, dialogs, forms, asked, confirmed, clipboard
@@ -187,6 +187,7 @@ class SimBackend:
         self.messages_sent: list[dict] = []
         self.contacts: dict[str, str] = dict(setup.get("contacts") or {})   # name -> phone/email
         self.chats: dict[str, str] = dict(setup.get("chats") or {})         # group chat name -> chat id
+        self.pronouns: dict[str, str] = dict(setup.get("contact_pronouns") or {})   # name -> "she/her" (recorded)
         self.inbox: list[dict] = copy.deepcopy(INBOX) if setup.get("inbox") is None else [
             {"from": str(m.get("from", "")), "subject": str(m.get("subject", "")), "body": str(m.get("body", ""))}
             for m in setup["inbox"]]
@@ -980,6 +981,9 @@ class SimBackend:
 
     def contact_names(self) -> list[str]:
         return list(self.contacts)
+
+    def contact_pronouns(self) -> dict[str, str]:
+        return dict(self.pronouns)
 
     def send_message(self, to: str, text: str) -> str:
         if "Messages" not in self.installed:

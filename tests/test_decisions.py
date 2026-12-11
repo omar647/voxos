@@ -4,7 +4,7 @@ import pytest
 
 from voxos import cli
 from voxos.agent.loop import Agent
-from voxos.agent.messaging import is_spoken_question, parse_message
+from voxos.agent.messaging import is_spoken_question, parse_message, set_recorded_genders
 from voxos.agent.rules import RulePlanner
 from voxos.agent.testing import ScriptedPlanner
 from voxos.agent.undo import is_undo, word_fix
@@ -200,14 +200,43 @@ def test_email_about_with_no_answer_writes_nothing():
     assert r.spoken_reply == "Okay, I didn't email Alice Chen."
 
 
-# -- D7: reported speech: the recipient is "you" ----------------------------------------------------------------------
+# -- D7 (revised): a pronoun is "you" only when it can only be the recipient -------------------------------------------
 @pytest.mark.parametrize("said, msg", [
-    ("tell sara I'll call her", "I'll call you"), ("tell grandma I love her", "I love you"),
-    ("tell john I'll call him later", "I'll call you later"), ("tell dad I saw her yesterday", "I saw her yesterday"),
+    ("tell sara I saw him at the gym", "I saw him at the gym"), ("tell sara I'll call her", "I'll call her"),
+    ("tell john I'll call him later", "I'll call him later"), ("tell mom I'll call her", "I'll call you"),
+    ("tell grandma I love her", "I love you"), ("tell dad I saw her yesterday", "I saw her yesterday"),
+    ("tell my sister I have her keys", "I have your keys"), ("tell brother I saw her", "I saw her"),
     ("tell sara I think she's right", "I think she's right"), ("text rose saying I love her", "I love her"),
 ])
 def test_reported_speech_pronouns(said, msg):
+    set_recorded_genders({})
     assert parse_message(said)[1] == msg
+
+
+@pytest.mark.parametrize("pronouns, said, msg", [
+    ({"Sara Lee": "she/her"}, "tell sara I'll call her", "I'll call you"),
+    ({"Sara Lee": "she/her"}, "tell sara I saw him at the gym", "I saw him at the gym"),
+    ({"John Park": "he/him"}, "tell john I'll call him later", "I'll call you later"),
+    ({"John Park": "he/him"}, "tell john I saw her", "I saw her"),
+    ({"Sara Lee": "they/them"}, "tell sara I'll call her", "I'll call her"),
+    ({"Sara Lee": "she/her", "Sara Diaz": "he/him"}, "tell sara I'll call her", "I'll call her"),   # which Sara?
+])
+def test_recorded_pronouns_make_the_recipient_you(pronouns, said, msg):
+    set_recorded_genders(pronouns)
+    try:
+        assert parse_message(said)[1] == msg
+    finally:
+        set_recorded_genders({})
+
+
+def test_agent_reads_recorded_pronouns_from_contacts():
+    setup = {"contacts": {"Sara Lee": "+15550001"}, "contact_pronouns": {"Sara Lee": "she/her"}}
+    agent, b, _ = _agent(setup)
+    agent.handle("tell sara I'll call her tonight")
+    assert [m["text"] for m in b.snapshot()["messages"]["sent"]] == ["I'll call you tonight"]
+    agent, b, _ = _agent({"contacts": {"Sara Lee": "+15550001"}})
+    agent.handle("tell sara I'll call her tonight")
+    assert [m["text"] for m in b.snapshot()["messages"]["sent"]] == ["I'll call her tonight"]
 
 
 # -- D8: ">" over an existing file is confirmed ------------------------------------------------------------------------

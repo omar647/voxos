@@ -22,6 +22,7 @@ The message is what a person would actually send, not the words of the request:
 
 from __future__ import annotations
 
+import contextvars
 import difflib
 import re
 
@@ -115,9 +116,47 @@ def _base_verb(w: str) -> str:
     return w
 
 
+# a contact's recorded gender (the contact's pronouns field: name -> "she/her", "he/him", ...), set per turn by the
+# agent from the backend (set_recorded_genders). Never guessed from the name itself (decision D7).
+_RECORDED: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar("voxos_recorded_genders", default={})
+
+
+def _gender_of(pronouns: str) -> str | None:
+    p = re.split(r"[/,\s]+", (pronouns or "").strip().lower())[0] if (pronouns or "").strip() else ""
+    if p in ("she", "her", "f", "female", "woman"):
+        return "f"
+    if p in ("he", "him", "m", "male", "man"):
+        return "m"
+    return None                                   # they/them, anything else: no gender to go by
+
+
+def set_recorded_genders(pronouns: dict[str, str] | None) -> None:
+    """Contacts' recorded pronouns (full name -> "she/her"), for this turn's messages."""
+    out: dict[str, str] = {}
+    firsts: dict[str, set[str]] = {}
+    for name, pr in (pronouns or {}).items():
+        g = _gender_of(str(pr))
+        key = str(name).strip().lower()
+        if not key:
+            continue
+        if g:
+            out[key] = g
+        firsts.setdefault(key.split()[0], set()).add(g or "")
+    for first, gs in firsts.items():              # "Sara" for "Sara Lee", only when one contact has that first name
+        if first not in out and len(gs) == 1 and "" not in gs:
+            out[first] = next(iter(gs))
+    _RECORDED.set(out)
+
+
 def _role_gender(to: str) -> str | None:
+    """The recipient's gender when it is known: a role word with one ("mom", "dad", "my sister") or the contact's
+    recorded pronouns. None otherwise: never from a name."""
     role = to.lower().split()[-1] if to.split() else ""
-    return "f" if role in _FEMALE_ROLE else "m" if role in _MALE_ROLE else None
+    if role in _FEMALE_ROLE:
+        return "f"
+    if role in _MALE_ROLE:
+        return "m"
+    return _RECORDED.get().get(re.sub(r"^(?:my|our)\s+", "", to.strip().lower()))
 
 
 def about_recipient(to: str, body: str) -> bool:
@@ -356,11 +395,14 @@ def _reported(body: str, to: str) -> str:
         if out != body:
             return out
     if not re.search(r"\b(?:he|she|he's|she's|he'll|she'll|he'd|she'd)\b", body, re.I):
-        # reported speech: "tell sara I'll call her" -> "I'll call you", the recipient is the one referred to, as
-        # for "tell sara she's late" (decision D7). Not a pronoun of the other gender than a role word's ("tell dad
-        # I saw her": someone else), and not when he/she names someone in the message ("I think she's right").
+        # reported speech: "tell mom I'll call her" -> "I'll call you", but only when the pronoun can only be the
+        # recipient (decision D7, revised): a role word with that gender, or the contact's recorded pronouns. "tell
+        # sara I saw him at the gym" keeps "him" (someone else), and so does "tell sara I'll call her" with no gender
+        # recorded for Sara: a third person is never made "you" on a guess. Not when he/she names someone in the
+        # message either ("I think she's right").
         g = _role_gender(to)
-        return _cap(objects_to_you(body, {g} if g else {"m", "f"}))
+        if g:
+            return _cap(objects_to_you(body, {g}))
     return _cap(body)
 
 

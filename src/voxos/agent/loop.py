@@ -20,8 +20,8 @@ import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import (recipients, role_group, same_message, several_messages, split_after_dictation,
-                                   split_message, trailing_request)
+from voxos.agent.messaging import (recipients, role_group, same_message, set_recorded_genders, several_messages,
+                                   split_after_dictation, split_message, trailing_request)
 from voxos.agent.browser import browser_steps
 from voxos.agent.followup import followup
 from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
@@ -783,6 +783,7 @@ class Agent:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
         if self.guard is not None:
             self.guard.start_turn(text)
+        set_recorded_genders(self._contact_pronouns())     # D7: "her" is the recipient only when that is known
         for obj in (*self.planners.values(), self.registry):
             for hook in ("reset", "new_turn"):      # planners forget the last conversation; policy counters reset
                 f = getattr(obj, hook, None)
@@ -3132,6 +3133,14 @@ class Agent:
             return None
         start = (text or "").find(m.group("who"))
         return who[:1].upper() + who[1:], (start, start + len(m.group("who")))
+
+    def _contact_pronouns(self) -> dict[str, str]:
+        """Contacts' recorded pronouns (name -> "she/her"), when the backend has them."""
+        fn = getattr(getattr(self.registry, "backend", None), "contact_pronouns", None)
+        try:
+            return dict(fn()) if callable(fn) else {}
+        except Exception:
+            return {}
 
     def _contacts(self) -> list[str]:
         fn = getattr(getattr(self.registry, "backend", None), "contact_names", None)
