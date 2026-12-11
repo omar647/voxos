@@ -57,6 +57,24 @@ Measured (one run each, HEAD 28a20a0 -> after): val2 auto 323 -> 325 (chain 55, 
 it at this code). A first try offered "<name>.com" for any unknown app ("i'm gonna sleep" opened sleep.com: dev
 big-dis-gonna-sleep); only known web apps are offered now. val2 auto turn latency 2.8 s mean / 13.4 s p95.
 
+Worker 25 (2026-12-11): D7 as revised (messaging._role_gender: a role word or the contact's recorded pronouns, Sim
+setup `contact_pronouns`, set per turn by set_recorded_genders; no gender recorded: the words as said). Latency: on
+big_dev auto (28a20a0 vs HEAD, same data) replans 89 -> 90 and turn latency 1.57 -> 1.65 s; the one task whose replans
+rose was a plan read-back the bench now answers "yes" (D10, VOXOS_BENCH_YESNO): the plan runs instead of stopping
+unanswered, so the bench measures more work, not a slower VoxOS. val2 auto with VOXOS_BENCH_YESNO=0 made 254 calls vs
+256 with it; the latency spread between runs of the same code (2.8-4.6 s mean) is swap. Fix: a path guessed after an
+empty find_files for that name ends the turn ("couldn't find X") instead of more guesses (val2 replans 103 -> 100).
+Forms / clarify: data/benchmark_forms2.jsonl (28), benchmark_forms3.jsonl (15), benchmark_clarify2.jsonl (17), fresh
+dev tasks; rules 23 -> 28, 12 -> 15, 10 -> 17. Mechanisms: spoken addresses in an Email field, "leave X empty", "and
+message ..." in a form request is the field (it had sent a text to "call"), a name before a date, "request a call",
+"it's John with an h", "sign me up" on an empty form asks each field; one question instead of a guess for two
+contacts in an email, "the group" with several chats, several drafts, same-named files in two folders (named with
+their folders), "delete the screenshot" with two (the 7B rm'd one), "the final one" ("one" isn't 1 there), "email
+marco the notes" with no Marco. val2 auto 325 -> 326 (clarify 14 -> 15, no tag down; form still 10: what fails there
+isn't in these dev sets), rules 241 -> 242; val1 auto 318 -> 320; old set 150/150; big_dev rules 476 -> 478.
+Left: val2 form (10/15) and clarify (15/25) failures are not shapes the 60 new dev tasks have; reference / injection
+not started this round.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
