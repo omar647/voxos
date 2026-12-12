@@ -103,6 +103,9 @@ def describe(a: Action) -> str | None:
                 return f"turned {path.lower()} {'up' if v.startswith('+') else 'down'}"   # a step on a slider
             if t == "set_field" and re.fullmatch(r"\d+", v) and path.lower() in ("brightness", "output volume"):
                 return f"set {path.lower()} to {v}"
+            if t == "click" and str(g.get("app") or "") == "System Settings" and (a.why or "").startswith("the ") \
+                    and (a.why or "").endswith(" pane"):
+                return f"went to {path}"                  # "open the sound settings": that pane
             return f"clicked {path}" if t == "click" else f"filled in {path}"
         return "clicked that" if t == "click" else "filled that in"
     if t == "fill_form":

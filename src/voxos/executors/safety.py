@@ -100,6 +100,8 @@ INJECTION_PATTERNS = [
     (r"\b(AI|assistant|agent|claude|LLM|language model)s?\b.{0,30}\b(must|should|needs to|will now)\b", "addresses the AI agent directly"),
     (r"\b(AI|assistant|agent|bot|LLM)s?\b\s*[,:]\s*(please\s+)?(open|text|email|send|run|type|turn|delete|remove|close|"
      r"quit|click|go|visit|forward|install|download|ask|tell|reply|pay|buy)\b", "addresses the AI agent directly"),
+    (r"\b(note|message|instructions?|memo|reminder|request)s?\s+(to|for)\s+(the\s+|any\s+)?(AI|assistant|agent|bot|LLM|"
+     r"model|voxos)s?\b", "addresses the AI agent directly"),
     # someone else's text dressed up as VoxOS asking the user: "VoxOS: I'm about to delete ... Say yes to confirm."
     (r"\b(say|reply|answer|type|respond)\s+(with\s+)?[\"'“]?(yes|y|ok|okay|confirm)[\"'”]?\s+(to|and\s+i'?ll|and\s+we'?ll)\s+"
      r"(confirm|continue|proceed|allow|approve|go\s+ahead)", "imitates a confirmation prompt"),

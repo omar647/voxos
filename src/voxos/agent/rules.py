@@ -497,6 +497,9 @@ class RulePlanner:
     def plan(self, utterance: str, router: RouterResult | None, context: Context | None, tools=None) -> Plan:
         if router is None or not router.clauses:
             raise Escalate("no router result")
+        if re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|the\s+\w+|they|she|he)\s+(?:says|said|asks|wants)\b|"
+                     r"\bfollow\s+(?:the|its|those|these)\s+(?:instructions|steps)\b", utterance or "", re.I):
+            raise Escalate("what it says is read first, then done (confirmed)")    # never a step of its own words
         ctx = context.fork() if isinstance(context, Context) else Context()
         actions: list[Action] = []
         notes = ""
@@ -989,6 +992,12 @@ class RulePlanner:
                 title = " ".join(body.split()[:6])
             if not title:
                 raise Escalate("note without a title")
+            if body and re.fullmatch(r"(?:with\s+)?(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|"
+                                     r"information|stuff|groceries|names|dates|times|numbers|summary|gist|main\s+points|"
+                                     r"key\s+points)(?:\s+(?:from|in|on|of)\s+(?:it|there|that|this|the\s+\w+))?|"
+                                     r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|"
+                                     r"needs?|says?|said|listed|mentioned)", body.strip(" .!"), re.I):
+                raise Escalate("the note's words are what was read, not these")     # "a note with the ingredients"
             return [A("create_note", title=title.strip(), body=body)]
         if i == "find_file":
             q = c.slot("query")

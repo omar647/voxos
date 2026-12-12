@@ -1514,7 +1514,8 @@ class Agent:
                     action = self._options_named(action, steps)
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
-                         self._unsaid_value(action, text, steps) or self._ambiguous_pick(action, text, steps) or
+                         self._unsaid_value(action, text, steps) or self._reference_as_text(action, steps) or
+                         self._ambiguous_pick(action, text, steps) or
                          self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
                          self._claude_unsaid(action, text) or self._bare_terminal(action, text) or
@@ -2218,6 +2219,25 @@ class Agent:
             return None
         return (f"{action.tool}: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
                 "for it (one short question)")
+
+    @staticmethod
+    def _reference_as_text(action: Action, steps: list[StepResult]) -> str | None:
+        """'add what she wants to my shopping note', 'make a note with the ingredients', 'text sam when my next meeting
+        is' after something was read: the model wrote those words themselves into the note / text. They refer to
+        what was read; the step fails with a hint to write what it says instead (or ask)."""
+        key = {"add_to_note": "text", "create_note": "body", "send_message": "text", "type_text": "text"}.get(action.tool)
+        if key is None or not any(s.ok and s.action.tool in ("read_ui", "look", "run_shell", "show_email")
+                                  for s in steps):
+            return None
+        v = str((action.args or {}).get(key) or "").strip().rstrip(".!")
+        if not v or not (_EMBEDDED_Q.match(v) or re.fullmatch(
+                r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|needs?|says?|said|"
+                r"listed|mentioned)|(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|information|"
+                r"stuff|groceries|names|dates|times|numbers|summary|gist)(?:\s+(?:from|in|on)\s+(?:it|there|the\s+\w+))?",
+                v, re.I)):
+            return None
+        return (f"{action.tool}: {v!r} refers to what was read, it isn't the words to write: write what it actually "
+                "says (from the step output), or ask_user")
 
     @staticmethod
     def _packed_fields(action: Action) -> str | None:
