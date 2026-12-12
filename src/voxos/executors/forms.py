@@ -78,7 +78,10 @@ _DATE = re.compile(r"(?<![\w@])(?:(?:next|this|coming)\s+)?(?:" + _WEEKDAY + r"(
                    r"|today|tomorrow|tonight|" + _MONTH + r"\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?|"
                    r"(?:the\s+)?\d{1,2}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTH + r"|\d{1,2}/\d{1,2}(?:/\d{2,4})?|"
                    r"\d{4}-\d{2}-\d{2})(?![\w@])", re.I)
-_TIME = re.compile(r"(?<![\w@:])(?:\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight|"
+_HOUR_WORDS = ("one two three four five six seven eight nine ten eleven twelve").split()
+_CLOCK = (r"(?:half|(?:a\s+)?quarter)\s+(?:past|after|to|till|before)\s+(?:\d{1,2}|" + "|".join(_HOUR_WORDS) + r")"
+          r"(?:\s*(?:am|pm|a\.m\.|p\.m\.|in\s+the\s+(?:morning|afternoon|evening)|at\s+night|tonight))?")
+_TIME = re.compile(r"(?<![\w@:])(?:" + _CLOCK + r"|\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)|\d{1,2}:\d{2}|noon|midnight|"
                    r"(?<=at\s)\d{1,2}(?:\s+o'?clock)?(?!\s*(?:guests?|people|of\b|\w+\s+(?:street|st|ave|lane|road)))|"
                    r"\d{1,2}\s+o'?clock)(?![\w@])", re.I)
 _ZIP = re.compile(r"(?<![\w@.-])\d{5}(?:-\d{4})?(?![\w@.-])", re.I)
@@ -318,7 +321,7 @@ def _kind_matches(kind: str, t: str) -> list[tuple[int, int, str]]:
 
 _NAME_LEAD = (r"\b(?:from|as|for|i'm|i am|im|my name is|my name's|name's|this is|it's|under(?:\s+the\s+name)?|"
               r"to|sign\s+up|register|book(?:\s+it)?\s+for)\s+")
-_NAME_BODY = (r"(?!(?:me|my|the|a|an|us|it|you|him|her|them|this|that|someone|today|tomorrow|tonight|next|"
+_NAME_BODY = (r"(?!(?:me|my|the|a|an|us|it|you|him|her|them|this|that|someone|as|under|for|with|today|tomorrow|tonight|next|"
               + _WEEKDAY + "|" + _NUM + r")\b)"
               r"(?P<n>[a-z][\w'-]*(?:\s+(?!(?:and|with|at|on|email|e-mail|saying|but|to|for|please|then|from|in|by|who|"
               r"is|phone|bringing|plus|next|this|coming|today|tomorrow|tonight|" + _WEEKDAY + r")\b)[a-z][\w'-]*){0,2})"
@@ -345,12 +348,13 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     form's button words, said as what to do with it ("renew it")."""
     labels = [x for x in labels if x and x.strip()]
     text = _without_cleared(text or "", labels)            # "leave the company empty": no value (cleared_fields)
+    text = _FILLER.sub(" ", text or "")                     # "name, uh, Ana Lim": the "uh" isn't the name's
     if any(_kind(x) == "email" for x in labels) and "@" not in (text or ""):
-        from voxos.agent.mail import spoken_addresses
-        # "z e d at ash dot io": letters spelled one by one are the one word
-        text = re.sub(r"\b(?:[a-z]\s+){1,}[a-z](?=\s+at\s)", lambda m: m.group(0).replace(" ", ""), text or "",
-                      flags=re.I)
-        text = spoken_addresses(text or "", always=True)     # "sam at hill dot com" for an Email field
+        text = spoken_email(text or "")
+    text = _name_from_parts(text or "", labels)              # "first name Ada, last name Lowe" for one Name field
+    text = _same_for(text, labels)                           # "and the same for the emergency phone"
+    if any(_kind(x) == "date" for x in labels):
+        text = _ordinal_dates(text)                          # "on the third of march": "on the 3rd of march"
     text = said_as_labels(text or "", labels)               # "surname Lowe" for Last name, "my mobile is" for Phone
     t = " " + (text or "").strip().rstrip(".!? ") + " "
     t = _strip_actions(t, verbs)
@@ -397,6 +401,8 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
             spans.append((i0, i0 + len(out[lab])))
     _leftover(t, labels, out, spans)
     _same_as(out, labels)                                   # "billing address same as above"
+    for lab in list(out):
+        out[lab] = spoken_value(lab, out[lab])              # "thirty two" for Age, "half past seven" for Time
     return {k: v for k, v in out.items() if v}
 
 
@@ -565,11 +571,17 @@ _CLEAR = re.compile(r"\b(?:leave|make|keep)\s+(?:the\s+|my\s+)?(?P<a>[\w' -]{2,3
                     r"(?=\s*(?:[,.;]|$|\band\b|\bthen\b))", re.I)
 
 
+_WHOLE_FORM = {"form", "whole form", "entire form", "all fields", "all the fields", "fields", "every field",
+               "all of the fields", "everything", "all of it", "it all", "page", "whole page"}
+
+
 def cleared_fields(text: str, labels) -> list[str]:
     """The form's labels the words say to empty ("actually leave the company empty")."""
     out = []
     for m in _CLEAR.finditer(text or ""):
         said = _words(m.group("a") or m.group("b") or "")
+        if " ".join(said) in _WHOLE_FORM:
+            return [lab for lab in labels or () if lab]      # "clear the form", "erase all the fields"
         for lab in labels or ():
             w = _words(lab)
             if w and (said == w or said == w[-1:] or "".join(said) == "".join(w)) and lab not in out:
@@ -736,3 +748,188 @@ def _split_address(t: str, labels: list[str], out: dict[str, str]) -> None:
     for lab, v in ((city, c), (state, s)):
         if lab and v and lab not in out:
             out[lab] = v
+
+
+# ------------------------------------------------------------------- values said the way they are spoken
+_FILLER = re.compile(r"(?:(?<=,)|(?<=\s)|^)\s*\b(?:u+h+|u+m+|uhm|erm|hmm+)\b\s*,?(?=\s|$)", re.I)
+
+
+def spoken_email(text: str) -> str:
+    """'jo underscore ko at mail dot com', 'z e d at ash dot io', 'sam at hill dot com': the address written."""
+    from voxos.agent.mail import spoken_addresses
+    t = text or ""
+    # "z e d at ash dot io": letters spelled one by one are the one word
+    t = re.sub(r"\b(?:[a-z]\s+){1,}[a-z](?=\s+at\s)", lambda m: m.group(0).replace(" ", ""), t, flags=re.I)
+    # "jo underscore ko at ...", "lu dash pan at ...": the symbol said, in the part before "at"
+    sym = {"underscore": "_", "dash": "-", "hyphen": "-", "plus": "+"}
+    t = re.sub(r"\b[a-z0-9]+(?:\s+(?:underscore|dash|hyphen|plus)\s+[a-z0-9]+)+(?=\s+at\s+[a-z0-9])",
+               lambda m: re.sub(r"\s+(underscore|dash|hyphen|plus)\s+", lambda x: sym[x.group(1).lower()], m.group(0),
+                                flags=re.I),
+               t, flags=re.I)
+    t = spoken_addresses(t, always=True)
+    if "@" not in t:
+        # a country's domain the mail list doesn't have ("ivy at cho dot kr"): the form has an email field
+        t = _SPOKEN_ANY.sub(lambda m: (re.sub(r"\s+dot\s+", ".", m.group("u"), flags=re.I) + "@" +
+                                       re.sub(r"\s+dot\s+", ".", m.group("d"), flags=re.I)).lower(), t, count=1)
+    return t
+
+
+_SPOKEN_ANY = re.compile(r"\b(?P<u>[a-z0-9][\w+-]*(?:\s+dot\s+[a-z0-9][\w+-]*)*)\s+at\s+(?P<d>[a-z0-9][\w-]*"
+                         r"(?:\s+dot\s+[a-z0-9][\w-]*)*\s+dot\s+[a-z]{2,6})\b(?!\s+dot\b)", re.I)
+_SAME_FOR = r"\b(?:and\s+)?(?:use\s+)?(?:the\s+)?same\s+(?:one\s+|thing\s+|number\s+|again\s+|value\s+)?(?:for|in)\s+(?:the\s+|my\s+)?"
+
+
+def _same_for(text: str, labels: list[str]) -> str:
+    """'phone 312 555 0101, and the same for the emergency phone': that label said with "the same" as its value."""
+    t = text
+    for lab in sorted(labels, key=len, reverse=True):
+        rx = _label_re(lab)
+        if rx:
+            t = re.sub(_SAME_FOR + rx + r"(?:\s+(?:field|box))?", lambda m: f"{lab} the same", t, count=1, flags=re.I)
+    return t
+
+
+_FIRST_SAID = re.compile(r"\b(?:my\s+)?(?:first|given)\s+name\s+(?:is\s+|'s\s+|:\s*)?(?P<v>[a-z][\w'-]*)", re.I)
+_LAST_SAID = re.compile(r"\b(?:my\s+)?(?:(?:last|family)\s+name|surname)\s+(?:is\s+|'s\s+|:\s*)?(?P<v>[a-z][\w'-]*)",
+                        re.I)
+
+
+def _name_from_parts(text: str, labels: list[str]) -> str:
+    """'my first name is Ada and my last name is Lowe' on a form with one name field (Name, Full name) and no first
+    or last name field: that field's label with the two said together ("Name Ada Lowe")."""
+    if any(_kind(x) in ("first", "last") for x in labels):
+        return text
+    names = [x for x in labels if _kind(x) == "name"]
+    f, la = _FIRST_SAID.search(text), _LAST_SAID.search(text)
+    if len(names) != 1 or not f or not la or f.start() == la.start():
+        return text
+    first, last = (f, la) if f.start() < la.start() else (la, f)
+    joined = f"{names[0]} {f.group('v')} {la.group('v')}"
+    t = text[:first.start()] + joined + text[first.end():last.start()] + text[last.end():]
+    return t
+
+
+_UNITS = {w: i for i, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen "
+                                     "fourteen fifteen sixteen seventeen eighteen nineteen".split())}
+_TENS_W = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80,
+           "ninety": 90}
+_SCALES = {"hundred": 100, "thousand": 1000, "million": 1000000}
+_DIGIT_W = {"zero": "0", "oh": "0", "o": "0", **{w: str(i) for w, i in _UNITS.items() if i < 10}}
+_NUMWORD = r"(?:" + "|".join(sorted([*_UNITS, *_TENS_W, *_SCALES], key=len, reverse=True)) + r")"
+_AMOUNT = re.compile(r"(?<![\w-])(?:(?:a|one)\s+(?=(?:hundred|thousand|million)\b))?" + _NUMWORD +
+                     r"(?:(?:[\s-]+|\s+and\s+)" + _NUMWORD + r")*(?![\w-])", re.I)
+_DIGIT_RUN = re.compile(r"(?<![\w-])(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine)(?:[\s-]+(?:zero|oh|o|one|"
+                        r"two|three|four|five|six|seven|eight|nine)){2,}(?![\w-])", re.I)
+_NUMERIC_LABEL = re.compile(r"\b(?:age|amount|budget|price|cost|salary|income|years?|weight|height|total|donation|"
+                            r"deposit|number|count|how\s+much|guests?|people|quantity|qty|tickets?|seats?|size)\b", re.I)
+_URL_LABEL = re.compile(r"\b(?:website|web\s*site|site|url|homepage|home\s+page|web\s+page|portfolio|link|domain)\b",
+                        re.I)
+
+
+def _amount(words: str) -> int | None:
+    total = cur = 0
+    seen = False
+    for w in re.split(r"[\s-]+", words.lower()):
+        if w in ("and", "a"):
+            continue
+        if w in _UNITS:
+            cur += _UNITS[w]
+        elif w in _TENS_W:
+            cur += _TENS_W[w]
+        elif w == "hundred":
+            cur = (cur or 1) * 100
+        elif w in _SCALES:
+            total += (cur or 1) * _SCALES[w]
+            cur = 0
+        else:
+            return None
+        seen = True
+    return total + cur if seen else None
+
+
+def _clock(v: str) -> str:
+    m = re.fullmatch(r"(?P<q>half|(?:a\s+)?quarter)\s+(?P<r>past|after|to|till|before)\s+(?P<h>\d{1,2}|\w+)(?P<x>.*)",
+                     v.strip(), re.I)
+    if not m:
+        return v
+    h = m.group("h").lower()
+    hour = int(h) if h.isdigit() else (_HOUR_WORDS.index(h) + 1 if h in _HOUR_WORDS else None)
+    if hour is None or not 1 <= hour <= 12:
+        return v
+    mins = 30 if m.group("q").lower() == "half" else 15
+    if m.group("r").lower() in ("to", "till", "before"):
+        hour, mins = (hour - 2) % 12 + 1, 60 - mins
+    return f"{hour}:{mins:02d}" + m.group("x")
+
+
+def spoken_value(label: str, value: str) -> str:
+    """A value put the way the field takes it, when it was said in words: an email ("jo underscore ko at mail dot
+    com"), digits said one by one for a zip or phone ("six oh six one four" -> 60614), a number for a number field
+    ("thirty two" -> 32 for Age, "five thousand dollars" -> "5000 dollars" for Budget), a time ("half past seven" ->
+    7:30), a web address ("eve moss dot art" -> evemoss.art). Anything else stays as said."""
+    v = str(value or "")
+    kind = _kind(label)
+    if kind == "email":
+        if "@" not in v:
+            v = spoken_email(v)
+        m = _EMAIL.search(v)
+        return m.group(0).rstrip(".") if m and len(m.group(0)) >= len(v.strip(" .")) - 1 else v
+    if kind in ("zip", "phone"):
+        v = _DIGIT_RUN.sub(lambda m: "".join(_DIGIT_W[w.lower()] for w in re.split(r"[\s-]+", m.group(0))), v)
+        if kind == "phone":
+            # "phone number is 312, 555, 0101": the number, its groups as said
+            v = re.sub(r"^(?:number\s+)?(?:is\s+)?(?=[+(\d])", "", v.strip(), flags=re.I)
+            v = re.sub(r"(?<=\d),\s*(?=\d)", " ", v)
+        return v
+    if kind == "date":
+        return _spoken_date(v)
+    if kind == "time":
+        return _clock(v)
+    if kind in ("count", None) and _NUMERIC_LABEL.search(label or "") and not _URL_LABEL.search(label or ""):
+        def num(m: re.Match) -> str:
+            n = _amount(m.group(0))
+            return str(n) if n is not None else m.group(0)
+        return _AMOUNT.sub(num, v)
+    if kind is None and _URL_LABEL.search(label or "") and re.search(r"\s+dot\s+", v, re.I):
+        return re.sub(r"\s+", "", re.sub(r"\s+dot\s+", ".", v.strip(), flags=re.I)).lower()
+    return v
+
+
+_ORDINALS = {w: i + 1 for i, w in enumerate(
+    "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth "
+    "fifteenth sixteenth seventeenth eighteenth nineteenth twentieth".split())}
+_ORDINALS.update({f"twenty {w}": 20 + i for w, i in list(_ORDINALS.items()) if i < 10})
+_ORDINALS.update({f"twenty-{w}": 20 + i for w, i in list(_ORDINALS.items()) if i < 10 and " " not in w})
+_ORDINALS.update({"thirtieth": 30, "thirty first": 31, "thirty-first": 31})
+_ORDINAL_RE = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, _ORDINALS), key=len, reverse=True)) + r")\b", re.I)
+_SUFFIX = lambda n: "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")   # noqa: E731
+_YEAR_RE = re.compile(r"\b(?P<c>nineteen|twenty)\s+(?P<y>(?:oh\s+)?[a-z]+(?:[\s-][a-z]+)?)\b|"
+                      r"\btwo\s+thousand(?:\s+and)?(?:\s+(?P<z>[a-z]+(?:[\s-][a-z]+)?))?\b", re.I)
+
+
+def _spoken_date(v: str) -> str:
+    """'march third nineteen ninety' -> 'march 3rd 1990', 'the twenty first of may' -> 'the 21st of may'."""
+    def year(m: re.Match) -> str:
+        if m.group("c"):
+            y = m.group("y").lower()
+            n = int(_DIGIT_W[y.split()[1]]) if y.startswith("oh ") and y.split()[1] in _DIGIT_W else _amount(y)
+            if n is None or not 0 <= n <= 99 or (n < 10 and not y.startswith("oh ")):
+                return m.group(0)
+            return str((19 if m.group("c").lower() == "nineteen" else 20) * 100 + n)
+        n = _amount(m.group("z")) if m.group("z") else 0
+        return str(2000 + n) if n is not None and n < 100 else m.group(0)
+    if re.search(_MONTH, v, re.I) or re.search(_WEEKDAY, v, re.I):
+        v = _ORDINAL_RE.sub(lambda m: f"{_ORDINALS[m.group(0).lower()]}{_SUFFIX(_ORDINALS[m.group(0).lower()])}", v)
+        v = _YEAR_RE.sub(year, v)
+    return v
+
+
+def _ordinal_dates(text: str) -> str:
+    """An ordinal said in words next to a month ("the third of march", "may twenty first") as digits."""
+    ords = "|".join(sorted(map(re.escape, _ORDINALS), key=len, reverse=True))
+    def num(m: re.Match) -> str:
+        return _ORDINAL_RE.sub(lambda x: f"{_ORDINALS[x.group(0).lower()]}{_SUFFIX(_ORDINALS[x.group(0).lower()])}",
+                               m.group(0))
+    rx = re.compile(r"\b(?:the\s+)?(?:" + ords + r")\s+of\s+" + _MONTH + r"\b|\b" + _MONTH + r"\s+(?:the\s+)?(?:" + ords +
+                    r")\b", re.I)
+    return rx.sub(num, text or "")

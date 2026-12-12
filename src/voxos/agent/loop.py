@@ -994,6 +994,11 @@ class Agent:
             if said is not None:
                 # "what time did he say" after an email was read, "what did I just send her": answered from it
                 return self._finish(tr, None, [], [], said, True, t0, timings)
+        if text and forced is None:
+            said = self._form_question(text)
+            if said is not None:
+                # "what did you put in the email field?": the field's value on the page in front, read
+                return self._finish(tr, None, [], [], said, True, t0, timings)
         if text:
             text = self._correct_last(text)
         if text and forced is None:
@@ -1449,6 +1454,33 @@ class Agent:
                     return pre, (who, rest)
         return found
 
+    _FORM_ASK = re.compile(r"^(?:(?:so|and|ok(?:ay)?|wait|sorry|hey)[\s,]+)*(?:what(?:'s|\s+is|\s+was)\s+(?:in|written\s+in|"
+                           r"typed\s+in|filled\s+in\s+(?:for|in))\s+|what\s+did\s+(?:you|i|we)\s+(?:put|enter|type|write|fill"
+                           r"(?:\s+in)?|use|give)\s+(?:in|into|for|as|under)\s+|what(?:'s|\s+is)\s+(?:the\s+)?(?:value\s+of\s+)?)"
+                           r"(?:the\s+|my\s+)?(?P<f>[\w' -]{2,30}?)(?:\s+(?:field|box))?(?:\s+(?:now|again|there|on\s+the\s+(?:page|form)))?$",
+                           re.I)
+
+    def _form_question(self, text: str) -> str | None:
+        """'what did you put in the email field?', "what's in the name box": answered from the page in front (the
+        field's value as it is now). None when it isn't such a question or the page has no field of that name."""
+        t = strip_wake(text or "").strip().rstrip("?.!").strip()
+        m = self._FORM_ASK.match(t)
+        if not m:
+            return None
+        said = [w for w in re.findall(r"[a-z0-9]+", m.group("f").lower()) if w not in ("the", "my", "your")]
+        if not said:
+            return None
+        values = self._page_values() or {}
+        if not values:
+            return None
+        words = lambda lab: re.findall(r"[a-z0-9]+", lab.lower())   # noqa: E731
+        hits = [lab for lab in values if words(lab) == said] or \
+            [lab for lab in values if all(w in words(lab) for w in said)]
+        if len(hits) != 1:
+            return None
+        lab, val = hits[0], str(values[hits[0]] or "").strip()
+        return f"The {lab} field has {val}." if val else f"The {lab} field is empty."
+
     def _about_what_was_said(self, text: str) -> str | None:
         """A question about what VoxOS just read or sent, answered from it: 'what time did he say' (the one time in
         the email read last), 'what did I just send her' (the text sent last). None when it isn't one."""
@@ -1837,7 +1869,12 @@ class Agent:
                 return ask
             steps.append(ask)
             self._emit("step", ask)
-            put = self._execute(Action("set_field", {"app": app, "path": label, "value": str(ask.output).strip()},
+            from voxos.executors.forms import _kind, spoken_value
+            said = str(ask.output).strip()
+            if _kind(label) != "long":            # "it's ivy@cho.kr": the value (a message keeps its own words)
+                said = re.sub(r"^\s*(?:it'?s|it\s+is|use|the\s+\w+\s+is)\s+(?=\S)", "", said, flags=re.I)
+            value = spoken_value(label, said)        # "ivy at cho dot kr" for an Email field
+            put = self._execute(Action("set_field", {"app": app, "path": label, "value": value},
                                        why=f"the {label} the user gave"))
             if not put.ok:
                 return put

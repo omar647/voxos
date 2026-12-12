@@ -255,6 +255,9 @@ _FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
 _RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})\s+(?P=x)\b", re.I)
 
 
+_DIGITS_SAID = re.compile(r"(?:(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|\d+)(?:\s+|$))+", re.I)
+
+
 def hesitations_off(text: str) -> str:
     """The request without the sounds people make while thinking and the words they start over with: "set the um
     the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
@@ -262,7 +265,8 @@ def hesitations_off(text: str) -> str:
     t = _HESITATION.sub(" ", text or "")
     t = re.sub(r"\s*,\s*,", ",", re.sub(r"\s{2,}", " ", t)).strip(" ,")
     for _ in range(3):
-        u = _RESTART.sub(lambda m: m.group("x"), t)
+        # digits said twice are the number's ("zero one zero one", "five five five five"), not a start over
+        u = _RESTART.sub(lambda m: m.group(0) if _DIGITS_SAID.fullmatch(m.group("x")) else m.group("x"), t)
         if u == t:
             break
         t = u
