@@ -19,8 +19,8 @@ from typing import Any
 import httpx
 
 from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
-                                   _uncovered, mismatched_steps, repair_mismatched, router_hint, tool_schemas,
-                                   uncovered_clauses, validate_action)
+                                   _uncovered, mismatched_steps, one_volume, repair_mismatched, repairable, router_hint,
+                                   tool_schemas, uncovered_clauses, validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -353,6 +353,7 @@ class OllamaPlanner:
     UP_CACHE_S = 30.0                # an answer holds this long
     DOWN_RECHECK_S = 10.0            # a server found down is asked again after this long
     LOADED_FOR_S = 600.0             # a chat answered this recently: the model is in memory
+    WARM_S = 60.0                    # a chat answered this recently: skip the /api/ps check before the next call
 
     def available(self) -> bool:
         """Is the Ollama server up with our model? Cached (30 s when up, 10 s when down)."""
@@ -477,7 +478,12 @@ class OllamaPlanner:
         Load it with the same num_ctx the chat uses: Ollama reloads a model whose context size differs, so loading
         it bare (default 4096) made the chat at 8192 load it a second time. A model load also stalls GPU work in
         other processes for its whole duration: speech recognition took 8-30 s instead of 0.1 s while one ran
-        (docs/VOICE_E2E.md), so every avoidable load matters."""
+        (docs/VOICE_E2E.md), so every avoidable load matters.
+
+        A chat answered in the last minute: the model is loaded with our num_ctx (keep_alive is far longer), so the
+        /api/ps round trip before every call of a turn is skipped."""
+        if self._last_answer is not None and self._clock() - self._last_answer < self.WARM_S:
+            return
         try:
             r = self.client.get(f"{self.host}/api/ps", timeout=3.0)
             for m in r.json().get("models", []):
@@ -526,7 +532,8 @@ class OllamaPlanner:
                            "load_ms": (data.get("load_duration") or 0) * ns,
                            "prompt_ms": (data.get("prompt_eval_duration") or 0) * ns,
                            "eval_ms": (data.get("eval_duration") or 0) * ns,
-                           "chars": sum(len(m.get("content") or "") for m in messages)})
+                           "chars": sum(len(m.get("content") or "") for m in messages),
+                           **({"cause": getattr(self, "replan_cause", None)} if self._why == "replan" else {})})
         return content
 
     def _post_within(self, url: str, body: dict, deadline: float):
@@ -564,7 +571,11 @@ class OllamaPlanner:
             parsed = False
         else:
             parsed = True
-            errors += mismatched_steps(utterance, actions)      # brightness planned as the volume
+            mism = mismatched_steps(utterance, actions)          # brightness planned as the volume
+            if mism and not errors and repairable(utterance, actions):
+                actions = repair_mismatched(utterance, actions)  # put right from the words: no second call
+            else:
+                errors += mism
         if errors:
             if self.calls:
                 self.calls[-1]["errors"] = errors[:4]       # what made it ask again (profiling)
@@ -580,7 +591,7 @@ class OllamaPlanner:
             except PlannerError:
                 if not parsed:
                     raise
-        actions = fixup(actions)
+        actions = one_volume(utterance, fixup(actions))
         uncovered = self._missing(router, actions, history)
         missing = [m for m in uncovered if m not in self._asked_missing]
         if missing:

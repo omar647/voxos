@@ -347,8 +347,13 @@ def cmd_listen(args) -> int:
 
     pr = Printer()
     holder: dict[str, Any] = {}
+    def agent_event(kind: str, payload: Any) -> None:
+        if kind == "thinking" and "s" in holder and not args.no_ack:
+            holder["s"].acknowledge()   # the turn waits on the model: "On it." instead of seconds of silence
+        pr.event(kind, payload)
+
     agent, _ = make_agent(args, confirm=lambda *a: holder["s"].confirm(*a), ask=lambda q: holder["s"].ask(q),
-                          on_event=pr.event)
+                          on_event=agent_event)
     ptt = None
     if args.ptt:
         held = threading.Event()
@@ -624,6 +629,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="keep listening while VoxOS talks so you can interrupt it (use headphones, or it hears itself)")
     li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
     li.add_argument("--voice", default=None, help="say -v voice")
+    li.add_argument("--no-ack", action="store_true",
+                    help='don\'t say "On it." when a request goes to the LLM planner (a wait of seconds)')
     b = sub.add_parser("bench", parents=[common], help="run the benchmark on SimBackend")
     b.add_argument("--file", default=None)
     b.add_argument("--tags", nargs="*")

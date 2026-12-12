@@ -165,6 +165,41 @@ what; "rename it" with no new name asks "What should I call it?"; "text mom or d
 contacts; "both" sends nothing); "close it" right after a request that opened two apps asks which. rules 1 -> 12/12,
 auto 12/12. val2 auto 331 -> 332 (clarify 18 -> 19, no tag down), val1 auto 321 -> 322 (clarify 15 -> 16); suite 2816.
 
+Worker 28 (2026-12-12, speed): **where a model call's time goes** (val2 auto at d21bf39, `score_locked --latency`, now
+printed per call): prompt 3637 tokens read in 0.9 s (the static system prompt is reused from Ollama's KV cache: only
+the context / examples / request are new), answer 70 tokens written in 4.9 s (~13-14 tok/s on this 16 GB Mac with
+12-17 GB of swap in use). Writing the answer is ~85% of a call, so prompt trimming / num_ctx / keep_alive can't buy
+much (keep_alive is already 15m and listen warms the model). Measured the output format on 6 plan prompts: schema
+13.0-13.4 tok/s, json 13.0, no format 13.0, so the grammar isn't the slowdown (no format also wrote more tokens:
+582 vs 427-627). The 7B leaves "why" out on its own (not required), so answers are already compact. Calls are what
+can be cut. Done:
+- "On it." said as soon as a turn waits on the model (Agent emits "thinking" once per turn; VoiceSession.acknowledge;
+  `voxos listen --no-ack` turns it off). Not over speech or a question waiting for its answer; the reply cuts it off.
+- A tab asked for by name that isn't open is said in the reply and the rest of the plan goes on (it replanned and the
+  7B guessed other tabs, 2-3 calls); switch_tab "Mail" (an app's name, no such tab) brings that app forward;
+  open_file ".../Notes.app" with no such file opens the app.
+- A brightness level planned as the volume, or Back for the one named tab, is repaired from the words without a
+  second call; set_volume with both level and delta keeps what the words say.
+- "set_volume: the user didn't say a level / up or down" asks "What volume?" / "Up or down?" right there and runs
+  the answer (it was a replan to write the question and another to use the answer).
+- No /api/ps round trip before each call while the model answered in the last minute (WARM_S).
+- Profiling: each replan records why (`cause`: "saw read_ui", "failed close_tab", "rules plan, failed open_app");
+  score_locked --latency prints the per-call split and replan causes (aggregates); scripts/latency_report.py reads a
+  dev `bench --json` report (slowest turns with their calls).
+Measured (val2 auto, d21bf39 -> aed1f3c): 329 -> 329, every tag held; model calls 242 -> 237 (replan 93 -> 89,
+invalid 2 -> 1, missing 7, plan 140); turn latency 3.35 s / p95 14.3 s -> 2.71 s / 11.6 s; model time per turn with a
+call 9.5 s / p95 30.6 s -> 7.6 s / 23.5 s. Most of the latency change is machine noise (tok/s 14 -> 17 between the
+runs), the call count is the solid part. val1 auto 322 -> 322 (every tag held, 231 -> 233 calls; 2.58 s / 12.8 s).
+Old set rules 150/150. Rebased onto main 7558905: val2 auto 332 (= main; chain 55, clarify 19, dictation 30, disfluent 60, form 11, injection 24, recovery 19, reference 39, safety 41, simple 54, ui 32; 236 calls, 2.69 s / 11.3 s), val1 auto 322 (= main; clarify 15, form 25; 230 calls, 2.54 s / 12.9 s), suite 2826 passed, old set 150/150. Caution for anyone measuring latency: two workers' LLM runs overlapping double every timing
+(this round's first gate measured 6.3 s mean because worker 27's val1 ran alongside); wait until no
+score_locked / bench / pytest has run for a minute (three checks 20 s apart; a `;` between two runs is a gap of
+milliseconds, so one check isn't enough).
+Left (replans by cause, val1 + val2 after): saw read_ui 18, saw run_shell 21, saw find_files 17, saw look 13 are
+observations the plan needs; failed fill_form 11, failed set_toggle 7, rules plan + failed click_text 10, failed
+ask_user 9, failed open_file 10, failed show_email 4 are the next to look at on dev sets (latency_report.py lists
+them per turn). Running a safe first step while the rest of the plan streams is still blocked by D4 for read-back
+plans.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
