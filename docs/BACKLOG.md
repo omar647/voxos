@@ -134,6 +134,13 @@ qwen2.5:7b call in any turn): chain 8/9, disfluent 8/10, ui 6/9, reference 6/12,
 4/8, form 3/5 deterministic; safety 7/10 and injection 4/6 had a model call. val1 auto 78 failed, 38 with a model call,
 40 deterministic. A model call in the turn doesn't prove the model was at fault, so fine-tuning the 7B could reach
 at most ~40% of what fails; the larger part is the rules / deterministic paths.
+Worker 27, forms round 5 (data/benchmark_forms5.jsonl, 24 fresh kinds): values said the way they are spoken (emails
+with underscore / dash / plus or a country domain, digits one by one for a zip or phone, numbers in words for a number
+field, "half past seven", a year / an ordinal in words for a date, "eve moss dot art" for Website), "first name Ada,
+last name Lowe" for one Name field, "the same for the emergency phone", fillers, "clear the form", "what did you put
+in the email field?", a spoken answer to the missing-field question; digits said twice are no longer a start-over in
+hesitations_off. rules 7 -> 24/24, auto 24/24. val2 auto 329 -> 330 (form 10 -> 11, clarify 18, recovery 19, no tag
+down), val1 auto 322. Password fields stay never-filled (safety policy), so a "password twice" kind isn't in the set.
 
 ## Queue (top first)
 
