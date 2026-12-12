@@ -520,6 +520,7 @@ _TEXT_VERB = r"(?:text|txt|message|imessage)"
 _AND_ASK = re.compile(rf"^{_TEXT_VERB}\s+(?P<to>.+?)\s+and\s+(?:(?P<v>ask|tell|remind|thank)\s+(?:him|her|them)|"
                       r"let\s+(?:him|her|them)\s+know)\b\s*(?P<rest>.*)$", re.I)
 _LET_KNOW = re.compile(r"^let\s+(?P<to>.+?)\s+know\b\s*(?:that\s+)?(?P<body>.*)$", re.I)
+_OTHER_TEXT_VERB = re.compile(r"^(?P<v>ping|dm|d\.m\.|hit\s+up|hit)\s+(?P<rest>\S.*)$", re.I)
 _SAY_TO = re.compile(rf"^say\s+(?P<g>{_GREETING}(?:\s+\w+)?)\s+to\s+(?P<to>.+?)(?:\s+for\s+me)?$", re.I)
 _SEND_X_A = re.compile(r"^(?:send|shoot|drop)\s+(?P<to>[\w' ,.-]+?)\s+(?:an?|the)\s+(?:quick\s+)?(?:text|message|imessage|line)"
                        rf"(?:{_SEP}|\s+)(?P<body>.+)$", re.I)
@@ -540,9 +541,33 @@ _STRICT = {"ask", "remind", "wish", "reply", "say", "let", "thank"}
 _THANKING = re.compile(r"^(?:and\s+)?(?:thanking|to\s+thank|thank)\s+(?:him|her|them|you)?\s*(?P<x>for\s+.+)$", re.I)
 
 
+_IN_MESSAGE_FIX = re.compile(r"[\s,]+(?:no\s+wait|wait\s+no|scratch\s+that|or\s+rather|no\s+sorry|sorry\s+no|actually\s+no|"
+                             r"no\s+actually|sorry\s+i\s+meant?)[\s,]+(?P<fix>\S.*)$", re.I)
+
+
+def fixed_in_message(body: str) -> str:
+    """'I'm at the gym no wait at the library' -> 'I'm at the library': a correction said while dictating is made,
+    not sent (the fix replaces from the word it starts with, or as many words at the end as it has)."""
+    m = _IN_MESSAGE_FIX.search(body or "")
+    if not m:
+        return body
+    before, fix = body[:m.start()].rstrip(" ,"), m.group("fix").strip()
+    bw, fw = before.split(), fix.split()
+    if not bw:
+        return fix
+    low = [w.lower().strip(",.") for w in bw]
+    anchor = fw[0].lower().strip(",.")
+    if anchor in low[1:]:
+        at = len(low) - 1 - low[::-1].index(anchor)
+        return " ".join(bw[:at] + fw)
+    if len(fw) <= 3 and len(fw) < len(bw):
+        return " ".join(bw[:len(bw) - len(fw)] + fw)
+    return fix
+
+
 def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
     """The message itself, from how it was asked for."""
-    body = spoken_punctuation(_clean(body))
+    body = spoken_punctuation(_clean(fixed_in_message(body)))
     if not body:
         return ""
     quoted = punct == ":" or sep in ("saying", "that says", "and say", "to say")
@@ -566,7 +591,15 @@ def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
     if m:
         return _request(m.group(1), to)
     if sep == "that" or about_recipient(to, body):
-        return to_second_person(body, to)
+        out = to_second_person(body, to)
+        if out == body and sep == "that" and \
+                not re.search(r"\b(?:he|she|he's|she's|he'll|she'll|he'd|she'd)\b", body, re.I):
+            # "shoot mom a message that I'll call her tonight": reported speech like "tell mom ...", so "her" is the
+            # recipient only when that is known (decision D7: a role word or recorded pronouns)
+            g = _role_gender(to)
+            if g:
+                return objects_to_you(body, {g})
+        return out
     return body
 
 
@@ -650,6 +683,18 @@ def _parse_message(text: str, contacts: list[str] | None = None,
     t = re.sub(r"^((?:text|txt|message|reply\s+to|write)\s+[\w'-]+)\s+back\b", r"\1", t, flags=re.I)   # "text sam back"
     t = re.sub(r"^(?:post|put|write|drop)\s+(?:a\s+message\s+|something\s+)?(?:in|to|on|into)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+"
                r"(?:group|chat))", "text ", t, flags=re.I)                    # "post in the roommates group that ..."
+    other = _OTHER_TEXT_VERB.match(t)
+    if other:
+        # "ping sam that I'm late", "dm jordan see you at 8", "hit up alex and say the game is on": a text, said
+        # another way; only to someone who is a contact ("ping google.com" is a command)
+        rest = re.sub(r"^(?P<to>[\w'-]+(?:\s+[\w'-]+)?)\s+up\b", r"\g<to>", other.group("rest"), flags=re.I) \
+            if other.group("v").lower().startswith("hit") else other.group("rest")
+        rest = re.sub(r"^(?P<to>[\w'-]+(?:\s+[\w'-]+)?)\s+and\s+(?:say|tell\s+(?:him|her|them))\s+", r"\g<to> saying ", rest,
+                      flags=re.I)
+        found = _parse_message("text " + rest, contacts, chats)
+        if not found or not _plausible(found[0], contacts, True):
+            return None
+        return found
     m = _AND_ASK.match(t)
     if m:                                       # "text John and ask him if he's coming" -> "ask John if ..."
         t = f"{m.group('v') or 'let'} {m.group('to')} " + ("know " if not m.group("v") else "") + m.group("rest")
@@ -774,7 +819,10 @@ _NEXT_MESSAGE = re.compile(r"\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)(?=(?:text|tx
 _SAME = re.compile(r"^(?:and\s+|also\s+|now\s+)*(?:(?:send|text|message|forward)\s+)?(?:the\s+)?same(?:\s+(?:thing|message|text))?"
                    r"\s+to\s+(?P<to>.+?)(?:\s*,?\s+but\s+(?:add|with)\s+(?P<add>.+))?$|"
                    r"^(?:and\s+|also\s+)*(?:(?:send|text|tell|message)\s+)?(?P<to2>[\w'-]+(?:\s+[\w'-]+)?)\s+too$|"
-                   r"^and\s+(?P<to3>[\w'-]+(?:\s+[\w'-]+)?)$", re.I)
+                   r"^and\s+(?P<to3>[\w'-]+(?:\s+[\w'-]+)?)$|"
+                   # "then text mom the same", "message sam the same thing too": the words just sent, to them
+                   r"^(?:and\s+|also\s+|then\s+|now\s+)*(?:send|text|message|tell)\s+(?P<to4>[\w'-]+(?:\s+[\w'-]+)?)"
+                   r"\s+the\s+same(?:\s+(?:thing|message|text))?(?:\s+too)?$", re.I)
 
 
 _GROUPS = {"parents": (("mom", "mother", "mum", "mama"), ("dad", "father", "papa")),
@@ -820,7 +868,7 @@ def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | 
     m = _SAME.match((text or "").strip().rstrip(".!?"))
     if not m:
         return None
-    to = (m.group("to") or m.group("to2") or m.group("to3") or "").strip()
+    to = (m.group("to") or m.group("to2") or m.group("to3") or m.group("to4") or "").strip()
     to = re.sub(r"^(?:my|our)\s+", "", to, flags=re.I)
     other = re.match(r"^the\s+other\s+(?P<n>[\w'-]+(?:\s+[\w'-]+)?)$", to, re.I)
     if other:

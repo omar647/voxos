@@ -102,3 +102,37 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
         hits = [p for p in pool if os.path.basename(p).lower().endswith("." + ext) and
                 _tok(os.path.basename(p)).startswith(_tok(stem))]
     return sorted(set(hits))
+
+
+_OPEN_FOLDER = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:open|show\s+me|pull\s+up|bring\s+up|"
+                          r"open\s+up|go\s+to|take\s+me\s+to)\s+(?:the\s+|my\s+|our\s+)?(?P<name>[\w .-]+?)\s+(?:folder|directory)"
+                          r"(?:\s+(?:in|inside|under|from|that'?s\s+in)\s+(?:the\s+|my\s+)?(?P<parent>[\w .-]+?)(?:\s+folder)?)?"
+                          r"(?:\s+in\s+(?:the\s+)?finder)?(?:\s+(?:for\s+me|please))?[.!?]*$", re.I)
+
+
+def folder_open_steps(text: str, files) -> list[Action] | None:
+    """'open the downloads folder', 'open the slides folder in documents', 'show me my thesis folder in finder': the
+    one folder of that name (under the folder said), opened in Finder. None when it isn't that or no single folder
+    fits (left to the planners)."""
+    m = _OPEN_FOLDER.match((text or "").strip())
+    if not m or files is None:
+        return None
+    name, parent = m.group("name").strip(), (m.group("parent") or "").strip()
+    if re.search(r"\b(?:and|then|terminal|tab|app)\b", name, re.I):
+        return None
+    if not parent:
+        whole = files.folder(name)
+        if whole:
+            return [Action("open_file", {"path": whole}, why=(text or "").strip())]
+    under = files.folder(parent) if parent else None
+    if parent and not under:
+        return None
+    try:
+        pool = list(files.find(name)) if files.find else []
+    except Exception:
+        return None
+    hits = sorted({p.rstrip("/") for p in pool if os.path.basename(p.rstrip("/")).lower() == name.lower()
+                   and not looks_like_file(p) and (not under or p.startswith(under.rstrip("/") + "/"))})
+    if len(hits) != 1:
+        return None
+    return [Action("open_file", {"path": hits[0]}, why=(text or "").strip())]

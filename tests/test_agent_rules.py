@@ -215,7 +215,7 @@ def test_parse_level(raw, n):
 
 
 def test_plan_is_plan(rp):
-    assert isinstance(plan1(rp, "screenshot"), Plan)
+    assert isinstance(plan1(rp, "screenshot", utt="take a screenshot"), Plan)
 
 
 def test_robust_to_router_slot_slips(rp):

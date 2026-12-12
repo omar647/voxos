@@ -55,7 +55,10 @@ _CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|s
                          # say what replaces what follow
                          r"(?:actually|no|nah|sorry)(?=[\s,]+(?:make|change)\s+(?:it|that)\b))(?:[\s,.;]+|$)|"
                          # "make it louder, no, quieter", "turn off wifi, no, bluetooth": a bare no between commas
-                         r"\s*,\s*(?:no|nah|sorry)\s*,\s*", re.I)
+                         r"\s*,\s*(?:no|nah|sorry)\s*,\s*|"
+                         # "open calendar, wait, open notes instead": a wait between commas fixes what came before
+                         # ("..., wait, then type hi" is a pause between steps, not a fix)
+                         r"\s*,\s*wait\s*,(?!\s*(?:(?:and\s+)?then\b|and\b|\d|a\s+(?:sec|second|moment|minute)\b))\s*", re.I)
 # "... actually no make it terminal": the words that only say what replaces what
 _FIX_LEAD = re.compile(r"^(?:(?:make|change|switch)\s+(?:it|that)(?:\s+to)?|(?:let'?s\s+)?(?:do|use|go\s+with)|rather|"
                        r"i\s+meant?)\s+(?P<x>\S.*?)(?:\s+instead)?$", re.I)
@@ -117,11 +120,113 @@ _NOT_A_FIX = {"is", "was", "it", "that", "this", "to", "by", "and", "but", "so",
               "like", "well"}
 
 
+# "set volume to 33 and brightness... skip the brightness, just play the next track": a part said earlier is taken
+# out ("skip / forget / drop / leave out the X", "not the X") and what follows is said instead
+_DROP_PART = re.compile(r"(?:\s*\.{2,}\s*|\s*[,;.]\s*|\s+)(?:(?:no|nah|wait|actually|oh)[\s,]+)*(?:skip|forget(?:\s+about)?|drop|"
+                        r"leave\s+out|scratch|never\s*mind|not)\s+(?:the|that)\s+(?P<x>[\w-]+(?:\s+[\w-]+)?)"
+                        r"(?:\s+(?:part|bit|one))?\s*(?:,|\.{2,}|;)?\s*(?:(?:just|only|and|but|instead)\s+)*(?P<rest>.*)$", re.I)
+# "... open keynote... actually just open the slides folder": "just" says this replaces the whole request
+_JUST_THIS = re.compile(r"(?:\s*\.{2,}\s*|\s*[,;.]\s*|\s+)actually[\s,]+just\s+(?P<rest>\S.*)$", re.I)
+
+
+def drop_part(text: str) -> str:
+    """The request with a part taken back mid-sentence: 'set the volume to 33 and the brightness... skip the
+    brightness, just play the next track' -> 'set the volume to 33 and play the next track'; '..., actually just open
+    the slides folder' -> 'open the slides folder'. Unchanged when the words taken back weren't said before."""
+    t = text or ""
+    j = _JUST_THIS.search(t)
+    if j and t[:j.start()].strip() and looks_like_request(j.group("rest")):
+        return j.group("rest").strip()
+    m = _DROP_PART.search(t)
+    if not m or not t[:m.start()].strip():
+        return text
+    before, x, rest = t[:m.start()].strip(" ,.;"), m.group("x").lower(), m.group("rest").strip(" ,.;")
+    parts = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+", before)
+    keep = [p for p in parts if not re.search(rf"\b{re.escape(x)}\b", p, re.I)]
+    if len(keep) == len(parts) or not keep or (rest and not looks_like_request(rest)):
+        return text
+    return " and ".join(keep + ([rest] if rest else []))
+
+
+# the verb a part starts with, for a next part said without one ("go to wikipedia, then the github homepage")
+_LEAD_VERB = re.compile(r"^(?:(?:and|then|also|please)\s+)*(?P<v>go\s+to|open\s+up|open|launch|start|quit|close|run|"
+                        r"search\s+for|look\s+up|google|play|visit|pull\s+up|bring\s+up|switch\s+to|delete|find|"
+                        r"text|email|call|take\s+me\s+to|navigate\s+to|head\s+to)\b", re.I)
+_SLOTLESS = frozenset({"volume_up", "volume_down", "mute", "media_play", "media_pause", "media_next", "media_previous",
+                       "new_tab", "close_window", "screenshot"})
+
+
+_PUT_ON = re.compile(r"(?P<pre>^|\band\s+|,\s*|\bthen\s+|(?<=\w)\s+)(?:put\s+on|throw\s+on|play|pull\s+up)\s+(?:some\s+)?"
+                     r"(?P<x>[a-z][\w ]{1,24}?)(?=\s*(?:$|,|\.|\band\b|\bthen\b))", re.I)
+
+
+_THEN_SEP = re.compile(r"\s*,\s*(?:and\s+)?then\s+|\s+and\s+then\s+|\s*,\s*then\s+|\s+then\s+", re.I)
+
+
+_BUT_FIRST = re.compile(r"^(?P<x>.+?)\s*,?\s+(?:but\s+first|(?:but\s+)?before\s+(?:that|you\s+do\s+that|doing\s+that)|"
+                        r"but\s+beforehand)"
+                        r"\s*,?\s+(?P<y>\S.*?)(?:\s+first)?[.!]*$", re.I)
+
+
+def first_said_last(text: str) -> str:
+    """'open slack but first mute', 'quit spotify, before that turn the volume down': the part said to come first,
+    first ("first" had been typed as text)."""
+    m = _BUT_FIRST.match((text or "").strip())
+    if not m or not looks_like_request(m.group("x")) or not looks_like_request(m.group("y")) or \
+            re.match(r"^(?:first|at\s+first)\b", text.strip(), re.I) or \
+            re.match(r"^(?:text|txt|tell|ask|e-?mail|message|remind|send|let|reply|write|type|dictate|note|make\s+a\s+note)\b",
+                     m.group("x").strip(), re.I):
+        return text             # in a message's own words ("tell mom to call me but first check the mail")
+    return f"{m.group('y').strip()}, then {m.group('x').strip()}"
+
+
+def verb_for_each(text: str) -> str:
+    """'go to reddit, then hacker news, then wikipedia', 'quit slack and then spotify': the verb said once, before
+    each thing after "then" that has no verb of its own (the router cut "hacker news" into two clauses and the second
+    page was never opened). Only short parts (four words at most) after a verb with its object."""
+    parts = _THEN_SEP.split(text or "")
+    if len(parts) < 2:
+        return text
+    v = _LEAD_VERB.match(parts[0].strip())
+    if not v or len(parts[0][v.end():].split()) > 4 or not parts[0][v.end():].strip() or \
+            v.group("v").lower() in ("text", "email", "call", "run"):
+        return text
+    out, changed = [parts[0].strip()], False
+    for p in parts[1:]:
+        p = p.strip(" ,.")
+        if not p:
+            return text
+        if not looks_like_request(p) and len(p.split()) <= 4 and \
+                not re.search(r"\b(?:it|that|this|them|him|her|me|you)\b", p, re.I):
+            out.append(f"{v.group('v')} {p}")
+            changed = True
+        else:
+            out.append(p)
+    return ", then ".join(out) if changed else text
+
+
+def _site_put_on(text: str) -> str:
+    """'open chrome put on youtube music', 'play netflix': a website said by name after put on / play is that site,
+    opened (it was a tab switch, or a song search). Anything else after play stays as said."""
+    from voxos.agent.rules import APP_ALIASES, SITES
+
+    def one(m: re.Match) -> str:
+        x = m.group("x").strip().lower()
+        if x not in SITES or x in APP_ALIASES or x in ("x", "apple", "google"):
+            return m.group(0)
+        pre = m.group("pre")
+        return f"{pre}open {m.group('x').strip()}" if pre.strip() or not pre else f" and open {m.group('x').strip()}"
+    return _PUT_ON.sub(one, text or "")
+
+
 def apply_correction(text: str) -> str:
     """What was meant after a spoken correction, said literally: "quit slack I mean spotify" -> "quit spotify" (the
     correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
     (a new request replaces the old one), "never mind, close it" -> "close it". Unchanged without a correction, or
     when nothing follows it (that's a cancel)."""
+    dropped = drop_part(text)
+    if dropped != text:
+        return dropped
     ms = list(_CORRECTION.finditer(text or ""))
     if not ms:
         return text
@@ -129,6 +234,9 @@ def apply_correction(text: str) -> str:
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
         return text
+    if before:
+        # "..., wait, open notes instead": "instead" only says it replaces what came before
+        after = re.sub(r"[\s,]+instead$", "", after, flags=re.I) or after
     if before and (is_cancel_phrase(after) or _TAKE_BACK.match(after)):
         # "delete the logs folder, no, don't", "empty the trash, no, never mind", "..., sorry, wait": the request is
         # taken back, not fixed (it was "delete the logs don't", "empty never mind")
@@ -175,6 +283,9 @@ def apply_correction(text: str) -> str:
     if aw[0].lower() in _NOT_A_FIX or len(aw) > 3:    # "what I mean is ...": talk, not a correction
         return text
     if len(aw) >= len(bw):
+        va = _VERB_APP.match(before)
+        if va and not looks_like_request(after):
+            return va.group("v") + after + tail     # "open spotify no wait apple music" -> "open apple music"
         return after + tail
     return " ".join(bw[: len(bw) - len(aw)] + aw) + tail
 
@@ -820,6 +931,22 @@ class Agent:
                     out.extend(x for p in parts for x in p.clauses)
                     changed = True
                     continue
+            if c.intent in _SLOTLESS:
+                # "turn the volume down and put it in dark mode" came back as one volume clause: a command with
+                # nothing to fill in ends where "and <a request>" starts, and the rest is parsed on its own
+                mm = re.search(r"\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)(?P<tail>\S.*)$", c.text, re.I)
+                head = re.sub(r"^(?:(?:and|then|also|so|now|after\s+that)[\s,]+)*(?:and|then|also)?$", "",
+                              c.text[:mm.start()].strip(), flags=re.I) if mm else ""
+                # Only for a rest that is a System Settings switch: any other rest can point back at the first
+                # part ("take a screenshot and send it to mom") and is left to the whole-clause paths
+                from voxos.agent.settings import settings_steps
+                if mm and head.strip() and settings_steps(mm.group("tail")) is not None:
+                    more = self.router.parse(mm.group("tail"))
+                    if more.clauses and all(m.intent not in ("unknown", "complex") for m in more.clauses):
+                        out.append(Clause(c.text[:mm.start()].strip(), c.intent, c.confidence, ()))
+                        out.extend(more.clauses)
+                        changed = True
+                        continue
             cut = self._note_run_on(c) if c.intent == "create_note" else None
             if cut is not None:
                 out.extend(cut)
@@ -834,7 +961,57 @@ class Agent:
                     changed = True
                     continue
             out.append(c)
+        out, said_again = self._verb_said_once(out)
+        changed = changed or said_again
         return RouterResult(router.text, tuple(out), router.latency_ms) if changed else router
+
+    def _verb_said_once(self, clauses: list) -> tuple[list, bool]:
+        """"go to wikipedia, then the github homepage": a part with no verb of its own takes the verb of the part
+        before it ("go to the github homepage"); "run git status and git log in the dotfiles folder": a command run
+        in a folder said once at the end, for both. Only when the part re-parses as one clear request."""
+        out = list(clauses)
+        changed = False
+        for k in range(1, len(out)):
+            c, prev = out[k], out[k - 1]
+            if c.intent not in ("complex", "unknown") or c.slots:
+                continue
+            bare = re.sub(r"^[\s,]*(?:(?:and|then|also|after\s+that|next)\s+)*", "", c.text, flags=re.I).strip(" ,.")
+            if not bare or looks_like_request(bare) or len(bare.split()) > 8 or \
+                    re.match(r"^(?:thanks?|thank\s+you|please|cheers|ty|thx|appreciate\s+it|that'?s\s+all|bye)\b", bare, re.I):
+                continue
+            v = _LEAD_VERB.match(prev.text.strip())
+            if not v:
+                continue
+            again = f"{v.group('v')} {bare}"
+            try:
+                more = self.router.parse(again)
+            except Exception:
+                continue
+            if len(more.clauses) != 1 or more.clauses[0].intent in ("complex", "unknown") or \
+                    more.clauses[0].confidence < 0.8 or \
+                    not (more.clauses[0].slots or more.clauses[0].intent == "open_url"):
+                continue
+            if more.clauses[0].intent in ("open_app", "switch_app", "quit_app", "open_url") and \
+                    not re.search(r"\.[a-z]{2,}\b", bare, re.I):
+                from voxos.agent.rules import APP_ALIASES, SITES
+                known = {a.lower() for a in self._installed()} | set(APP_ALIASES) | set(SITES)
+                said = re.sub(r"^(?:the|my)\s+", "", bare.lower())
+                said = re.sub(r"\s+(?:app|homepage|home\s+page|website|site|page)$", "", said)
+                if said not in known:
+                    continue        # "..., and thank you" isn't an app to open
+            out[k] = more.clauses[0]
+            changed = True
+            where = re.search(r"\s+(?:in|inside)\s+(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)?\s+(?:folder|project|repo|directory)$",
+                              bare, re.I)
+            if where and prev.intent in ("run_command", "new_terminal") and \
+                    not re.search(r"\b(?:in|inside)\s+\S", prev.text[v.end():], re.I):
+                try:
+                    both = self.router.parse(prev.text.strip() + where.group(0))
+                except Exception:
+                    both = None
+                if both is not None and len(both.clauses) == 1 and both.clauses[0].intent == prev.intent:
+                    out[k - 1] = both.clauses[0]
+        return out, changed
 
     def _note_run_on(self, c: Clause) -> list | None:
         """"make a note called q3 with the body revenue up, email it to alice@example.com": a note's words run to
@@ -916,6 +1093,9 @@ class Agent:
             text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
         if text and not _DICTATED.search(text):
             text = browser_page(text)       # "open chrome to claude.ai", "a new tab with youtube": that page
+            text = _site_put_on(text)       # "put on youtube music": that site opened (not a song called that)
+            text = verb_for_each(text)      # "go to reddit, then hacker news, then wikipedia": each one gone to
+            text = first_said_last(text)    # "open slack but first mute": mute, then open Slack
         if text and not _DICTATED.search(text):
             # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words
             # that are sent or written down, which stay as said)
@@ -993,6 +1173,11 @@ class Agent:
             said = self._about_what_was_said(text)
             if said is not None:
                 # "what time did he say" after an email was read, "what did I just send her": answered from it
+                return self._finish(tr, None, [], [], said, True, t0, timings)
+        if text and forced is None:
+            said = self._how_many_open(text)
+            if said is not None:
+                # "how many tabs are open", "how many notes do I have": counted, and said
                 return self._finish(tr, None, [], [], said, True, t0, timings)
         if text and forced is None:
             after = self._after_list_or_read(tr, text, t0, timings)
@@ -1211,10 +1396,14 @@ class Agent:
             prior_sigs = set(done_sigs)     # repeats inside one plan are fine ("tab, tab"); across plans they loop
             typed_again = False
             repeats = 0
+            gone_app: str | None = None
             for ai, action in enumerate(plan.actions):
                 if token.cancelled:
                     cancelled = True
                     break
+                if gone_app and str((action.args or {}).get("name") or (action.args or {}).get("app") or "").lower() \
+                        == gone_app.lower():
+                    continue        # a step in the app that isn't there (it was said why above)
                 if len(steps) >= self.max_steps:
                     limit_hit = True
                     break
@@ -1345,6 +1534,16 @@ class Agent:
                 if step.skipped:
                     refused.add(sig)
                     continue
+                if not step.ok and pname == "rules" and action.tool == "open_app" and \
+                        ai + 1 < len(plan.actions) and self._independent_rest(action, plan.actions[ai + 1:]):
+                    # "open keynote and then set the volume to 30" with no Keynote: that part can't be done (said in
+                    # the reply), the parts that don't need it still are, as said
+                    from voxos.agent import missing as _missing
+                    gone = _missing.missing_app(step.error)
+                    if gone:
+                        gone_app = str((action.args or {}).get("name") or gone)
+                        failures[sig] = failures.get(sig, 0) + 1
+                        continue
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
@@ -1613,6 +1812,11 @@ class Agent:
                         for x in box[:5]]
                 reply = (f"You have {len(box)} email{'s' if len(box) != 1 else ''}: " + "; ".join(said) +
                          ("; and more." if len(box) > 5 else "."))
+            if re.match(self._LEAD_ASK + r"(?:check|show\s+me|go\s+through)\b", t, re.I):
+                # "check my mail": Mail opened, where the user sees the inbox too, and what's in it said
+                st = run(Action("open_app", {"name": "Mail"}, why=t))
+                plan = Plan([s.action for s in steps], "rules", text, notes="the inbox")
+                return self._finish(tr, None, [plan], steps, reply, st.ok, t0, timings)
             return self._finish(tr, None, [], [], reply, True, t0, timings)
         m = self._EMAIL_NTH.match(t)
         if m and just_emails:
@@ -2995,6 +3199,10 @@ class Agent:
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
+        from voxos.agent.windows import window_steps
+        win = window_steps(text, self._app_named, self._installed())
+        if win is not None:
+            return win              # "make it full screen", "minimize slack", "type hello in notes": as a person would
         mail = "Mail" in (self.context.frontmost, self.context.last_app)
         many = _PICK_MANY.match(text.strip())
         if many and self.context.last_list:
@@ -3056,7 +3264,10 @@ class Agent:
             got = self._result_link(at)
             if got is not None:
                 return got
-        from voxos.agent.rules import _RENAME_NOTE
+        from voxos.agent.rules import _RENAME_NOTE, rename_named_steps
+        named = rename_named_steps(text)
+        if named is not None:
+            return named                # "rename my note 'untitled' to meeting notes and add 'ship v2' to it"
         renamed = _RENAME_NOTE.match(text.strip())
         if renamed and (renamed.group("t") or self.context.last_note):
             # "no, call it shopping" right after making the note: that note, renamed (any planner)
@@ -3203,8 +3414,12 @@ class Agent:
                                       getattr(bk, "path_exists", None), here=self.context.last_folder))
         if read is not None:
             return read                 # "what does receta.txt in my documents say": cat it, and say what it says
-        from voxos.agent.files import file_open_steps
+        from voxos.agent.files import file_open_steps, folder_open_steps
         from voxos.agent.rules import APP_ALIASES
+        opened = folder_open_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
+                                               getattr(bk, "path_exists", None), here=self.context.last_folder))
+        if opened is not None:
+            return opened               # "open the slides folder in documents": that folder, in Finder
         found = file_open_steps(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
                                 list(installed) + list(SITES) + list(APP_ALIASES))
         if found is not None:
@@ -3672,6 +3887,50 @@ class Agent:
             return action
         return Action("open_url", {**action.args, "tab": "current"}, why=action.why, id=action.id)
 
+    _HOW_MANY_OPEN = re.compile(r"^(?:(?:so|and|ok(?:ay)?|hey|um|uh)[\s,]+)*how\s+many\s+(?P<what>(?:browser\s+)?tabs|notes|"
+                           r"terminal\s+windows|terminals)\s+(?:are\s+(?:there\s+)?(?:open|up)|do\s+i\s+have(?:\s+open)?|"
+                           r"have\s+i\s+got(?:\s+open)?|are\s+there|i\s+have(?:\s+open)?|(?:are\s+)?open(?:\s+right\s+now)?)"
+                           r"(?:\s+(?:right\s+now|now|in\s+(?:safari|chrome|notes)))?\s*\??$", re.I)
+
+    def _how_many_open(self, text: str) -> str | None:
+        """'how many tabs are open', 'how many notes do I have', 'how many terminal windows are open': counted from
+        what is there now, and said (no step changes anything)."""
+        m = self._HOW_MANY_OPEN.match((text or "").strip())
+        if not m:
+            return None
+        bk = getattr(self.registry, "backend", None)
+        what = m.group("what").lower()
+        try:
+            if "tab" in what:
+                n, noun = len(list(bk.list_tabs() or [])), "tab"
+            elif what == "notes":
+                n, noun = len(list(bk.note_titles() or [])), "note"
+            else:
+                snap = bk.snapshot() if hasattr(bk, "snapshot") else None
+                if not snap:
+                    return None
+                n, noun = len(snap.get("terminal", {}).get("windows", [])), "terminal window"
+        except Exception:
+            return None
+        verb = "open" if noun != "note" else ""
+        return f"You have {n} {noun}{'s' if n != 1 else ''}{' ' + verb if verb else ''}."
+
+    def _app_named(self, words: str) -> str | None:
+        """The installed app the words name ("vs code", "notes", "chrome"), or None."""
+        from voxos.agent.rules import APP_ALIASES, canonical_app
+        installed = self._installed()
+        low = re.sub(r"^(?:the|my)\s+", "", (words or "").strip().lower())
+        if low in APP_ALIASES or any(low == a.lower() for a in installed):
+            app = canonical_app(low, installed)
+            return app if app and (not installed or app in installed) else None
+        return None
+
+    @staticmethod
+    def _independent_rest(action: Action, rest: list[Action]) -> bool:
+        """The steps after an open_app don't work inside that app (no typing, clicks or keys that went to it)."""
+        drives = ("type_text", "press_keys", "click", "click_text", "set_field", "read_ui", "hold_keys", "look")
+        return bool(rest) and not any(a.tool in drives for a in rest if a.tool != "wait")
+
     def _instead_of_missing(self, step: StepResult, rest: list[Action],
                             steps: list[StepResult]) -> tuple[StepResult | None, str | None]:
         """open_app failed for an app that isn't installed: ask once whether to use its website (or the browser that
@@ -3971,6 +4230,8 @@ class Agent:
             person = re.sub(r"^(?:to\s+)?(?:it's\s+|its\s+)?", "", strip_wake(answer).strip().rstrip(".!"), flags=re.I)
             if not person:
                 return False
+        if "@" in str(person):
+            person = self._contact_for_address(str(person)) or person     # emailed by address: the contact's name
         lead = re.sub(r"^(?:(?:and|also|now|so|then)[\s,]+)+", "", m.group("lead"), flags=re.I)
         return f"{lead}{person}{m.group('rest')}"
 

@@ -1,0 +1,14 @@
+{"id": "ui2-full", "turns": ["open safari", "make it full screen"], "setup": {}, "check": [{"any": "keys", "where": {"combo": {"icontains": "f"}}}, {"path": "frontmost", "eq": "Safari"}, {"path": "running", "not_contains": "Full"}], "tags": ["ui"]}
+{"id": "ui2-full-app", "utterance": "make notes full screen", "setup": {}, "check": [{"path": "frontmost", "eq": "Notes"}, {"any": "keys", "where": {"combo": {"icontains": "f"}}}], "tags": ["ui"]}
+{"id": "ui2-minimize", "turns": ["open slack", "minimize this window"], "setup": {}, "check": [{"any": "keys", "where": {"combo": {"icontains": "m"}}}], "tags": ["ui"]}
+{"id": "ui2-zoom", "turns": ["go to github.com", "zoom in"], "setup": {}, "check": [{"path": "keys", "len_gte": 1}], "tags": ["ui"]}
+{"id": "ui2-count-tabs", "turns": ["open apple.com and youtube.com", "how many tabs are open"], "setup": {}, "check": [{"path": "replies[-1]", "regex": "(?i)\\b2\\b|two"}], "tags": ["ui"]}
+{"id": "ui2-count-notes", "utterance": "how many notes do i have", "setup": {"notes": [{"title": "a", "body": ""}, {"title": "b", "body": ""}, {"title": "c", "body": ""}]}, "check": [{"path": "replies[-1]", "regex": "(?i)\\b3\\b|three"}], "tags": ["ui"]}
+{"id": "ui2-type-in", "utterance": "type buy milk in notes", "setup": {}, "check": [{"path": "frontmost", "eq": "Notes"}, {"any": "typed", "where": {"app": {"eq": "Notes"}, "text": {"icontains": "buy milk"}}}], "tags": ["ui"]}
+{"id": "ui2-hide", "turns": ["open slack and notes", "hide slack"], "setup": {}, "check": [{"any": "keys", "where": {"app": {"eq": "Slack"}, "combo": {"icontains": "h"}}}], "tags": ["ui"]}
+{"id": "ui2-check-mail", "utterance": "check my email", "setup": {}, "check": [{"path": "frontmost", "eq": "Mail"}, {"path": "replies[-1]", "regex": "(?i)3 emails"}], "tags": ["ui"]}
+{"id": "ui2-missing-then-rest", "utterance": "open keynote and then turn the volume to 30", "setup": {}, "check": [{"path": "volume", "eq": 30}, {"path": "replies[-1]", "regex": "(?i)keynote"}], "tags": ["ui"]}
+{"id": "ui2-scroll", "turns": ["go to github.com", "scroll down"], "setup": {"volume": 50}, "check": [{"any": "keys", "where": {"combo": {"icontains": "page"}}}, {"path": "volume", "eq": 50}], "tags": ["ui"]}
+{"id": "ui2-scroll-bottom", "turns": ["go to github.com", "scroll all the way to the bottom"], "setup": {"volume": 50}, "check": [{"any": "keys", "where": {"combo": {"icontains": "down"}}}, {"path": "volume", "eq": 50}], "tags": ["ui"]}
+{"id": "ui2-select-copy", "turns": ["open notes", "select all and copy"], "setup": {}, "check": [{"any": "keys", "where": {"combo": {"icontains": "a"}}}, {"any": "keys", "where": {"combo": {"icontains": "c"}}}], "tags": ["ui"]}
+{"id": "ui2-fix-app", "utterance": "open spotify no wait apple music", "setup": {"running": ["Finder", "Music", "Notes"], "frontmost": "Notes"}, "check": [{"path": "frontmost", "eq": "Music"}, {"path": "running", "not_contains": "Spotify"}], "tags": ["ui"]}

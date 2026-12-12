@@ -288,6 +288,8 @@ class Context:
             if f.get("body") or f.get("to"):
                 self.last_email = (f.get("to", ""), f.get("subject", ""), f.get("body", ""))
                 self.last_sent = "email"
+                if f.get("to"):
+                    self.push("person", f["to"])     # "..., then text her to check her email": the one just emailed
 
     def observe_step(self, step: StepResult) -> None:
         if not step.skipped:

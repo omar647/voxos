@@ -41,7 +41,8 @@ class Escalate(Exception):
 DEFAULT_APPS = ("Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
                 "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude")
 MUSIC_APPS = ("Music", "Spotify")
-_OPEN_APP_TEXT = re.compile(r"^(?:please\s+)?(?:open|launch|start|switch to|bring up|pull up)\s+(.+?)[.!?]*$", re.I)
+_OPEN_APP_TEXT = re.compile(r"^(?:please\s+)?(?:open|launch|start|switch to|bring up|pull up|fire up|open up)\s+(.+?)"
+                            r"(?:\s+(?:for\s+me|please|now|real\s+quick|up))*[.!?]*$", re.I)
 BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
 
 APP_ALIASES = {
@@ -69,6 +70,10 @@ SITES = {
     "gemini": "https://gemini.google.com", "claude": "https://claude.ai", "claude.ai": "https://claude.ai",
     "apple": "https://www.apple.com", "python docs": "https://docs.python.org/3/",
     "the python docs": "https://docs.python.org/3/", "google maps": "https://www.google.com/maps",
+    "youtube music": "https://music.youtube.com", "new york times": "https://www.nytimes.com",
+    "the new york times": "https://www.nytimes.com", "nytimes": "https://www.nytimes.com",
+    "ny times": "https://www.nytimes.com", "stack overflow": "https://stackoverflow.com",
+    "stackoverflow": "https://stackoverflow.com", "google calendar": "https://calendar.google.com",
 }
 # a site's own search, for "open youtube and search for X" / "search amazon for X" (said literally: on that site)
 SITE_SEARCH = {
@@ -247,6 +252,10 @@ def normalize_keys(keys: str) -> str:
 
 def normalize_url(url: str) -> str:
     u = url.strip().strip(".,!?").replace(" dot ", ".").replace(" slash ", "/")
+    said = re.sub(r"\s+", " ", re.sub(r"^(?:the|my)\s+", "", u.lower()))
+    said = re.sub(r"\s+(?:website|site|web\s*site|homepage|home\s+page|page)$", "", said)
+    if said in SITES:
+        return SITES[said]          # "the python docs": the site of that name, not thepythondocs.com
     if " " in u and "." not in u:
         u = u.replace(" ", "")
     u = u.replace(" ", "")
@@ -328,15 +337,102 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
     return best
 
 
-_ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
+_ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write|throw|stick|pop|jot(?:\s+down)?|chuck|toss)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
                           r"(?:that|this|the|my)\s+(?:(?P<t>[\w' ()&.,:-]+?)\s+)?(?P<n>note|list)"
                           r"(?:[\s,]+(?:please|pls|thanks|thx|ty|thank you))*[.!]*$", re.I)
+# "new note: app idea, a dog walking app for cats", "oh quick note - call the bank": what follows the colon is the
+# note, said whole (the router cut it at the comma and kept the colon in the title)
+_COLON_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|right|alright)[\s,]+)*(?:(?:make|create|start|take|write|add|open)\s+"
+                         r"(?:me\s+)?(?:an?\s+)?)?(?:(?:new|quick|fresh)\s+)?note\s*(?:(?:called|titled|named)\s+"
+                         r"(?P<title>[^:,]{1,40}?)\s*)?(?::|\s-)\s*(?P<x>\S.*)$", re.I)
+
+
+_COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "a couple of": 2, "a couple": 2, "2": 2, "3": 3, "4": 4,
+                "5": 5}
+
+
+def _how_many(text: str, noun: str) -> int:
+    """'open two more terminal windows', 'three new tabs': how many were asked for (1 unless a count of 2-5 is said
+    right before the thing)."""
+    m = re.search(rf"\b(?P<n>two|three|four|five|a\s+couple(?:\s+of)?|[2-5])\s+(?:(?:more|new|extra|other|empty|blank|fresh)\s+)*"
+                  rf"{noun}\b", text or "", re.I)
+    return _COUNT_WORDS.get(re.sub(r"\s+", " ", m.group("n").lower()), 1) if m else 1
+
+
+_BLANK_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|please|can\s+you|could\s+you)[\s,]+)*(?:(?:open|make|create|start|"
+                         r"give\s+me|get\s+me|add|i\s+need|i\s+want)\s+(?:me\s+)?(?:up\s+)?)?(?:an?\s+)?(?:(?:new|fresh|blank|empty|"
+                         r"clean)\s+)+note(?:\s+in\s+notes)?(?:[\s,]+(?:please|for\s+me|now|real\s+quick|thanks))*[.!]*$", re.I)
+
+
+_SITE_SAID = re.compile(r"^(?:(?:and|then|also|now)\s+)*(?:go\s+to|open(?:\s+up)?|visit|pull\s+up|bring\s+up|head\s+(?:over\s+)?to|"
+                        r"navigate\s+to|take\s+me\s+to|load)\s+(?:the\s+)?(?P<x>[a-z][\w ]{0,30}?)(?:\s+(?:website|web\s*site|site|"
+                        r"homepage|home\s+page|page))?(?:\s+(?:please|for\s+me))?[.!]*$", re.I)
+
+
+_CD_INTO = re.compile(r"^(?:cd|change\s+(?:the\s+)?director(?:y|ies)|go|move)\s+(?:in(?:to)?|to)\s+(?:the\s+|my\s+)?"
+                      r"(?P<f>[\w.-]+(?:[\s-][\w.-]+)?)(?:\s+(?:folder|directory|project|repo))?$", re.I)
+
+
+def colon_note(text: str) -> tuple[str, str] | None:
+    """(title, body) for a note said after a colon; None when there's no colon or another request follows."""
+    m = _COLON_NOTE.match((text or "").strip())
+    if not m:
+        return None
+    from voxos.agent.messaging import spoken_punctuation
+    x = spoken_punctuation(m.group("x").strip().rstrip(".!"))
+    if re.search(r"(?:,|;)\s*(?:and\s+)?then\b|\band\s+then\b", x, re.I):
+        return None             # "new note: milk, then text sam": two requests, not one note
+    if m.group("title"):
+        return m.group("title").strip(), x
+    head, sep, rest = x.partition(",")
+    if sep and rest.strip() and len(head.split()) <= 4:
+        return head.strip(), rest.strip()       # the words before the first comma are its first line, its title
+    return " ".join(x.split()[:6]).rstrip(","), x
+
+
 _SAID_FILLER = re.compile(r"^(?:(?:um+|uh+|uhm|er|erm|hmm)[\s,]+)+", re.I)
 
 
 _RENAME_NOTE = re.compile(r"^(?:(?:no|nope|actually|sorry|wait|oh)[\s,]+)*(?:please\s+)?(?:rename|retitle|call|name|title)\s+"
                           r"(?:(?:that|this|the|my)\s+(?:(?P<t>[\w' -]+?)\s+)?note|it|that|this one)\s+"
                           r"(?:to\s+|as\s+)?(?P<new>\S.*?)[.!]*$", re.I)
+
+# "rename my note 'untitled' to meeting notes and add 'ship v2 friday' to it", "rename note a to alpha and note b to
+# beta": the note named after the word "note", renamed; what follows "and" is done to it (or to the next note named)
+_RENAME_NAMED = re.compile(r"^(?:(?:please|ok(?:ay)?|so)[\s,]+)*(?:rename|retitle)\s+(?:(?:my|the|that)\s+)?note\s+"
+                           r"(?:called\s+|named\s+|titled\s+)?(?P<t>[\"'“‘][^\"'”’]+[\"'”’]|[\w-]+(?:\s+[\w-]+)?)\s+(?:to|as)\s+"
+                           r"(?P<new>\S.*?)[.!]*$", re.I)
+_THEN_ADD = re.compile(r"^(?P<new>.+?)\s*,?\s+and\s+(?:then\s+)?(?:add|put|append|write)\s+(?P<x>.+?)\s+(?:to|in|into|on)\s+"
+                       r"(?:it|that|that\s+one|the\s+note|that\s+note)$", re.I)
+_AND_NOTE = re.compile(r"^(?P<new>.+?)\s*,?\s+and\s+(?:(?:rename\s+)?(?:the\s+)?note\s+)?(?P<t2>[\"'“‘][^\"'”’]+[\"'”’]|[\w-]+)"
+                       r"\s+(?:to|as)\s+(?P<n2>\S.*)$", re.I)
+
+
+def _unquote(s: str) -> str:
+    return s.strip().strip("\"'“”‘’ ").strip()
+
+
+def rename_named_steps(text: str, why: str | None = None) -> list[Action] | None:
+    m = _RENAME_NAMED.match((text or "").strip())
+    if not m:
+        return None
+    why = why if why is not None else text.strip()
+    old, new = _unquote(m.group("t")), m.group("new").strip()
+    steps: list[Action] = []
+    add = _THEN_ADD.match(new)
+    if add:
+        new = _unquote(add.group("new"))
+        return [Action("rename_note", {"title": old, "new_title": new}, why=why),
+                Action("add_to_note", {"title": new, "text": _unquote(add.group("x"))}, why=why)]
+    two = _AND_NOTE.match(new)
+    if two:
+        steps.append(Action("rename_note", {"title": old, "new_title": _unquote(two.group("new"))}, why=why))
+        return steps + [Action("rename_note", {"title": _unquote(two.group("t2")), "new_title": _unquote(two.group("n2"))},
+                               why=why)]
+    if re.search(r"\band\b|,", new):
+        return None             # something else follows: left to the planners
+    return [Action("rename_note", {"title": old, "new_title": _unquote(new)}, why=why)]
+
 
 def note_add_steps(text: str, last_note: str | None, why: str | None = None) -> list[Action] | None:
     """'add bread to that note': the note there is, never a second one; 'add sunscreen to my packing list': the note
@@ -409,12 +505,25 @@ class RulePlanner:
             # "add bread to my groceries note thx": the router cut "note thx" off as a clause of its own; the
             # words are one add-to-note as said
             clauses = [Clause(text=utterance.strip(), intent="complex", confidence=1.0)]
+        if _BLANK_NOTE.match(utterance.strip()):
+            # "open a fresh blank note", "new note please": an empty note, the way a person makes one (Notes, Cmd+N)
+            return Plan(actions=[Action("open_app", {"name": "Notes"}, why="a new note"),
+                                 Action("wait", {"seconds": 1.0}, why="let it come forward"),
+                                 Action("press_keys", {"keys": "cmd+n"}, why="an empty note")],
+                        source=self.name, utterance=utterance)
+        cn = colon_note(utterance)
+        if cn is not None:
+            return Plan(actions=[Action("create_note", {"title": cn[0], "body": cn[1]}, why="the note said after the colon")],
+                        source=self.name, utterance=utterance)
         for clause in clauses:
             if clause.intent in ("cancel", "confirm"):
                 if clause.intent == "confirm" and len(clauses) == 1 and not _YES_NO.match(clause.text.strip()):
                     raise Escalate("not a yes or no")   # "do dark mode": a request the router heard as a yes
                 notes = clause.intent
                 continue
+            if len(clauses) > 1 and _SCOPE.match(clause.text.strip() + ":") and \
+                    _SCOPE.match(clause.text.strip() + ":").end() >= len(clause.text.strip()):
+                continue        # "for the dotfiles project:" on its own: where the rest happens (_one_folder)
             try:
                 acts = self.clause_actions(clause, ctx)
             except Escalate:
@@ -436,6 +545,13 @@ class RulePlanner:
                     # "open a terminal in X and run Y" -> run Y in that terminal
                     prev.args["command"] = a.args["command"]
                     continue
+                if (a.tool == "new_terminal" and not a.args.get("command") and a.args.get("cwd") and prev is not None
+                        and ((prev.tool == "open_app" and prev.args.get("name") == "Terminal") or
+                             (prev.tool == "new_terminal" and not prev.args.get("command") and not prev.args.get("cwd")))):
+                    # "open terminal, cd into voxos": one terminal, in that folder
+                    actions[-1] = Action("new_terminal", {"cwd": a.args["cwd"]}, why=f"{prev.why}; {a.why}")
+                    ctx.observe(actions[-1])
+                    continue
                 if (a.tool == "run_shell" and a.args.get("command") and prev is not None and prev.tool == "open_app"
                         and prev.args.get("name") == "Terminal"):
                     # "open terminal, run git status": run it in the Terminal that was just asked for, not unseen
@@ -448,7 +564,34 @@ class RulePlanner:
                 ctx.observe(a)
         if not actions and not notes:
             raise Escalate("nothing to do")
+        actions = self._one_folder(utterance, actions, ctx)
         return Plan(actions=self._in_app(utterance, actions), source=self.name, utterance=utterance, notes=notes)
+
+    def _one_folder(self, utterance: str, actions: list[Action], ctx: Context) -> list[Action]:
+        """'for the website project: open a terminal there, run npm test, then git status, then start claude ...': a
+        folder said once for the whole request (up front), or a terminal just opened in a folder, is where the next
+        commands without a folder of their own run, and where Claude starts. A command with its own folder keeps it."""
+        here = None
+        m = _SCOPE.match(utterance.strip())
+        if m:
+            said = self._folder_said(m.group("f") + " folder")
+            here = said[0] if said else match_folder(m.group("f"), self.folders)
+        else:
+            bare = re.match(r"^(?:for|in|inside)\s+(?:the\s+|my\s+)?([\w.-]+)\b", utterance.strip(), re.I)
+            if bare:    # "in voxos run echo hello ...": a project said by its own name, first
+                here = next((f for f in self.folders if os.path.basename(f.rstrip("/")).lower() == bare.group(1).lower()),
+                            None)
+        out = []
+        for a in actions:
+            if a.tool in ("run_shell", "new_terminal"):
+                if a.args.get("cwd"):
+                    here = a.args["cwd"] if a.tool == "new_terminal" or here is None else here
+                elif here:
+                    a = Action(a.tool, {**a.args, "cwd": here}, why=a.why, id=a.id)
+            elif a.tool == "start_claude" and not a.args.get("path") and here:
+                a = Action(a.tool, {**a.args, "path": here}, why=a.why, id=a.id)
+            out.append(a)
+        return out
 
     def _in_app(self, utterance: str, actions: list[Action]) -> list[Action]:
         """'in notes, type buy milk': the leading 'in <app>' says where the rest happens. The router often drops it
@@ -483,6 +626,14 @@ class RulePlanner:
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
+        named = rename_named_steps(c.text, why)
+        if named is not None:
+            return named
+        site = _SITE_SAID.match(c.text.strip())
+        if site:
+            name = re.sub(r"\s+", " ", site.group("x").lower())
+            if name in SITES and name not in APP_ALIASES:
+                return [A("open_url", url=SITES[name])]     # "go to stack overflow", "the github homepage"
         renamed = _RENAME_NOTE.match(c.text.strip())
         if renamed and (renamed.group("t") or ctx.last_note):
             # "rename the groceries note to shopping", "no, call it shopping" right after making it
@@ -491,10 +642,24 @@ class RulePlanner:
         added = note_add_steps(c.text, ctx.last_note, why)
         if added is not None:
             return added
-        nav = browser_steps(c.text, ctx) or settings_steps(c.text) or sound_steps(c.text, ctx) or \
-            song_steps(c.text, self.installed or DEFAULT_APPS)
+        bare = re.sub(r"^(?:(?:and|then|also|after\s+that|next)[\s,]+)+", "", c.text.strip(), flags=re.I) or c.text
+        nav = browser_steps(bare, ctx) or settings_steps(bare) or sound_steps(bare, ctx) or \
+            song_steps(bare, self.installed or DEFAULT_APPS)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
             return nav
+        pieces = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", bare)
+        if len(pieces) > 1:
+            each = [settings_steps(p) or sound_steps(p, ctx) for p in pieces]
+            if all(each):
+                # "bluetooth off and brightness to 30" came back as one volume clause: each part as said
+                return [a for got in each for a in got if not (a.tool in ("open_app", "wait") and got is not each[0]
+                                                               and a.args.get("name", "System Settings") == "System Settings")]
+        cd = _CD_INTO.match(bare)
+        if cd:
+            said = self._folder_said(cd.group("f") + " folder")
+            path = said[0] if said else match_folder(cd.group("f"), self.folders)
+            if path:            # "open terminal, cd into voxos, and run git status": the terminal is in that folder
+                return [A("new_terminal", cwd=path)]
         named = _OPEN_APP_TEXT.match(c.text.strip())
         if i not in ("open_app", "switch_app") and named:
             # "open v s code" came back as press_keys "v": the words are exactly "open" and an app's name (letters
@@ -502,6 +667,9 @@ class RulePlanner:
             said = re.sub(r"\b([a-z])\s+(?=[a-z]\b)", r"\1", re.sub(r"^(?:the|my)\s+", "", named.group(1).lower()))
             if said in APP_ALIASES or any(said == a.lower() for a in DEFAULT_APPS):
                 return [A("open_app", name=canonical_app(said, self.installed))]
+        if i in ("open_app", "switch_app", "quit_app") and \
+                re.search(r"\b(?:all|every|everything|apps|except|but)\b", c.slot("app") or "", re.I):
+            raise Escalate("several apps, not one")    # "quit all my apps except slack" was quit_app "Apps Except Slack"
         if i in ("open_app", "switch_app"):
             app_phrase = c.slot("app")
             site = (app_phrase or "").lower().strip()
@@ -509,6 +677,10 @@ class RulePlanner:
             both = " ".join(sp.value.lower() for sp in c.slots if sp.label == "app")
             if both in SITES and both not in APP_ALIASES:
                 site = both                     # "pull up google maps" heard as the apps Google and Maps
+            whole = _OPEN_APP_TEXT.match(re.sub(r"^(?:(?:and|then|also|now)\s+)+", "", c.text.strip(), flags=re.I))
+            words = re.sub(r"^(?:the|my)\s+", "", whole.group(1).lower()) if whole else ""
+            if words in SITES and words not in APP_ALIASES and words != site:
+                site = words                    # "open youtube music": the site said, not the app Music
             if site in SITES and site not in APP_ALIASES:
                 return [A("open_url", url=SITES[site])]
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):
@@ -638,9 +810,10 @@ class RulePlanner:
             return [A("media", action=verb)] + ([A("set_volume", level=level)] if level is not None else [])
         if i == "new_tab":
             front = ctx.frontmost or ctx.last_app
+            n = _how_many(c.text, r"tabs")
             if front in BROWSERS or front in ("Terminal",):
-                return [A("press_keys", keys="cmd+t")]
-            return [A("open_app", name=self.default_browser), A("press_keys", keys="cmd+t")]
+                return [A("press_keys", keys="cmd+t") for _ in range(n)]
+            return [A("open_app", name=self.default_browser)] + [A("press_keys", keys="cmd+t") for _ in range(n)]
         if i == "close_window":
             if re.search(r"\btabs?\b", c.text, re.I):
                 return [A("close_tab")]          # the browser closes its own tab: never Cmd+W into the wrong app
@@ -657,14 +830,21 @@ class RulePlanner:
             return ([A("focus_app", name=last)] if last else []) + [A("press_keys", keys="cmd+w")]
         if i == "screenshot":
             if re.match(r"^\W*(?:(?:please|can\s+you|could\s+you)\s+)?(?:delete|remove|trash|erase|move|rename|open|send|"
-                        r"e-?mail|text|find|show|where|copy|attach|share|upload|read|crop|edit|print)\b", c.text, re.I):
+                        r"e-?mail|text|find|show|where|copy|attach|share|upload|read|crop|edit|print)\b",
+                        re.sub(r"^\W*(?:(?:and|then|also|now|so)\b\W*)+", "", c.text, flags=re.I), re.I):
                 # "delete the screenshot on my desktop": a screenshot that exists is what it is about, not a new one
                 raise Escalate("a request about an existing screenshot")
+            if not re.search(r"screen|shot|capture|snap|grab", c.text, re.I):
+                # "and open it" after "take a screenshot": the clause names no screenshot of its own
+                raise Escalate("a screenshot step that does not say screenshot")
             return [A("screenshot")]
         if i == "type_text":
             text = c.slot("text")
             if not text:
                 raise Escalate("nothing to type")
+            if re.search(r"\b(?:into|to|in)\s+(?:a\s+file\s+(?:called\s+)?)?[\w-]+\.(?:py|txt|md|js|ts|sh|json|html|css|csv|yaml|yml)\b",
+                         c.text, re.I):
+                raise Escalate("writing a file isn't typing")   # "write 'hello world' into hello.py in voxos"
             return [A("type_text", text=text)]
         if i == "press_keys":
             keys = c.slot("keys")
@@ -676,6 +856,13 @@ class RulePlanner:
             if not cmd:
                 raise Escalate("no command")
             cmd = _full_command(cmd, c.text)
+            into = re.match(r"^echo\s+(?P<x>.+?)\s+(?:in)?to\s+(?:a\s+(?:new\s+)?file\s+(?:called|named)\s+|the\s+file\s+|file\s+)?"
+                            r"(?P<f>[\w.-]+\.\w{1,5})$", cmd, re.I)
+            if into:
+                # "run echo hello into a file called hello.txt": the shell's way of saying it
+                cmd = f"echo {into.group('x').strip()} > {into.group('f')}"
+            elif re.search(r"\b(?:a\s+file|the\s+file|file\s+called|called|named)\b", cmd, re.I):
+                raise Escalate("a command said in words")   # it ran "echo hello into a file called hello.txt" as is
             if re.match(r"^(?:run|do|execute)\s+(?:the|my|all\s+the|our)\s+", c.text.strip(), re.I) and \
                     re.match(r"^(?:the\s+|my\s+|our\s+)?(?:unit\s+)?(?:tests?|test\s+suite|build|linter|checks)\b", cmd,
                              re.I):
@@ -696,23 +883,42 @@ class RulePlanner:
                 return [A("new_terminal", command=cmd, cwd=cwd)]
             return [A("run_shell", command=cmd, cwd=cwd)]
         if i == "new_terminal":
+            n = 1 if c.slot("command") else _how_many(c.text, r"(?:terminal\s+)?(?:windows|terminals|shells)")
             return [A("new_terminal", command=c.slot("command") or None,
-                      cwd=self._path_from_text(c, ctx, required=False))]
+                      cwd=self._path_from_text(c, ctx, required=False)) for _ in range(n)]
         if i == "start_claude" and not re.search(r"\b(?:claude|cloud|clawed|clod)\b", c.text, re.I):
             raise Escalate("start_claude without 'claude' said")   # "in my voxos folder, create ...": not a session
         if i == "find_file" and re.search(r"\b(?:create|make|write|save|new)\b", c.text, re.I):
             raise Escalate("making a file isn't finding one")     # "create a file called todo.txt that says ..."
         if i == "start_claude":
+            slot = c.slot("path")
+            prompt = c.slot("prompt") or None
+            said_to = re.search(r"\b(?:claude|cloud|clawed|clod)(?:\s+code)?\s+(?:and\s+(?:ask|tell|have)\s+it\s+)?to\s+(?P<p>\S.+)$",
+                                c.text, re.I)
+            if slot and said_to and slot.lower() in said_to.group("p").lower() and \
+                    not re.search(rf"\b(?:in|inside|at|from|on)\s+(?:the\s+|my\s+)?{re.escape(slot)}\b", c.text, re.I):
+                # "start claude to tidy the zshrc": "zshrc" is what the prompt is about, not a folder to start in
+                return [A("start_claude", prompt=said_to.group("p").strip(" .!"))]
             path = self._path_from_text(c, ctx, False)
-            return [A("start_claude", path=path, prompt=c.slot("prompt") or None)]
+            if prompt and said_to and prompt.lower() in said_to.group("p").lower() and \
+                    len(said_to.group("p")) > len(prompt) and not re.search(r"\b(?:in|inside)\s", said_to.group("p"), re.I):
+                prompt = said_to.group("p").strip(" .!")
+            return [A("start_claude", path=path, prompt=prompt)]
         if i == "create_note":
             if re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail|text|txt|message|tell|ask)\s+(?!(?:me|myself)\b)",
                         c.text.strip(), re.I) and not re.search(r"\bnotes?\b", c.text, re.I):
                 raise Escalate("a message, not a note")     # "email zoe about the trip" heard as a note
             body = c.slot("text")
-            at = c.text.lower().find(body.lower()) if body else -1
+            found = re.search(rf"(?<![\w']){re.escape(body)}", c.text, re.I) if body else None
+            at = found.start() if found else -1
             if at >= 0:  # the words run to the end of the clause ("revenue up ten percent": the span stopped at ten)
                 body = c.text[at:].strip().rstrip(",;") or body
+            said_as = list(re.finditer(r"\b(?:saying|that\s+says|which\s+says|that\s+reads)\s+", body or ""))
+            if said_as and re.search(r"\bnote\b", body[:said_as[-1].start()], re.I):
+                body = body[said_as[-1].end():]     # the span began inside "a new note named ideas saying ..."
+            if body:     # "buy milk comma call bob period": the punctuation said, written
+                from voxos.agent.messaging import spoken_punctuation
+                body = spoken_punctuation(body) or body
             if body:     # "with the body ship the bench": the word naming the field isn't part of what goes in it
                 body = re.sub(r"^(?:the\s+)?(?:body|text|content|contents)(?:\s+(?:is|of|saying|that says|reads))?[:,]?\s+",
                               "", body, flags=re.I) or body
@@ -854,6 +1060,9 @@ class RulePlanner:
         return None
 
 
+# "for the website project: ...", "in my dotfiles folder, ...": where the whole request happens, said once up front
+_SCOPE = re.compile(r"^(?:(?:ok(?:ay)?|so|alright)[\s,]+)*(?:for|in|inside|over\s+in|within)\s+(?:the\s+|my\s+|our\s+)?"
+                    r"(?P<f>[\w.-]+(?:[\s-][\w.-]+)?)\s+(?:project|folder|repo|directory)\s*[:,]", re.I)
 _LIST_LEAD = r"^(?:(?:please|can you|could you|uh|um|so|now|ok(?:ay)?|and|then|also)[\s,]+)*"
 _OPEN_SITES = re.compile(_LIST_LEAD + r"(?:open(?:\s+up)?|pull\s+up|bring\s+up|load|go\s+to)\s+(?P<items>.+?)"
                          r"(?:\s+(?:in|as)\s+(?:separate|different|new|their\s+own|(?:a\s+)?few)\s+tabs|"

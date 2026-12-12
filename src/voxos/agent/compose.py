@@ -29,7 +29,9 @@ _END = re.compile(r"\s*(?:,\s*(?:and\s+)?then\b|\s+and\s+then\b|[.;]\s+(?:then\s
 _SUBJECT = re.compile(r"(?:,?\s*(?:and\s+)?(?:with\s+)?(?:the\s+|a\s+)?subject(?:\s+line)?(?:\s+of|\s+is|\s*:)?\s+"
                       r"|,?\s+(?:titled|called|entitled)\s+)", re.I)
 _BODY = re.compile(r"(?:,?\s*(?:and\s+)?(?:with\s+)?(?:the\s+|a\s+)?(?:message\s+)?(?:body|text)(?:\s+of|\s+is|\s*:)?\s+"
-                   r"|,?\s*(?:and\s+)?(?:saying|that\s+says|which\s+says)\s+)", re.I)
+                   r"|,?\s*(?:and\s+)?(?:saying|that\s+says|which\s+says)\s+"
+                   # "... with the subject slides and say they're attached": what follows "and say" is the body
+                   r"|,?\s*(?:and\s+(?:just\s+)?(?:say|tell\s+(?:her|him|them))|to\s+say)\s+(?:that\s+)?)", re.I)
 _RECIPIENT = re.compile(r"(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[a-z][\w'-]*(?:\s+[a-z][\w'-]*){0,2}?)"
                         r"(?=\s*,?\s*(?:and\s+)?(?:with|saying|that says|which says|titled|called|entitled|subject|"
                         r"the\s+subject|the\s+body|body)\b|\s*$)", re.I)

@@ -49,11 +49,12 @@ _NEW = [
 ]
 _SUBJ = re.compile(r"^\s*,?\s*(?:(?:with\s+)?(?:the\s+|a\s+)?subject(?:\s+line)?(?:\s+of|\s+is|\s*:)?|titled|called|entitled)\s+"
                    r"(?P<s>.+?)(?=\s*,?\s*(?:and\s+)?(?:saying|that\s+says|which\s+says|with\s+the\s+body|body|that|asking)\b|"
+                   r"\s*,?\s+and\s+(?:just\s+)?(?:say|tell\s+(?:her|him|them))\b|"
                    r"\s*,\s*|$)", re.I)
 _ABOUT = re.compile(r"^\s*,?\s*(?:about|regarding|re|on)\s+(?P<s>.+?)(?=\s*,?\s*(?:and\s+)?(?:saying|that\s+says|asking|"
                     r"telling)\b|\s*,\s*|$)", re.I)
 _BODY = re.compile(r"^\s*,?\s*(?:and\s+)?(?:(?:with\s+)?(?:the\s+)?(?:message\s+)?body(?:\s+is|\s*:)?\s+|saying\s+|that\s+says\s+|"
-                   r"which\s+says\s+|to\s+say\s+|telling\s+(?:them|him|her)\s+(?:that\s+)?|that\s+|:\s*|(?=asking\s))(?P<b>.+)$",
+                   r"which\s+says\s+|to\s+say\s+|(?:just\s+)?say\s+(?:that\s+)?|tell\s+(?:them|him|her)\s+(?:that\s+)?|telling\s+(?:them|him|her)\s+(?:that\s+)?|that\s+|:\s*|(?=asking\s))(?P<b>.+)$",
                    re.I)
 
 

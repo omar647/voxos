@@ -232,6 +232,11 @@ _LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|he
 # "it's so bright can you like do dark mode": a remark, then the request asked for
 _REMARK_THEN_ASK = re.compile(r"^(?P<remark>[^,.;?!]{3,60}?)[\s,.;]+(?:so\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:like\s+)?"
                               r"(?:just\s+)?(?P<rest>\S.*)$", re.I)
+# "im going to sleep turn the volume down": a remark about the speaker, then the request
+_OUT_OF_ADD = re.compile(r"^(?:i'?m|im|i\s+am|we'?re|we\s+are)\s+(?:all\s+|almost\s+|running\s+)?out\s+of\s+(?P<x>[\w' -]{2,40}?)"
+                         r"\s*(?:,|\s+so)?\s+(?:(?:please|can\s+you)\s+)?(?P<v>add|put|write)\s+(?:it|them|that|those)\s+"
+                         r"(?P<rest>(?:to|on|in|onto)\s+\S.*)$", re.I)
+_SELF_REMARK = re.compile(r"^(?P<remark>(?P<subj>i'?m|im|i\s+am|we'?re|i'?ve|i\s+have|i\s+just|it'?s|its)\s+(?P<more>.+))$", re.I)
 # "a terminal in like the voxos folder": "like" said as a filler before what is named
 _LIKE_FILLER = re.compile(r"\b(?P<p>in|on|to|at|for|into|from|with)\s+like\s+(?=(?:the|my|a|an|this|that)\b)", re.I)
 _MIND = re.compile(r"^(?:would|do|could)\s+you\s+mind\s+(?P<v>[a-z]+ing)\b(?P<rest>.*?)(?:[\s,]+for\s+me)?[\s,]*"
@@ -286,6 +291,31 @@ def polite_off(text: str) -> str:
             looks_like_request(r.group("rest")) or re.match(r"(?:do|make|put)\s+\w", r.group("rest"), re.I)) and \
             not re.match(r"(?:text|txt|tell|ask|e-?mail|message|send|reply|write|remind)\b", r.group("remark"), re.I):
         t = r.group("rest").strip()
+    out_of = _OUT_OF_ADD.match(t)
+    if out_of:
+        # "i'm out of oat milk, add it to my groceries note": "it" is what was named
+        return f"{out_of.group('v')} {out_of.group('x').strip()} {out_of.group('rest').strip()}"
+    r = _SELF_REMARK.match(t)
+    colon = re.match(r"^(?P<remark>(?:i'?m|im|i\s+am|we'?re|it'?s|its)\b[^:;]{3,60}?)\s*[:;]\s*(?P<rest>\S.*)$", t, re.I)
+    if colon and looks_like_request(colon.group("rest")) and len(colon.group("rest").split()) >= 2:
+        # "we're about to start the call: quit spotify and mute": what comes before the colon is said about the user
+        return colon.group("rest").strip()
+    if r:
+        words = r.group("more").split()
+        for k in range(1, min(len(words), 8)):
+            remark, rest = " ".join(words[:k]), " ".join(words[k:])
+            if words[k].lower().strip(",.:") not in REQUEST_STARTS or len(words) - k < 2 or \
+                    re.search(r"[,.;:]", " ".join(words[:k - 1])):
+                continue
+            if re.match(r"(?:gonna|going\s+to|about\s+to|want\s+to|wanna|trying\s+to)$", remark, re.I):
+                break       # "im going to open safari": the request itself, said that way
+            if re.search(r"\b(?:it|that|them|those|this)\b", rest, re.I) and \
+                    re.search(r"\b(?:of|a|an|the|my|our|some)\b", remark, re.I):
+                break       # "i'm out of milk, add it to my list": the request refers back into the remark
+            # "im going to sleep turn the volume down and ...", "i'm about to present: mute, quit slack": what the
+            # user says about themselves first is not a step ("going to sleep" had opened an app called Sleep)
+            t = rest.lstrip(" ,.;:")
+            break
     m = _MIND.match(t)
     if m:
         v = _base_verb(m.group("v"))
@@ -329,7 +359,26 @@ _GO_NEW_TAB = re.compile(r"\b(?:go|navigate|head)\s+to\s+(?P<x>(?:[\w-]+\.)+[a-z
                          re.I)
 
 
+# "now go to wikipedia.org in this same tab", "open github.com here in this tab": that page where the user is (a "go
+# to" loads in the tab in front, decision D2); it was a tab switch to "wikipedia.org in this same"
+_SAME_TAB = re.compile(r"^(?P<lead>(?:(?:now|ok(?:ay)?|and|then|please)[\s,]+)*)(?:go|navigate|head|open|load|bring\s+up|pull\s+up)"
+                       r"\s+(?:up\s+)?(?:to\s+)?(?P<x>(?:the\s+)?[\w.-]+(?:\s+[\w.-]+)?(?:/\S*)?)\s+(?:right\s+)?(?:here\s+)?"
+                       r"in\s+(?:this|the|that|my)\s+(?:same\s+|current\s+|open\s+)?(?:tab|window|page)(?:\s+instead)?[.!]*$", re.I)
+# "in a new tab search for llama facts", "search for llama facts in a new tab", "open a new tab and search for X": a
+# search (which opens its own tab); an extra empty tab had been opened first, and "in" was searched for
+_NEW_TAB_SEARCH = re.compile(r"^(?P<lead>(?:(?:now|ok(?:ay)?|and|then|please)[\s,]+)*)(?:in\s+an?\s+new\s+tab\s*,?\s*|"
+                             r"(?:open\s+)?(?:up\s+)?an?\s+new\s+tab\s+and\s+)(?P<s>(?:search|google|look\s+up)\b.+)$|"
+                             r"^(?P<s2>(?:(?:now|ok(?:ay)?|and|then|please)[\s,]+)*(?:search(?:\s+for)?|google|look\s+up)\s+.+?)"
+                             r"\s+in\s+an?\s+new\s+tab[.!]*$", re.I)
+
+
 def browser_page(text: str) -> str:
+    m = _SAME_TAB.match((text or "").strip())
+    if m:
+        text = f"{m.group('lead')}go to {m.group('x')}"
+    m = _NEW_TAB_SEARCH.match((text or "").strip())
+    if m:
+        text = f"{m.group('lead')}{m.group('s')}" if m.group("s") else m.group("s2")
     text = _GO_NEW_TAB.sub(lambda m: f"open {m.group('x')}", text or "")
     t = _BROWSER_TO.sub(lambda m: f"{m.group('v')} {m.group('u')} in {m.group('b')}", text or "")
     return _NEW_TAB_WITH.sub(lambda m: f"open {m.group('x')}", t)

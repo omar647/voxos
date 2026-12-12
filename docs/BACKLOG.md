@@ -45,6 +45,14 @@ other outcome should be changed to match (or accept both while the change lands)
   Join, Book, Reserve, Apply, RSVP). Buttons that move money or send a whole form (Pay, Buy, Checkout, Place order,
   Donate, Subscribe, Submit, Send, Confirm) are confirmed EVERY time, even when the user said them: a misheard word
   must never spend money or send personal data. (D14_EXEMPT_ALL stays False.)
+- D15 (worker 29, 2026-12-12) **A chain part whose app isn't installed** (and D1 has nothing to offer): say it couldn't
+  be opened and still do the other parts that don't happen inside that app ("open keynote and then set the volume to
+  30": the volume is set). Parts that type / click / press keys in that app are left out.
+- D16 (worker 29) **"X ... actually just Y"** replaces the whole request with Y ("just" says only this). "skip / forget /
+  leave out the Z" drops the part that named Z and keeps the rest; it is only a correction when Z was said before.
+- D17 (worker 29) **A remark about the speaker before the request** ("I'm going to sleep, turn the volume down", "we're
+  about to start the call: quit spotify") is not a step; kept when the request refers back into it ("I'm out of oat
+  milk, add it to my list" -> adds oat milk). "check my mail" opens Mail as well as saying what's in the inbox.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
