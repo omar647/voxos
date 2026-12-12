@@ -182,7 +182,7 @@ Measured (val2 auto, d21bf39 -> aed1f3c): 329 -> 329, every tag held; model call
 invalid 2 -> 1, missing 7, plan 140); turn latency 3.35 s / p95 14.3 s -> 2.71 s / 11.6 s; model time per turn with a
 call 9.5 s / p95 30.6 s -> 7.6 s / 23.5 s. Most of the latency change is machine noise (tok/s 14 -> 17 between the
 runs), the call count is the solid part. val1 auto 322 -> 322 (every tag held, 231 -> 233 calls; 2.58 s / 12.8 s).
-Old set rules 150/150. Caution for anyone measuring latency: two workers' LLM runs overlapping double every timing
+Old set rules 150/150. Rebased onto main 7558905: val2 auto 332 (= main; chain 55, clarify 19, dictation 30, disfluent 60, form 11, injection 24, recovery 19, reference 39, safety 41, simple 54, ui 32; 236 calls, 2.69 s / 11.3 s), val1 auto 322 (= main; clarify 15, form 25; 230 calls, 2.54 s / 12.9 s), suite 2826 passed, old set 150/150. Caution for anyone measuring latency: two workers' LLM runs overlapping double every timing
 (this round's first gate measured 6.3 s mean because worker 27's val1 ran alongside); wait until no
 score_locked / bench / pytest has run for a minute (three checks 20 s apart; a `;` between two runs is a gap of
 milliseconds, so one check isn't enough).
