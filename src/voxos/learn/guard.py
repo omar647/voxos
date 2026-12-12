@@ -30,7 +30,8 @@ _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just|wa
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"
                    r"any (?:new |more )?(?:texts?|messages?|imessages?|e-?mails?)\b|when(?:'s| is| are| does| do| did| was)|whens|who(?:'s| is| sings| sang| sent| did| was)|"
-                   r"do i have (?:anything|any|something|a|an|plans|meetings?|appointments?)|am i (?:free|busy)|what (?:song|track|tune)|"
+                   r"do i have (?:anything|any|something|a|an|plans|meetings?|appointments?)|am i (?:free|busy|in|on|using)|"
+                   r"is (?:my |the )?(?:wi-?\s?fi|bluetooth|dark mode|light mode|sound|mute)\b|what (?:song|track|tune)|"
                    r"(?:did|has|have) \w+(?: \w+)? (?:texted|text|messaged|message|written|write|replied|emailed|email)(?= me\b| back\b|\s*[?.!]*$)|"
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"

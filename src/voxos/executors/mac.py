@@ -1151,6 +1151,39 @@ class MacBackend:
         self.run_applescript(show_email_script(str(msg_id).strip()))
         return str(msg_id)
 
+    def setting_state(self, key: str):
+        """A setting read without touching the UI (only verifiable live): wifi from networksetup, appearance from the
+        global AppleInterfaceStyle default, bluetooth from its preferences file; None when it can't be read."""
+        try:
+            if key == "wifi":
+                out = self._exec(["networksetup", "-getairportpower", "en0"], timeout=5)
+                return None if ":" not in out else out.rsplit(":", 1)[1].strip().lower() == "on"
+            if key == "appearance":
+                try:
+                    out = self._exec(["defaults", "read", "-g", "AppleInterfaceStyle"], timeout=5).strip()
+                except BackendError:
+                    return "Light"           # the key is absent in light mode
+                return "Dark" if out.lower() == "dark" else "Light"
+            if key == "bluetooth":
+                out = self._exec(["defaults", "read", "/Library/Preferences/com.apple.Bluetooth",
+                                  "ControllerPowerState"], timeout=5).strip()
+                return out == "1" if out in ("0", "1") else None
+        except BackendError:
+            return None
+        return None
+
+    def contact_handles(self, name: str) -> list[str]:
+        """The phone numbers / emails of the one contact name fits (only verifiable live); [] if none or several."""
+        try:
+            out = self._contacts_script(contacts_lookup_script(str(name)))
+        except BackendError:
+            return []
+        rows = [line.split("\t", 1) for line in out.splitlines() if "\t" in line]
+        names = list(dict.fromkeys(r[0] for r in rows))
+        exact = [x for x in names if x.lower() == str(name).lower() or x.lower().split()[0] == str(name).lower()]
+        who = names[0] if len(names) == 1 else (exact[0] if len(exact) == 1 else None)
+        return [h.strip() for x, h in rows if x == who] if who else []
+
     def _contacts_script(self, script: str) -> str:
         """Run a Contacts script. Contacts refuses scripting until it is running (-600), so start it hidden first."""
         def go():

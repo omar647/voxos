@@ -98,6 +98,25 @@ _EMAIL_WORD = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)(?:\s+"
                        r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject|the|my|our|this|"
                        r"these|those)\b|\s*[:,])", re.I)
+_TEXT_TO = re.compile(r"^(?:text|txt|imessage|message|send\s+a\s+(?:text|message)\s+to)\s+(?P<who>[a-z][\w'-]*)\s+"
+                      r"(?=\S)(?!(?:back|that\s+i|again|too|as\s+well)\b)", re.I)
+_ROLE_WORDS = {"mom", "mum", "mother", "dad", "father", "sis", "sister", "bro", "brother", "grandma", "grandpa", "wife",
+               "husband", "boss", "babe", "honey", "the", "everyone", "group", "family", "team"}
+# words after "text" that start what's sent, not who it goes to
+_NOT_TEXTED = {"its", "his", "hers", "their", "your", "what", "which", "whatever", "something", "anything", "these",
+               "those", "there", "here", "how", "when", "where", "why", "who", "if", "about", "and", "now", "again",
+               "saying", "say", "message", "text", "reply", "replying", "people", "somebody", "anyone", "everybody"}
+_DIGIT_WORDS = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+                "six": "6", "seven": "7", "eight": "8", "nine": "9"}
+
+
+def _number_said(answer: str) -> str | None:
+    """A phone number from a spoken answer ('4 1 5 5 5 5 0 1 9 9', 'four one five ...', '+1 (415) 555-0199')."""
+    words = re.findall(r"\+|\d|[a-z]+", answer.lower())
+    digits = "".join(w if w.isdigit() or w == "+" else _DIGIT_WORDS.get(w, "") for w in words)
+    return digits if 7 <= len(digits.lstrip("+")) <= 15 else None
+
+
 _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody", "someone", "the", "my", "a", "an",
               "back", "this", "that", "us", "all"}
 # what follows a correction word and only takes the request back: "no, don't", "sorry, wait", "no, not that"
@@ -1171,6 +1190,19 @@ class Agent:
                     return self._finish(tr, None, [], [], f"Sorry, I didn't email {name}: there's no contact called "
                                         f"{name}, so I don't have an address.", False, t0, timings)
                 text = text[:at[0]] + addr.group(0) + text[at[1]:]
+        if text and forced is None and self.ask is not None:
+            unknown = self._unknown_texted(text)
+            if unknown is not None:
+                name, at = unknown
+                answer = self._asked(f"{name} isn't in your contacts. What's their number?", "no contact of that name")
+                number = _number_said(str(answer or "")) if answer and not _declines(answer) and \
+                    not is_cancel_phrase(answer) else None
+                if not number:
+                    # "text maria I'm on my way" with no Maria: said plainly, nothing sent
+                    return self._finish(tr, None, [], [],
+                                        f"Okay, I didn't text {name}: there's no contact called {name}.", False, t0,
+                                        timings)
+                text = text[:at[0]] + number + text[at[1]:]
         if text and forced is None and self.ask is not None:
             m = _NO_LEVEL.match(text.strip())
             if m:
@@ -3389,7 +3421,7 @@ class Agent:
         """Everyday requests with one literal answer (agent/everyday.py)."""
         from voxos.agent import everyday as ev
         got = ev.calc_steps(text) or ev.lock_steps(text) or ev.power_steps(text) or ev.weather_steps(text) or \
-            ev.wont_steps(text, self._installed())
+            ev.wont_steps(text, self._installed()) or ev.cant_steps(text, self._installed(), self._contacts())
         if got is not None:
             return got
         if ev._VOLUME_Q.match(text.strip()) and bk is not None and hasattr(bk, "get_volume"):
@@ -3402,7 +3434,7 @@ class Agent:
                 return got
         front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
                                            else None)
-        got = ev.shortcut_steps(text, front)
+        got = ev.shortcut_steps(text, front) or ev.setting_state_steps(text, getattr(bk, "setting_state", None))
         if got is not None:
             return got
         if ev.is_now_playing_question(text):
@@ -4160,6 +4192,31 @@ class Agent:
         except Exception:
             return []
 
+    def _email_address_known(self, steps: list[Action]) -> list[Action]:
+        """'email dad saying happy birthday' with only a phone number for Dad: Mail can't send it to him, so his
+        email address is asked for (and used), never a mail sent to a name with no address."""
+        to = next((a for a in steps if a.tool == "set_field" and str(a.args.get("path")) == "To"), None)
+        b = getattr(self.registry, "backend", None)
+        if to is None or "@" in str(to.args.get("value") or "") or not hasattr(b, "contact_handles"):
+            return steps
+        name = str(to.args.get("value") or "").strip()
+        try:
+            handles = list(b.contact_handles(name) or [])
+        except Exception:
+            return steps
+        if not handles or any("@" in h for h in handles):
+            return steps
+        if self.ask is None:
+            return [Action("done", {"summary": f"I don't have an email address for {name}."}, why="no email address")]
+        from voxos.agent.messaging import spoken_punctuation
+        answer = self._asked(f"I don't have an email address for {name}. What is it?", "the contact has no email")
+        said = spoken_punctuation(str(answer or "")) or str(answer or "")
+        got = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said.replace(" ", "")) if answer else None
+        if not got or _declines(str(answer)) or is_cancel_phrase(str(answer)):
+            return [Action("done", {"summary": f"Okay, I didn't email {name}."}, why="no email address given")]
+        return [Action(a.tool, {**a.args, "value": got.group(0).lower()}, why=a.why, id=a.id) if a is to else a
+                for a in steps]
+
     def _mail_steps(self, text: str) -> list[Action] | None:
         """New emails, replies to an inbox email, and sending a draft, said the way people say them (agent/mail.py)."""
         if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back)\b", text or "", re.I):
@@ -4192,6 +4249,8 @@ class Agent:
             except Exception:
                 return 0
         steps = new_email_steps(text, address_of)
+        if steps:
+            steps = self._email_address_known(steps)
         unpicked = [n for n, v in picked.items() if v is None]
         if unpicked and not steps:
             return [Action("done", {"summary": f"Okay, I didn't email {unpicked[0].title()}."}, why="no one picked")]
@@ -4475,6 +4534,31 @@ class Agent:
         low = who.lower()
         if any(low == c.lower() or low == c.lower().split()[0] or low in c.lower().split() for c in contacts) or \
                 closest_names(who, contacts):
+            return None
+        start = (text or "").find(m.group("who"))
+        return who[:1].upper() + who[1:], (start, start + len(m.group("who")))
+
+    def _unknown_texted(self, text: str) -> tuple[str, tuple[int, int]] | None:
+        """'text maria I'm on my way' with contacts known and none called Maria (nor a chat): (the name, where it
+        is). None when the name is a contact or close to one, a number, a pronoun or a role, or no contacts are
+        known."""
+        m = _TEXT_TO.match((text or "").strip())
+        if not m:
+            return None
+        who = m.group("who").strip()
+        if len(who) < 2 or who.lower() in _NOT_NAMES or who.lower() in _ROLE_WORDS or who.lower() in _NOT_TEXTED:
+            return None
+        if re.search(r"\bto\s+[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?\s*[.!?]*$", text.strip(), re.I):
+            return None             # "text its name to marcus", "text what it says to sam": the person comes last
+        contacts = self._contacts()
+        if not contacts:
+            return None
+        b = getattr(self.registry, "backend", None)
+        chats = [str(c).lower() for c in (getattr(b, "chats", None) or {})]
+        from voxos.executors.mac import closest_names
+        low = who.lower()
+        if low in chats or any(low == c.lower() or low == c.lower().split()[0] or low in c.lower().split()
+                               for c in contacts) or closest_names(who, contacts):
             return None
         start = (text or "").find(m.group("who"))
         return who[:1].upper() + who[1:], (start, start + len(m.group("who")))

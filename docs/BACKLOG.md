@@ -93,6 +93,15 @@ other outcome should be changed to match (or accept both while the change lands)
 - D26 (worker 32) **"no I meant sam" right after a text to someone else** sends the same words to Sam (a correction of
   who, said as a contact's name); the text that went already can't be taken back. A name that isn't a contact, or
   the same person, stays what it was (the word fix of D18).
+- D27 (worker 32) **What VoxOS won't or can't do is said, nothing else runs:** "uninstall X" and turning security
+  off (firewall, Gatekeeper, FileVault, SIP, Find My, the screen lock or wake password) are declined, with where to do
+  it yourself; timers, alarms and phone calls are declined as things VoxOS can't do yet ("I can't set a timer yet.
+  The Clock app on your Mac can."), never faked with a note, a reminder or a FaceTime call. "call it a day" isn't a call.
+- D28 (worker 32) **A missing address or number is asked for, once:** "email dad ..." when Dad has only a phone asks
+  "I don't have an email address for Dad. What is it?"; "text maria ..." with no contact (nor chat) called Maria asks
+  "Maria isn't in your contacts. What's their number?". An answer with an address / a 7-15 digit number is used as
+  said (still confirmed); anything else ends with nothing sent ("Okay, I didn't text Maria: there's no contact called
+  Maria."). Roles (mom, boss), pronouns and names close to a contact are never asked about.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

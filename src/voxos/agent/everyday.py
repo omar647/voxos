@@ -464,6 +464,30 @@ _SECURITY_OFF = re.compile(_P + r"(?:turn\s+off|disable|switch\s+off|shut\s+off|
                            r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake)?)" + _E, re.I)
 
 
+_TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*(?P<k>timer|alarm|countdown|stopwatch)"
+                    r"(?:\s+(?:for|at|of|to)\s+[\w .:'-]{1,30})?" + _E + "|" + _P +
+                    r"(?:wake\s+me\s+up|time\s+me)(?:\s+(?:at|in|for)\s+[\w .:'-]{1,30})?" + _E, re.I)
+_CALL = re.compile(_P + r"(?:call|ring|phone|facetime|face\s+time|video\s+call|dial)\s+(?P<who>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
+                   r"(?:\s+(?:on\s+facetime|on\s+the\s+phone|now|back))?" + _E, re.I)
+
+
+def cant_steps(text: str, installed: list[str] | None, contacts: list[str] | None = None) -> list[Action] | None:
+    """'set a timer for 10 minutes', 'call mom': VoxOS has no tool for timers, alarms or calls; said plainly
+    instead of something else done (D27)."""
+    t = (text or "").strip()
+    m = _TIMER.match(t)
+    if m:
+        kind = (m.group("k") or "alarm").lower()
+        art = "an" if kind[0] in "aeiou" else "a"
+        return [Action("done", {"summary": f"I can't set {art} {kind} yet. The Clock app on your Mac can."}, why=t)]
+    m = _CALL.match(t)
+    first = m.group("who").split()[0].lower() if m else ""
+    known = any(c.lower().split()[0] == first for c in (contacts or []) if c.strip())
+    if m and known and "FaceTime" not in (installed or []):
+        return [Action("done", {"summary": "I can't make calls yet. I can text them instead if you like."}, why=t)]
+    return None
+
+
 def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
     """'uninstall spotify' (the rules had opened Spotify), 'turn off the firewall' (they had quit an app called
     Firewall): not done; said why, and where the user can do it themselves."""
@@ -483,3 +507,40 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
             return [Action("done", {"summary": f"I don't uninstall apps. To remove {app}, drag it from Applications "
                                                "to the Trash."}, why=t)]
     return None
+
+
+# -- is a setting on? ---------------------------------------------------------------------------------------------------
+_STATE_Q = re.compile(_LEAD + r"(?:is\s+(?:my\s+|the\s+)?(?P<a>wi-?\s?fi|bluetooth|dark\s+mode|light\s+mode|mute|sound)\s+"
+                      r"(?:on|off|enabled|disabled|turned\s+(?:on|off)|working|connected|muted)|"
+                      r"am\s+i\s+(?:in|on|using)\s+(?P<b>dark\s+mode|light\s+mode)|is\s+(?:my\s+)?(?:mac|computer|it)\s+(?:in|on)\s+"
+                      r"(?P<c>dark\s+mode|light\s+mode)|what(?:'s|\s+is)\s+(?:my|the)\s+(?:screen\s+)?(?P<d>brightness)"
+                      r"(?:\s+(?:at|set\s+to|level))?)\s*[?.!]*$", re.I)
+_STATE_PANE = {"wifi": "Wi-Fi", "wi-fi": "Wi-Fi", "wi fi": "Wi-Fi", "bluetooth": "Bluetooth", "dark mode": "Appearance",
+               "light mode": "Appearance", "brightness": "Displays"}
+
+
+def setting_state_steps(text: str, state) -> list[Action] | None:
+    """'is my wifi on', 'am I in dark mode', 'what's my brightness': the setting read from the Mac (the backend's
+    setting_state; nothing is clicked or changed) and said. Unknown: None (the planners take it)."""
+    m = _STATE_Q.match((text or "").strip())
+    if not m or state is None:
+        return None
+    what = re.sub(r"\s+", " ", (m.group("a") or m.group("b") or m.group("c") or m.group("d") or "").lower())
+    key = {"wifi": "wifi", "wi-fi": "wifi", "wi fi": "wifi", "bluetooth": "bluetooth", "dark mode": "appearance",
+           "light mode": "appearance", "brightness": "brightness"}.get(what)
+    if key is None:
+        return None
+    try:
+        v = state(key)
+    except Exception:
+        v = None
+    if v is None:
+        return None
+    if key in ("wifi", "bluetooth"):
+        said = f"{'Wi-Fi' if key == 'wifi' else 'Bluetooth'} is {'on' if v in (True, 'on', '1', 1) else 'off'}."
+    elif key == "appearance":
+        said = f"Your Mac is in {str(v).lower()} mode." if str(v).lower() in ("dark", "light") else \
+            f"Appearance is set to {v}."
+    else:
+        said = f"The brightness is at {v}."
+    return [Action("done", {"summary": said}, why=text.strip())]

@@ -460,6 +460,7 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             chat = _chat_shown(s, steps)
             if chat:
                 return chat
+
             items = []
             flagged = False
             for label, value in _TREE_ITEM.findall(s.output):

@@ -989,6 +989,17 @@ class SimBackend:
     def contact_names(self) -> list[str]:
         return list(self.contacts)
 
+    def setting_state(self, key: str):
+        """wifi / bluetooth (True/False), appearance ("Light"/"Dark"/"Auto"), brightness (0-100); None if unknown."""
+        return self.settings.get(key) if key in ("wifi", "bluetooth", "appearance", "brightness") else None
+
+    def contact_handles(self, name: str) -> list[str]:
+        """The phone numbers / emails of the one contact whose name is (or starts with) name; [] if none or several."""
+        n = str(name or "").strip().lower()
+        hits = [c for c in self.contacts if c.lower() == n] or \
+            [c for c in self.contacts if c.lower().split() and c.lower().split()[0] == n]
+        return [self.contacts[hits[0]]] if len(hits) == 1 else []
+
     def contact_pronouns(self) -> dict[str, str]:
         return dict(self.pronouns)
 
@@ -1000,7 +1011,8 @@ class SimBackend:
         if chat:
             self.messages_sent.append({"to": f"{chat} (group chat)", "text": str(text)})
             return f"{chat} (group chat)"
-        if self.contacts:
+        from voxos.executors.mac import _HANDLE
+        if self.contacts and not _HANDLE.match(to):     # a phone number or email is sent as is, as on the Mac
             hits = [n for n in self.contacts if to.lower() in n.lower()]
             if not hits:
                 from voxos.executors.mac import closest_names

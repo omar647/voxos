@@ -21,7 +21,7 @@ NOTES = [{"title": "Shopping list", "body": "milk\neggs\ncoffee"}, {"title": "Id
 TABS = [{"url": "https://news.ycombinator.com"}, {"url": "https://example.com/pricing", "title": "Pricing"}]
 
 
-def run(said, setup=None, yes=True):
+def run(said, setup=None, yes=True, answers=None):
     s = {"contacts": CONTACTS}
     s.update(setup or {})
     b = cli.make_backend("sim", sim_setup(s))
@@ -31,9 +31,11 @@ def run(said, setup=None, yes=True):
         return yes
     reg = cli.make_registry(b, "normal", confirm=confirm)
 
+    left = list(answers or [])
+
     def ask(q):
         b.record_question(q)
-        return None
+        return left.pop(0) if left else None
     agent = Agent(router=ROUTER, planners={"rules": RulePlanner(folders=BENCH_FOLDERS)}, registry=reg, mode="rules",
                   ask=ask, confirm=confirm)
     r = None
@@ -341,3 +343,64 @@ def test_weather_is_searched(said):
 def test_open_my_documents():
     _, snap, _ = run("open my documents")
     assert snap["finder"]["dir"] == "/Users/user/Documents"
+
+
+@pytest.mark.parametrize("said,word", [("set a timer for 10 minutes", "a timer"), ("set an alarm for 7am", "an alarm"),
+                                       ("call mom", "calls")])
+def test_cant_do_said_plainly(said, word):
+    steps, snap, r = run(said)
+    assert word in r.spoken_reply and snap["messages"]["sent"] == [] and snap["notifications"] == []
+
+
+def test_call_it_is_not_a_call():
+    from voxos.agent.everyday import cant_steps
+    assert cant_steps("call it a day", [], ["Mom"]) is None and cant_steps("call bob", [], ["Mom"]) is None
+
+
+def test_email_to_a_contact_with_only_a_phone_asks_the_address():
+    s = {"contacts": {**CONTACTS, "Dad": "+14155550103"}}
+    steps, snap, r = run("email dad saying happy birthday", s)
+    assert steps[0][0] == "ask_user" and snap["mail"]["sent"] == []
+    steps, snap, r = run("email dad saying happy birthday", s, answers=["dad at gmail dot com"])
+    assert snap["mail"]["sent"][0]["to"] == "dad@gmail.com"
+
+
+def test_email_to_a_contact_with_an_email_is_unchanged():
+    steps, snap, r = run("email bob saying see you at noon")
+    assert snap["mail"]["sent"] and not snap["asked"]
+
+
+@pytest.mark.parametrize("turns,want", [
+    (["is my wifi on"], "Wi-Fi is on."), (["turn off bluetooth", "is bluetooth on"], "Bluetooth is off."),
+    (["am I in dark mode"], "Your Mac is in light mode."), (["what's my brightness"], "The brightness is at 75."),
+])
+def test_setting_state_questions(turns, want):
+    _, snap, r = run(turns)
+    assert r.spoken_reply == want and snap["settings"]["wifi"] is True
+
+
+@pytest.mark.parametrize("said,want", [
+    ("4 1 5 5 5 5 0 1 9 9", "4155550199"), ("four one five five five five oh one nine nine", "4155550199"),
+    ("+1 (415) 555-0199", "+14155550199"), ("never mind", None), ("12", None),
+])
+def test_number_said(said, want):
+    from voxos.agent.loop import _number_said
+    assert _number_said(said) == want
+
+
+def test_text_to_someone_not_in_contacts_asks_the_number():
+    steps, snap, r = run("text maria I'm on my way")
+    assert snap["messages"]["sent"] == [] and "Maria" in r.spoken_reply
+    steps, snap, r = run("text maria I'm on my way", answers=["4 1 5 5 5 5 0 1 9 9"])
+    assert snap["messages"]["sent"] and snap["messages"]["sent"][0]["to"] == "4155550199"
+
+
+def test_text_to_a_contact_or_role_does_not_ask():
+    _, snap, _ = run("text bob I'm on my way")
+    assert snap["messages"]["sent"] and not snap["asked"]
+
+
+@pytest.mark.parametrize("said", ["text its name to sam", "text what it says to sam", "text N I K H I L A hi"])
+def test_text_whose_first_word_is_not_a_person_is_not_asked_about(said):
+    _, snap, _ = run(said)
+    assert not any("isn't in your contacts" in q for q in snap["asked"])
