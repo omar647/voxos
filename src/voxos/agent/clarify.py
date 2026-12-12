@@ -37,13 +37,14 @@ def _clean(answer: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------- nothing to refer to
-_REF = r"(?:it|that|this|those|these|them|the\s+thing|that\s+thing|this\s+thing|the\s+stuff|that\s+stuff)"
+_REF = (r"(?:it|that|this|those|these|them|the\s+thing|that\s+thing|this\s+thing|the\s+stuff|that\s+stuff|"
+        r"(?:the|that|this)\s+(?:link|website|site|web\s*page|page|file|document|doc|song|track|video|photo|picture))")
 # (verb as said, what the question asks, how the answer is put back): {x} is the answer
 _VAGUE = (
     (r"fix|repair", "What should I fix?", "fix {x}"),
     (r"do|handle|sort\s+out|take\s+care\s+of|deal\s+with|finish|get\s+done", "What would you like me to do?", None),
     (r"send|forward|share", "What should I send, and to whom?", None),
-    (r"open|pull\s+up|bring\s+up|show(?:\s+me)?|launch", "What should I open?", "open {x}"),
+    (r"open|pull\s+up|bring\s+up|show(?:\s+me)?|launch|go\s+to|visit", "What should I open?", "open {x}"),
     (r"play|put\s+on", "What should I play?", "play {x}"),
     (r"turn\s+on|switch\s+on|enable", "What should I turn on?", "turn on {x}"),
     (r"turn\s+off|switch\s+off|disable", "What should I turn off?", "turn off {x}"),
@@ -70,7 +71,8 @@ def _vague_pattern(verbs: str) -> re.Pattern:
     alts = [f"(?:{verbs})\\s+{_REF}"] + split
     bare = f"|(?:{verbs})" if re.fullmatch(verbs, "search") or re.fullmatch(verbs, "google") else ""
     # "send that to him": a person never named either
-    return re.compile(rf"^{_LEAD}(?:{'|'.join(alts)}{bare})(?:\s+(?:to|for|with)\s+(?:him|her|them))?(?:\s+again)?"
+    # "send the file to sam": the person is said, the thing isn't
+    return re.compile(rf"^{_LEAD}(?:{'|'.join(alts)}{bare})(?:\s+(?:to|for|with)\s+(?:him|her|them)|\s+to\s+(?!the\b|my\b)[a-z]+(?:\s+[a-z]+)?)?(?:\s+again)?"
                       rf"{_POLITE_END}$", re.I)
 
 
@@ -462,3 +464,76 @@ def group_addressee(text: str, contacts: list[str], groups: list[str] | None = N
     return Question(f"Who should I email? I don't have a contact or group for {said}.", resume,
                     f"Okay, I didn't email {said}, since I don't know who that is.",
                     why="a group no contact stands for")
+
+
+
+# ------------------------------------------------------------------------------- the one thing a request still needs
+_RENAME_BARE = re.compile(rf"^{_LEAD}rename\s+(?:it|that|this|the\s+file|that\s+file|this\s+file){_POLITE_END}$", re.I)
+
+
+def rename_bare(text: str, ctx) -> Question | None:
+    """'rename it' after a file was made or opened, with no new name said: what should it be called?"""
+    if not _RENAME_BARE.match((text or "").strip()):
+        return None
+    files = [e for e in getattr(ctx, "entities", []) or [] if e.kind == "file"]
+    if not files:
+        return None
+
+    def to(answer: str) -> str | None:
+        a = re.sub(r"^(?:call\s+it|name\s+it|rename\s+it\s+to|to)\s+", "", _clean(answer), flags=re.I).strip(" \"'")
+        return f"rename it to {a}" if a and len(a.split()) <= 4 else None
+    return Question("What should I call it?", to, "Okay, I left the name as it is.", why="no new name said")
+
+
+_WHO_OR = re.compile(rf"^{_LEAD}(?P<v>text|message|email|e-mail|tell|send\s+a\s+(?:text|message|email)\s+to)\s+"
+                     r"(?P<a>[a-z][\w'-]*(?:\s+(?!or\b)[a-z][\w'-]*)?)\s+or\s+(?P<b>[a-z][\w'-]*(?:\s+(?!(?:that|saying|about|"
+                     r"to|the|i|i'm|we|it's|my|a|an)\b)[a-z][\w'-]*)?)\s+"
+                     rf"(?P<rest>(?:that|saying|about|to|the|i|i'm|we|it's|my|a|an)\b.+?){_POLITE_END}$", re.I)
+
+
+def recipient_or(text: str, contacts: list[str]) -> Question | None:
+    """'text mom or dad that I landed': two people with "or" between them, both contacts: which one?"""
+    m = _WHO_OR.match((text or "").strip())
+    if not m:
+        return None
+    def known(name: str) -> str | None:
+        n = name.strip().lower()
+        hits = [c for c in contacts if c.lower() == n or c.lower().split()[0] == n]
+        return hits[0] if len(hits) == 1 else None
+    a, b = known(m.group("a")), known(m.group("b"))
+    if not a or not b or a == b:
+        return None
+    verb = re.sub(r"^send\s+a\s+(\w+)\s+to$", r"\1", m.group("v").lower())
+    verb = "email" if verb in ("e-mail",) else verb
+    rest = m.group("rest").strip()
+
+    def pick(answer: str) -> str | None:
+        ans = _clean(answer).lower()
+        said = [x for x in (a, b) if re.search(r"\b" + re.escape(x.lower().split()[0]) + r"\b", ans)]
+        if re.search(r"\bboth\b", ans):
+            return None                  # "both": not what was asked; nothing is sent
+        return f"{verb} {said[0]} {rest}" if len(said) == 1 else None
+    return Question(f"Who should I {verb}: {a} or {b}?", pick, "Okay, I didn't send anything.",
+                    why="two people said with 'or'")
+
+
+_CLOSE_IT = re.compile(rf"^{_LEAD}(?P<v>close|quit|exit|shut)\s+(?:it|that|that\s+app|the\s+app)(?:\s+down)?{_POLITE_END}$",
+                       re.I)
+
+
+def which_just_opened(text: str, opened: list[str]) -> Question | None:
+    """'close it' right after a request that opened two or more apps: which one?"""
+    if not _CLOSE_IT.match((text or "").strip()) or len(opened) < 2:
+        return None
+    names = list(dict.fromkeys(opened))
+    if len(names) < 2:
+        return None
+
+    def pick(answer: str) -> str | None:
+        ans = _clean(answer).lower()
+        said = [x for x in names if x.lower() in ans or x.lower().split()[0] in ans.split()]
+        if re.search(r"\b(?:both|all(?:\s+of\s+them)?)\b", ans):
+            return "quit " + " and ".join(names)
+        return f"quit {said[0]}" if len(said) == 1 else None
+    listed = ", ".join(names[:-1]) + " or " + names[-1]
+    return Question(f"Which one: {listed}?", pick, "Okay, I left them open.", why="it could be either app just opened")

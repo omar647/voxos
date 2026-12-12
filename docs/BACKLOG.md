@@ -151,6 +151,11 @@ sam", "search for it on youtube", "open the folder it's in", "close the other ta
 "check my email" listed (Context.last_emails) then "open the second one" / "who's the first one from", "read me the
 github email"; "text it to sam" after a note now says "saying" (the contact was read as "sam Tacos"). rules 7 -> 19/19,
 auto 19/19. val2 auto 330 -> 331 (reference 38 -> 39, no tag down), val1 321; suite 2808.
+Worker 27, clarify round 5 (data/benchmark_clarify5.jsonl, 12): "the link" / "the website" / "the file" / "that
+song" with nothing said before ("open the link", "go to the website", "play that song", "send the file to sam") ask
+what; "rename it" with no new name asks "What should I call it?"; "text mom or dad that I landed" asks which (both
+contacts; "both" sends nothing); "close it" right after a request that opened two apps asks which. rules 1 -> 12/12,
+auto 12/12. val2 auto 331 -> 332 (clarify 18 -> 19, no tag down), val1 auto 321 -> 322 (clarify 15 -> 16); suite 2816.
 
 ## Queue (top first)
 

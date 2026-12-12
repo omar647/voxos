@@ -1817,8 +1817,12 @@ class Agent:
             q = None                # a draft open in Mail: "send it" is that draft
         if q is not None:
             return q
+        opened = [str((a.args or {}).get("name") or "") for a in (getattr(self.context, "turn_actions", None) or
+                                                                   getattr(self.context, "last_actions", None) or [])
+                  if a.tool == "open_app" and (a.args or {}).get("name")]
         q = clarify.level_choice(t) or clarify.opposite_modes(t) or clarify.the_usual(t) or clarify.no_recipient(t) or \
-            clarify.group_addressee(t, self._contacts(), self._chats(t))
+            clarify.group_addressee(t, self._contacts(), self._chats(t)) or clarify.rename_bare(t, self.context) or \
+            clarify.recipient_or(t, self._contacts()) or clarify.which_just_opened(t, opened)
         if q is not None:
             return q
         if re.match(r"^\W*(?:\w+\W+){0,6}?(?:open|launch|start|pull|bring|switch|use|fire)\b", t, re.I):
