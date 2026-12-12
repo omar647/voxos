@@ -68,16 +68,51 @@ def format_latency(report: dict) -> str:
             f"  calls by reason: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items())))
 
 
+def format_failures(report: dict) -> str:
+    """Aggregate only (no task is named): did the failed tasks' turns call the model, or were they deterministic?"""
+    results = report.get("results", [])
+    failed = [r for r in results if not r["passed"]]
+    called = lambda t: bool(t.get("llm_calls"))   # noqa: E731
+
+    def split(rs):
+        anyc = sum(1 for r in rs if any(called(t) for t in r["turns"]))
+        last = sum(1 for r in rs if r["turns"] and called(r["turns"][-1]))
+        return anyc, last, len(rs) - anyc
+    fa, fl, fd = split(failed)
+    pa, _, pd = split([r for r in results if r["passed"]])
+    lines = [f"  failed {len(failed)}: a model call in some turn {fa} (in the last turn {fl}), "
+             f"rules/deterministic only {fd}; harness errors among them "
+             f"{sum(1 for r in failed if r.get('error'))}",
+             f"  passed {len(results) - len(failed)}: a model call in some turn {pa}, deterministic only {pd}"]
+    why: dict[str, int] = {}
+    for r in failed:
+        for k in {c.get("why") or "?" for t in r["turns"] for c in t.get("llm_calls") or []}:
+            why[k] = why.get(k, 0) + 1
+    if why:
+        lines.append("  failed tasks by call reason (a task counts once per reason): "
+                     + ", ".join(f"{k} {v}" for k, v in sorted(why.items())))
+    tags = sorted({tag for r in failed for tag in r["tags"]})
+    for tag in tags:
+        rs = [r for r in failed if tag in r["tags"]]
+        a, _, d = split(rs)
+        lines.append(f"  {tag:<10} failed {len(rs):>3}: model {a:>3}, deterministic {d:>3}")
+    return "\n".join(lines)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("file", type=Path)
     ap.add_argument("--planner", choices=("rules", "auto"), default="rules")
     ap.add_argument("--latency", action="store_true", help="also print aggregate turn and model timings")
+    ap.add_argument("--failures", action="store_true",
+                    help="also print how many failed tasks called the model (aggregate counts per tag only)")
     a = ap.parse_args(argv)
     report = score(a.file.expanduser(), a.planner)
     print(format_totals(report, a.planner))
     if a.latency:
         print(format_latency(report))
+    if a.failures:
+        print(format_failures(report))
     return 0
 
 

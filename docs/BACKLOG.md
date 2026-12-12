@@ -128,6 +128,12 @@ no tag down); val1 auto 321 -> 322; old set 150/150; suite 2764 passed.
 Left: val2 form still 10/15 (what fails isn't in these shapes); notes with the same title (queue 10: needs a note id
 through the tools and AppleScript, only checkable live); dictation WER and the wake word under chatter (queue 2, 3) not
 started; clarify3 / forms4 / refs4 under auto not measured after the change.
+Where the failures are (worker 27, `scripts/score_locked.py --failures`, aggregate counts only): val2 auto 71 failed,
+30 with a model call (all in the last turn; plan 27, replan 17, missing 1 by reason) and 41 deterministic only (no
+qwen2.5:7b call in any turn): chain 8/9, disfluent 8/10, ui 6/9, reference 6/12, dictation 4/5, recovery 4/7, clarify
+4/8, form 3/5 deterministic; safety 7/10 and injection 4/6 had a model call. val1 auto 78 failed, 38 with a model call,
+40 deterministic. A model call in the turn doesn't prove the model was at fault, so fine-tuning the 7B could reach
+at most ~40% of what fails; the larger part is the rules / deterministic paths.
 
 ## Queue (top first)
 
