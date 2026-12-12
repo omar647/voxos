@@ -965,6 +965,9 @@ class RulePlanner:
                                          r"warning|message\s+box|box|window)", said_app.strip(), re.I):
                 said_app = None             # "what does the dialog say": the dialog of the app in front, not an app
             app = self._app(said_app, ctx, required=False, default_last=True)
+            if said_app and app and app not in (self.installed or DEFAULT_APPS) and app not in DEFAULT_APPS:
+                # "kill whatever is running on port 3000": "whatever" isn't an app to read (read_ui 'Whatever' failed)
+                raise Escalate(f"{said_app!r} isn't an app")
             if not app:
                 return [A("look", question=c.text)]          # "what's on the screen": look at all of it
             if self._thin(app):
@@ -976,7 +979,7 @@ class RulePlanner:
             slot = " ".join(s.value for s in c.slots if s.label == "target").strip()
             target = _click_target(c.text, slot or None) or slot
             app = self._app(c.slot("app"), ctx, required=False) if c.slot("app") else None
-            if not target and app and re.fullmatch(r"\W*(?:in|inside|on|over in)\s+(?:the\s+)?\w+(?:\s+app)?\W*", c.text, re.I):
+            if not target and app and re.fullmatch(r"\W*(?:in|inside|on|over in)\s+(?:the\s+)?\w+(?:\s+\w+){0,2}?(?:\s+app)?\W*", c.text, re.I):
                 # "in mail, click new message": the router cut "in mail" off as its own clause; it names the app
                 # the next step happens in (open_app: brings it forward, or launches it if it isn't running)
                 return [A("open_app", name=app)]

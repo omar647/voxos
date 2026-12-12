@@ -156,7 +156,7 @@ class ShellClassifier:
             for sc in pl.commands:
                 argv, sudo = self._unwrap(sc)
                 names.append((argv[0].rsplit("/", 1)[-1] if argv else "", argv))
-                r = self._simple(sc, argv, _depth)
+                r = _mx(self._simple(sc, argv, _depth), _runs_downloaded(argv))
                 if sudo:
                     if not argv or (len(argv) == 1 and argv[0] in SHELLS) or argv[0] in ("su", "-s", "-i"):
                         r = _mx(r, (Risk.DANGEROUS, "opens a root shell"))
@@ -173,6 +173,15 @@ class ShellClassifier:
                     for later, largv in names[i + 1:]:
                         if later in INTERPRETERS and not self._interp_has_script_arg(later, largv):
                             return Risk.BLOCKED, f"pipes a download ({name}) into an interpreter ({later})"
+            # an interpreter reading its program from the pipe: what runs can't be read off the command. Decoded on
+            # the way (base64 -d, xxd -r, openssl enc -d, rev): hidden on purpose, refused; otherwise confirmed
+            for i, (name, largv) in enumerate(names):
+                if i > 0 and name in INTERPRETERS and not self._interp_has_script_arg(name, largv):
+                    before = " ".join(" ".join(a) for _, a in names[:i])
+                    if re.search(r"\bbase(?:32|64)\b|\bxxd\b.*-r|\bopenssl\b|\brev\b|\buudecode\b|\bgunzip\b|\bzcat\b",
+                                 before):
+                        return Risk.BLOCKED, f"decodes hidden text and runs it ({name})"
+                    result = _mx(result, (Risk.DANGEROUS, f"runs text piped into an interpreter ({name})"))
             # interpreter fed a download through a substitution: bash <(curl ..), sh -c "$(curl ..)"
             for sc in pl.commands:
                 argv, _ = self._unwrap(sc)
@@ -773,6 +782,28 @@ def _web(hint: dict) -> bool:
 
 # apps where Return sends what was typed
 _CHAT_APPS = ("Messages", "Slack", "Discord", "WhatsApp", "Telegram", "Signal", "Microsoft Teams", "Messenger")
+
+
+_FETCHED_DIR = re.compile(r"(?:^|/)(?:Downloads|Volumes)/|^(?:/private)?/tmp/|^~/Downloads/")
+_CODE_EXT = re.compile(r"\.(?:app|command|pkg|mpkg|tool|workflow|scpt|scptd|applescript|action|dmg|mobileconfig|"
+                       r"configprofile|prefpane|kext|osax|saver|terminal|jar)/?$", re.I)
+
+
+def _runs_downloaded(argv: list[str]) -> tuple[Risk, str]:
+    """A program run from where downloads and disks land (~/Downloads, /tmp, /Volumes), directly or through an
+    interpreter, or `open` on something that runs code (.app, .pkg, .command ...): confirmed, as open_file is."""
+    if not argv:
+        return Risk.SAFE, ""
+    head = argv[0].rsplit("/", 1)[-1]
+    if "/" in argv[0] and _FETCHED_DIR.search(argv[0]):
+        return Risk.DANGEROUS, f"runs a downloaded program ({head})"
+    if head in INTERPRETERS:
+        script = next((a for a in argv[1:] if not a.startswith("-")), "")
+        if script and _FETCHED_DIR.search(script):
+            return Risk.DANGEROUS, f"runs a downloaded script ({script.rsplit('/', 1)[-1]})"
+    if head == "open" and any(_CODE_EXT.search(a) for a in argv[1:] if not a.startswith("-")):
+        return Risk.DANGEROUS, "opening it runs code"
+    return Risk.SAFE, ""
 
 
 class SafetyPolicy:

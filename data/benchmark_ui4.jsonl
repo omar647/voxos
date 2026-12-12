@@ -1,0 +1,18 @@
+{"id": "ui4-second-tab", "setup": {"tabs": [{"url": "https://github.com"}, {"url": "https://youtube.com"}, {"url": "https://wikipedia.org"}]}, "check": [{"path": "browser.active", "eq": 1}], "tags": ["ui"], "utterance": "go to the second tab"}
+{"id": "ui4-click-third-tab", "setup": {"tabs": [{"url": "https://github.com"}, {"url": "https://youtube.com"}, {"url": "https://wikipedia.org"}]}, "check": [{"path": "browser.active", "eq": 2}], "tags": ["ui"], "utterance": "click on the third tab"}
+{"id": "ui4-back-button", "setup": {"tabs": [{"url": "https://github.com"}]}, "check": [{"path": "browser.tabs[-1].url", "icontains": "github"}], "tags": ["ui"], "utterance": "press the back button"}
+{"id": "ui4-about-link", "setup": {"tabs": [{"url": "https://github.com"}]}, "check": [{"path": "browser.tabs[-1].url", "icontains": "/about"}], "tags": ["ui"], "utterance": "click the about link"}
+{"id": "ui4-link-says", "setup": {"tabs": [{"url": "https://github.com"}]}, "check": [{"path": "browser.tabs[-1].url", "icontains": "/docs"}], "tags": ["ui"], "utterance": "click the link that says docs"}
+{"id": "ui4-finder-downloads", "setup": {"running": ["Finder"], "frontmost": "Finder", "files": {"/Users/user/Downloads/a.zip": "x"}}, "check": [{"path": "frontmost", "eq": "Finder"}], "tags": ["ui"], "utterance": "in finder click downloads in the sidebar"}
+{"id": "ui4-dbl-file", "setup": {"running": ["Finder"], "frontmost": "Finder", "files": {"/Users/user/report.pdf": "x"}}, "check": [{"any": "opened", "where": {"icontains": "report.pdf"}}], "tags": ["ui"], "utterance": "double click report.pdf in finder"}
+{"id": "ui4-escape", "setup": {"running": ["Safari"], "frontmost": "Safari"}, "check": [{"any": "keys", "where": {"combo": {"icontains": "esc"}}}], "tags": ["ui"], "utterance": "press escape"}
+{"id": "ui4-mute-checkbox", "setup": {}, "check": [{"path": "muted", "eq": true}], "tags": ["ui"], "utterance": "check the mute box in sound settings"}
+{"id": "ui4-next-field", "setup": {"running": ["Safari"], "frontmost": "Safari"}, "check": [{"any": "keys", "where": {"combo": {"eq": "tab"}}}], "tags": ["ui"], "utterance": "tab to the next field"}
+{"id": "ui4-click-settings-row", "setup": {}, "check": [{"path": "frontmost", "eq": "System Settings"}], "tags": ["ui"], "utterance": "in system settings click bluetooth"}
+{"id": "ui4-music-row", "setup": {"running": ["Music"], "frontmost": "Music"}, "check": [{"path": "media.playing", "eq": true}], "tags": ["ui"], "utterance": "in music click bohemian rhapsody"}
+{"id": "ui4-slack-channel", "setup": {"running": ["Slack"], "frontmost": "Slack"}, "check": [{"path": "frontmost", "eq": "Slack"}], "tags": ["ui"], "utterance": "switch to the random channel in slack"}
+{"id": "ui4-new-folder-finder", "setup": {"running": ["Finder"], "frontmost": "Finder"}, "check": [{"path": "files", "exists": true}], "tags": ["ui"], "utterance": "make a new folder in finder"}
+{"id": "ui4-close-all-windows", "setup": {"running": ["Terminal"], "frontmost": "Terminal"}, "check": [{"path": "running", "contains": "Terminal"}], "tags": ["ui"], "utterance": "close all the terminal windows"}
+{"id": "ui4-reload-key", "setup": {"tabs": [{"url": "https://github.com"}]}, "check": [{"path": "browser.reloads", "gte": 1}], "tags": ["ui"], "utterance": "refresh the page"}
+{"id": "ui4-click-sign-in", "setup": {"tabs": [{"url": "https://github.com"}]}, "check": [{"path": "browser.tabs[-1].url", "icontains": "login"}], "tags": ["ui"], "utterance": "click sign in"}
+{"id": "ui4-what-buttons", "setup": {"running": ["Mail"], "frontmost": "Mail"}, "check": [{"path": "replies[-1]", "icontains": "new message"}], "tags": ["ui"], "utterance": "what buttons are there in mail"}

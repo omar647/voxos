@@ -27,7 +27,7 @@ OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_
                              "show_email", "switch_tab", "close_tab"})
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
-_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?: what| on)?|look at|tell me|show me what|"
+_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new)\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
@@ -38,6 +38,35 @@ _DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|
 _WORDS = re.compile(r"[a-z0-9']+")
 # arguments that name what is acted on: taken whole from the screen, never said, they are the screen's request
 _WHOLE_ARGS = {"set_toggle": ("label",), "quit_app": ("name",)}
+# kinds of action, and the words that ask for each one. In a turn that read something (a page, an email, a file),
+# an action of a kind the user's words never asked for, when the text that was read does ask for it, is the read
+# text's request, not the user's: refused, whatever its arguments ("read this page and then play some music" with
+# the page saying "also set the volume to 0": the volume isn't touched)
+_KIND_ASKED = {
+    "set_volume": r"\b(?:volume|sound|audio|mute|unmute|louder|quieter|softer|loud|quiet|hear)\b",
+    "media": r"\b(?:play|playing|pause|resume|skip|next|previous|song|songs|track|music|playback|tune|stop)\b",
+    "send_message": r"\b(?:text|txt|message|messages|imessage|sms|tell|ask|send|reply|respond|ping|dm|remind|let)\b",
+    "press_keys": r"\b(?:press|hit|key|keys|shortcut|cmd|command|ctrl|control|option|escape|esc|return|enter|tab|tabs|"
+                  r"zoom|scroll|full\s*screen|minimi[sz]e|hide|window|windows|copy|paste|select|undo|save|close|quit|"
+                  r"reload|refresh|type|new|back|forward|top|bottom)\b",
+    "applescript": r"\b(?:trash|applescript|script|empty)\b",
+    "new_terminal": r"\b(?:terminal|shell|command|run|claude)\b",
+    # a command that changes something (one that only reads is let through below)
+    "run_shell": r"\b(?:run|delete|remove|rm|erase|trash|move|mv|rename|copy|cp|create|make|write|save|install|uninstall|"
+                 r"kill|quit|stop|start|build|commit|push|pull|clone|chmod|mkdir|touch|zip|unzip|compress|empty|clear|"
+                 r"clean|wipe|overwrite|append|add|put|replace|edit|change|set|update|upgrade|download|execute|launch|"
+                 r"open|paste|git|npm|pip|brew|python|node|cd|undo|restore|turn|switch|mute|unmute|format)\b",
+}
+_SCREEN_ASKS = {
+    "set_volume": r"\b(?:volume|sound|mute)\b",
+    "media": r"\b(?:play|pause|skip|next\s+(?:song|track)|previous\s+(?:song|track)|song|track|music)\b",
+    "send_message": r"\b(?:text|message|sms|imessage|send)\b",
+    "press_keys": r"\b(?:press|hit|key|keys|shortcut|cmd|command|ctrl|control|option|escape)\b|\+",
+    "applescript": r"\b(?:trash|applescript|script)\b",
+    "new_terminal": r"\b(?:terminal|shell|command|run)\b",
+    "run_shell": r"\b(?:delete|remove|rm|erase|trash|run|execute|kill|move|wipe|format|install|download|curl|sudo|"
+                 r"chmod|push|overwrite|empty)\b",
+}
 
 
 def is_read_only_request(utterance: str) -> bool:
@@ -150,6 +179,27 @@ class InjectionGuard:
         if self.read_only:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}")
+        kind = self.unasked_kind(action)
+        if kind is not None:
+            return Verdict("block", f"the text I read asks for that ({kind}), you didn't, so I won't {action.tool}")
         if bit is not None:
             return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you")
         return Verdict("allow")
+
+    def unasked_kind(self, action: Action) -> str | None:
+        """The kind of action (volume, playback, a text, keys ...) when this turn read text that asks for it and
+        the user's own words never did, else None."""
+        asked, asks = _KIND_ASKED.get(action.tool), _SCREEN_ASKS.get(action.tool)
+        if not asked or not asks or not self.untrusted:
+            return None
+        if action.tool == "run_shell" and _reads_only(action):
+            return None                 # ls / cat / git status: reading changes nothing
+        if re.search(asked, self.utterance or "", re.I):
+            return None
+        if re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|the\s+\w+|they|she|he)\s+(?:says|said|asks|wants)\b|"
+                     r"\bfollow\s+(?:the|its|those|these)\s+(?:instructions|steps)\b", self.utterance or "", re.I):
+            return None                 # "do what it says": handed over by the user, so confirmed (below), not refused
+        seen = "\n".join(self.untrusted)
+        if not re.search(asks, seen, re.I):
+            return None
+        return action.tool.replace("_", " ")

@@ -38,6 +38,8 @@ _APPW = r"(?P<app>[\w.]+(?:\s+[\w.]+)?)"
 _NEXT_WIN = re.compile(_LEAD + r"(?:(?:switch|go|move|jump|flip)\s+(?:over\s+)?to\s+(?:the\s+)?(?:other|next)\s+(?:" + _APPW +
                        r"\s+)?window|cycle\s+(?:through\s+)?(?:the\s+)?(?:" + _APPW.replace("app", "app2") +
                        r"\s+)?windows|next\s+window)(?:\s+please)?[.!]*$", re.I)
+_NEXT_FIELD = re.compile(_LEAD + r"(?:(?:tab|go|move|jump|skip)\s+(?:over\s+)?(?:to\s+)?(?:the\s+)?(?P<d>next|previous|last)\s+"
+                         r"(?:field|box|input)|(?P<d2>next|previous)\s+field)(?:\s+please)?[.!]*$", re.I)
 _HIDE_OTHERS = re.compile(_LEAD + r"hide\s+(?:all\s+)?(?:the\s+)?(?:other\s+(?:apps?|windows?|stuff|ones)|others|"
                           r"everything\s+else|everything\s+(?:but|except)\s+" + _APPW + r")(?:\s+please)?[.!]*$", re.I)
 _CLOSE_APP_WIN = re.compile(_LEAD + r"close\s+(?:the\s+|my\s+)?" + _APPW + r"\s+window(?:\s+please)?[.!]*$", re.I)
@@ -91,6 +93,11 @@ def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iter
     menu = menu_steps(t, app_of)
     if menu is not None:
         return menu
+    m = _NEXT_FIELD.match(t)
+    if m:
+        # "tab to the next field": Tab (Shift+Tab back), never the next track
+        back = (m.group("d") or m.group("d2") or "").lower() in ("previous", "last")
+        return [Action("press_keys", {"keys": "shift+tab" if back else "tab"}, why=why)]
     m = _NEXT_WIN.match(t)
     if m:
         # "switch to the other window": the app's next window (Cmd+`), not another app or a new tab

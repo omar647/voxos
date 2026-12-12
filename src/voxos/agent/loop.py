@@ -1236,6 +1236,11 @@ class Agent:
             # about put in (agent/followup.py)
             text = followup(text, self.context, self._contacts()) or text
         if text and forced is None:
+            tail = re.match(r"^(?P<a>.+?)(?:\s*,\s*(?:and\s+)?then|\s+and\s+then|\s+then)\s+(?P<b>\S.+)$", text.strip(), re.I)
+            if tail and clipboard_flow(tail.group("a")) and looks_like_request(tail.group("b")):
+                # "paste my clipboard into a note called clip and then open safari": the note's title ends where the
+                # next step starts (it was "clip and then open safari", and Safari never opened)
+                return self._run_parts(tr, [tail.group("a"), tail.group("b")], t0, token, timings)
             text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
             flow = self._terminal_said(tr, text, t0, token, timings) or \
                 self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
