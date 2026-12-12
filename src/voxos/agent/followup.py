@@ -230,6 +230,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     fu = _more_followups(t, ctx, last, note)
     if fu:
         return fu
+    fu = _it_again(t, ctx, last)
+    if fu:
+        return fu
     if note:
         m = _ADD_TO_IT.match(t)
         if m:
@@ -402,7 +405,7 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     m = _SEND_IT.match(t)
     if m and note and last is not None and last.tool in ("create_note", "add_to_note", "rename_note"):
         body = (getattr(ctx, "note_text", {}) or {}).get(note) or note
-        return f"text {m.group('to').strip()} {' '.join(body.split())}"
+        return f"text {m.group('to').strip()} saying {' '.join(body.split())}"   # the name can't take the words
     m = _SEND_READ.match(t)
     read = getattr(ctx, "last_read", None)
     if m and read and (m.group("to1") or m.group("to2")) and last is not None and \
@@ -497,3 +500,28 @@ def _is_contact(x: str, contacts) -> bool:
         if w == c or w == c.split()[0]:
             return True
     return False
+
+
+_SEARCH_IT_ON = re.compile(r"^(?:(?:now|and|also)\s+)*(?:search|look)\s+(?:for\s+)?(?:it|that|the\s+same(?:\s+thing)?|"
+                           r"those)\s+(?:up\s+)?(?:on|in)\s+(?P<site>[\w.-]+(?:\s+[\w.-]+)?)(?:\s+(?:too|instead|as\s+well))?$",
+                           re.I)
+_READ_IT_TO = re.compile(r"^(?:(?:now|and|also)\s+)*(?P<v>text|send|message|forward)\s+(?:it|that|this|what\s+it\s+said)\s+"
+                        r"to\s+(?P<who>[a-z][\w' -]{0,30}?)(?:\s+(?:too|as\s+well|please))?$", re.I)
+
+
+def _it_again(t: str, ctx, last) -> str | None:
+    """"search for it on youtube" after a search, "text it to sam" after something was read out, "open the folder
+    it's in" after a file was made or opened: the request with the thing it is about put in."""
+    m = _SEARCH_IT_ON.match(t)
+    if m and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
+        return f"search for {last.args['query']} on {m.group('site')}"
+    m = _READ_IT_TO.match(t)
+    acts = _acts(ctx)
+    if m and getattr(ctx, "last_read", None) and any(a.tool in ("read_ui", "run_shell", "show_email") for a in acts) \
+            and not any(a.tool == "send_message" for a in acts):
+        from voxos.executors.safety import detect_injection
+        lines = [x.strip() for x in str(ctx.last_read).splitlines() if x.strip() and not detect_injection(x)]
+        if lines and len(" ".join(lines)) <= 300:
+            # what was just read (context.last_read), its instruction-like lines left out
+            return f"text {m.group('who').strip()} saying {'; '.join(lines)}"
+    return None

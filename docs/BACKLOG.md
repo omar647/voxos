@@ -141,6 +141,16 @@ last name Lowe" for one Name field, "the same for the emergency phone", fillers,
 in the email field?", a spoken answer to the missing-field question; digits said twice are no longer a start-over in
 hesitations_off. rules 7 -> 24/24, auto 24/24. val2 auto 329 -> 330 (form 10 -> 11, clarify 18, recovery 19, no tag
 down), val1 auto 322. Password fields stay never-filled (safety policy), so a "password twice" kind isn't in the set.
+Worker 27, forms round 6 and references round 5. forms6 (9): "what's still empty?", "read me back the form", "now do
+the same on example.org/join", and a word of the page's address is no longer a word said to send it ("... on
+news.example.com/subscribe" only fills it; "then continue / save" said at the end still sends): rules 5 -> 9/9, auto
+9/9; val2 330 held, val1 321 (form 26 -> 25, within the gate). refs5 (19): follow-ups about what was just listed /
+read / open answered or done from it ("how many were there", "what was the second one", "who sent that", "read it
+again", "copy that" (pbcopy), "save that as a note" (titled by the email's subject / note / file name), "text it to
+sam", "search for it on youtube", "open the folder it's in", "close the other tabs" / "everything except youtube"),
+"check my email" listed (Context.last_emails) then "open the second one" / "who's the first one from", "read me the
+github email"; "text it to sam" after a note now says "saying" (the contact was read as "sam Tacos"). rules 7 -> 19/19,
+auto 19/19. val2 auto 330 -> 331 (reference 38 -> 39, no tag down), val1 321; suite 2808.
 
 ## Queue (top first)
 

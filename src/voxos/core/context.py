@@ -130,6 +130,10 @@ class Context:
         self.folder_order: list[str] = []      # folders in the order they first came up in the conversation
         self.volumes: list[tuple] = []          # (before, after, delta) of each volume change ("more", "put it back")
         self.last_read: str | None = None      # what the file read last says ("text what it says to sam" next)
+        self.last_read_from: str | None = None  # who wrote what was read last ("who sent that")
+        self.last_read_title: str | None = None  # its subject / title / file name ("save that as a note")
+        self.last_emails: list[dict] = []      # the inbox as listed last ("open the second one" right after)
+        self.emails_at: int | None = None      # len(history) when they were listed
 
     @property
     def last_actions(self) -> list[Action]:
@@ -193,16 +197,23 @@ class Context:
                 shown = mail_shown(output)
                 if shown:
                     self.last_read = re.sub(r"(?<=[.!?])\s+", "\n", shown[1])   # "text jordan what it says" next
+                    who, _, subject = str(shown[0]).partition(" \u2014 ")
+                    self.last_read_from, self.last_read_title = who.strip() or None, subject.strip() or None
             if t == "read_ui" and str(a.get("app") or "") == "Notes":
                 from voxos.agent.reply import note_shown
                 shown = note_shown(output)
                 if shown:
                     self.push("note", shown[0])          # "add marshmallows to it" after the note was read
                     self.last_read = shown[1].replace("\\n", "\n")
+                    self.last_read_from, self.last_read_title = None, str(shown[0])
             if str(a.get("app") or "") == "Mail":
                 self._mail_step(t, str(a.get("path") or ""), str(a.get("value") or ""))
         elif t == "open_url":
             self.push("url", a.get("url"))
+        elif t == "switch_tab":
+            m = re.match(r"(?:switched to\s+)?(?P<u>\S+)", str(output or ""))
+            if m and "." in m.group("u"):
+                self.push("url", m.group("u"))         # the tab in front now ("close the other tabs" keeps it)
         elif t == "web_search":
             self.push("query", a.get("query"))
         elif t in ("new_terminal", "start_claude"):
@@ -225,6 +236,7 @@ class Context:
             if read and isinstance(output, dict) and not output.get("exit_code") and output.get("stdout"):
                 self.last_read = str(output.get("stdout"))
                 self.push("file", read.group("p").strip("'"))
+                self.last_read_from, self.last_read_title = None, os.path.basename(read.group("p").strip("'"))
         elif t == "create_note":
             self.push("app", "Notes")
             self.push("note", a.get("title"))

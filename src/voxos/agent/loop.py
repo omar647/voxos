@@ -995,6 +995,12 @@ class Agent:
                 # "what time did he say" after an email was read, "what did I just send her": answered from it
                 return self._finish(tr, None, [], [], said, True, t0, timings)
         if text and forced is None:
+            after = self._after_list_or_read(tr, text, t0, timings)
+            if after is not None:
+                # "how many were there", "who sent that", "copy that", "save that as a note", "close the other
+                # tabs", "check my email" then "open the second one": from what was just listed, read or open
+                return after
+        if text and forced is None:
             said = self._form_question(text)
             if said is not None:
                 # "what did you put in the email field?": the field's value on the page in front, read
@@ -1501,6 +1507,170 @@ class Agent:
             return None
         lab, val = hits[0], str(values[hits[0]] or "").strip()
         return f"The {lab} field has {val}." if val else f"The {lab} field is empty."
+
+    _LEAD_ASK = r"^(?:(?:so|and|ok(?:ay)?|wait|sorry|hey|now|then|um|uh)[\s,]+)*"
+    _HOW_MANY = re.compile(_LEAD_ASK + r"how\s+many\s+(?:were|are|was|is)\s+there(?:\s+in\s+(?:total|all))?$|"
+                           r"^how\s+many\s+(?:files|things|items|of\s+them|emails|messages)(?:\s+(?:were|are)\s+there)?$",
+                           re.I)
+    _NTH_NAME = re.compile(_LEAD_ASK + r"what(?:'s|\s+is|\s+was)\s+(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|"
+                           r"top|bottom)\s+one(?:\s+(?:called|named|again))?$|^what\s+was\s+the\s+(?P<n2>first|second|third|"
+                           r"fourth|fifth|last)\s+(?:file|thing|item)(?:\s+(?:called|named|again))?$", re.I)
+    _WHO_SENT = re.compile(_LEAD_ASK + r"(?:who\s+(?:sent|wrote)\s+(?:that|it|this|the\s+(?:e-?mail|message))|who(?:'s|\s+is|"
+                           r"\s+was)\s+(?:that|it|this|the\s+(?:e-?mail|message))\s+from)(?:\s+again)?$", re.I)
+    _AGAIN = re.compile(_LEAD_ASK + r"(?:read|say)\s+(?:it|that)\s+again|(?:what\s+did\s+it\s+say|repeat\s+(?:that|it))"
+                        r"(?:\s+again)?|(?:read|say)\s+(?:that|it)\s+one\s+more\s+time$", re.I)
+    _COPY_IT = re.compile(_LEAD_ASK + r"(?:copy|put)\s+(?:that|it|this|what\s+it\s+says)(?:\s+(?:to|on|in)\s+(?:the|my)\s+"
+                          r"clipboard)?(?:\s+for\s+me)?$", re.I)
+    _NOTE_IT = re.compile(_LEAD_ASK + r"(?:(?:save|put|keep|store|turn)\s+(?:that|it|this|what\s+it\s+says)\s+(?:as|in|into)\s+"
+                          r"a\s+(?:new\s+)?note|make\s+a\s+note\s+(?:of|from)\s+(?:that|it|this)|note\s+(?:that|it)\s+down)$",
+                          re.I)
+    _CLOSE_OTHERS = re.compile(_LEAD_ASK + r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs|close\s+(?:all\s+(?:the\s+)?)?"
+                               r"(?:tabs|everything|every\s+tab)\s+(?:except|but|other\s+than|apart\s+from)\s+"
+                               r"(?:the\s+)?(?P<keep>[\w.-]+(?:\s+[\w.-]+)?)(?:\s+(?:one|tab))?$", re.I)
+    _INBOX = re.compile(_LEAD_ASK + r"(?:check|show\s+me|go\s+through|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?(?:e-?mail|inbox|mail)"
+                        r"(?:\s+inbox)?|(?:do\s+i\s+have\s+)?any\s+(?:new\s+)?e-?mails?|what\s+e-?mails\s+do\s+i\s+have$", re.I)
+    _EMAIL_NTH = re.compile(_LEAD_ASK + r"(?:(?P<v>open|read(?:\s+me)?|show(?:\s+me)?)\s+the\s+(?P<n>first|second|third|fourth|"
+                            r"fifth|last|top|bottom)\s+one|who(?:'s|\s+is)\s+the\s+(?P<w>first|second|third|fourth|fifth|"
+                            r"last)\s+one\s+from)$", re.I)
+    _FOLDER_OF = re.compile(r"^(?:(?:now|and|also)\s+)*(?:open|show(?:\s+me)?)\s+(?:the\s+folder\s+(?:it'?s|that'?s|it\s+is|that\s+"
+                            r"is)\s+in|its\s+folder|the\s+folder\s+(?:with|containing)\s+(?:it|that))$|"
+                            r"^show\s+(?:it|that)\s+in\s+(?:the\s+)?finder$", re.I)
+    _NTH = {"first": 0, "top": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1, "bottom": -1}
+
+    def _after_list_or_read(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
+        """Follow-ups about what the last request listed, read or opened, answered or done from it (see the hook)."""
+        t = strip_wake(text or "").strip().rstrip("?.!").strip()
+        ctx = self.context
+        hist = list(getattr(ctx, "history", None) or [])
+        prev = next((h for h in reversed(hist) if h.tools), None)    # the last request that did something
+        listed = list(getattr(ctx, "last_list", None) or [])
+        emails = list(getattr(ctx, "last_emails", None) or [])
+        just_emails = bool(emails) and getattr(ctx, "emails_at", None) == len(hist) - 1   # listed by the last request
+        done = lambda reply, ok=True: self._finish(tr, None, [], [], reply, ok, t0, timings)   # noqa: E731
+        if self._HOW_MANY.match(t):
+            if just_emails:
+                ctx.emails_at = len(hist)
+                return done(f"There {'is 1 email' if len(emails) == 1 else f'are {len(emails)} emails'}.")
+            if listed and prev is not None and any(x in (prev.tools or []) for x in ("run_shell", "find_files")):
+                return done(f"There {'was 1' if len(listed) == 1 else f'were {len(listed)}'}.")
+            return None
+        m = self._NTH_NAME.match(t)
+        if m and listed and prev is not None and any(x in (prev.tools or []) for x in ("run_shell", "find_files")):
+            k = self._NTH[(m.group("n") or m.group("n2")).lower()]
+            if -len(listed) <= k < len(listed):
+                return done(f"The {(m.group('n') or m.group('n2')).lower()} one is {os.path.basename(listed[k])}.")
+            return None
+        read = getattr(ctx, "last_read", None)
+        if self._WHO_SENT.match(t) and read:
+            who = getattr(ctx, "last_read_from", None)
+            return done(f"It's from {who}." if who else "I don't know who wrote it.", bool(who))
+        if self._AGAIN.match(t) and read:
+            return done("It says: " + " ".join(str(read).split()))
+        steps: list[StepResult] = []
+
+        def run(a: Action) -> StepResult:
+            st = self._execute(a)
+            steps.append(st)
+            self._emit("step", st)
+            return st
+        if self._COPY_IT.match(t) and read:
+            import shlex
+            st = run(Action("run_shell", {"command": f"printf %s {shlex.quote(' '.join(str(read).split()))} | pbcopy"},
+                            why=t))
+            plan = Plan([s.action for s in steps], "rules", text, notes="copy what was read")
+            return self._finish(tr, None, [plan], steps, "Copied it." if st.ok else make_reply(steps), st.ok, t0,
+                                timings)
+        if self._NOTE_IT.match(t) and read:
+            title = (getattr(ctx, "last_read_title", None) or "").strip() or " ".join(str(read).split()[:4])
+            st = run(Action("create_note", {"title": title, "body": str(read).strip()}, why=t))
+            plan = Plan([s.action for s in steps], "rules", text, notes="note of what was read")
+            return self._finish(tr, None, [plan], steps, f"Made a note called {title}." if st.ok else make_reply(steps),
+                                st.ok, t0, timings)
+        if self._FOLDER_OF.match(t):
+            f = next((e.value for e in sorted(getattr(ctx, "entities", []) or [], key=lambda e: -e.turn)
+                      if e.kind == "file"), None)
+            if f and str(f).startswith("/"):
+                # "open the folder it's in" after a file was made or opened: that folder, in Finder
+                st = run(Action("open_file", {"path": os.path.dirname(str(f).rstrip("/"))}, why=t))
+                plan = Plan([s.action for s in steps], "rules", text, notes="the folder of the file")
+                return self._finish(tr, None, [plan], steps, make_reply(steps), st.ok, t0, timings)
+        m = self._CLOSE_OTHERS.match(t)
+        if m:
+            return self._close_other_tabs(tr, text, m.group("keep"), run, steps, t0, timings)
+        backend = getattr(self.registry, "backend", None)
+        lister = getattr(backend, "mail_messages", None)
+        if self._INBOX.match(t) and lister is not None:
+            try:
+                box = [x for x in lister(10) or [] if isinstance(x, dict)]
+            except Exception:
+                return None
+            ctx.last_emails, ctx.emails_at = box, len(hist)
+            from voxos.executors.named import sender_name
+            if not box:
+                reply = "Your inbox is empty."
+            else:
+                said = [f"{sender_name(str(x.get('from') or ''))} about {str(x.get('subject') or '').strip() or 'no subject'}"
+                        for x in box[:5]]
+                reply = (f"You have {len(box)} email{'s' if len(box) != 1 else ''}: " + "; ".join(said) +
+                         ("; and more." if len(box) > 5 else "."))
+            return self._finish(tr, None, [], [], reply, True, t0, timings)
+        m = self._EMAIL_NTH.match(t)
+        if m and just_emails:
+            k = self._NTH[(m.group("n") or m.group("w")).lower()]
+            if not -len(emails) <= k < len(emails):
+                return None
+            msg = emails[k]
+            if m.group("w"):
+                from voxos.executors.named import sender_name
+                ctx.emails_at = len(hist)          # still about that list ("open the second one" next)
+                return done(f"It's from {sender_name(str(msg.get('from') or ''))}, about "
+                            f"{str(msg.get('subject') or '').strip() or 'no subject'}.")
+            why = t
+            reply = None
+            if run(Action("open_app", {"name": "Mail"}, why=why)).ok and \
+                    run(Action("show_email", {"query": f"id:{msg.get('id')}"}, why=why)).ok:
+                st = run(Action("read_ui", {"app": "Mail"}, why="read the email"))
+                from voxos.agent.reply import mail_shown
+                shown = mail_shown(st.output) if st.ok else None
+                if shown:
+                    from voxos.executors.safety import detect_injection
+                    who, _, subject = str(shown[0]).partition(" \u2014 ")
+                    body = " ".join(x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if not detect_injection(x))
+                    reply = f"The email from {who.strip()} about {subject.strip() or 'no subject'} says: {body}"
+            plan = Plan([s.action for s in steps], "rules", text, notes="email picked from the list")
+            return self._finish(tr, None, [plan], steps, reply or make_reply(steps), all(s.ok for s in steps), t0,
+                                timings)
+        return None
+
+    def _close_other_tabs(self, tr, text: str, keep: str | None, run, steps, t0, timings) -> TurnResult | None:
+        """'close the other tabs' (the one in front stays), 'close everything except youtube': each other tab closed
+        by its address. None when the tabs can't be told apart by address or the one to keep isn't clear."""
+        from voxos.executors.tabs import find_tab
+        backend = getattr(self.registry, "backend", None)
+        try:
+            tabs = [x for x in (backend.list_tabs() or []) if isinstance(x, dict)]
+        except Exception:
+            return None
+        urls = [str(x.get("url") or "") for x in tabs]
+        if len(tabs) < 2 or len(set(urls)) < len(urls) or len({x.get("browser") for x in tabs}) > 1:
+            return None
+        if keep:
+            k = find_tab(keep, [(str(x.get("url") or ""), str(x.get("title") or "")) for x in tabs])
+        else:
+            front = next((e.value for e in sorted(getattr(self.context, "entities", []) or [], key=lambda e: -e.turn)
+                          if e.kind == "url"), None)
+            k = next((i for i, u in enumerate(urls) if front and u.rstrip("/") == str(front).rstrip("/")), None)
+        if k is None:
+            return None
+        for i, u in enumerate(urls):
+            if i != k and not run(Action("close_tab", {"query": u, "app": tabs[i].get("browser")}, why=text.strip())).ok:
+                break
+        if all(s.ok for s in steps):
+            run(Action("switch_tab", {"query": urls[k]}, why="the tab kept"))
+        plan = Plan([s.action for s in steps], "rules", text, notes="close the other tabs")
+        return self._finish(tr, None, [plan], steps, make_reply(steps) if not all(s.ok for s in steps) else
+                            f"Closed {len(urls) - 1} tab{'s' if len(urls) != 2 else ''}.", all(s.ok for s in steps),
+                            t0, timings)
 
     def _about_what_was_said(self, text: str) -> str | None:
         """A question about what VoxOS just read or sent, answered from it: 'what time did he say' (the one time in

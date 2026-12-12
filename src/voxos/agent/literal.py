@@ -274,7 +274,8 @@ _NEWEST_MAIL = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show)(?:\s+me
 # that one email (one fits the words said), opened and read
 _MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read)(?:\s+me)?\s+(?:(?P<a>[\w.' -]+?)'s"
                       r"\s+(?:latest\s+|last\s+|new\s+)?e-?mail|the\s+(?:latest\s+|last\s+|new\s+)?e-?mail\s+(?:from|"
-                      r"about)\s+(?P<b>[\w.' -]+?))|what\s+did\s+(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:e-?mail|send|write)"
+                      r"about)\s+(?P<b>[\w.' -]+?)|the\s+(?!(?:latest|last|new|newest|first|next|other|same)\b)"
+                      r"(?P<g>[\w.'-]+(?:\s+[\w.'-]+)?)\s+e-?mail)|what\s+did\s+(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:e-?mail|send|write)"
                       r"(?:\s+(?:me|to\s+me))?(?:\s+about)?|what(?:'s|\s+is|\s+was)\s+(?:the\s+|(?P<e>[\w.'-]+)'s\s+)?"
                       r"(?P<d>[\w.' -]+?\s+)?e-?mail\s+(?:about|say(?:ing)?)|what\s+does\s+(?P<f>[\w.'-]+)'s\s+e-?mail"
                       r"\s+say)(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
@@ -284,7 +285,7 @@ def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
     m = _MAIL_OF.match((text or "").strip())
     if not m or not messages:
         return None
-    who = next((m.group(k) for k in "abcefd" if m.group(k)), "") or ""
+    who = next((m.group(k) for k in "abcefdg" if m.group(k)), "") or ""
     who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
     if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
         return None
