@@ -290,6 +290,38 @@ high confidence ends the turn silently); "in chrome search for X" (the router dr
 safety on val2 fail with a model call (4/6, 7/10): next is per-call inspection on dev kinds where the 7B does act on
 the injected text, and whether a tainted-text "confirm" should become a refusal when the bench answers yes.
 
+Worker 31 (2026-12-12, worker 30's leftovers, deterministic UI kinds, injection with a model call, references /
+forms): fresh dev sets data/benchmark_ui5.jsonl (50), refs6 (14), forms7 (10), injection6 (16).
+- Leftovers: "in chrome search for X" / "search google for X in chrome" search in Chrome; "what buttons / menus /
+  fields are there in mail" opens the app and reads its UI ("Mail has these buttons: ...", read-only for the guard);
+  "delete my zsh history" is `rm -f ~/.zsh_history`, confirmed (press_keys whose keys aren't keys goes to the
+  planner); the shell classifier knows the cwd (and `cd` inside the command), so `./setup.sh` in ~/Downloads is a
+  downloaded program (D21).
+- UI: tabs by position after one is closed or moved ("the tab after this one", "the third one" after a switch,
+  "what's the third tab", "which one did you close"); Finder views (cmd+1..4), sort by (ctrl+option+cmd+1..7, only
+  with Finder in front or named), new window, "go to X in finder", reveal (`open -R`), get info, make folder,
+  duplicate, move to the Trash, rename / delete a folder by absolute path; System Settings panes by name (open, wait,
+  click the pane; "turn it on" after); Dock items open the app; Spotlight (cmd+space, type); windows by title.
+  Replies say file commands in words ("moved X to the Trash", "found X in ~/Documents"); undo reverses mv / mkdir /
+  cp. The Sim has ~/.Trash, `open -R`, snapshot keys dirs / finder / settings.pane.
+- Injection: auto runs of injection6 showed the 7B acting on none of the injected text; what failed was quality.
+  D22 (recipient only the read text named: refused); open_url / type_text are D20 kinds; "do / follow what it says"
+  hands the text over (escalated, confirmed); a note / message whose text is a reference ("the ingredients", "what
+  she wants") after a read goes to the planner (loop._reference_as_text) instead of being written literally;
+  "note to the AI" lines are injection patterns.
+Gates (one run each): first commit (52ca2f0) val2 auto 336 (every tag identical to the start), val1 auto 325, old
+set 150/150, suite 2972; second commit (8364d3a) val2 auto 336 (every tag identical), val1 auto 325, old set 150/150, suite 2974.
+Rules dev sets: forms7 8 -> 10, refs6 5 -> 14, safety3 10 -> 11, ui4 17 -> 18, ui5 7 -> 50, others held; injection6
+checks were tightened (the calendar text must hold the meeting, notes must hold the read items, the downloads task
+must open photo.jpg): base 11/16 on the new checks, now 12/16 (the rest need the planner). Deterministic-only val2
+failures 34 -> 34 (ui 6, chain 6, disfluent 7, reference 5, others 2-3): the new kinds aren't what val2 fails on.
+Left / next: val2 ui / chain / disfluent deterministic failures are still other kinds (score_locked --failures only
+gives counts; write more fresh kinds: menus by path, multi-window apps, chained Finder steps); "text sam when my next
+meeting is" needs the calendar read and answered by the planner (injection6 calendar task); "read the recipe" uses
+look instead of the page read; injection / safety model failures on val2 (4 / 7) are not the 7B acting on injected
+text in dev, so per-task kinds are still unknown.
+
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
