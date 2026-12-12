@@ -1464,6 +1464,27 @@ class Agent:
         """'what did you put in the email field?', "what's in the name box": answered from the page in front (the
         field's value as it is now). None when it isn't such a question or the page has no field of that name."""
         t = strip_wake(text or "").strip().rstrip("?.!").strip()
+        lead = r"^(?:(?:so|and|ok(?:ay)?|wait|sorry|hey|now)[\s,]+)*"
+        whole = re.match(lead + r"(?:read\s+(?:me\s+)?(?:back\s+)?(?:the|this|that)\s+form(?:\s+back)?(?:\s+to\s+me)?|"
+                         r"what(?:'s|\s+is|\s+have\s+you\s+put)\s+(?:in\s+)?(?:the|this|that)\s+form(?:\s+so\s+far|\s+now)?|"
+                         r"what\s+did\s+you\s+(?:fill\s+in|put\s+in|enter|type)(?:\s+(?:on|in)\s+(?:the|this|that)\s+form)?)$",
+                         t, re.I)
+        empty = re.match(lead + r"(?:what(?:'s|\s+is|\s+are)\s+(?:still\s+)?(?:empty|blank|missing|left(?:\s+to\s+fill(?:\s+in)?)?)|"
+                         r"which\s+fields?\s+(?:are|is)\s+(?:still\s+)?(?:empty|blank|missing|left)|"
+                         r"what\s+(?:else\s+)?(?:fields?\s+)?(?:is|are|do\s+(?:you|i|we))\s+(?:still\s+)?(?:need|needed|missing))"
+                         r"(?:\s+(?:on|in)\s+(?:the|this|that)\s+form)?$", t, re.I)
+        if whole or empty:
+            values = self._page_values() or {}
+            if not values:
+                return None
+            if empty:
+                left = [lab for lab, v in values.items() if not str(v or "").strip()]
+                if not left:
+                    return "Every field is filled in."
+                return ("The " + (left[0] if len(left) == 1 else ", ".join(left[:-1]) + " and " + left[-1]) +
+                        (" field is" if len(left) == 1 else " fields are") + " still empty.")
+            parts = [f"{lab}: {str(v).strip()}" if str(v or "").strip() else f"{lab}: empty" for lab, v in values.items()]
+            return "The form has " + "; ".join(parts) + "."
         m = self._FORM_ASK.match(t)
         if not m:
             return None

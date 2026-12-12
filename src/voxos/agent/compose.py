@@ -189,7 +189,7 @@ _FORM_HOLD = re.compile(r"[\s,]*(?:\bbut\s+|\band\s+|\bjust\s+)*(?:"
                         r"i'?ll\s+(?:review|check|look\s+over|send|submit)\b[^,.;]*|leave\s+it\s+(?:unsent|there|for\s+me)|"
                         r"wait\s+before\s+(?:sending|submitting)[^,.;]*)[.!]*", re.I)
 _FORM_THEN_SUBMIT = re.compile(r"[\s,]*(?:\band\s+|\bthen\s+|\band\s+then\s+)*(?:submit|send|sign\s+me\s+up|"
-                               r"place\s+the\s+order|register\s+me)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
+                               r"place\s+the\s+order|register\s+me|continue|save|proceed|finish)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
 
 
 def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Action] | None:
@@ -248,7 +248,8 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
         return steps
     else:
         return None
-    submit = _FORM_SUBMIT.search(rest) or _FORM_THEN_SUBMIT.search(rest)
+    # what the words say to do, not a word of the address ("... on news.example.com/subscribe" only fills it)
+    submit = _FORM_SUBMIT.search(fields) or _FORM_THEN_SUBMIT.search(fields)
     if submit and not hold:
         steps.append(Action("press_keys", {"keys": "return"}, why="send the form"))
     return steps

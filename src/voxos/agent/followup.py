@@ -54,6 +54,9 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
 _DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
                       r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
                       r"(?P<p2>for|to|with|in)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
+_FORM_SAME = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)\s+)*(?:(?:do|fill\s+in|fill\s+out)\s+(?:the\s+same(?:\s+thing)?|that|it|"
+                        r"the\s+same\s+form)|(?:the\s+)?same(?:\s+thing)?)\s+(?:again\s+)?(?:on|at|for|in)\s+(?:the\s+(?:page|site)\s+)?"
+                        r"(?P<u>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?)(?:\s+(?:too|as\s+well))?$", re.I)
 _OPEN_LINK = re.compile(r"^(?:open|pull\s+up|load|show)\s+(?:it|that|the\s+link|that\s+link|the\s+page|that\s+page)"
                         r"(?:\s+(?:for\s+me|here|on\s+my\s+(?:mac|computer)))?(?:\s+(?:too|as\s+well|also))?$", re.I)
 _READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|that|that\s+file|the\s+file|what\s+it\s+says)"
@@ -293,6 +296,14 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if any(a.tool in ("new_terminal", "type_text") for a in _acts(ctx)):
             return f"open a terminal in {m.group('x')} and run {cmd}"     # it ran in a terminal: so does this one
         return f"run {cmd} in the {m.group('x')} folder"
+    m = _FORM_SAME.match(t)
+    hist = list(getattr(ctx, "history", None) or [])
+    if m and hist and any(a.tool == "fill_form" for a in _acts(ctx)):
+        # "now do the same on example.org/join" after a form was filled: that request, on the page named now
+        said = hist[-1].utterance or ""
+        u = next((x for x in _URL_IN.finditer(said) if not said[:x.start()].endswith("@")), None)
+        if u:
+            return said[:u.start()] + m.group("u").rstrip(".,") + said[u.end():]
     m = _DO_SAME.match(t)
     if m and last is not None:
         # "do the same for mom" after a text, "do the same in website" after a command: the last request again,
