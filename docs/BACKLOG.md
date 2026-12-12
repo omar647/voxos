@@ -200,6 +200,31 @@ ask_user 9, failed open_file 10, failed show_email 4 are the next to look at on 
 them per turn). Running a safe first step while the rest of the plan streams is still blocked by D4 for read-back
 plans.
 
+Worker 29 (2026-12-12, deterministic chain / disfluent / ui / dictation): the rules got these wrong with no model
+call. Fresh dev sets with kinds not in data/*.jsonl: benchmark_chain3 (49) rules 13 -> 49, dictation2 (14) 0 -> 14,
+ui2 (14) 0 -> 14. General mechanisms (tests/test_chain3.py, test_chain3b.py): a part taken back mid-sentence and
+"... actually just Y" (D16); a remark about the speaker before the request (D17); a verb said once for several parts
+("go to reddit, then hacker news, then wikipedia"); a folder / project said once for a whole chain (cwd carried);
+"X but first Y" (Y, then X); "put on <site>"; a note after a colon / dash, "open a blank note"; counts ("open three
+tabs", "how many tabs / notes / terminal windows are open"); a folder opened by name (agent/files.py); window words in
+agent/windows.py (full screen, minimize, hide, zoom, actual size, scroll, top / bottom, select all, "type X in
+<app>"); "rename my note X to Y and add Z"; ping / dm / hit up as text; "no wait" inside a message; "the same (thing)"
+and reported speech after "that" (D7); "and say ..." ends an email subject; ", wait, ... instead" is a correction
+(not ", wait, then"); a screenshot clause that doesn't say screen / shot / capture escalates ("take a screenshot and
+open it" took two); "check my mail" opens Mail (D17); a missing app's part said and the rest still done (D15); a
+slotless command ("turn the volume down") split from a System Settings switch said after it (only settings: the
+first, wider split cost a val2 reference task, found by bisecting rules-only val2 per change).
+Rules on every other dev set: none lost (big_dev 478 -> 502, chain2 47 -> 48, refs2 44 -> 45, shapes 82 -> 83).
+Merged speed28 (one conflict in agent/loop.py, both blocks kept). Gated on the merged tree (68e3125), one run each:
+val2 auto 332 -> 335 (chain 55 -> 56, disfluent 60 -> 61, recovery 19 -> 20; clarify 19, dictation 30, form 11,
+injection 24, reference 39, safety 41, simple 54, ui 32 held); deterministic-only failures 39 -> 35 (chain 8 -> 6,
+disfluent 8 -> 7, recovery 3 -> 2; ui 6, dictation 4 held). val2 rules 252 -> 259 (chain 39 -> 43, disfluent 40 -> 42,
+recovery 18 -> 19, no tag down). val1 auto 323 (worker 28: 322). Old set rules 150/150. Suite 2873 passed.
+Left: val2 ui 6 and dictation 4 deterministic failures didn't move (the dev kinds here weren't theirs); still wrong
+without a model: "close this window and open the last one again" (media previous), "turn the volume up and do the
+same for brightness" / "open a new tab and do the same search there" (the second part dropped); "take a screenshot
+and open it" now escalates instead of opening the new file itself.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
