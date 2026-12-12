@@ -34,9 +34,43 @@ _SELECT_ALL = re.compile(_LEAD + r"select\s+(?:all|everything)(?:\s+(?:the\s+)?t
 _TYPE_IN = re.compile(_LEAD + r"(?:type|write|enter)\s+(?P<x>.+?)\s+(?:in|into|inside)\s+(?:the\s+)?(?P<app>[\w.]+(?:\s+[\w.]+)?)"
                       r"(?:\s+app)?[.!]*$", re.I)
 
+_APPW = r"(?P<app>[\w.]+(?:\s+[\w.]+)?)"
+_NEXT_WIN = re.compile(_LEAD + r"(?:(?:switch|go|move|jump|flip)\s+(?:over\s+)?to\s+(?:the\s+)?(?:other|next)\s+(?:" + _APPW +
+                       r"\s+)?window|cycle\s+(?:through\s+)?(?:the\s+)?(?:" + _APPW.replace("app", "app2") +
+                       r"\s+)?windows|next\s+window)(?:\s+please)?[.!]*$", re.I)
+_HIDE_OTHERS = re.compile(_LEAD + r"hide\s+(?:all\s+)?(?:the\s+)?(?:other\s+(?:apps?|windows?|stuff|ones)|others|"
+                          r"everything\s+else|everything\s+(?:but|except)\s+" + _APPW + r")(?:\s+please)?[.!]*$", re.I)
+_CLOSE_APP_WIN = re.compile(_LEAD + r"close\s+(?:the\s+|my\s+)?" + _APPW + r"\s+window(?:\s+please)?[.!]*$", re.I)
+_QUIT_FRONT = re.compile(_LEAD + r"(?:quit|close|exit)\s+(?:the\s+|this\s+|whatever\s+)?(?:app|application|program)?\s*"
+                         r"(?:(?:that'?s|that\s+is|is)\s+)?(?:in\s+(?:the\s+)?front|in\s+focus|on\s+top|i'?m\s+(?:in|using))"
+                         r"(?:\s+(?:now|right\s+now))?[.!]*$|" + _LEAD + r"(?:quit|exit)\s+(?:this|the\s+current|the\s+front(?:most)?|"
+                         r"the\s+active|the\s+current\s+front)\s+(?:app|application|program)(?:\s+please)?[.!]*$", re.I)
 
-def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iterable[str] = ()) -> list[Action] | None:
-    """app_of(words) -> the installed app those words name, or None."""
+_MENU = re.compile(_LEAD + r"(?:in\s+(?P<app1>[\w.]+(?:\s+[\w.]+)?)\s*,?\s+)?(?:choose|pick|select|click(?:\s+on)?|use|hit|go\s+to)\s+"
+                   r"(?:the\s+)?(?P<item>[\w'’.… ]+?)(?:\s+(?:item|option|command))?\s+(?:from|in|under|on)\s+(?:the\s+)?"
+                   r"(?P<menu>[\w ]+?)\s+menu(?:\s+(?:in|of)\s+(?P<app2>[\w.]+(?:\s+[\w.]+)?))?(?:\s+please)?[.!]*$", re.I)
+
+
+def menu_steps(text: str, app_of: Callable[[str], str | None]) -> list[Action] | None:
+    """'in terminal choose new window from the shell menu', 'pick close window from the shell menu in terminal': that
+    menu item clicked by its label (click_text looks in the app's menus too), in the app named (brought forward)."""
+    t = (text or "").strip()
+    m = _MENU.match(t)
+    if not m:
+        return None
+    name = m.group("app1") or m.group("app2")
+    app = app_of(name) if name else None
+    if name and not app:
+        return None
+    item = m.group("item").strip()
+    steps = [Action("open_app", {"name": app}, why=t), Action("wait", {"seconds": 1.0}, why="let it come forward")] \
+        if app else []
+    return steps + [Action("click_text", {"target": item, **({"app": app} if app else {})}, why=t)]
+
+
+def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iterable[str] = (),
+                 front: Callable[[], str | None] | None = None) -> list[Action] | None:
+    """app_of(words) -> the installed app those words name, or None; front() -> the app in front (or None)."""
     t = (text or "").strip()
     why = t
 
@@ -54,6 +88,27 @@ def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iter
     m = _FULL.match(t)
     if m:
         return in_app(m.group("app") or m.group("app2"), "ctrl+cmd+f", "open_app")
+    menu = menu_steps(t, app_of)
+    if menu is not None:
+        return menu
+    m = _NEXT_WIN.match(t)
+    if m:
+        # "switch to the other window": the app's next window (Cmd+`), not another app or a new tab
+        return in_app(m.group("app") or m.group("app2"), "cmd+`")
+    m = _HIDE_OTHERS.match(t)
+    if m:
+        # "hide all the other apps" / "hide everything but notes": Hide Others (Cmd+Option+H) in the one kept
+        return in_app(m.group("app"), "cmd+alt+h")
+    m = _CLOSE_APP_WIN.match(t)
+    if m and not re.fullmatch(_THIS + r"|other|front|top|last|first|second|new|old|this|that|a|an|every|all|both",
+                              m.group("app"), re.I) and app_of(m.group("app")):
+        # "close the notes window": that app's window (Cmd+W), the app itself left running
+        return in_app(m.group("app"), "cmd+w")
+    if _QUIT_FRONT.match(t) and front is not None:
+        app = front()
+        if app and app != "Finder":
+            return [Action("quit_app", {"name": app}, why=why)]
+        return None
     if _EXIT_FULL.match(t):
         return [Action("press_keys", {"keys": "ctrl+cmd+f"}, why=why)]
     m = _MINI.match(t)

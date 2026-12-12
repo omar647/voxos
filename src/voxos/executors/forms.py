@@ -349,6 +349,11 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     labels = [x for x in labels if x and x.strip()]
     text = _without_cleared(text or "", labels)            # "leave the company empty": no value (cleared_fields)
     text = _FILLER.sub(" ", text or "")                     # "name, uh, Ana Lim": the "uh" isn't the name's
+    # "the note's title": whose field it is, not a label of its own ("note" isn't the Note Body field)
+    owners = {w.lower() for x in labels for w in re.findall(r"[a-z]+", x, re.I) if len(w) > 2}
+    text = re.sub(r"\b(?:the\s+|this\s+|that\s+)?(?P<o>[a-z]+)'s\s+(?=(?:" + "|".join(re.escape(x) for x in labels) +
+                  r")\b)", lambda m: "" if m.group("o").lower() in owners else m.group(0), text,
+                  flags=re.I) if labels else text
     if any(_kind(x) == "email" for x in labels) and "@" not in (text or ""):
         text = spoken_email(text or "")
     text = _name_from_parts(text or "", labels)              # "first name Ada, last name Lowe" for one Name field

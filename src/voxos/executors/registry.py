@@ -205,6 +205,7 @@ def format_tree(root: UINode, budget: int = 6000, max_text: int = 120) -> str:
 
 
 CONTAINER_ROLES = {"application", "window", "group", "scroll_area", "split_group", "layout_area", "unknown", "sheet"}
+_WEB_BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium", "Opera")
 CHROME_ROLES = {"menu_bar", "menu_bar_item", "menu", "menu_item", "toolbar", "tab_group", "tab", "scroll_bar"}
 
 
@@ -793,7 +794,15 @@ class ToolRegistry:
 
     def _t_web_search(self, query: str) -> str:
         url = "https://www.google.com/search?q=" + quote_plus(query)
-        self.backend.open_url(url)
+        try:
+            front = self.backend.frontmost_app()
+        except Exception:
+            front = None
+        if front in _WEB_BROWSERS:
+            # "open chrome and search for X": in the browser in front (it went to the default browser behind it)
+            self.backend.open_url(url, browser=front)
+        else:
+            self.backend.open_url(url)
         return f"searched for {query!r}"
 
     def _t_run_shell(self, command: str, cwd: str | None = None) -> dict:

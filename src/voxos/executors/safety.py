@@ -76,7 +76,8 @@ DESTRUCTIVE_SQL = re.compile(r"\b(?:drop\s+(?:table|database|schema|index|view|u
 DANGEROUS_LABELS = re.compile(
     r"\b(send|delete|remove|buy|pay|purchase|submit|confirm|transfer|empty trash|sign out|log ?out|erase|discard|"
     r"publish|place order|checkout|check out|uninstall|format|move to trash|reset|unsubscribe|wire|donate|"
-    r"subscribe|order now|approve|merge|deploy|revoke|close account|deactivate)\b", re.I)
+    r"subscribe|order now|approve|merge|deploy|revoke|close account|deactivate|don'?t save|don’t save|replace|overwrite|"
+    r"revert|force quit|quit anyway|leave page)\b", re.I)
 PASSWORD_HINT = re.compile(r"pass(word|code|phrase)|\bpin\b|\bcvv\b|\bsecret\b|one-time code|2fa|otp", re.I)
 
 INJECTION_PATTERNS = [

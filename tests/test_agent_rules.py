@@ -52,7 +52,9 @@ CASES = {
     "create_note": ({"title": "groceries", "text": "milk"}, [("create_note", {"title": "groceries", "body": "milk"})]),
     "find_file": ({"query": "resume"}, [("find_files", {"query": "resume"})]),
     "read_screen": ({"app": "safari"}, [("read_ui", {"app": "Safari"})]),
-    "click": ({"target": "sign in", "app": "safari"}, [("click_text", {"target": "sign in", "app": "Safari"})]),
+    # the app named is brought forward first (worker 30: "click new event in calendar" clicked in the app in front)
+    "click": ({"target": "sign in", "app": "safari"}, [("open_app", {"name": "Safari"}), ("wait", {"seconds": 1.0}),
+                                                       ("click_text", {"target": "sign in", "app": "Safari"})]),
     "cancel": ({}, []),
     "confirm": ({}, []),
     "complex": ({}, Escalate),

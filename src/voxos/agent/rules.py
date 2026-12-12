@@ -774,6 +774,16 @@ class RulePlanner:
             url = site_search_url(SITES[site], q.strip()) if site in SITES else None
             if url:             # "search youtube for X", "look up X on amazon": that site's search
                 return [A("open_url", url=url)]
+            tail = re.search(r"\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|arc|brave|"
+                            r"(?:microsoft\s+)?edge)(?:\s+browser)?$", q.strip(), re.I)
+            inb = tail or re.match(r"^\W*(?:in|on|using)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|arc|brave|"
+                         r"(?:microsoft\s+)?edge)\b", c.text.strip(), re.I)
+            if inb:
+                # "search for cheap flights in chrome": the search, in that browser (brought forward or opened first)
+                browser = canonical_app(inb.group("b"), self.installed)
+                q = q.strip()[:tail.start()] if tail else q
+                if browser in BROWSERS and q.strip():
+                    return [A("open_app", name=browser), A("web_search", query=q.strip())]
             return [A("web_search", query=q.strip())]
         if i == "volume_set":
             level = parse_level(c.slot("level"))
@@ -850,6 +860,11 @@ class RulePlanner:
             keys = c.slot("keys")
             if not keys:
                 raise Escalate("no keys")
+            clicked = re.match(r"^\W*(?:(?:please|now|and|then|just)\s+)*(?:click|tap|double[- ]click)\s+(?:on\s+)?(?:the\s+)?"
+                               r"(?P<t>[\w'’ ]+?)(?:\s+button)?\W*$", c.text, re.I)
+            if clicked:
+                # "click delete": a button with that label, not the Delete key
+                return [A("click_text", target=clicked.group("t").strip())]
             return [A("press_keys", keys=normalize_keys(keys))]
         if i == "run_command":
             cmd = c.slot("command")
@@ -945,7 +960,11 @@ class RulePlanner:
                 raise Escalate("find without a query")
             return [A("find_files", query=q)]
         if i == "read_screen":
-            app = self._app(c.slot("app"), ctx, required=False, default_last=True)
+            said_app = c.slot("app")
+            if said_app and re.fullmatch(r"(?:the\s+|this\s+|that\s+)?(?:dialog(?:ue)?|pop[\s-]?up|alert|sheet|prompt|"
+                                         r"warning|message\s+box|box|window)", said_app.strip(), re.I):
+                said_app = None             # "what does the dialog say": the dialog of the app in front, not an app
+            app = self._app(said_app, ctx, required=False, default_last=True)
             if not app:
                 return [A("look", question=c.text)]          # "what's on the screen": look at all of it
             if self._thin(app):
@@ -968,6 +987,9 @@ class RulePlanner:
                     return [A("focus_app", name=browser), A("press_keys", keys="cmd+l")]
             if not target or is_reference(target) or target.lower() in _PLACEHOLDERS:
                 raise Escalate("click without a target I can name")
+            if app and app != ctx.frontmost:
+                # "click new event in calendar" with another app in front: that app brought forward (or launched) first
+                return [A("open_app", name=app), A("wait", seconds=1.0), A("click_text", target=target, app=app)]
             return [A("click_text", target=target, app=app)]
         raise Escalate(f"intent {i!r} needs an LLM")
 

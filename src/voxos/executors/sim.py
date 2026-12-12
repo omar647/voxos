@@ -1482,6 +1482,7 @@ class SimBackend:
         if not self._is_dir(posixpath.dirname(p)):
             raise BackendError(f"folder does not exist: {posixpath.dirname(p)}")
         self.screenshots.append(p)
+        self.files[p] = "<png>"            # the image file it saved (so "open it" / "delete it" find it)
         return p
 
     def notify(self, title: str, body: str = "") -> None:

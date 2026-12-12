@@ -139,8 +139,9 @@ def new_email_steps(text: str, address_of: Callable[[str], str | None] | None = 
             return None
     if not subject and not body and not hold and not re.fullmatch(r"[\s,.:]*", r or ""):
         return None
-    subject = (subject or "").strip(" ,.").strip("\"'“”") or None
-    body = _body_of(body, to) if body else None
+    from voxos.agent.messaging import fixed_in_message, spoken_punctuation
+    subject = spoken_punctuation((subject or "").strip(" ,.").strip("\"'“”")) or None
+    body = _body_of(spoken_punctuation(fixed_in_message(body)), to) if body else None     # "lunch question mark"
     sends = (verb in ("send", "shoot", "fire off", "drop", "email", "e-mail") or bool(send_it)) and not hold and \
         bool(subject or body)            # "email nina@x.com" alone: the new message to her, nothing in it to send yet
     why = (text or "").strip()
@@ -199,8 +200,8 @@ def reply_email_steps(text: str, fits: Callable[[str], int]) -> list[Action] | N
     body = re.sub(r"^(?:that\s+)", "", body, flags=re.I)
     if not body:
         return None
-    from voxos.agent.messaging import to_second_person
-    body = to_second_person(body, q.split()[0])
+    from voxos.agent.messaging import fixed_in_message, spoken_punctuation, to_second_person
+    body = to_second_person(spoken_punctuation(fixed_in_message(body)), q.split()[0])
     body = body[:1].upper() + body[1:]
     why = (text or "").strip()
     steps = [Action("open_app", {"name": "Mail"}, why=why),

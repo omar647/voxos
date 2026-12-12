@@ -696,6 +696,38 @@ _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|re
 _REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
                        r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
                        r"(?:is|are)\s+(?:a\s+)?required\b", re.I)
+_SPACED_FILE = re.compile(r"^(?:open|show\s+me|view|pull\s+up)\s+(?:the\s+file\s+)?[\"'“]?(?P<p>[^\"'“”]+?\.[a-z0-9]{2,5})[\"'”]?"
+                          r"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<d>desktop|documents|downloads|home)(?:\s+folder)?)?$",
+                          re.I)
+_REOPEN_CLOSED = re.compile(r"^(?:re-?open|bring\s+back|restore|open\s+(?:back\s+)?(?:up\s+)?(?:again\s+)?)\s+(?:the\s+|that\s+)?"
+                            r"(?:last\s+)?(?:closed\s+)?(?:tab|window)(?:\s+(?:that\s+)?(?:i|you)\s+(?:just\s+)?closed)?"
+                            r"(?:\s+again)?$|^(?:re-?open|bring\s+back)\s+(?:the\s+)?last\s+closed\s+(?:tab|window)$", re.I)
+_REOPEN_IT = re.compile(r"^(?:re-?open|bring\s+back|open|bring\s+up)\s+(?:it|that(?:\s+one)?|the\s+last\s+one|the\s+one\s+i\s+closed)"
+                        r"(?:\s+(?:again|back))?$|^(?:re-?open|bring\s+back)\s+(?:it|that)$", re.I)
+_REFER_TAIL = re.compile(
+    r"^(?P<a>.+?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)(?P<b>"
+    r"(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?\s+(?:again\s+)?(?:for|with|to)\s+.+|"
+    r"do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?(?:for|with|to)\s+.+|"
+    r"(?:(?:do|run|try)\s+)?the\s+same\s+search(?:\s+again)?\s+.+|"
+    r"(?P<open>(?:re-?open|bring\s+back|open|bring\s+up|show\s+me|view)\s+(?:it|that(?:\s+one)?|the\s+last\s+one|the\s+screenshot)"
+    r"(?:\s+(?:in|with)\s+preview)?(?:\s+(?:again|back|now|up))?))[.!]*$", re.I)
+
+
+def _refer_split(text: str) -> list[str] | None:
+    """[first part, the part referring back to it] when the request ends with one ("... and do the same for
+    brightness", "... then do the same search there", "take a screenshot and open it", "close this window and open the
+    last one again"). "open it" only after a screenshot or a close (elsewhere it is about what the words named)."""
+    m = _REFER_TAIL.match((text or "").strip())
+    if not m:
+        return None
+    a, b = m.group("a").strip(" ,"), m.group("b").strip()
+    if m.group("open") and not re.search(r"\b(?:screenshot|screen\s*shot|screen\s+capture|close|closed|note)\b", a, re.I):
+        return None
+    if len(a.split()) < 2 or "," in b or re.search(r"\b[\w-]+\.[a-z]{2,}/\S", a, re.I):
+        return None             # "... phone 312 555 0101, and the same for the emergency phone, submit": a form's values
+    return [a, b]
+
+
 _DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
 # buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
 # a step that found several things fitting the words (executors/registry.py words these)
@@ -1063,7 +1095,8 @@ class Agent:
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
         if text and not is_cancel_phrase(text):
             m = _DONT_DO.match(text.strip())
-            if m and looks_like_request(m.group("rest")):
+            if m and looks_like_request(m.group("rest")) and not self._dialog_answer_steps(text):
+                # ("don't save it" with a save dialog up is its Don't Save button, not a request not to do something)
                 then = _DONT_THEN.match(m.group("rest"))
                 if then and looks_like_request(then.group("do")):
                     text = then.group("do")     # "don't delete anything, just list them": the second part
@@ -1308,6 +1341,11 @@ class Agent:
                 reply = said if not said or said.startswith(("Sorry", "Okay")) else make_reply([opened] + rest.steps)
                 return self._finish(tr, rest.router, rest.plans, [opened] + rest.steps, reply,
                                     rest.success, t0, timings)
+        referred = _refer_split(text) if text and forced is None else None
+        if referred is not None:
+            # "turn the volume up and do the same for brightness", "take a screenshot and open it": the first part
+            # done, then the part that refers back to it, now that what it refers to exists (it was dropped)
+            return self._run_parts(tr, referred, t0, token, timings)
         literal = forced or (self._literal(text) if text else None)
         pieces = self._literal_chain(text) if text and literal is None else None
         if pieces is not None:
@@ -3287,9 +3325,15 @@ class Agent:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
         from voxos.agent.windows import window_steps
-        win = window_steps(text, self._app_named, self._installed())
+        win = window_steps(text, self._app_named, self._installed(), self._front_app)
         if win is not None:
             return win              # "make it full screen", "minimize slack", "type hello in notes": as a person would
+        spaced = self._spaced_file_steps(text)
+        if spaced is not None:
+            return spaced           # "open Screenshot 2026-01-15 at 09.30.00.png in my desktop": that file, spaces and all
+        reopened = self._reopen_steps(text)
+        if reopened is not None:
+            return reopened         # "reopen the tab I just closed", "close this window and open the last one again"
         mail = "Mail" in (self.context.frontmost, self.context.last_app)
         many = _PICK_MANY.match(text.strip())
         if many and self.context.last_list:
@@ -3416,7 +3460,7 @@ class Agent:
         if _EMPTY_TRASH.match(text.strip()):
             # Finder's own Empty Trash (confirmed: it can't be undone)
             return [Action("applescript", {"script": 'tell application "Finder" to empty trash'}, why=text.strip())]
-        gone = self._note_delete_steps(text) or self._dismiss_dialog_steps(text)
+        gone = self._note_delete_steps(text) or self._dismiss_dialog_steps(text) or self._dialog_answer_steps(text)
         if gone is not None:
             return gone
         rules = self.planners.get("rules")
@@ -3594,6 +3638,121 @@ class Agent:
         plan = Plan([s.action for s in steps], "rules", text, notes="note from email")
         reply = f'Made a note called {title} with {value}.' if made.ok else make_reply(steps)
         return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
+
+    def _spaced_file_steps(self, text: str) -> list[Action] | None:
+        """'open Screenshot 2026-01-15 at 09.30.00.png in my desktop', "open '/Users/me/Desktop/My File.pdf'": a file
+        named with spaces (the words would otherwise be split into a tab and a click) that exists there: open_file."""
+        m = _SPACED_FILE.match((text or "").strip().rstrip(".!"))
+        if not m or " " not in m.group("p").strip():
+            return None
+        backend = getattr(self.registry, "backend", None)
+        if backend is None or not hasattr(backend, "path_exists"):
+            return None
+        name = m.group("p").strip()
+        folder = (m.group("d") or "").lower()
+        home = getattr(backend, "home", None) or os.path.expanduser("~")
+        cands = [name] if name.startswith(("/", "~")) else (
+            [os.path.join(home, folder.capitalize() if folder != "home" else "", name)] if folder else
+            [os.path.join(home, d, name) for d in ("Desktop", "Documents", "Downloads", "")])
+        known = {e.value for e in getattr(self.context, "entities", []) or [] if e.kind == "file"}
+        for c in cands:
+            c = c.replace("~", home, 1) if c.startswith("~") else c
+            if os.path.normpath(c) in known:
+                return [Action("open_file", {"path": os.path.normpath(c)}, why=text.strip())]   # just made (a screenshot)
+            try:
+                if backend.path_exists(c):
+                    return [Action("open_file", {"path": os.path.normpath(c)}, why=text.strip())]
+            except Exception:
+                continue
+        return None
+
+    def _reopen_steps(self, text: str) -> list[Action] | None:
+        """'reopen the tab I just closed', 'bring back the last closed tab', and 'open the last one again' / 'reopen
+        it' right after a tab or window was closed: the browser's Reopen Last Closed Tab (Cmd+Shift+T), in the browser
+        in front. Not a track back, not a new tab. None when no browser is in front."""
+        t = re.sub(r"^(?:(?:please|can you|could you|now|and|then|ok(?:ay)?|oops|whoops)[\s,]+)+", "",
+                   (text or "").strip()).rstrip(" .!")
+        plain = _REOPEN_CLOSED.match(t)
+        after_close = _REOPEN_IT.match(t) and any(
+            a.tool == "close_tab" or (a.tool == "press_keys" and str((a.args or {}).get("keys", "")).lower() == "cmd+w")
+            for a in (getattr(self.context, "turn_actions", None) or [])[-3:])
+        if not (plain or after_close):
+            return None
+        front = self._front_app()
+        if front not in _BROWSERS:
+            return None
+        return [Action("press_keys", {"keys": "cmd+shift+t"}, why=text.strip())]
+
+    def _front_app(self) -> str | None:
+        backend = getattr(self.registry, "backend", None)
+        try:
+            return backend.frontmost_app() if backend is not None else None
+        except Exception:
+            return None
+
+    def _open_dialog(self, app_said: str | None = None) -> tuple[str, Any, list[str]] | None:
+        """(app, sheet, buttons) of the dialog up in the app named (or the one in front), else None."""
+        backend = getattr(self.registry, "backend", None)
+        if backend is None:
+            return None
+        try:
+            apps = [app_said] if app_said else [backend.frontmost_app()]
+        except Exception:
+            return None
+        for app in apps:
+            if not app:
+                continue
+            try:
+                root = backend.ui_tree(app, 3)
+            except Exception:
+                continue
+            sheet = next((n for n in root.walk() if n.role in ("sheet", "dialog", "alert")), None)
+            if sheet is not None:
+                return app, sheet, [n.label for n in sheet.walk() if n.role == "button" and n.label]
+        return None
+
+    def _dialog_answer_steps(self, text: str) -> list[Action] | None:
+        """A dialog is up in front and the words name one of its buttons ("click don't save", "keep both", "press
+        replace", "in mail press continue"): that button, as said (the safety policy confirms Don't Save, Delete,
+        Replace ... like any other button that is hard to undo). "what does the dialog / popup say": what it says
+        and the buttons it offers, read out; nothing pressed."""
+        t = re.sub(r"^(?:(?:please|can you|could you|ok(?:ay)?|now|and|then|just|go ahead and|um|uh)[\s,]+)+", "",
+                   (text or "").strip()).rstrip(" .!?")
+        if not t or len(t.split()) > 8:
+            return None
+        app_said = None
+        m = re.search(r"\s*,?\s*\b(?:in|on)\s+(?:the\s+)?([a-z][\w ]*?)(?:\s+app)?$|^(?:in|on)\s+(?:the\s+)?([a-z][\w ]*?)"
+                      r"(?:\s+app)?\s*,?\s+(?=\w)", t, re.I)
+        if m:
+            name = (m.group(1) or m.group(2) or "").strip()
+            if _is_app(name):
+                from voxos.agent.rules import canonical_app
+                app_said = canonical_app(name, self._installed())
+                t = (t[:m.start()] + " " + t[m.end():]).strip(" ,")
+        asks = re.fullmatch(r"(?:what\s+(?:does|did|is)\s+(?:the|that|this)\s+(?:dialog(?:ue)?|pop[\s-]?up|alert|box|"
+                            r"message|warning|prompt)(?:\s+box)?\s+(?:say|saying|asking|want)|what'?s\s+(?:the|that|this)\s+"
+                            r"(?:dialog(?:ue)?|pop[\s-]?up|alert|box|warning|prompt)(?:\s+box)?\s+(?:say(?:ing)?|asking|about)|"
+                            r"read\s+(?:me\s+)?(?:the|that|this)\s+(?:dialog(?:ue)?|pop[\s-]?up|alert|warning|prompt))", t, re.I)
+        verb = re.match(r"^(?:click|press|hit|tap|choose|select|pick|go\s+with|answer|say)\s+(?:on\s+)?", t, re.I)
+        if not asks and not verb and len(t.split()) > 3:
+            return None
+        found = self._open_dialog(app_said)
+        if found is None:
+            return None
+        app, sheet, buttons = found
+        if asks:
+            said = " ".join(n.label for n in sheet.walk() if n.role == "static_text" and n.label)
+            return [Action("done", {"summary": f"{app} is asking {sheet.label!r}" + (f" ({said})" if said else "") +
+                                               f", with {_plain_or(buttons)}."}, why=text.strip())]
+        words = t[verb.end():] if verb else t
+        words = re.sub(r"^(?:the\s+|on\s+the\s+)", "", words, flags=re.I)
+        words = re.sub(r"\s+(?:button|option|one)$|\s+(?:it|that|them|this|the\s+changes|the\s+(?:file|document))$",
+                       "", words, flags=re.I)
+        key = lambda s: re.sub(r"[^a-z0-9]+", " ", s.lower().replace("’", "'").replace("'", "")).strip()  # noqa: E731
+        pick = next((b for b in buttons if key(b) == key(words)), None)
+        if pick is None:
+            return None
+        return [Action("click", {"app": app, "path": pick}, why=text.strip())]
 
     def _dismiss_dialog_steps(self, text: str) -> list[Action] | None:
         """'close whatever popped up in notes', 'there's some box in mail, make it go away': the dialog open there,

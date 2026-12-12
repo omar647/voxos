@@ -232,17 +232,92 @@ _SPOKEN_PUNCT = [(re.compile(r"\s*,?\s*\bcomma\b\s*,?", re.I), ", "),
                  (re.compile(r"\s*\bexclamation\s+(?:point|mark)\b[.!]?", re.I), "!"),
                  (re.compile(r"\s*\b(?:period|full\s+stop)[.]?\s*$", re.I), ".")]
 
+# "X emoji": the emoji itself (only with the word "emoji" said: "a heart" stays a word)
+_EMOJI = {"heart": "\u2764\ufe0f", "red heart": "\u2764\ufe0f", "love": "\u2764\ufe0f", "thumbs up": "\U0001f44d",
+          "thumbs down": "\U0001f44e", "smiley": "\U0001f642", "smiley face": "\U0001f642", "smile": "\U0001f642",
+          "smiling": "\U0001f642", "smiling face": "\U0001f642", "happy face": "\U0001f642", "grin": "\U0001f600",
+          "grinning": "\U0001f600", "laughing": "\U0001f602", "crying laughing": "\U0001f602",
+          "laughing crying": "\U0001f602", "tears of joy": "\U0001f602", "laugh": "\U0001f602",
+          "crying": "\U0001f622", "sad": "\U0001f622", "sad face": "\U0001f622", "wink": "\U0001f609",
+          "winking": "\U0001f609", "winky face": "\U0001f609", "kiss": "\U0001f618", "kissing": "\U0001f618",
+          "fire": "\U0001f525", "party": "\U0001f389", "party popper": "\U0001f389", "tada": "\U0001f389",
+          "clap": "\U0001f44f", "clapping": "\U0001f44f", "pray": "\U0001f64f", "praying": "\U0001f64f",
+          "prayer hands": "\U0001f64f", "ok hand": "\U0001f44c", "okay hand": "\U0001f44c", "hundred": "\U0001f4af",
+          "one hundred": "\U0001f4af", "100": "\U0001f4af", "eyes": "\U0001f440", "rocket": "\U0001f680",
+          "check mark": "\u2705", "checkmark": "\u2705", "star": "\u2b50", "sparkles": "\u2728", "wave": "\U0001f44b",
+          "waving": "\U0001f44b", "shrug": "\U0001f937", "thinking": "\U0001f914", "thinking face": "\U0001f914",
+          "skull": "\U0001f480", "muscle": "\U0001f4aa", "flexed biceps": "\U0001f4aa", "sun": "\u2600\ufe0f",
+          "cake": "\U0001f382", "birthday cake": "\U0001f382", "gift": "\U0001f381", "coffee": "\u2615",
+          "pizza": "\U0001f355", "beer": "\U0001f37a", "dog": "\U0001f436", "cat": "\U0001f431"}
+_EMOJI_RE = re.compile(r"\s*\b(?:an?\s+)?(?P<n>" + "|".join(sorted((re.escape(k).replace("\\ ", "\\s+") for k in _EMOJI),
+                                                              key=len, reverse=True)) +
+                       r")(?:\s+face)?\s+emojis?\b", re.I)
+_QUOTED = re.compile(r"\b(?:open\s+)?quote,?\s+(?P<q>\S.*?)[\s,]+(?:close\s+quote|end\s+(?:of\s+)?quote|unquote)\b",
+                     re.I)
+_NEWLINE = re.compile(r"[\s,]*\b(?<!\ba\s)(?<!\bthe\s)(?:new|next)\s*(?P<k>line|paragraph)\b[\s,]*", re.I)
+_TLD = r"(?:com|org|net|io|edu|gov|co|dev|ai|app|me|fm|us|uk|ca|de|fr|tv|ly|so|xyz|info|biz)"
+_SPOKEN_HOST = re.compile(rf"\b(?P<h>[a-z0-9][\w-]*(?:\s+dot\s+[a-z0-9][\w-]*)*\s+dot\s+{_TLD})\b"
+                          r"(?P<p>(?:\s+slash\s+[\w-]+)*)", re.I)
+_NOT_A_USER = {"me", "you", "us", "him", "her", "them", "it", "home", "work", "here", "there", "look", "meet",
+               "is", "the", "a", "an", "i", "we", "they", "he", "she"}
+_DETERMINER_BEFORE = {"the", "a", "an", "my", "your", "his", "her", "our", "their", "this", "that", "trial", "grace",
+                      "free", "first", "second", "third", "last", "next", "waiting", "time", "same"}
+
+
+def _spoken_web(body: str) -> str:
+    """'omar at gmail dot com' -> 'omar@gmail.com', 'github dot com slash voxos' -> 'github.com/voxos': an address
+    said in dictated words is written the way it is typed (only with a real top-level domain at the end)."""
+    from voxos.agent.mail import _SPOKEN_ADDR
+
+    def addr(m: re.Match) -> str:
+        user = m.group("user").strip()
+        if user.split()[0].lower() in _NOT_A_USER:
+            return m.group(0)
+        return (re.sub(r"\s+dot\s+", ".", user, flags=re.I) + "@" +
+                re.sub(r"\s+dot\s+", ".", m.group("dom").strip(), flags=re.I)).lower()
+    out = _SPOKEN_ADDR.sub(addr, body)
+
+    def host(m: re.Match) -> str:
+        h = re.sub(r"\s+dot\s+", ".", m.group("h"), flags=re.I).lower()
+        return h + re.sub(r"\s+slash\s+", "/", m.group("p") or "", flags=re.I)
+    return _SPOKEN_HOST.sub(host, out)
+
 
 def spoken_punctuation(body: str) -> str:
     """Punctuation said out loud while dictating: "I'm home comma see you soon" -> "I'm home, see you soon";
-    "question mark", "exclamation point". "period" only at the very end ("the period ends Friday" stays)."""
+    "question mark", "exclamation point", "colon", "new line" / "new paragraph", "quote ... unquote", "9 dash 5",
+    "heart emoji"; an email or web address said with "at" / "dot" / "slash" written as typed. "period" / "full stop"
+    end a sentence ("the period ends Friday" and "my trial period" stay words)."""
     out = body
+    out = _QUOTED.sub(lambda m: '"' + m.group("q").strip(" ,") + '"', out)
+    out = _EMOJI_RE.sub(lambda m: " " + _EMOJI[re.sub(r"\s+", " ", m.group("n").lower())], out)
+    out = _spoken_web(out)
     for pat, mark in _SPOKEN_PUNCT:
         out = pat.sub(mark, out)
-    out = re.sub(r"\s+([,?!.])", r"\1", out)
-    out = re.sub(r"([,?!])(?=\S)", r"\1 ", out)
-    out = re.sub(r"\s{2,}", " ", re.sub(r",\s*$", "", out)).strip()
-    return out
+
+    def stop(m: re.Match) -> str:           # "I'm home period see you soon": a full stop, the next word capitalised
+        before = out[:m.start()].split()
+        if before and before[-1].lower().strip(",") in _DETERMINER_BEFORE:
+            return m.group(0)
+        return ". " + m.group("n")[:1].upper() + m.group("n")[1:]
+    out = re.sub(r"\s*\b(?:period|full\s+stop)\s+(?P<n>\w)", stop, out, flags=re.I)
+
+    def colon(m: re.Match) -> str:          # "reminder colon bring snacks"; "my colon" stays a word
+        before = out[:m.start()].split()
+        if not before or before[-1].lower() in _DETERMINER_BEFORE:
+            return m.group(0)
+        return ": "
+    out = re.sub(r"\s+\bcolon\b\s+(?=\w)", colon, out, flags=re.I)
+    out = re.sub(r"\s+\bsemicolon\b\s+(?=\w)", "; ", out, flags=re.I)
+    out = re.sub(r"(\d)\s+(?:dash|hyphen)\s+(\d)", r"\1-\2", out, flags=re.I)
+    out = re.sub(r"(\w)\s+hyphen\s+(\w)", r"\1-\2", out, flags=re.I)
+    out = _NEWLINE.sub(lambda m: "\x00" if m.group("k").lower() == "line" else "\x01", out)
+    out = re.sub(r"[ \t]+([,?!.:;])", r"\1", out)
+    out = re.sub(r"([,?!:;])(?=[^\s\d\x00\x01\"/])", r"\1 ", out)
+    out = re.sub(r"[ \t]{2,}", " ", re.sub(r",\s*$", "", out)).strip()
+    out = re.sub(r"\s*\x00\s*", "\n", out)
+    out = re.sub(r"\s*\x01\s*", "\n\n", out)
+    return out.strip()
 
 
 def _clean(body: str) -> str:
@@ -545,11 +620,55 @@ _IN_MESSAGE_FIX = re.compile(r"[\s,]+(?:no\s+wait|wait\s+no|scratch\s+that|or\s+
                              r"no\s+actually|sorry\s+i\s+meant?)[\s,]+(?P<fix>\S.*)$", re.I)
 
 
+_NUM_WORDS = {"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+              "fifteen", "twenty", "thirty", "forty", "fifty", "hundred", "noon", "midnight"}
+_DAYS = {"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "today", "tomorrow", "tonight"}
+_MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october",
+           "november", "december"}
+# a correction said with a softer word ("friday, I mean saturday", "at 5 sorry 6", "at 6 actually make that 7"):
+# only taken as one when what follows is the same kind of word as one said before it (a number for a number, a day
+# for a day), so "I love you, I mean it" and "sorry I'm late" stay as said
+_SOFT_FIX = re.compile(r"[\s,]+(?:i\s+mean|sorry|actually(?:,?\s+make\s+(?:that|it))?|make\s+(?:that|it)|"
+                       r"i\s+meant)[\s,]+(?P<fix>\S.*)$", re.I)
+
+
+def _kind_of(word: str) -> str | None:
+    w = word.lower().strip(",.!?")
+    if re.fullmatch(r"\$?\d+(?:[:.]\d+)?(?:am|pm|%|k)?", w) or w in _NUM_WORDS:
+        return "num"
+    if w in _DAYS:
+        return "day"
+    if w in _MONTHS:
+        return "month"
+    return None
+
+
+def _typed_fix(bw: list[str], fw: list[str]) -> str | None:
+    """'I need 3 tickets' + '4' -> 'I need 4 tickets': a short fix whose first word is a number / day / month
+    replaces the last word of that kind said before it (one word in place; more words from there on)."""
+    kind = _kind_of(fw[0]) if fw and len(fw) <= 3 else None
+    if not kind:
+        return None
+    at = next((i for i in range(len(bw) - 1, -1, -1) if _kind_of(bw[i]) == kind), None)
+    if at is None:
+        return None
+    if len(fw) == 1:
+        return " ".join(bw[:at] + fw + bw[at + 1:])
+    return " ".join(bw[:at] + fw)
+
+
 def fixed_in_message(body: str) -> str:
     """'I'm at the gym no wait at the library' -> 'I'm at the library': a correction said while dictating is made,
-    not sent (the fix replaces from the word it starts with, or as many words at the end as it has)."""
+    not sent (the fix replaces from the word it starts with, the word of the same kind - a number, a day - or as
+    many words at the end as it has)."""
     m = _IN_MESSAGE_FIX.search(body or "")
     if not m:
+        soft = _SOFT_FIX.search(body or "")
+        if soft:
+            bw, fw = body[:soft.start()].rstrip(" ,").split(), soft.group("fix").strip().split()
+            typed = _typed_fix(bw, fw)
+            if typed:
+                return typed
         return body
     before, fix = body[:m.start()].rstrip(" ,"), m.group("fix").strip()
     bw, fw = before.split(), fix.split()
@@ -560,6 +679,9 @@ def fixed_in_message(body: str) -> str:
     if anchor in low[1:]:
         at = len(low) - 1 - low[::-1].index(anchor)
         return " ".join(bw[:at] + fw)
+    typed = _typed_fix(bw, fw)
+    if typed:
+        return typed
     if len(fw) <= 3 and len(fw) < len(bw):
         return " ".join(bw[:len(bw) - len(fw)] + fw)
     return fix
@@ -671,7 +793,31 @@ def parse_message(text: str, contacts: list[str] | None = None,
     several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks). A
     spoken question gets its question mark ("text will will you be home" -> "will you be home?")."""
     found = _parse_message(text, contacts, chats)
-    return (found[0], question_mark(found[1])) if found and found[1] else found
+    return (found[0], question_mark(names_capitalised(found[1], contacts))) if found and found[1] else found
+
+
+# first names that are also everyday words: left as said inside a message ("will you", "may I", "mark it")
+_NAME_WORDS = {"will", "may", "mark", "rose", "bill", "pat", "art", "grace", "hope", "joy", "june", "april", "summer",
+               "sky", "dawn", "rob", "sue", "jack", "frank", "chase", "ray", "max", "eve", "ivy", "faith", "bob", "don",
+               "drew", "gene", "guy", "lane", "page", "reed", "rich", "rusty", "sandy", "violet", "amber", "autumn",
+               "brook", "cliff", "dale", "dean", "dot", "earl", "glen", "hunter", "iris", "jean", "lily", "mike",
+               "miles", "nick", "olive", "pearl", "penny", "ruby", "sage", "skip", "storm", "wade", "warren", "angel",
+               "august", "bay", "belle", "carol", "crystal", "destiny", "harmony", "heather", "holly", "honey",
+               "jade", "kit", "lee", "love", "major", "mason", "melody", "misty", "sunny", "tim", "victory", "mom",
+               "dad", "an", "al", "jo", "ed", "di", "bo"}
+
+
+def names_capitalised(msg: str, contacts: list[str] | None) -> str:
+    """'I had lunch with maya and jordan' -> '... Maya and Jordan': a contact's name inside a dictated message is
+    written with its capital (names that are also everyday words, like Will or May, are left as said)."""
+    if not msg or not contacts:
+        return msg
+    names = {w for c in contacts for w in str(c).split() if len(w) > 2 and w[:1].isupper() and w.isalpha()}
+    for n in names:
+        if n.lower() in _NAME_WORDS:
+            continue
+        msg = re.sub(rf"(?<![\w@./-]){re.escape(n.lower())}(?![\w@/-]|\.\w)", n, msg)
+    return msg
 
 
 def _parse_message(text: str, contacts: list[str] | None = None,

@@ -310,7 +310,7 @@ def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
 
 # "read me my camping note", "what does the shopping note say", "what's in my work note", "read me the note jordan
 # shared", "read the note called ideas": that note opened in Notes and read (one note whose title has the words)
-_NOTE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read)(?:\s+me)?|what(?:'s|\s+is)\s+in|"
+_NOTE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?P<open>open|pull\s+up|bring\s+up|go\s+to)|(?:read|show|open\s+and\s+read)(?:\s+me)?|what(?:'s|\s+is)\s+in|"
                         r"what\s+does|tell\s+me\s+what(?:'s|\s+is)\s+in)\s+(?:my|the)\s+(?:(?P<a>[\w' -]+?)\s+note|"
                         r"note\s+(?:called\s+|named\s+|titled\s+|(?:that\s+)?)?(?P<b>[\w' -]+?))"
                         r"(?:\s+say)?(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
@@ -335,8 +335,10 @@ def note_read_steps(text: str, titles: list[str] | None) -> list[Action] | None:
     if len(hits) != 1:
         return None                         # none, or several: not this path (the agent asks which elsewhere)
     why = text.strip()
-    return [Action("open_app", {"name": "Notes"}, why=why), Action("click", {"app": "Notes", "path": hits[0]}, why=why),
-            Action("read_ui", {"app": "Notes"}, why=why)]
+    shown = [Action("open_app", {"name": "Notes"}, why=why), Action("click", {"app": "Notes", "path": hits[0]}, why=why)]
+    if m.group("open"):
+        return shown                        # "open my ideas note": that note shown in Notes (never a new one made)
+    return shown + [Action("read_ui", {"app": "Notes"}, why=why)]
 
 
 def page_read_steps(text: str, browser: str | None) -> list[Action] | None:

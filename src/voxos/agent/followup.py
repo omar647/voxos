@@ -54,6 +54,9 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
 _DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
                       r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
                       r"(?P<p2>for|to|with|in)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
+_SAME_SEARCH = re.compile(r"^(?:(?:do|run|try)\s+)?(?:the\s+)?same\s+search(?:\s+again)?\s+(?:there|here|in\s+(?:it|there|this\s+tab|"
+                          r"the\s+new\s+(?:tab|one)|a\s+new\s+tab|that\s+tab)|in\s+" + _BROWSER + r")(?:\s+(?:too|as\s+well))?$",
+                          re.I)
 _FORM_SAME = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)\s+)*(?:(?:do|fill\s+in|fill\s+out)\s+(?:the\s+same(?:\s+thing)?|that|it|"
                         r"the\s+same\s+form)|(?:the\s+)?same(?:\s+thing)?)\s+(?:again\s+)?(?:on|at|for|in)\s+(?:the\s+(?:page|site)\s+)?"
                         r"(?P<u>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?)(?:\s+(?:too|as\s+well))?$", re.I)
@@ -86,7 +89,7 @@ _SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w'
                         r"(?:\s+to\s+(?P<to2>[a-z][\w' -]*?))?$", re.I)
 # "then delete it", "open it", "trash that file" after a file was made, found or read
 _FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|that\s+file|the\s+file|this\s+file|"
-                      r"that\s+one|this\s+one|the\s+one)(?:\s+(?:up|please|for\s+me))?$", re.I)
+                      r"that\s+one|this\s+one|the\s+one|the\s+screenshot)(?:\s+(?:up|please|for\s+me|in\s+preview|now))?$", re.I)
 # "send the same email to nina@example.com", "forward that to bob@x.com" after an email was sent
 _SAME_EMAIL = re.compile(r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|message))?|that(?:\s+email)?|"
                          r"it|this(?:\s+email)?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s+(?:too|as\s+well))?$", re.I)
@@ -307,6 +310,17 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         u = next((x for x in _URL_IN.finditer(said) if not said[:x.start()].endswith("@")), None)
         if u:
             return said[:u.start()] + m.group("u").rstrip(".,") + said[u.end():]
+    m = _SAME_SEARCH.match(t)
+    query = ctx.last("query") if hasattr(ctx, "last") else None
+    if m and query:
+        # "open a new tab and do the same search there", "do the same search in chrome": the last search, again
+        from urllib.parse import quote_plus
+        url = "https://www.google.com/search?q=" + quote_plus(query)
+        if m.group("b"):
+            return f"search for {query} in {m.group('b')}"
+        fresh = any(a.tool == "press_keys" and str((a.args or {}).get("keys", "")).lower() == "cmd+t"
+                    for a in _acts(ctx)[-2:])
+        return f"go to {url}" if fresh else f"search for {query} in a new tab"
     m = _DO_SAME.match(t)
     if m and last is not None:
         # "do the same for mom" after a text, "do the same in website" after a command: the last request again,
@@ -320,6 +334,13 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
             return f"run {g['command']} in the {re.sub(r'^(?:the|my)\s+', '', who, flags=re.I)} folder"
         what = re.sub(r"^(?:the|my)\s+", "", who, flags=re.I).lower()
         level = _level_set(last)
+        step = _level_step(last)
+        if step and prep in ("for", "with", "to"):
+            # "turn the volume up", "do the same for brightness": the other one stepped the same way
+            if re.fullmatch(r"(?:screen\s+)?brightness|the\s+screen|screen|display", what) and last.tool == "set_volume":
+                return f"turn the brightness {step}"
+            if re.fullmatch(r"volume|sound", what) and last.tool != "set_volume":
+                return f"turn the volume {step}"
         if level is not None and prep in ("for", "with", "to"):
             # "set the volume to 30", "same for brightness": that level, for the other one
             if re.fullmatch(r"(?:screen\s+)?brightness|the\s+screen|screen|display", what) and last.tool == "set_volume":
@@ -414,6 +435,10 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
         if lines and len(" ".join(lines)) <= 300:
             return f"text {(m.group('to2') or m.group('to1')).strip()} {'; '.join(lines)}"
+    if note and last is not None and last.tool in ("create_note", "add_to_note", "rename_note") and \
+            re.fullmatch(r"(?:open|show\s+me|pull\s+up|bring\s+up)\s+(?:it|that|the\s+note|that\s+note)(?:\s+(?:up|now|please))?",
+                         t, re.I):
+        return f"open the note called {note}"      # "make a note called ideas and open it": that note, shown
     m = _FILE_IT.match(t)
     f = ctx.last("file") if hasattr(ctx, "last") else None
     top = ctx.last(None) if hasattr(ctx, "last") else None
@@ -424,6 +449,8 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         if not folder:
             return None
         if v in ("open", "show me"):
+            if " " in name:
+                return f'open "{f}"'          # "Screenshot ... at 09.30.00.png": the whole name, spaces and all
             return f"open {name} in my {folder.lower()}"
         return f"delete {name} from my {folder.lower()}"
     m = _SAME_EMAIL.match(t)
@@ -461,6 +488,20 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         v = m.group("v").lower()
         v = "quit" if v in ("kill", "exit") else v
         return f"{v} {', '.join(opened[:-1])} and {opened[-1]}"
+    return None
+
+
+def _level_step(a) -> str | None:
+    """'up' / 'down' for a set_volume / brightness step that went up or down (not to a level), else None."""
+    g = a.args or {}
+    if a.tool == "set_volume" and g.get("level") is None and g.get("delta") is not None:
+        try:
+            return "up" if float(g["delta"]) > 0 else "down"
+        except (TypeError, ValueError):
+            return None
+    if a.tool == "set_field" and str(g.get("path", "")).lower() == "brightness" and \
+            str(g.get("value", "")).strip()[:1] in ("+", "-"):
+        return "up" if str(g["value"]).strip().startswith("+") else "down"
     return None
 
 

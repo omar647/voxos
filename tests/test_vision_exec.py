@@ -275,6 +275,10 @@ def plan(cl, probe=None, ctx=None):
 
 def test_rules_click_uses_click_text_with_the_full_target():
     p = plan(clause("click the new note button in notes", "click", target="new", app="notes"))
+    assert [(a.tool, a.args) for a in p.actions][-1] == ("click_text", {"target": "new note", "app": "Notes"})
+    ctx = Context()
+    ctx.frontmost = "Notes"                    # already in front: just the click
+    p = plan(clause("click the new note button in notes", "click", target="new", app="notes"), ctx=ctx)
     assert [(a.tool, a.args) for a in p.actions] == [("click_text", {"target": "new note", "app": "Notes"})]
 
 
