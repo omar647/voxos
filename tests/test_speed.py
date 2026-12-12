@@ -107,3 +107,23 @@ def test_a_mismatch_the_words_settle_is_repaired_without_asking_again():
                           [Action("browser_nav", {"action": "back"})])
     assert not repairable("make it brighter", [Action("set_volume", {"delta": 10})])
 
+
+def test_a_volume_not_said_is_asked_here_and_the_answer_used():
+    from voxos.agent.rules import RulePlanner  # noqa: F401  (the planners are scripted here)
+    llm = ScriptedPlanner("ollama", plans=[[Action("set_volume", {"level": 40})]], replans=[None])
+    b = SimBackend({})
+    reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: True)
+    asked = []
+    agent = Agent(router=None, planners={"ollama": llm}, registry=reg, mode="ollama",
+                  ask=lambda q: (asked.append(q), "about thirty five")[1])
+    agent.handle("fix the volume for the movie")
+    assert asked == ["What volume?"] and b.volume == 35 and llm.replan_calls == []
+
+
+def test_open_file_on_an_app_name_that_is_no_file_opens_the_app():
+    llm = ScriptedPlanner("ollama", plans=[[Action("open_file", {"path": "/Users/user/Documents/Notes/Notes.app"})]],
+                          replans=[None])
+    b = SimBackend({})
+    reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: True)
+    Agent(router=None, planners={"ollama": llm}, registry=reg, mode="ollama").handle("then pull up notes for me")
+    assert "Notes" in b.running and llm.replan_calls == []

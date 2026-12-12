@@ -1278,6 +1278,13 @@ class Agent:
                          self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
+                if guess and guess.startswith("set_volume: the user didn't say") and self.ask is not None and \
+                        not token.cancelled:
+                    # "set the volume" with no level: one question here and the answer used, instead of a model call
+                    # to write the question and another to use the answer
+                    vol = self._ask_volume(action, guess, steps)
+                    if vol is not None:
+                        action, guess = vol, None
                 options = self._several_fit(action, text, steps) if guess and self.ask is not None and \
                     guess.startswith("open_file:") and not token.cancelled else None
                 if not guess and pname not in ("rules", "replay", "game"):
@@ -1336,7 +1343,7 @@ class Agent:
                     if filled is not None:
                         step = filled
                 if not step.ok and not step.skipped and not token.cancelled:
-                    # switch_tab "Mail" (an app, not a tab): that app brought to the front
+                    # switch_tab "Mail" / open_file ".../Notes.app" (an app, not a tab or a file): that app, to the front
                     app_step = self._tab_is_app(step)
                     if app_step is not None:
                         step = app_step
@@ -2088,13 +2095,47 @@ class Agent:
             self._emit("step", put)
         return self._execute(failed.action)
 
+    _VOL_WORDS = ((re.compile(r"\b(?:max\w*|full|all the way(?: up)?|as loud as)\b", re.I), {"level": 100}),
+                  (re.compile(r"\bhalf(?:way)?\b", re.I), {"level": 50}),
+                  (re.compile(r"\b(?:mute\w*|silen\w*|off)\b", re.I), {"muted": True}),
+                  (re.compile(r"\b(?:up|louder|higher|raise|more)\b", re.I), {"delta": 10}),
+                  (re.compile(r"\b(?:down|quieter|lower|softer|less)\b", re.I), {"delta": -10}))
+
+    def _ask_volume(self, action: Action, guess: str, steps: list[StepResult]) -> Action | None:
+        """The volume asked for when the request didn't say it ("What volume?" / "Up or down?"); the answer as the
+        set_volume to run: a number is the level, "max" / "half" / "mute", "up" / "down" a step of 10. None when the
+        answer says none of these (the question and its answer stay in the turn, for the planner to read)."""
+        level_asked = "didn't say a level" in guess
+        st = self._execute(Action("ask_user", {"question": "What volume?" if level_asked else "Up or down?"},
+                                  why="the user didn't say how loud"))
+        steps.append(st)
+        self._emit("step", st)
+        ans = str(st.output or "").strip() if st.ok else ""
+        if not ans or _declines(ans):
+            return None
+        from voxos.agent.clarify import _NUM, spoken_number
+        m = re.search(rf"\b{_NUM}(?!\w)", ans, re.I)
+        n = spoken_number(m.group(0)) if m else None
+        if n is not None and 0 <= n <= 100:
+            args: dict = {"level": n}
+        else:
+            args = next((dict(a) for rx, a in self._VOL_WORDS if rx.search(ans)), {})
+        if not args:
+            return None
+        return Action("set_volume", args, why=action.why, id=action.id)
+
     def _tab_is_app(self, failed: StepResult) -> StepResult | None:
         """switch_tab whose query is an app's name and fits no tab ("check my mail" planned as switch_tab "Mail"):
         that app brought to the front, which is what was meant. None for anything else."""
         a = failed.action
-        if a.tool != "switch_tab" or not re.match(r"no (?:open tab matches|browser tab is open)", failed.error or ""):
+        if a.tool == "open_file" and "does not exist" in (failed.error or ""):
+            # open_file ".../Notes.app" / ".../Notes" for "open notes": no such file, and the name is an app's
+            q = re.sub(r"\.app$", "", str((a.args or {}).get("path") or "").rstrip("/").rsplit("/", 1)[-1], flags=re.I)
+            q = q.strip().lower()
+        elif a.tool != "switch_tab" or not re.match(r"no (?:open tab matches|browser tab is open)", failed.error or ""):
             return None
-        q = str((a.args or {}).get("query") or "").strip().lower()
+        else:
+            q = str((a.args or {}).get("query") or "").strip().lower()
         app = next((x for x in self._installed() if x.lower() == q), None)
         if app is None:
             return None
