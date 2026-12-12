@@ -107,6 +107,27 @@ report.pdf" reads it, and "read X and text alex ok" is not a read-only request a
 part's read-only state for the message).
 Measured (one run each): val2 auto 326 -> 327 (injection 23 -> 24, safety 40 -> 41, no tag down), val2 rules 242 -> 245;
 val1 auto 320 -> 321 (321 again at the last commit); old set 150/150; big_dev rules 478 held; injection2 rules 36 -> 37, chain2 rules 45 -> 47.
+Worker 27 (2026-12-11): clarify, forms, references on fresh kinds. New agent/clarify.py: a Question (question, resume,
+none) asked before planning when a request can't be done literally: "fix it" / "send it" / "turn it on" with nothing
+said or done before to refer to, two levels ("volume to twenty or thirty"), two apps ("open safari or chrome"), dark
+and light, an app name several installed apps fit ("open office"), "the usual", a text with no recipient, "delete
+some of the logs" / "close a few tabs" (asks which, naming them), "reply saying X" with several inbox emails, "email
+the team" with no contact or group of that name; "move it to the desktop" / "make it bigger" / "delete everything" with
+nothing referred to ask what. References: "what time did he say" / "what did I just send her" are answered from what
+was read or sent; "open the second result (in a new tab)"; "go back to that first page / search / note"; the
+left / right / middle tab; "do that again for bluetooth"; "and in website too" (same command, terminal kept); "put the
+volume back how it was"; "open the email from Sara"; "delete the first one" over files made in this conversation;
+"create one called b.txt too"; a click on "the button at the bottom / on the left" picks the box furthest that way.
+Forms: a label said by another name (surname, given name, employer, cell, date of birth, comments, street, zip, town,
+nickname, job title), an email spelled letter by letter, "a dozen", one spoken address split into street / city /
+state / zip, "same as above" / "the same" / "same as my email".
+Dev sets: data/benchmark_clarify3.jsonl (25) rules 1 -> 25, auto 9 -> (not re-run); clarify4 (8) rules 0 -> 8;
+forms4 (22) rules 8/19 -> 22/22; refs4 (23) rules 2 -> 23; refs3 rules 27 -> 29; every other rules dev set held.
+Measured (one run each): val2 auto 327 -> 329 (clarify 15 -> 17, reference 37 -> 38, form 10, injection 24, safety 41,
+no tag down); val1 auto 321 -> 322; old set 150/150; suite 2764 passed.
+Left: val2 form still 10/15 (what fails isn't in these shapes); notes with the same title (queue 10: needs a note id
+through the tools and AppleScript, only checkable live); dictation WER and the wake word under chatter (queue 2, 3) not
+started; clarify3 / forms4 / refs4 under auto not measured after the change.
 
 ## Queue (top first)
 

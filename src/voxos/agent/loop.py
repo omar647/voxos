@@ -2777,6 +2777,19 @@ class Agent:
                 return [Action("run_shell", {"command": "rm " + " ".join(shlex.quote(p) for p in got),
                                              "cwd": folder}, why=text.strip())]
         picked = _PICK.match(text.strip())
+        made = [e.value for e in sorted(self.context.entities, key=lambda e: e.turn) if e.kind == "file"]
+        top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
+                                                                               "terminal", "note")), None)
+        if picked and not self.context.last_list and len(made) >= 2 and top is not None and top.kind == "file":
+            n = _PICK_N.get(picked.group("n").lower())
+            if n is not None and -len(made) <= n < len(made):
+                # "create a.txt ...", "and b.txt too", "delete the first one": the files of this conversation, in
+                # the order they came up
+                p = made[n]
+                if not picked.group("v").lower().startswith(("open", "show", "pull")):
+                    return [Action("run_shell", {"command": "rm " + shlex.quote(p), "cwd": os.path.dirname(p)},
+                                   why=text.strip())]
+                return [Action("open_file", {"path": p}, why=text.strip())]
         if picked and self.context.last_list:
             top = next((e for e in reversed(self.context.entities) if e.kind in ("app", "url", "file", "folder",
                                                                                    "terminal", "note")), None)

@@ -138,3 +138,25 @@ def test_reply_with_no_email_named_asks_which():
     assert asked and asked[0].startswith("Which email:")
     drafts = b.snapshot()["mail"]["drafts"]
     assert any("bob" in d.get("to", "") for d in drafts)
+
+
+@pytest.mark.parametrize("said", ["delete everything", "erase it all please", "move it to the desktop",
+                                  "copy that to documents", "make it bigger", "set it to 30"])
+def test_the_rest_said_but_not_what_it_is_about(said):
+    files = {"~/Desktop/a.txt": "x"}
+    agent, b, asked = _agent({"files": files})
+    agent.handle(said)
+    snap = b.snapshot()
+    assert len(asked) == 1 and snap["shell_history"] == [] and snap["volume"] == 50
+    assert "/Users/user/Desktop/a.txt" in snap["files"]
+
+
+def test_turn_it_up_is_still_the_volume():
+    assert clarify.vague_reference("turn it up", Context()) is None
+    assert clarify.vague_reference("make it louder", Context()) is None
+
+
+def test_change_it_to_with_the_answer():
+    agent, b, asked = _agent(answers=["the brightness"])
+    agent.handle("change it to 50")
+    assert b.snapshot()["settings"]["brightness"] == 50 and b.snapshot()["volume"] == 50

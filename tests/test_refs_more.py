@@ -92,3 +92,24 @@ def test_email_by_sender_and_what_it_said():
 def test_what_did_i_just_send():
     _, replies = _run(["text mom I'm home", "what did I just send her"], {"contacts": {"Mom": "+15550100"}})
     assert replies[-1] == 'You texted Mom: "I\'m home".'
+
+
+def test_another_file_and_the_first_one_made():
+    snap, _ = _run(["create a file called a.txt on my desktop", "create one called b.txt too", "delete the first one"])
+    assert "/Users/user/Desktop/a.txt" not in snap["files"] and "/Users/user/Desktop/b.txt" in snap["files"]
+
+
+def test_a_thing_on_screen_by_where_it_is():
+    from voxos.vision.ocr import TextBox
+    from voxos.vision.screen import box_at_side, positional_target
+    assert positional_target("the one at the bottom") == "bottom"
+    assert positional_target("one bottom") == "bottom" and positional_target("the button at the top") == "top"
+    assert positional_target("the red button at the top") is None      # it says more than where
+    boxes = [TextBox("Accept", 1, 600, 200, 120, 40), TextBox("Decline", 1, 600, 700, 120, 40)]
+    assert box_at_side(boxes, "bottom").text == "Decline" and box_at_side(boxes, "top").text == "Accept"
+    assert box_at_side([TextBox("A", 1, 0, 100, 10, 10), TextBox("B", 1, 50, 105, 10, 10)], "top") is None
+    screen = {"running": ["Finder", "Safari"], "frontmost": "Safari",
+              "screen": [{"text": "Accept", "x": 600, "y": 200, "w": 120, "h": 40},
+                         {"text": "Decline", "x": 600, "y": 700, "w": 120, "h": 40}]}
+    snap, _ = _run(["click the one at the bottom"], screen)
+    assert [c.get("target") for c in snap["clicks"]] == ["Decline"]

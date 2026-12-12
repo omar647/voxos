@@ -50,6 +50,16 @@ _VAGUE = (
     (r"look\s+up|google|search(?:\s+for)?|search\s+the\s+web\s+for|find", "What should I search for?",
      "search for {x}"),
 )
+# "move it to the desktop", "copy that to documents", "make it bigger", "change it to 50", "email her the link":
+# the rest of the request is said, what it is about isn't
+_REST_AFTER = re.compile(rf"^{_LEAD}(?P<v>move|copy|duplicate|make|turn|change|set|put|email|text|send|rename)\s+"
+                         rf"(?P<ref>it|that|this|them|those|the\s+thing)\s+(?P<rest>(?:to|into|in|onto|as|bigger|smaller|"
+                         rf"larger|wider|faster|slower)\b.*?){_POLITE_END}$",
+                         re.I)
+# "delete everything", "erase it all", "wipe all of it": with nothing said before, everything is nothing in particular
+_ALL_GONE = re.compile(rf"^{_LEAD}(?P<v>delete|remove|erase|trash|wipe|clear|get\s+rid\s+of)\s+(?:out\s+)?(?:everything|"
+                       rf"it\s+all|all\s+of\s+it|all\s+of\s+them|all\s+of\s+that|all\s+that|the\s+whole\s+thing)"
+                       rf"{_POLITE_END}$", re.I)
 _PARTICLE_AFTER = {"turn on": ("turn", "on"), "turn off": ("turn", "off"), "switch on": ("switch", "on"),
                    "switch off": ("switch", "off"), "look up": ("look", "up"), "pull up": ("pull", "up"),
                    "bring up": ("bring", "up"), "sort out": ("sort", "out"), "put on": ("put", "on")}
@@ -83,6 +93,34 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
     t = (text or "").strip()
     if not t or not nothing_referred(ctx):
         return None
+    m = _ALL_GONE.match(t)
+    if m:
+        verb = m.group("v").lower()
+
+        def gone(answer: str, verb=verb) -> str | None:
+            a = _clean(answer)
+            if not a or re.fullmatch(r"(?:everything|all(?:\s+of\s+it)?|it\s+all|you\s+(?:pick|choose|decide))", a, re.I):
+                return None         # still nothing in particular: nothing is deleted
+            return a if looks_like_request(a) else f"{verb} {a}"
+        return Question(f"What should I {verb}?", gone, f"Okay, I didn't {verb} anything.",
+                        why="'everything' with nothing said before it")
+    m = _REST_AFTER.match(t)
+    if m:
+        verb, rest = m.group("v").lower(), m.group("rest").strip()
+
+        def put_in(answer: str, verb=verb, rest=rest) -> str | None:
+            a = _clean(answer)
+            if not a:
+                return None
+            if looks_like_request(a):
+                return a
+            if verb in ("change", "set") and re.match(r"to\b", rest):
+                return f"set the {re.sub(r'^(?:the|my)\s+', '', a, flags=re.I)} {rest}"
+            return f"{verb} {a} {rest}"
+        what = {"email": "What should I email", "text": "What should I text", "send": "What should I send"}.get(
+            verb, f"What should I {verb}")
+        return Question(f"{what} {rest}?" if verb not in ("email", "text", "send") else f"{what}, and to whom?",
+                        put_in, "Okay, I didn't do anything, since I don't know what you meant.")
     for rx, q, put in _VAGUE_RX:
         if not rx.match(t):
             continue

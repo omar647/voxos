@@ -42,3 +42,14 @@ def test_the_word_stays_when_the_label_is_said_or_two_fields_fit():
 
 def test_same_as_above_with_nothing_above_is_left_empty():
     assert "Billing address" not in match_fields("billing address same as above", ["Billing address", "Name"])
+
+
+@pytest.mark.parametrize("said, labels, want", [
+    ("email jo@x.io, username same as my email", ["Email", "Username"], {"Email": "jo@x.io", "Username": "jo@x.io"}),
+    ("name Jo Ma, display name the same as my name", ["Name", "Display name"], {"Name": "Jo Ma", "Display name": "Jo Ma"}),
+    ("first name Al, last name Roy, nickname Ali", ["First name", "Last name", "Preferred name"],
+     {"First name": "Al", "Last name": "Roy", "Preferred name": "Ali"}),
+    ("organisation Acme and job title engineer", ["Company name", "Role"], {"Company name": "Acme", "Role": "engineer"}),
+])
+def test_a_copy_of_another_field_and_more_words_for_labels(said, labels, want):
+    assert match_fields(said, labels) == want

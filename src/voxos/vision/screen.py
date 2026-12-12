@@ -20,6 +20,7 @@ locate() strategy, cheapest first:
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Any
@@ -193,6 +194,24 @@ class ScreenReader:
     def _locate(self, cap: Capture, target: str, app: str | None) -> Location | None:
         boxes = self._ocr(cap)
         self.last = Observation(cap, boxes, app=app, ocr_ms=self.timings.get("ocr_ms", 0.0))
+        side = positional_target(target)
+        if side is not None:
+            # "the one at the bottom", "the top button": where it is, not what it says. The vision model first
+            # (it sees what is a button); else the short text furthest that way, when one clearly is
+            if self.vlm is not None:
+                try:
+                    g = self.vlm.ground(cap, target)
+                except Exception:
+                    g = None
+                if g is not None and cap.region.contains(g.x, g.y, slack=2):
+                    under = text_at(boxes, g.x, g.y)
+                    return Location(g.x, g.y, "vlm", g.confidence, under.text if under else "", g.rect, "by place")
+            b = box_at_side(boxes, side)
+            if b is not None:
+                cx, cy = b.center
+                return Location(round(cx, 1), round(cy, 1), "ocr-position", 0.6, b.text, b.rect,
+                                f"the {side} one")
+            return None
         res: MatchResult = best_match(parse_target(target), boxes, self.threshold)
         if res.best is not None and not res.ambiguous:
             b = res.best.box
@@ -238,3 +257,34 @@ def text_at(boxes: list[TextBox], x: float, y: float, slack: float = 4.0) -> Tex
     """The smallest box containing the point (within `slack` points)."""
     hits = [b for b in boxes if b.rect.contains(x, y, slack)]
     return min(hits, key=lambda b: b.rect.area()) if hits else None
+
+
+_POS_WORDS = {"top": "top", "topmost": "top", "upper": "top", "highest": "top", "bottom": "bottom",
+              "bottommost": "bottom", "lower": "bottom", "lowest": "bottom", "left": "left", "leftmost": "left",
+              "right": "right", "rightmost": "right"}
+_POS_FILLER = {"the", "one", "button", "thing", "link", "option", "item", "at", "on", "in", "of", "screen", "page",
+               "window", "that", "this", "very", "far", "most", "side", "hand", "corner", "near", "towards", "toward",
+               "click", "press", "tap", "choice", "box"}
+
+
+def positional_target(target: str) -> str | None:
+    """'the one at the bottom', 'one bottom', 'the button at the top', 'the leftmost one': the side, when the
+    target says only where it is (no words of its own)."""
+    words = re.findall(r"[a-z]+", (target or "").lower())
+    sides = {_POS_WORDS[w] for w in words if w in _POS_WORDS}
+    rest = [w for w in words if w not in _POS_WORDS and w not in _POS_FILLER]
+    return sides.pop() if len(sides) == 1 and not rest else None
+
+
+def box_at_side(boxes: list[TextBox], side: str, gap: float = 30.0) -> TextBox | None:
+    """The short text (a label, not a paragraph) furthest to that side, when it clearly is: the next one is at least
+    `gap` points less far that way. None: no such text, or two are about as far."""
+    short = [b for b in boxes if b.text.strip() and len(b.text.split()) <= 4]
+    if not short:
+        return None
+    key = {"top": lambda b: -b.center[1], "bottom": lambda b: b.center[1], "left": lambda b: -b.center[0],
+           "right": lambda b: b.center[0]}[side]
+    ranked = sorted(short, key=key, reverse=True)
+    if len(ranked) > 1 and key(ranked[0]) - key(ranked[1]) < gap:
+        return None
+    return ranked[0]

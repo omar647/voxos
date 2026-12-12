@@ -157,6 +157,9 @@ def _acts(ctx) -> list:
     return list(getattr(ctx, "turn_actions", None) or getattr(ctx, "last_actions", None) or [])
 
 
+_ANOTHER_FILE = re.compile(r"^(?:(?:create|make|add)\s+(?:another(?:\s+one|\s+file)?|one(?:\s+more)?|a\s+second(?:\s+one)?)|"
+                           r"(?:and\s+)?another(?:\s+one)?)\s+(?:called|named)\s+(?P<n>[\w.-]+\.[\w]+)"
+                           r"(?:\s+(?:too|as\s+well|also))?$", re.I)
 _IN_TOO = re.compile(r"^(?:(?:do\s+(?:it|that|the\s+same)|the\s+same|same\s+thing|same)\s+)?in\s+(?:the\s+|my\s+)?"
                      r"(?P<x>[\w.-]+)(?:\s+(?:folder|project|repo|directory))?\s+(?:too|as\s+well|also)$", re.I)
 
@@ -275,6 +278,14 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         f = f or ctx.last("folder") or (os.path.dirname(ctx.last("file")) if ctx.last("file") else None)
         if f:
             return f"run {m.group('cmd').strip()} in the {os.path.basename(f.rstrip('/'))} folder"
+    m = _ANOTHER_FILE.match(t)
+    made = ctx.last("file") if hasattr(ctx, "last") else None
+    if m and made and last is not None and last.tool == "run_shell":
+        # "create a file called a.txt on my desktop", "create one called b.txt too": another, in the same folder
+        folder = os.path.basename(os.path.dirname(made).rstrip("/"))
+        where = {"Desktop": "on my desktop", "Documents": "in my documents", "Downloads": "in my downloads"}.get(
+            folder, f"in the {folder} folder")
+        return f"create a file called {m.group('n')} {where}"
     m = _IN_TOO.match(t)
     cmd = _last_command(_acts(ctx))
     if m and cmd:

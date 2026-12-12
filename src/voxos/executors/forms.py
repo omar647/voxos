@@ -270,6 +270,8 @@ def _values_before_labels(t: str, labels: list[str], out: dict[str, str], used: 
                       rf"(?:\s+(?:field|box))?(?![\w@])", t, re.I)
         if m:
             v = _clean(m.group("v"))
+            if re.search(r"\bsame$", v, re.I):
+                continue                # "username same as my email": a copy of that field (_same_as), not a value
             # "for" only takes a value that can't be read another way: an address, a number
             if v and (m.group("how").lower() == "as" or _EMAIL.fullmatch(v) or re.fullmatch(r"[\d +().-]+", v) or
                       re.search(r"\bfor\s+(?:the|my)\s+", m.group(0), re.I)):
@@ -615,6 +617,10 @@ _SAID_FOR = (
      lambda lab: bool(re.search(r"\b(?:birth|birthday|dob)\b", lab, re.I))),
     (r"notes?|comments?|special\s+requests?|requests?|remarks?",
      lambda lab: _kind(lab) == "long" or bool(re.search(r"\b(?:requests?|instructions|remarks|notes?)\b", lab, re.I))),
+    (r"nick\s*name|preferred\s+name|display\s+name|goes\s+by",
+     lambda lab: bool(re.search(r"\b(?:nick\s*name|preferred|display|known\s+as)\b", lab, re.I))),
+    (r"job\s+title|position|role|occupation",
+     lambda lab: bool(re.search(r"\b(?:role|job|position|occupation|title)\b", lab, re.I)) and _kind(lab) is None),
     (r"(?:street\s+)?address|street", lambda lab: _kind(lab) == "address"),
     (r"zip(?:\s*code)?|postal\s+code|post\s*code", lambda lab: _kind(lab) == "zip"),
     (r"town|city", lambda lab: bool(re.search(r"\b(?:city|town|locality)\b", lab, re.I))),
@@ -641,7 +647,7 @@ def said_as_labels(text: str, labels: list[str]) -> str:
 
 
 # ------------------------------------------------------------------------------- "same as above", "the same"
-_SAME = re.compile(r"^(?:(?:it'?s|is|use|just)\s+)?(?:the\s+)?same(?:\s+(?:one|thing|address|as\s+(?:above|before|the\s+"
+_SAME = re.compile(r"^(?:(?:it'?s|is|use|just)\s+)?(?:the\s+)?same(?:\s+(?:one|thing|address|as\s+(?:above|before|(?:the|my)\s+"
                    r"(?P<as>[\w ]+?)|(?:the\s+)?(?:first|other|previous)\s+one)|as\s+(?:above|before|that)))?"
                    r"(?:\s+(?:one|please))?$", re.I)
 
@@ -656,7 +662,7 @@ def _same_as(out: dict[str, str], labels: list[str]) -> None:
             continue
         src = None
         if m.group("as"):
-            want = set(_words(m.group("as"))) - {"address", "one", "field"}
+            want = set(_words(m.group("as"))) - {"address", "one", "field", "my", "the", "your"}
             src = next((x for x in order if x != lab and x in out and want & set(_words(x))), None)
         if src is None:
             i = order.index(lab)
