@@ -8,7 +8,7 @@ H = SIM_HOME
 SNAPSHOT_KEYS = {"running", "frontmost", "volume", "muted", "media", "browser", "terminal", "claude_sessions",
                  "notes", "mail", "files", "shell_history", "typed", "keys", "screenshots", "notifications",
                  "spoken", "clicks", "screen", "messages", "opened", "settings", "dialogs", "forms", "asked",
-                 "confirmed", "clipboard", "notes_deleted"}
+                 "confirmed", "clipboard", "notes_deleted", "dirs", "finder"}
 
 
 def find(tree: UINode, role=None, label=None, startswith=None) -> UINode:
@@ -790,7 +790,7 @@ def test_opened_files_and_settings_in_snapshot():
     b.run_shell("open ~/Documents/a.pdf")
     s = b.snapshot()
     assert s["opened"] == ["/Users/user/Documents/a.pdf"]
-    assert s["settings"] == {"wifi": True, "bluetooth": True, "appearance": "Light", "brightness": 75}
+    assert s["settings"] == {"wifi": True, "bluetooth": True, "appearance": "Light", "brightness": 75, "pane": "General"}
 
 
 def test_return_in_a_web_form_field_submits_it():

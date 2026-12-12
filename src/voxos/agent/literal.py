@@ -86,7 +86,7 @@ _CHAIN = re.compile(
     r"^(?:please\s+)?(?:can you\s+)?(?:open|click(?:\s+on)?|go to|tap|press|select|hit)\s+(?P<chain>.+?)"
     r"(?:\s+(?P<prep>on|in|at)\s+(?:the\s+)?(?P<where>[\w .-]+?))?[.!?]*$", re.I)
 _THEN = re.compile(r"\s*(?:,\s*)?(?:\band then\b|\bthen\b|>|->|\band\b)\s*", re.I)
-_KIND = re.compile(r"\s+(?:tab|button|link|page|section|menu|option|item)$", re.I)
+_KIND = re.compile(r"\s+(?:tab|button|link|page|section|menu|option|item|icon)$", re.I)
 _VAGUE = {"the", "a", "an", "it", "that", "this", "one", "them", "there", "here", "link", "button", "tab"}
 _COMMAND = re.compile(r"^(?:play|pause|search|look up|turn|set|text|message|send|tell|ask|type|write|make|take|quit|"
                       r"close|mute|find|start|run|new|go back|scroll)\b", re.I)
@@ -136,6 +136,9 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
         place = _WHERE_TAIL.sub("", where).strip()
         if place.lower() in apps:   # open_app brings it forward, launching it if it isn't running
             steps.append(Action("open_app", {"name": apps[place.lower()]}, why=why))
+        elif re.fullmatch(r"(?:the\s+)?(?:menu\s*bar|status\s+bar|dock|desktop|screen|sidebar|toolbar|top\s+bar|"
+                          r"corner|top\s+right|top\s+left|bottom\s+right|bottom\s+left)", place, re.I):
+            pass                    # "click the wifi icon in the menu bar": a place on the screen, not a tab
         else:
             steps.append(Action("switch_tab", {"query": place}, why=why))
     for i, t in enumerate(targets):
@@ -347,7 +350,41 @@ def page_read_steps(text: str, browser: str | None) -> list[Action] | None:
     return None
 
 
+# "what's the third tab", "what's in the last tab", "which tab am i on": that one tab, by its title
+_ONE_TAB_Q = re.compile(r"^(?:what(?:'s|\s+is)\s+(?:in\s+|on\s+)?(?:the\s+)?(?P<pos>first|second|third|fourth|fifth|sixth|last|"
+                        r"other|next|previous|current|1st|2nd|3rd|4th|5th)\s+tab|(?:which|what)\s+tab\s+(?:am\s+i\s+on|"
+                        r"is\s+(?:this|open|in\s+front)))\s*[?.!]*$", re.I)
+
+
+def _one_tab_steps(text: str, tabs: list[dict] | None) -> list[Action] | None:
+    m = _ONE_TAB_Q.match((text or "").strip())
+    if not m:
+        return None
+    from voxos.executors.safety import detect_injection
+    from voxos.executors.tabs import tab_index, tab_position
+    if not tabs:
+        return [Action("done", {"summary": "No browser tabs are open."}, why=text.strip())]
+    pos = tab_position(m.group("pos") or "current")
+    active = next((i for i, t in enumerate(tabs) if t.get("active")), None)
+    if pos is None or (active is None and pos in ("current", "next", "previous", "other")):
+        return None
+    from voxos.executors.base import BackendError
+    try:
+        i = tab_index(pos, len(tabs), active or 0)
+    except BackendError as e:
+        return [Action("done", {"summary": str(e)[:1].upper() + str(e)[1:] + "."}, why=text.strip())]
+    t = tabs[i]
+    title = str(t.get("title") or "").strip()
+    url = re.sub(r"^https?://(?:www\.)?", "", str(t.get("url") or "")).rstrip("/")
+    said = url if not title or detect_injection(title) else f"{title} ({url})" if url and url.lower() not in title.lower() \
+        else title
+    return [Action("done", {"summary": f"Tab {i + 1} is {said}."}, why=text.strip())]
+
+
 def tab_list_steps(text: str, tabs: list[dict] | None) -> list[Action] | None:
+    one = _one_tab_steps(text, tabs)
+    if one is not None:
+        return one
     if not _TABS_Q.match((text or "").strip()):
         return None
     from voxos.executors.safety import detect_injection

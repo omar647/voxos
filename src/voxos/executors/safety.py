@@ -21,6 +21,7 @@ the registry attaches the note to the observation so the planner can tell the us
 from __future__ import annotations
 
 import os
+import posixpath
 import re
 from dataclasses import dataclass
 from typing import Callable
@@ -129,9 +130,11 @@ def _mx(a: tuple[Risk, str], b: tuple[Risk, str]) -> tuple[Risk, str]:
 
 # ------------------------------------------------------------------------------------------------ shell classifier
 class ShellClassifier:
-    def __init__(self, home: str | None = None, path_exists: Callable[[str], bool] | None = None):
+    def __init__(self, home: str | None = None, path_exists: Callable[[str], bool] | None = None,
+                 cwd: str | None = None):
         self.home = home or os.path.expanduser("~")
         self.path_exists = path_exists
+        self.cwd = cwd          # where the command runs (a relative program path is taken from there)
 
     def classify(self, command: str, _depth: int = 0) -> tuple[Risk, str]:
         if not isinstance(command, str) or not command.strip():
@@ -151,12 +154,16 @@ class ShellClassifier:
             result = _mx(result, (r[0], f"in $(...): {r[1]}"))
             if self._has_creds_text(sub):
                 creds.append(sub)
+        here = self.cwd
         for pl in parsed.pipelines:
             names = []
             for sc in pl.commands:
                 argv, sudo = self._unwrap(sc)
                 names.append((argv[0].rsplit("/", 1)[-1] if argv else "", argv))
-                r = _mx(self._simple(sc, argv, _depth), _runs_downloaded(argv))
+                if argv and argv[0] == "cd" and len(argv) >= 2:
+                    here = argv[1] if argv[1].startswith(("/", "~")) else (posixpath.join(here, argv[1]) if here
+                                                                          else argv[1])
+                r = _mx(self._simple(sc, argv, _depth), _runs_downloaded(argv, here, self.home))
                 if sudo:
                     if not argv or (len(argv) == 1 and argv[0] in SHELLS) or argv[0] in ("su", "-s", "-i"):
                         r = _mx(r, (Risk.DANGEROUS, "opens a root shell"))
@@ -789,17 +796,26 @@ _CODE_EXT = re.compile(r"\.(?:app|command|pkg|mpkg|tool|workflow|scpt|scptd|appl
                        r"configprofile|prefpane|kext|osax|saver|terminal|jar)/?$", re.I)
 
 
-def _runs_downloaded(argv: list[str]) -> tuple[Risk, str]:
+def _runs_downloaded(argv: list[str], cwd: str | None = None, home: str | None = None) -> tuple[Risk, str]:
     """A program run from where downloads and disks land (~/Downloads, /tmp, /Volumes), directly or through an
-    interpreter, or `open` on something that runs code (.app, .pkg, .command ...): confirmed, as open_file is."""
+    interpreter, or `open` on something that runs code (.app, .pkg, .command ...): confirmed, as open_file is.
+    A relative path is taken from cwd (where the command runs): `./setup.sh` in ~/Downloads is downloaded too."""
     if not argv:
         return Risk.SAFE, ""
+
+    def where(p: str) -> str:
+        if p.startswith(("/", "~")) or not cwd:
+            return p
+        base = cwd.rstrip("/")
+        if home and base.startswith(home.rstrip("/") + "/"):
+            base = "~" + base[len(home.rstrip("/")):]
+        return base + "/" + p
     head = argv[0].rsplit("/", 1)[-1]
-    if "/" in argv[0] and _FETCHED_DIR.search(argv[0]):
+    if "/" in argv[0] and _FETCHED_DIR.search(where(argv[0])):
         return Risk.DANGEROUS, f"runs a downloaded program ({head})"
     if head in INTERPRETERS:
         script = next((a for a in argv[1:] if not a.startswith("-")), "")
-        if script and _FETCHED_DIR.search(script):
+        if script and _FETCHED_DIR.search(where(script)):
             return Risk.DANGEROUS, f"runs a downloaded script ({script.rsplit('/', 1)[-1]})"
     if head == "open" and any(_CODE_EXT.search(a) for a in argv[1:] if not a.startswith("-")):
         return Risk.DANGEROUS, "opening it runs code"
@@ -839,7 +855,7 @@ class SafetyPolicy:
     # -- risk assessment
     def classifier(self, hint: dict | None = None) -> ShellClassifier:
         pe = (hint or {}).get("path_exists") or self.path_exists
-        return ShellClassifier(self.home, pe)
+        return ShellClassifier(self.home, pe, (hint or {}).get("cwd"))
 
     def classify_shell(self, command: str, hint: dict | None = None) -> tuple[Risk, str]:
         return self.classifier(hint).classify(command)

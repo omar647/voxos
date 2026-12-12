@@ -106,14 +106,25 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
 
 _OPEN_FOLDER = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:open|show\s+me|pull\s+up|bring\s+up|"
                           r"open\s+up|go\s+to|take\s+me\s+to)\s+(?:the\s+|my\s+|our\s+)?(?P<name>[\w .-]+?)\s+(?:folder|directory)"
-                          r"(?:\s+(?:in|inside|under|from|that'?s\s+in)\s+(?:the\s+|my\s+)?(?P<parent>[\w .-]+?)(?:\s+folder)?)?"
+                          r"(?:\s+(?:in|inside|under|from|that'?s\s+in)\s+(?:the\s+|my\s+)?(?!finder\b)(?P<parent>[\w .-]+?)(?:\s+folder)?)?"
                           r"(?:\s+in\s+(?:the\s+)?finder)?(?:\s+(?:for\s+me|please))?[.!?]*$", re.I)
+
+
+_FINDER_GO = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:in\s+(?:the\s+)?finder\s*,?\s*(?:go\s+to|open|"
+                        r"show(?:\s+me)?|switch\s+to|navigate\s+to)\s+(?:the\s+|my\s+)?(?P<a>[\w .-]+?)|(?:go|navigate|switch)\s+to"
+                        r"\s+(?:the\s+|my\s+)?(?P<b>[\w .-]+?)\s+in\s+(?:the\s+)?finder)(?:\s+(?:folder|directory))?[.!?]*$", re.I)
 
 
 def folder_open_steps(text: str, files) -> list[Action] | None:
     """'open the downloads folder', 'open the slides folder in documents', 'show me my thesis folder in finder': the
     one folder of that name (under the folder said), opened in Finder. None when it isn't that or no single folder
     fits (left to the planners)."""
+    g = _FINDER_GO.match((text or "").strip())
+    if g and files is not None:
+        # "in finder go to documents": that folder, shown in Finder
+        whole = files.folder(g.group("a") or g.group("b"))
+        if whole:
+            return [Action("open_file", {"path": whole}, why=(text or "").strip())]
     m = _OPEN_FOLDER.match((text or "").strip())
     if not m or files is None:
         return None

@@ -144,7 +144,7 @@ def test_the_folder_is_listed_after_a_delete_there():
     r = _one("remove draft.tmp from my desktop and then show me what's left there",
              {"files": {"~/Desktop/draft.tmp": "x", "~/Desktop/plan.key": "y"}},
              [{"path": "files[\"/Users/user/Desktop/draft.tmp\"]", "exists": False},
-              {"path": "replies[-1]", "regex": "plan\\.key"}, {"path": "replies[-1]", "regex": "^(?![\\s\\S]*draft)"}])
+              {"path": "replies[-1]", "regex": "plan\\.key"}, {"path": "replies[-1]", "regex": "In Desktop:(?![^.]*draft)"}])
     assert r["passed"], (r["failed_checks"], r["turns"][0]["calls"], r["turns"][0]["reply"])
 
 

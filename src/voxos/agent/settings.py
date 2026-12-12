@@ -30,7 +30,8 @@ _LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|w
                    r"actually|hey|yo|uh|um|oh|sorry|can i get|could i get|i want|i'd like|give me)[\s,]+)+", re.I)
 # said after the request: "switch off bluetooth please", "turn bluetooth on again", "... airplane mode basically"
 _TRAIL = re.compile(r"(?:[\s,]+(?:please|pls|thanks|thank you|thx|for me|again|now|basically|real quick|"
-                    r"airplane mode(?: basically)?))+$", re.I)
+                    r"airplane mode(?: basically)?|(?:from|in|on|using|via|through)\s+(?:the\s+)?(?:menu\s*bar|"
+                    r"control\s+cent(?:er|re))))+$", re.I)
 # "turn off the wifi but leave bluetooth alone": the part that is left as it is isn't a step
 _KEEP = re.compile(r"[\s,]+(?:but\s+)?(?:leave|keep)\s+(?:the\s+|my\s+)?[\w -]+?\s+(?:alone|as it is|on|be)$", re.I)
 _TAIL_IN = re.compile(r"\s+(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)$", re.I)
@@ -66,6 +67,48 @@ _BRIGHTER = re.compile(r"^(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+
                        r"^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+up|^(?:raise|increase)\s+(?:the\s+)?(?:screen\s+)?brightness|"
                        r"\b(?:can't|cannot|can barely|hard to|barely)\s+see\s+(?:the|my)\s+screen\b|"
                        r"^(?:the\s+)?screen\s+is\s+(?:too\s+)?dark$", re.I)
+# a pane said by name ("open the sound settings", "show me the wi-fi settings", "go to bluetooth in system settings",
+# "in system settings open the battery pane"): spoken name -> the pane's row in the sidebar
+PANES = {"wi-fi": "Wi-Fi", "wifi": "Wi-Fi", "wi fi": "Wi-Fi", "wireless": "Wi-Fi", "bluetooth": "Bluetooth",
+         "network": "Network", "networking": "Network", "notification": "Notifications", "notifications": "Notifications",
+         "sound": "Sound", "sounds": "Sound", "audio": "Sound", "general": "General", "appearance": "Appearance",
+         "privacy": "Privacy & Security", "security": "Privacy & Security", "privacy and security": "Privacy & Security",
+         "privacy & security": "Privacy & Security", "security and privacy": "Privacy & Security",
+         "display": "Displays", "displays": "Displays", "monitor": "Displays", "screen": "Displays",
+         "battery": "Battery", "power": "Battery", "keyboard": "Keyboard", "trackpad": "Trackpad", "mouse": "Mouse",
+         "focus": "Focus", "control center": "Control Center", "control centre": "Control Center",
+         "desktop and dock": "Desktop & Dock", "dock": "Desktop & Dock", "lock screen": "Lock Screen",
+         "users and groups": "Users & Groups", "passwords": "Passwords", "accessibility": "Accessibility",
+         "screen time": "Screen Time", "siri": "Siri", "wallpaper": "Wallpaper", "printers": "Printers & Scanners",
+         "printers and scanners": "Printers & Scanners", "time machine": "General", "software update": "General",
+         "date and time": "General", "storage": "General", "sharing": "General", "login items": "General"}
+_PANE = re.compile(r"^(?:(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)\s*,?\s*)?"
+                   r"(?:open(?:\s+up)?|show(?:\s+me)?|go\s+to|take\s+me\s+to|bring\s+up|pull\s+up|get\s+me\s+to|jump\s+to|"
+                   r"switch\s+to|click(?:\s+on)?)\s+(?:the\s+|my\s+)?(?P<p>[\w&' -]+?)"
+                   r"(?:\s+(?P<k>settings|preferences|prefs|pane|section|page|panel|tab)|\s+(?:in|on)\s+(?:the\s+)?"
+                   r"(?P<k2>system\s+settings|system\s+preferences|settings)(?:\s+app)?)$", re.I)
+
+
+def pane_steps(text: str) -> list[Action] | None:
+    """'open the sound settings', 'go to bluetooth in system settings': System Settings opened at that pane."""
+    t = _TRAIL.sub("", _LEAD.sub("", (text or "").strip(" ,.!?"))).strip(" ,.!?")
+    in_app = bool(re.match(r"^(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)\b", t, re.I))
+    m = _PANE.match(t)
+    if not m:
+        return None
+    name = re.sub(r"\s+", " ", m.group("p").strip().lower())
+    name = re.sub(r"\s+(?:system)$", "", name)
+    pane = PANES.get(name)
+    if pane is None:
+        return None
+    k = (m.group("k") or "").lower()
+    if k in ("tab", "page", "section", "panel", "pane") and not in_app and not m.group("k2"):
+        return None                       # "open the sound tab": not said to be in System Settings
+    why = (text or "").strip()
+    return [Action("open_app", {"name": APP}, why=why), Action("wait", {"seconds": 1.0}, why="let it open"),
+            Action("click", {"app": APP, "path": pane}, why=f"the {pane} pane")]
+
+
 _SPLIT = re.compile(r"\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)\s*", re.I)
 
 
@@ -145,6 +188,9 @@ def settings_steps(text: str) -> list[Action] | None:
     bright = brightness_steps(text)
     if bright is not None:
         return bright
+    pane = pane_steps(text)
+    if pane is not None:
+        return pane
     t = _LEAD.sub("", (text or "").strip())
     t = _KEEP.sub("", _TRAIL.sub("", t.strip(" .!?")))
     said_after = re.match(r"^(?P<x>[\w ,-]+?)\s+(?:both\s+)?(?P<s>on|off)$", t, re.I)

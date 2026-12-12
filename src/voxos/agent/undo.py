@@ -23,7 +23,7 @@ _UNDO = re.compile(
     r"put\s+(?:it|that|everything)\s+back\s+(?:the\s+way\s+it\s+was|how\s+it\s+was))(?:\s+please)?[\s.!]*$", re.I)
 # "go back" / "put it back" / "change it back" are the browser's Back or the volume's level as before when said
 # plainly; after "oops" / "whoops" / "oh no" they take back what was just done
-_OOPS_BACK = re.compile(r"^(?:(?:oops|whoops|woops|oh\s+no|my\s+bad|shoot|ugh)[\s,.!]+)+(?:(?:please\s+)?(?:go|put\s+it|"
+_OOPS_BACK = re.compile(r"^(?:(?:oops|whoops|woops|oh\s+no|my\s+bad|shoot|ugh|wait[\s,.!]+no|no[\s,.!]+wait|no[\s,.!]+no)[\s,.!]+)+(?:(?:please\s+)?(?:go|put\s+it|"
                         r"change\s+it|turn\s+it|set\s+it)\s+back|undo(?:\s+that|\s+it)?)(?:\s+please)?[\s.!]*$", re.I)
 
 _FIX = [
@@ -146,11 +146,44 @@ def inverse(step: StepResult, steps: list[StepResult]) -> Action | str | None:
         return "the email: it was already sent"
     if t == "create_note":
         return f'making the "{g.get("title")}" note (say "delete the {g.get("title")} note" to delete it)'
+    if t == "run_shell":
+        back = _file_undo(str(g.get("command") or ""), g.get("cwd"))
+        if back is not None:
+            return back
     if t in ("run_shell", "new_terminal", "applescript", "start_claude"):
         return "a command that already ran"
     if t == "screenshot":
         return None
     return "that"
+
+
+def _file_undo(command: str, cwd) -> Action | None:
+    """A plain move / rename / to-the-Trash / new folder / copy VoxOS made, taken back: moved back, the empty folder
+    or the copy removed (rm is confirmed like any delete). None for anything else (it can't be taken back here)."""
+    import posixpath
+    import shlex
+    if re.search(r"[|;&<>$`]", command.replace("&&", "")) or "&&" in command:
+        return None
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    args = [x for x in argv[1:] if not x.startswith("-")]
+    if not argv or len(args) not in (1, 2):
+        return None
+    why = "undo: " + command
+    if argv[0] == "mv" and len(args) == 2:
+        src, dst = args
+        if dst.endswith("/") or re.search(r"(?:^|/)\.Trash$", dst):
+            dst = posixpath.join(dst.rstrip("/"), posixpath.basename(src))
+        back = f"~/{shlex.quote(dst[2:])}" if dst.startswith("~/") else shlex.quote(dst)     # ~ left to expand
+        return Action("run_shell", {"command": f"mv {back} {shlex.quote(src)}", **({"cwd": cwd} if cwd else {})},
+                      why=why)
+    if argv[0] == "mkdir" and len(args) == 1:
+        return Action("run_shell", {"command": f"rmdir {shlex.quote(args[0])}", **({"cwd": cwd} if cwd else {})}, why=why)
+    if argv[0] == "cp" and len(args) == 2 and not args[1].endswith("/"):
+        return Action("run_shell", {"command": f"rm {shlex.quote(args[1])}", **({"cwd": cwd} if cwd else {})}, why=why)
+    return None
 
 
 def plan_undo(steps: list[StepResult]) -> tuple[list[Action], list[str]]:

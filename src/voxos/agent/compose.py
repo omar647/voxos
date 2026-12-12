@@ -200,6 +200,9 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
     t = (text or "").strip()
     if not t or "\n" in t:
         return None
+    if re.match(r"^(?:(?:so|and|ok(?:ay)?|wait|hey|now)[\s,]+)*(?:what|which|who|how|where|when|is|are|does|do|did)\b", t, re.I) \
+            and not _FORM_URL.search(t):
+        return None                 # "what's in the name field", "which fields are empty": a question, not values
     hold = _FORM_HOLD.search(t)
     rest = (t[:hold.start()] + t[hold.end():]).strip(" ,.") if hold else t
     urls = [m for m in _FORM_URL.finditer(rest) if "@" not in m.group("url")]

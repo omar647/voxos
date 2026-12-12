@@ -28,7 +28,8 @@ OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
-                   r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new)\b", re.I)
+                   r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"
+                   r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
                    r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip)\b",

@@ -46,6 +46,23 @@ _CLOSE = re.compile(
     rf"{_POS}\s+(?P<noun>tab|one)$|"
     r"^(?:close|shut|close out)\s+tab\s+(?P<num>\d|one|two|three|four|five|six|seven|eight|nine)$", re.I)
 _CLOSE_NAMED = re.compile(r"^(?:close|shut|get rid of|close out)\s+(?:the\s+|my\s+)?(?P<name>[\w .'-]+?)\s+tab$", re.I)
+_REL = re.compile(r"^(?:(?:switch|go|move|jump|flip|get|take\s+me)\s+(?:back\s+)?(?:over\s+)?to\s+|show\s+me\s+|"
+                  r"(?P<close>close|shut|kill|get\s+rid\s+of)\s+)(?:the\s+)?(?:tab|one)\s+(?P<rel>before|after|to\s+the\s+"
+                  r"(?:left|right)\s+of)\s+(?:this|that|the\s+current)(?:\s+(?:one|tab))?$", re.I)
+# "now the one on the far right", "and the last one" right after a tab was switched to: the next tab said
+_BARE_POS = re.compile(r"^(?:(?:and|now|then)\s+)*(?:the\s+)?(?:(?:one|tab)\s+(?P<a>on\s+the\s+(?:far\s+)?(?:left|right)|"
+                       r"in\s+the\s+middle)|(?P<b>first|second|third|fourth|fifth|last|middle|leftmost|rightmost)\s+"
+                       r"(?:one|tab))$", re.I)
+_WIN_WITH = re.compile(r"^(?:bring\s+up|show(?:\s+me)?|switch\s+to|go\s+to|pull\s+up|focus|get)\s+(?:the\s+)?(?:safari|chrome|"
+                       r"google\s+chrome|firefox|arc|brave|edge|browser)\s+(?:window|tab)\s+(?:with|that\s+has|showing|"
+                       r"that'?s\s+on|on)\s+(?:the\s+)?(?P<name>[\w.' -]+?)(?:\s+(?:on\s+it|in\s+it|open))?$", re.I)
+_CLOSE_WIN_WITH = re.compile(r"^(?:close|shut|kill|get\s+rid\s+of)\s+(?:the\s+)?(?:safari|chrome|google\s+chrome|firefox|arc|brave|"
+                             r"edge|browser)\s+(?:window|tab)\s+(?:with|that\s+has|showing|called|named|titled|that'?s\s+on|on|"
+                             r"for)\s+(?:the\s+)?(?P<name>[\w.' -]+?)(?:\s+(?:on\s+it|in\s+it|open))?$", re.I)
+_GO_NAMED_ONE = re.compile(r"^(?:go|switch|jump|flip|take\s+me)\s+(?:back\s+)?(?:over\s+)?to\s+(?:the\s+)?"
+                           r"(?P<name>[\w.'-]+)\s+one$", re.I)
+_NOT_NAMES = {"first", "second", "third", "fourth", "fifth", "last", "middle", "left", "right", "next", "previous",
+              "other", "new", "same", "this", "that", "old", "next", "final", "top", "bottom", "original", "latest"}
 _POS_ONE = re.compile(r"^(?:take\s+me|go|switch|jump|flip|get\s+me)\s+(?:back\s+)?(?:over\s+)?to\s+(?:the\s+)?"
                       r"(?P<pos>first|second|third|fourth|fifth|last|middle|left|right)\s+one$", re.I)
 # "close the one on the left", "the right one", "the middle tab": a tab by where it is in the tab bar
@@ -70,7 +87,7 @@ def browser_in_use(ctx: Context | None) -> bool:
     """The conversation is on a web page: the newest thing it touched is a URL or search, or a browser is in front."""
     if ctx is None:
         return False
-    if ctx.frontmost in BROWSER_APPS:
+    if getattr(ctx, "on_tabs", False) or ctx.frontmost in BROWSER_APPS:
         return True
     top = next((e for e in reversed(ctx.entities) if e.kind in ("app", "url", "file", "folder", "terminal", "note",
                                                                  "query")), None)
@@ -164,6 +181,30 @@ def _browser_step(text: str, ctx: Context | None) -> list[Action] | None:
         q = "middle" if "middle" in side else "left" if "left" in side else "right"
         tool = "close_tab" if m.group("v").lower() in ("close", "shut", "get rid of", "kill") else "switch_tab"
         return [Action(tool, {"query": q, **(app_of(m) if tool == "close_tab" else {})}, why=why)]
+    m = _REL.match(t)
+    if m:
+        rel = m.group("rel").lower()
+        q = "previous" if rel == "before" or "left" in rel else "next"
+        if m.group("close"):
+            return None                     # closing the one next to it: the planner reads the tabs
+        return [Action("switch_tab", {"query": q}, why=why)]
+    m = _BARE_POS.match(t)
+    last = list(getattr(ctx, "last_actions", None) or [])
+    if m and last and last[-1].tool == "switch_tab":
+        side = (m.group("a") or m.group("b")).lower()
+        q = "middle" if "middle" in side else "left" if "left" in side else "right" if "right" in side else side
+        return [Action("switch_tab", {"query": q}, why=why)]
+    m = _CLOSE_WIN_WITH.match(t)
+    if m:
+        # "close the safari window called github": that page's tab, not the browser
+        return [Action("close_tab", {"query": m.group("name").strip()}, why=why)]
+    m = _WIN_WITH.match(t)
+    if m:
+        # "bring up the safari window with youtube": the tab showing it, in that browser
+        return [Action("switch_tab", {"query": m.group("name").strip()}, why=why)]
+    m = _GO_NAMED_ONE.match(t)
+    if m and in_use and m.group("name").lower() not in _NOT_NAMES:
+        return [Action("switch_tab", {"query": m.group("name").strip()}, why=why)]   # "go to the reddit one"
     m = _POS_ONE.match(t)
     if m and in_use:
         return [Action("switch_tab", {"query": m.group("pos").lower()}, why=why)]   # "take me to the third one"

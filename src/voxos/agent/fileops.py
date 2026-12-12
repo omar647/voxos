@@ -49,6 +49,9 @@ class Files:
             return None
         if re.fullmatch(r"\s*(?:in\s+)?(?:there|that\s+folder|the\s+same\s+folder)\s*", phrase, re.I):
             return self.here
+        if phrase.strip().startswith("/") and self._there(phrase.strip().rstrip("/") or "/") and \
+                not re.search(r"\.[A-Za-z0-9]{1,5}$", phrase.strip().rstrip("/")):
+            return phrase.strip().rstrip("/") or "/"        # a folder the conversation named in full (a follow-up)
         p = re.sub(r"^(?:my|the|our)\s+", "", phrase.strip().lower())
         p = re.sub(r"\s+(?:folder|directory|dir)$", "", p)
         if p in _HOME_DIRS and self.resolve_dir:
@@ -180,6 +183,29 @@ _MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:ca
                          r"(?:in|on)\s+(?P<where>(?:my\s+|the\s+)?[\w .~-]+?)\s*,?\s*(?:and\s+(?:then\s+)?)?move\s+"
                          r"(?P<files>.+?)\s+(?:in)?to\s+it$", re.I)
 
+# "make a new folder on the desktop called receipts", "create a folder named taxes 2026 in my documents"
+_MKDIR = re.compile(r"^(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:empty\s+)?folder\s+(?:(?:called|named)\s+"
+                    r"(?P<d1>[\w.' -]+?)\s+(?:in|on|inside)\s+(?P<w1>(?:my\s+|the\s+)?[\w.~-]+(?:\s+folder)?)|(?:in|on|inside)\s+"
+                    r"(?P<w2>(?:my\s+|the\s+)?[\w.~-]+(?:\s+folder)?)\s+(?:called|named)\s+(?P<d2>[\w.' -]+?))$", re.I)
+# "duplicate report.pdf on my desktop": a copy beside it, named the way Finder names one ("report copy.pdf")
+_DUPLICATE = re.compile(r"^(?:duplicate|make\s+a\s+(?:copy|duplicate)\s+of)\s+(?:the\s+file\s+)?" + _FILE.format(n="f") +
+                        _IN.format(n="where") + r"$", re.I)
+# "put budget.xlsx on the desktop in the trash", "move old.zip to the trash", "throw x.pdf in the bin"
+_TO_TRASH = re.compile(r"^(?:put|move|throw|drag|send|chuck)\s+(?:the\s+file\s+)?" + _FILE.format(n="f") + _IN.format(n="where") +
+                       r"\s+(?:in|into|to)\s+(?:the\s+)?(?:trash|bin|rubbish\s+bin)(?:\s+can)?$", re.I)
+
+# "show report.pdf in finder", "reveal budget.xlsx in finder", "where is notes.txt? show it in finder": its folder in
+# Finder with it selected (open -R); "get info on report.pdf": that, then Finder's Get Info (Cmd+I)
+_REVEAL = re.compile(r"^(?:show|reveal|find|locate|highlight|select)\s+(?:me\s+)?(?:the\s+file\s+)?" + _FILE.format(n="f") +
+                     _IN.format(n="where") + r"\s+in\s+(?:the\s+)?finder$", re.I)
+_INFO = re.compile(r"^(?:get|show(?:\s+me)?|open)\s+(?:the\s+)?info(?:rmation)?\s+(?:on|for|about|of)\s+(?:the\s+file\s+)?" +
+                   _FILE.format(n="f") + _IN.format(n="where") + r"(?:\s+in\s+(?:the\s+)?finder)?$", re.I)
+
+# a folder named by its full path (a follow-up made it explicit): "rename /Users/me/Desktop/receipts to bills",
+# "delete the folder /Users/me/Desktop/receipts"
+_RENAME_DIR = re.compile(r"^rename\s+(?:the\s+folder\s+)?(?P<p>/[^\0]+?)\s+(?:to|as)\s+(?P<g>[\w.' -]+)$", re.I)
+_DELETE_ABS = re.compile(r"^(?:delete|remove|trash|get\s+rid\s+of)\s+the\s+folder\s+(?P<p>/[^\0]+?)$", re.I)
+
 
 # "read me todo.txt in documents", "what does receta.txt say", "what's in meeting.txt on my desktop", "show me the
 # last lines of server.log": the file printed (cat / head / tail), and the reply says what it says. "what files are on
@@ -204,7 +230,7 @@ _IF_FILE = re.compile(
 _LIST_DIR = re.compile(
     r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me)\s+(?:all\s+)?"
     r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
-    r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
+    r"(?P<where>/[\w ./~-]+?|(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
 # "check what's in my downloads folder", "list my downloads", "see what's on my desktop": the folder listed too
 # "... and then list what's left there", "show me what's still in my downloads": the folder listed after a change
 _LIST_DIR2 = re.compile(
@@ -325,13 +351,26 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
     return [Action("run_shell", {"command": f"{cmd} {_q(path)}"}, why=why)]
 
 
+_HISTORY = re.compile(r"^(?:delete|clear|erase|wipe|remove|clean)\s+(?:out\s+)?(?:all\s+)?(?:of\s+)?(?:my|the)\s+"
+                      r"(?:(?P<sh>zsh|bash|shell|terminal|command(?:\s+line)?)\s+)history(?:\s+file)?[.!]*$", re.I)
+
+
+def looks_like_dir_name_with_slash(name: str) -> bool:
+    return "/" in name
+
+
 def file_steps(text: str, fs: Files, last_file: str | None = None) -> list[Action] | None:
     t = _clean(text)
     if last_file:
         # "rename it to b.txt", "move it to documents": the file the conversation touched last
-        t = re.sub(r"^(rename|move|copy|delete|remove|trash)\s+(?:it|that(?:\s+file)?|the\s+file)\b",
+        t = re.sub(r"^(rename|move|copy|delete|remove|trash|show|reveal|duplicate)\s+(?:it|that(?:\s+file)?|the\s+file)\b",
                    lambda m: f"{m.group(1)} {last_file}", t, flags=re.I)
     why = (text or "").strip()
+    h = _HISTORY.match(t)
+    if h:
+        # "delete my zsh history": the shell's history file (zsh is the Mac's shell), removed like any file: confirmed
+        name = ".bash_history" if (h.group("sh") or "").lower() == "bash" else ".zsh_history"
+        return [Action("run_shell", {"command": f"rm -f ~/{name}"}, why=why)]
     steps = _delete(t, fs, why)
     if steps is not None:
         return steps
@@ -388,6 +427,55 @@ def file_steps(text: str, fs: Files, last_file: str | None = None) -> list[Actio
             return None
         path = posixpath.join(where, m.group("f"))
         return [Action("run_shell", {"command": f"touch {_q(path)}", "cwd": where}, why=why)]
+    m = _RENAME_DIR.match(t)
+    if m and fs.folder(m.group("p")) and not looks_like_dir_name_with_slash(m.group("g")):
+        src = fs.folder(m.group("p"))
+        dst = posixpath.join(posixpath.dirname(src), m.group("g").strip(" '"))
+        return [Action("run_shell", {"command": f"mv {_q(src)} {_q(dst)}", "cwd": posixpath.dirname(src)}, why=why)]
+    m = _DELETE_ABS.match(t)
+    if m and fs.folder(m.group("p")):
+        return [Action("run_shell", {"command": f"rm -r {_q(fs.folder(m.group('p')))}"}, why=why)]
+    m = _REVEAL.match(t) or _INFO.match(t)
+    if m:
+        where = fs.folder(m.group("where")) if m.group("where") else None
+        if m.group("where") and not where:
+            return None
+        src = fs.one(m.group("f"), where)
+        if not src:
+            return None
+        steps = [Action("run_shell", {"command": f"open -R {_q(src)}", "cwd": posixpath.dirname(src)}, why=why)]
+        if _INFO.match(t):
+            steps += [Action("wait", {"seconds": 0.5}, why="let Finder come forward"),
+                      Action("press_keys", {"keys": "cmd+i"}, why="Get Info")]
+        return steps
+    m = _MKDIR.match(t)
+    if m:
+        where = fs.folder(m.group("w1") or m.group("w2"))
+        name = (m.group("d1") or m.group("d2") or "").strip(" '")
+        if not where or not name or "/" in name:
+            return None
+        d = posixpath.join(where, name)
+        return [Action("run_shell", {"command": f"mkdir -p {_q(d)}", "cwd": where}, why=why)]
+    m = _DUPLICATE.match(t)
+    if m:
+        where = fs.folder(m.group("where")) if m.group("where") else None
+        if m.group("where") and not where:
+            return None
+        src = fs.one(m.group("f"), where)
+        if not src:
+            return None
+        stem, ext = posixpath.splitext(src)
+        dst = f"{stem} copy{ext}"
+        return [Action("run_shell", {"command": f"cp {_q(src)} {_q(dst)}", "cwd": posixpath.dirname(src)}, why=why)]
+    m = _TO_TRASH.match(t)
+    if m:
+        where = fs.folder(m.group("where")) if m.group("where") else None
+        if m.group("where") and not where:
+            return None
+        src = fs.one(m.group("f"), where)
+        if not src:
+            return None
+        return [Action("run_shell", {"command": f"mv {_q(src)} ~/.Trash/", "cwd": posixpath.dirname(src)}, why=why)]
     m = _MKDIR_MOVE.match(t)
     if m:
         where = fs.folder(m.group("where"))

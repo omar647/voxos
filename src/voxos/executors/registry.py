@@ -460,6 +460,8 @@ class ToolRegistry:
             def exists(p: str, _cwd=cwd) -> bool:
                 return bool(b.path_exists(p, _cwd))
             hint["path_exists"] = exists
+        if tool in ("run_shell", "new_terminal") and args.get("cwd"):
+            hint["cwd"] = self._home_path(str(args["cwd"])) if hasattr(self, "_home_path") else args["cwd"]
         return hint
 
     def _page_submit(self, app: str) -> str | None:

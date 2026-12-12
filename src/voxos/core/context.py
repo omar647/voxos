@@ -134,6 +134,8 @@ class Context:
         self.last_read_title: str | None = None  # its subject / title / file name ("save that as a note")
         self.last_emails: list[dict] = []      # the inbox as listed last ("open the second one" right after)
         self.emails_at: int | None = None      # len(history) when they were listed
+        self.on_tabs = False                   # the latest step was on the browser's tabs (close / switch / back)
+        self.last_closed: str | None = None    # the address of the tab closed last ("which one did you close")
 
     @property
     def last_actions(self) -> list[Action]:
@@ -186,6 +188,10 @@ class Context:
         if not ok:
             return
         a, t = action.args or {}, action.tool
+        if t in ("close_tab", "switch_tab", "browser_nav", "open_url", "web_search"):
+            self.on_tabs = True                 # "close the last tab and switch to the first one": a tab, not a track
+        elif t not in ("wait", "say", "done", "notify"):
+            self.on_tabs = False
         if t in ("open_app", "focus_app", "quit_app"):
             self.push("app", a.get("name"))
             if t == "quit_app" and self.frontmost == a.get("name"):
@@ -216,6 +222,10 @@ class Context:
                 self.push("url", m.group("u"))         # the tab in front now ("close the other tabs" keeps it)
         elif t == "web_search":
             self.push("query", a.get("query"))
+        elif t == "close_tab":
+            m = re.match(r"(?:closed\s+)?(?P<u>\S+\.\S+)", str(output or ""))
+            if m:
+                self.last_closed = m.group("u")
         elif t in ("new_terminal", "start_claude"):
             folder = a.get("cwd") or a.get("path")
             self.push("app", "Terminal")

@@ -132,6 +132,8 @@ def _full_command(cmd: str, text: str) -> str:
     i = text.find(cmd)
     if i < 0:
         return cmd
+    while i > 0 and text[i - 1] in "./~" and (i == 1 or text[i - 2] in " ./~"):
+        i -= 1                           # "./setup.sh": the span started after the "." of the path
     head = re.match(r"^\s*(?:(?:please|can you|could you|now|then|and)\s+)*(?:run|execute|enter|type)\s+"
                     r"(?P<w>[a-z][\w.+-]*)\s+$", text[:i], re.I)
     if head and head.group("w").lower() not in ("the", "a", "an", "my", "this", "that", "command", "in", "it"):
@@ -530,8 +532,20 @@ class RulePlanner:
                 if len(clauses) > 1 and not clause.slots and not looks_like_request(clause.text):
                     continue        # "good morning, open mail and ...": a greeting in the chain, not a step
                 raise
+            skipped_open = False
             for a in acts:
                 prev = actions[-1] if actions else None
+                sig = (a.tool, tuple(sorted((k, str(v)) for k, v in (a.args or {}).items())))
+                if (a.tool == "open_app" and a.args.get("name") == "System Settings" or
+                        a.tool == "click" and a.args.get("app") == "System Settings") and \
+                        any((b.tool, tuple(sorted((k, str(v)) for k, v in (b.args or {}).items()))) == sig
+                            for b in actions) and all(b.tool in ("open_app", "wait", "click", "set_toggle", "set_field")
+                                                      for b in actions[-3:]):
+                    skipped_open = True     # "open display settings and set the brightness to 60": it's open there
+                    continue
+                if a.tool == "wait" and skipped_open:
+                    continue
+                skipped_open = False
                 if a.tool == "web_search" and prev is not None and prev.tool == "open_url" \
                         and not prev.args.get("browser"):
                     url = site_search_url(str(prev.args.get("url", "")), a.args["query"])
@@ -609,8 +623,12 @@ class RulePlanner:
         if app == "Terminal" or (first.tool in ("open_app", "focus_app") and first.args.get("name") == app):
             return actions
         if app in BROWSERS:
-            return [Action(a.tool, {**a.args, "browser": app}, why=a.why, id=a.id)
-                    if a.tool == "open_url" and not a.args.get("browser") else a for a in actions]
+            out = [Action(a.tool, {**a.args, "browser": app}, why=a.why, id=a.id)
+                   if a.tool == "open_url" and not a.args.get("browser") else a for a in actions]
+            if out[0].tool == "web_search":
+                # "in chrome search for X": the router cut "in chrome" off; the search happens in Chrome
+                out = [Action("open_app", {"name": app}, why=f"in {app}")] + out
+            return out
         if not any(a.tool in ("type_text", "press_keys", "click_text", "click", "set_field", "hold_keys")
                    for a in actions):
             return actions
@@ -766,18 +784,31 @@ class RulePlanner:
                 q = ctx.resolve(q, kind="query")
             if not q:
                 raise Escalate("search without a query")
+            in_b = re.search(r"\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|arc|"
+                             r"brave|(?:microsoft\s+)?edge)(?:\s+browser)?$", q.strip(), re.I)
+            in_t = in_b or re.search(r"\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|"
+                                     r"safari|arc|brave|(?:microsoft\s+)?edge)(?:\s+browser)?$", c.text.strip(" .?!"), re.I)
+            b_said = canonical_app(in_t.group("b"), self.installed) if in_t else None
             m = re.search(r"^(?:search|look up|find)\s+(?P<a>[\w.]+(?:\s[\w.]+)?)\s+for\b|"
                           r"\b(?:on|in)\s+(?P<b>[\w.]+(?:\s[\w.]+)?)$", c.text.strip(" .?!"), re.I)
             site = (m.group("a") or m.group("b")).lower() if m else ""
             if site in SITES and m.group("b"):
                 q = re.sub(rf"\s+(?:on|in)\s+{re.escape(site)}$", "", q.strip(), flags=re.I)
+            if site in SITES and b_said in BROWSERS and m.group("a") and in_b:
+                q = q.strip()[:in_b.start()]        # "search google for X in chrome": X, on google, in Chrome
             url = site_search_url(SITES[site], q.strip()) if site in SITES else None
             if url:             # "search youtube for X", "look up X on amazon": that site's search
+                if site in SITES and b_said in BROWSERS and m.group("a"):
+                    return [A("open_url", url=url, browser=b_said)]
                 return [A("open_url", url=url)]
             tail = re.search(r"\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|arc|brave|"
                             r"(?:microsoft\s+)?edge)(?:\s+browser)?$", q.strip(), re.I)
             inb = tail or re.match(r"^\W*(?:in|on|using)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|arc|brave|"
                          r"(?:microsoft\s+)?edge)\b", c.text.strip(), re.I)
+            if not inb and in_t is not None and b_said in BROWSERS:
+                # "search for best pizza near me in safari" with "safari" left out of the query ("... near me in")
+                inb = in_t
+                q = re.sub(r"\s+(?:in|on|using|with)(?:\s+the)?$", "", q.strip(), flags=re.I)
             if inb:
                 # "search for cheap flights in chrome": the search, in that browser (brought forward or opened first)
                 browser = canonical_app(inb.group("b"), self.installed)
@@ -865,6 +896,11 @@ class RulePlanner:
             if clicked:
                 # "click delete": a button with that label, not the Delete key
                 return [A("click_text", target=clicked.group("t").strip())]
+            from voxos.executors.keys import KeyComboError, parse_combo
+            try:
+                parse_combo(normalize_keys(keys))
+            except KeyComboError:
+                raise Escalate("not keys that can be pressed")      # "delete my zsh history" heard as zsh+history
             return [A("press_keys", keys=normalize_keys(keys))]
         if i == "run_command":
             cmd = c.slot("command")

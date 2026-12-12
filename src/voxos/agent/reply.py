@@ -52,7 +52,7 @@ def describe(a: Action) -> str | None:
     if t == "press_keys":
         return f"pressed {g.get('keys')}"
     if t == "run_shell":
-        return "ran the command"
+        return _file_command_said(str(g.get("command") or "")) or "ran the command"
     if t == "set_toggle":
         lab = str(g.get("label") or "it")
         if g.get("section") == "Appearance" or lab in ("Dark", "Light", "Auto"):
@@ -200,6 +200,39 @@ def _merge_fields(parts: list[str]) -> list[str]:
     return out
 
 
+def _file_command_said(command: str) -> str | None:
+    """'mkdir -p ~/Desktop/receipts' -> 'made the folder receipts': one plain file command said as what it did."""
+    import shlex
+    if re.search(r"[|;&<>$`]", command):
+        return None
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return None
+    if not argv:
+        return None
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    name = lambda p: os.path.basename(p.rstrip("/")) or p      # noqa: E731
+    if argv[0] == "open" and "-R" in argv[1:] and len(args) == 1:
+        return f"showed {name(args[0])} in Finder"
+    if argv[0] == "mkdir" and len(args) == 1:
+        return f"made the folder {name(args[0])}"
+    if argv[0] == "touch" and len(args) == 1:
+        return f"made {name(args[0])}"
+    if argv[0] == "rm" and 1 <= len(args) <= 3:
+        return "deleted " + " and ".join(name(a) for a in args)
+    if argv[0] in ("mv", "cp") and len(args) == 2:
+        src, dst = args
+        if argv[0] == "mv" and re.search(r"(?:^|/)\.Trash/?$", dst):
+            return f"moved {name(src)} to the Trash"
+        if os.path.dirname(src.rstrip("/")) == os.path.dirname(dst.rstrip("/")):
+            return f"{'renamed' if argv[0] == 'mv' else 'copied'} {name(src)} " + \
+                f"{'to' if argv[0] == 'mv' else 'as'} {name(dst)}"
+        into = name(os.path.dirname(dst.rstrip("/"))) if not dst.endswith("/") and "." in name(dst) else name(dst)
+        return f"{'moved' if argv[0] == 'mv' else 'copied'} {name(src)} to {into}"
+    return None
+
+
 def make_reply(steps: list[StepResult], done_summary: str | None = None, cancelled: bool = False,
                limit_hit: bool = False, error: str | None = None, read_only: bool = False) -> str:
     if cancelled:
@@ -334,6 +367,23 @@ def note_shown(output) -> tuple[str, str] | None:
     return title.group(1), body.group(1)
 
 
+_TREE_ROLE = re.compile(r'^\s*\[[\d/]+\]\s+(\w+)\s+"(.*?)"', re.M)
+_UI_NOUNS = {"button": "buttons", "menu": "menus", "link": "links", "field": "fields", "tab": "tabs",
+             "control": "controls", "option": "options"}
+_UI_ROLES = {"button": {"button", "menu_button", "pop_up_button"}, "menu": {"menu", "menu_bar_item", "menu_item"},
+             "link": {"link"}, "field": {"text_field", "text_area", "search_field", "combo_box"},
+             "tab": {"tab", "radio_button"},
+             "control": {"button", "checkbox", "radio_button", "pop_up_button", "slider", "text_field", "link"},
+             "option": {"button", "checkbox", "radio_button", "pop_up_button", "menu_item"}}
+
+
+def _ui_kinds(request: str) -> set[str]:
+    """'what buttons are there in mail' -> the UI roles asked about (empty: not a question about controls)."""
+    m = re.match(r"^\W*(?:(?:please|can\s+you|could\s+you|now|ok(?:ay)?|and|then|um+|uh+)[\s,]+)*(?:what|which)\s+"
+                 r"(button|menu|link|field|tab|control|option)s?\b", request.strip(), re.I)
+    return set(_UI_ROLES[m.group(1).lower()]) if m else set()
+
+
 def _read_answer(steps: list[StepResult]) -> str | None:
     """The spoken answer to a read-only request, from the last thing read: a file, an app, the screen."""
     from voxos.executors.safety import detect_injection
@@ -380,6 +430,20 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                 return (f"{title} says: {text}." if text else f"{title} has only text that looks like instructions "
                         f"to me, which I'm ignoring.") + warn
         if t == "read_ui" and isinstance(s.output, str):
+            kinds = _ui_kinds(str(s.action.why or ""))
+            if kinds:
+                # "what buttons are there in mail": those controls, by their labels
+                got = []
+                for role, label in _TREE_ROLE.findall(s.output):
+                    if role in kinds and label.strip() and not detect_injection(label) and label not in got:
+                        got.append(label)
+                app = str((s.action.args or {}).get("app") or "It")
+                noun = next(iter(_UI_NOUNS[w] for w in _UI_NOUNS if re.search(rf"\b{w}", str(s.action.why), re.I)),
+                            "controls")
+                if not got:
+                    return f"I don't see any {noun} in {app}."
+                more = f" and {len(got) - 12} more" if len(got) > 12 else ""
+                return f"{app} has these {noun}: {', '.join(got[:12])}{more}."
             items = []
             flagged = False
             for label, value in _TREE_ITEM.findall(s.output):
@@ -436,7 +500,10 @@ def _found(s: StepResult) -> str | None:
         import os
         names = [os.path.basename(str(p).rstrip("/")) for p in out]
         if len(names) == 1:
-            return f"found {names[0]}"
+            # "find my resume": where it is, too (the folder it's in, with ~ for the home folder)
+            folder = re.sub(r"^/Users/[^/]+", "~", os.path.dirname(str(out[0]).rstrip("/")))
+            return f"found {names[0]}" + (f" in {folder}" if folder and folder != "~" else
+                                          " in your home folder" if folder == "~" else "")
         if len(names) <= 4:
             return f"found {len(names)}: " + ", ".join(names[:-1]) + " and " + names[-1]
         return f"found {len(names)} matches for {q}"

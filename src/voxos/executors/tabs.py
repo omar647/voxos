@@ -47,9 +47,11 @@ def tab_position(query: str | None) -> str | None:
         return "middle"
     if key in ("other", "another"):
         return "other"
-    if key in ("next", "following"):
+    if key in ("next", "following", "after this", "after that", "to right", "to right of this", "on right of this",
+               "right of this", "after current"):
         return "next"
-    if key in ("previous", "prior"):
+    if key in ("previous", "prior", "before this", "before that", "to left", "to left of this", "on left of this",
+               "left of this", "before current"):
         return "previous"
     if key in ("this", "that", "current", "same", "open", "active", "this current", "that same"):
         return "current"

@@ -53,6 +53,55 @@ _MENU = re.compile(_LEAD + r"(?:in\s+(?P<app1>[\w.]+(?:\s+[\w.]+)?)\s*,?\s+)?(?:
                    r"(?P<menu>[\w ]+?)\s+menu(?:\s+(?:in|of)\s+(?P<app2>[\w.]+(?:\s+[\w.]+)?))?(?:\s+please)?[.!]*$", re.I)
 
 
+_SPOTLIGHT = re.compile(_LEAD + r"(?:open|bring\s+up|pull\s+up|show|launch|start|use)\s+(?:the\s+)?spotlight(?:\s+search)?"
+                        r"(?:\s*,?\s+(?:and\s+)?(?:then\s+)?(?:search\s+(?:for\s+)?|look\s+(?:for|up)\s+|type\s+(?:in\s+)?|find\s+)"
+                        r"(?P<x>.+?))?[.!]*$", re.I)
+_DOCK = re.compile(_LEAD + r"(?:click|tap|press|hit|open|launch|select)\s+(?:on\s+)?(?:the\s+)?(?P<app>[\w.]+(?:\s+[\w.]+)??)"
+                   r"(?:\s+(?:icon|app))?\s+(?:in|on|from)\s+(?:the\s+|my\s+)?dock[.!]*$", re.I)
+_UI_ASK = re.compile(_LEAD + r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?|"
+                     r"items?)\s+(?:are|is|do\s+(?:i|you)\s+(?:have|see)|(?:does|do)\s+(?:this|the|that)\s+(?:form|page|window|"
+                     r"dialog|app|site)\s+have)\s*(?:there|showing|available|"
+                     r"visible|on\s+(?:the\s+)?screen|open)?\s*(?:(?:in|on)\s+(?:the\s+)?(?P<app>[\w.]+(?:\s+[\w.]+)??)"
+                     r"(?:\s+(?:app|window))?)?(?:\s+(?:right\s+)?now)?\s*\??$", re.I)
+
+
+# Finder's View menu: "view as list", "switch to column view", "sort the files by date modified", "new finder window"
+_IN_FINDER = r"(?:\s*(?:in|on)\s+(?:the\s+)?finder(?:\s+window)?)"
+_FVIEW = re.compile(_LEAD + r"(?:in\s+(?:the\s+)?finder\s*,?\s*)?(?:(?:view|show|see|display|switch|change|go|put|set)\s+"
+                    r"(?:it\s+|them\s+|the\s+files\s+|everything\s+|this\s+(?:folder\s+)?)?(?:to\s+|as\s+(?:an?\s+)?|in\s+|by\s+)?"
+                    r"(?:the\s+)?)?(?P<v>icons?|list|columns?|gallery)(?:\s+view)?" + _IN_FINDER + r"?[.!]*$", re.I)
+_FSORT = re.compile(_LEAD + r"(?:in\s+(?:the\s+)?finder\s*,?\s*)?(?:sort|order|arrange)\s+(?:the\s+|my\s+)?(?:files\s+|folder\s+|"
+                    r"everything\s+|them\s+|it\s+|this\s+(?:folder\s+)?)?by\s+(?:the\s+)?(?P<k>name|kind|type|date\s+last\s+opened|"
+                    r"last\s+opened|date\s+added|date\s+modified|last\s+modified|modified|date|size|tags?)" + _IN_FINDER +
+                    r"?[.!]*$", re.I)
+_FNEW = re.compile(_LEAD + r"(?:open\s+)?(?:a\s+)?new\s+finder\s+window[.!]*$", re.I)
+_VIEW_KEY = {"icon": "cmd+1", "list": "cmd+2", "column": "cmd+3", "gallery": "cmd+4"}
+_SORT_KEY = {"name": "1", "kind": "2", "type": "2", "date last opened": "3", "last opened": "3", "date added": "4",
+             "date modified": "5", "last modified": "5", "modified": "5", "date": "5", "size": "6", "tag": "7"}
+
+
+def _finder_steps(t: str, front: Callable[[], str | None] | None, why: str) -> list[Action] | None:
+    said = bool(re.search(r"\bfinder\b", t, re.I))
+    if _FNEW.match(t):
+        return [Action("open_app", {"name": "Finder"}, why=why), Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                Action("press_keys", {"keys": "cmd+n"}, why=why)]
+    m = _FVIEW.match(t)
+    k = None
+    if m:
+        k = _VIEW_KEY[m.group("v").lower().rstrip("s")]
+    else:
+        m = _FSORT.match(t)
+        if m:
+            k = "ctrl+option+cmd+" + _SORT_KEY[re.sub(r"\s+", " ", m.group("k").lower()).rstrip("s")]
+    if k is None:
+        return None
+    if not said and (front() if front else None) != "Finder":
+        return None                     # "sort by date" in Mail or a spreadsheet is that app's own
+    steps = [] if not said else [Action("open_app", {"name": "Finder"}, why=why),
+                                 Action("wait", {"seconds": 0.5}, why="let it come forward")]
+    return steps + [Action("press_keys", {"keys": k}, why=why)]
+
+
 def menu_steps(text: str, app_of: Callable[[str], str | None]) -> list[Action] | None:
     """'in terminal choose new window from the shell menu', 'pick close window from the shell menu in terminal': that
     menu item clicked by its label (click_text looks in the app's menus too), in the app named (brought forward)."""
@@ -90,6 +139,33 @@ def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iter
     m = _FULL.match(t)
     if m:
         return in_app(m.group("app") or m.group("app2"), "ctrl+cmd+f", "open_app")
+    fv = _finder_steps(t, front, why)
+    if fv is not None:
+        return fv
+    m = _SPOTLIGHT.match(t)
+    if m:
+        # "open spotlight and search for budget": Spotlight (Cmd+Space), and the words typed in it
+        steps = [Action("press_keys", {"keys": "cmd+space"}, why=why)]
+        if m.group("x"):
+            steps += [Action("wait", {"seconds": 0.5}, why="let Spotlight open"),
+                      Action("type_text", {"text": m.group("x").strip(" \"'")}, why=why)]
+        return steps
+    m = _DOCK.match(t)
+    if m and app_of(m.group("app")):
+        # "click calendar in the dock": clicking an app's icon in the Dock opens it (or brings it forward)
+        return [Action("open_app", {"name": app_of(m.group("app"))}, why=why)]
+    m = _UI_ASK.match(t)
+    if m:
+        # "what buttons are there in mail": that app's controls, read out (it is opened / brought forward first)
+        name = m.group("app")
+        app = app_of(name) if name and not re.fullmatch(r"screen|(?:the\s+)?page|here", name, re.I) else None
+        if name and not app and not re.fullmatch(r"screen|(?:the\s+)?page|here", name, re.I):
+            return None
+        app = app or (front() if front else None)
+        if not app:
+            return [Action("look", {"question": t}, why=why)]
+        return [Action("open_app", {"name": app}, why=why), Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                Action("read_ui", {"app": app}, why=why)]
     menu = menu_steps(t, app_of)
     if menu is not None:
         return menu

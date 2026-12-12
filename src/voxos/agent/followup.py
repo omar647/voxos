@@ -230,6 +230,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if label.lower() in ("dark", "light"):
             return f"switch to {'dark' if (label.lower() == 'dark') == on else 'light'} mode"
         return f"turn {'on' if on else 'off'} {label}"
+    fu = _file_followups(t, ctx, last)
+    if fu:
+        return fu
     fu = _more_followups(t, ctx, last, note)
     if fu:
         return fu
@@ -390,6 +393,65 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         url = ctx.last("url") if hasattr(ctx, "last") else None
         if url:
             return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in {m.group('b')}"
+    return None
+
+
+_DIR_REF = r"(?:it|that|this|the|that\s+new|the\s+new)(?:\s+folder)?(?:\s+(?:you|i)\s+just\s+(?:made|created))?"
+_DIR_RENAME = re.compile(rf"^(?:actually\s+)?(?:rename|call)\s+{_DIR_REF}\s+(?:to\s+|as\s+)?(?P<new>[\w.' -]+?)(?:\s+instead)?$", re.I)
+_DIR_DELETE = re.compile(rf"^(?:actually\s+)?(?:delete|remove|trash|get\s+rid\s+of)\s+{_DIR_REF}$", re.I)
+_WHATS_IN = re.compile(r"^(?:what(?:'s|\s+is|s)|what\s+files\s+are|list\s+what'?s|show\s+me\s+what'?s)\s+(?:in|inside)\s+"
+                       r"(?:it|there|that(?:\s+folder)?|this\s+folder|the\s+folder)$", re.I)
+_SHOW_IT = re.compile(r"^(?:show|reveal|find)\s+(?:me\s+)?(?:it|that(?:\s+file)?|the\s+file)\s+in\s+(?:the\s+)?finder$", re.I)
+_FILE_NAME_TO = re.compile(r"^(?:text|send|message|tell|txt)\s+(?P<to>[\w' -]+?)\s+(?:its\s+name|the\s+(?:file\s+)?name(?:\s+of\s+"
+                           r"(?:it|that|the\s+file))?|the\s+file'?s\s+name|what\s+it'?s\s+called)$", re.I)
+_WHERE_PUT = re.compile(r"^where\s+(?:did\s+(?:you|it)\s+(?:put|move|go|end\s+up)|is\s+it\s+now|'?s\s+it\s+now)(?:\s+it)?(?:\s+(?:to|now))?\??$",
+                        re.I)
+
+
+def _made_dir(acts) -> str | None:
+    """The folder the last request made (mkdir), or None."""
+    for a in reversed(acts or []):
+        if a.tool == "run_shell":
+            m = re.fullmatch(r"mkdir\s+(?:-p\s+)?(?P<p>'[^']+'|/\S+)", str((a.args or {}).get("command") or "").strip())
+            if m:
+                return m.group("p").strip("'")
+            return None
+    return None
+
+
+def _file_followups(t: str, ctx, last) -> str | None:
+    """Folders and files the last request made, moved or found (worker 31): "rename that folder to bills", "delete the
+    folder you just made", "what's in it", "show it in finder", "text sam the name of it", "where did you put it"."""
+    acts = list(_acts(ctx) or [])
+    m = _BACK_ON.match(t)
+    pane = str((last.args or {}).get("path") or "") if last is not None and last.tool == "click" and \
+        str((last.args or {}).get("app") or "") == "System Settings" else ""
+    if m and pane.lower() in ("wi-fi", "bluetooth"):
+        # "open the bluetooth settings" / "turn it off": the switch on that pane
+        return f"turn {(m.group('s') or m.group('s2')).lower()} {pane}"
+    m = _SAME_BROWSER.match(t)
+    if m and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
+        # "in chrome search for X" / "do the same in safari": the same search, there
+        return f"search for {last.args['query']} in {m.group('b') or m.group('b2')}"
+    made = _made_dir(acts)
+    m = _DIR_RENAME.match(t)
+    if m and made:
+        return f"rename {made} to {m.group('new').strip()}"
+    if _DIR_DELETE.match(t) and made:
+        return f"delete the folder {made}"
+    opened = str((last.args or {}).get("path") or "").rstrip("/") if last is not None and last.tool == "open_file" else ""
+    opened_dir = opened if opened.startswith("/") and "." not in os.path.basename(opened) else None
+    if _WHATS_IN.match(t) and (made or opened_dir):
+        return f"what files are in {made or opened_dir}"   # "open my taxes folder" / "what's in it"
+    f = ctx.last("file") if hasattr(ctx, "last") else None
+    if f and last is not None and last.tool in ("find_files", "run_shell", "open_file", "screenshot"):
+        if _SHOW_IT.match(t):
+            return f"show {f} in finder"
+        m = _FILE_NAME_TO.match(t)
+        if m:
+            return f"text {m.group('to').strip()} {os.path.basename(str(f).rstrip('/'))}"
+        if _WHERE_PUT.match(t) and last.tool == "run_shell":
+            return f"find {os.path.basename(str(f).rstrip('/'))}"
     return None
 
 

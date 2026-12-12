@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shlex
+from shlex import quote as _SHQ
 import threading
 import time
 from typing import Any, Callable
@@ -786,6 +787,12 @@ def _pick_many(m: re.Match, items: list[str]) -> list[str]:
     return [items[x] for x in sorted({i, j})]
 
 
+# a message that is an indirect question about something read: "when my next meeting is", "what the error says",
+# "where the party is", "how much it costs" (subject before the verb, so not a question to them: D3)
+_EMBEDDED_Q = re.compile(r"^(?:when|what(?:\s+time)?|where|who|how\s+(?:much|many|long|far)|which\s+\w+)\s+(?:my|the|our|his|her|"
+                         r"their|it|its|this|that)\b.*?\b(?:is|are|was|were|says?|said|starts?|ends?|costs?|will\s+be)[.!]*$",
+                         re.I)
+
 class Agent:
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
@@ -1280,6 +1287,10 @@ class Agent:
             if fixed != text:
                 text = fixed
                 found = split_message(join_spelled(text), self._contacts(), self._chats(text))
+        if found is not None and found[0] and _EMBEDDED_Q.match(str(found[1][1] or "").strip()):
+            # "check my calendar and text sam when my next meeting is": the message is what the first part finds,
+            # not those words; the planner reads it and writes the message (never sent as said)
+            found = None
         if found is not None:
             found = self._recipient_fixed(found)
             after = trailing_request(text, self._installed())
@@ -1849,6 +1860,12 @@ class Agent:
         if self._FOLDER_OF.match(t):
             f = next((e.value for e in sorted(getattr(ctx, "entities", []) or [], key=lambda e: -e.turn)
                       if e.kind == "file"), None)
+            if f and str(f).startswith("/") and re.search(r"\bfinder$", t, re.I):
+                # "show it in finder": its folder in Finder with it selected (open -R)
+                st = run(Action("run_shell", {"command": "open -R " + _SHQ(str(f)),
+                                              "cwd": os.path.dirname(str(f).rstrip("/"))}, why=t))
+                plan = Plan([s.action for s in steps], "rules", text, notes="the file shown in Finder")
+                return self._finish(tr, None, [plan], steps, make_reply(steps), st.ok, t0, timings)
             if f and str(f).startswith("/"):
                 # "open the folder it's in" after a file was made or opened: that folder, in Finder
                 st = run(Action("open_file", {"path": os.path.dirname(str(f).rstrip("/"))}, why=t))
@@ -1961,6 +1978,12 @@ class Agent:
                      r"(?:send|sent|text|texted|say|said|tell|told|write|wrote|message|messaged)(?:\s+(?:him|her|them|"
                      r"to\s+(?:him|her|them)|[a-z]+))?(?:\s+(?:again|just\s+now))?$|^what\s+(?:was|did)\s+(?:my|the)\s+"
                      r"last\s+(?:text|message)(?:\s+say)?$", t, re.I)
+        closed = getattr(self.context, "last_closed", None)
+        if closed and re.match(r"^(?:(?:so|and|ok(?:ay)?|wait|sorry|um+|uh+)[\s,]+)*(?:which|what)\s+(?:one|tab|page|site)?\s*"
+                               r"(?:did|was\s+it\s+(?:that\s+)?)\s*you\s+(?:just\s+)?close(?:\s+just\s+now)?$", t, re.I):
+            # "close the second tab" / "which one did you close": the page it was showing
+            host = re.sub(r"^https?://(?:www\.)?", "", closed).rstrip("/")
+            return f"I closed the {host} tab."
         last = getattr(self.context, "last_message", None)
         if m and last and last[1]:
             to = re.sub(r"\s*\(.*\)$", "", str(last[0] or "")).strip()
@@ -3968,7 +3991,11 @@ class Agent:
         try:
             front = b.frontmost_app() if b is not None else None
             if front not in self._BROWSERS:
-                return {}
+                # the browser behind (the page a form was just filled on), when exactly one is running
+                running = [a for a in (b.running_apps() if hasattr(b, "running_apps") else []) if a in self._BROWSERS]
+                if len(running) != 1:
+                    return {}
+                front = running[0]
             nodes = list(b.ui_tree(front, 30).walk())
         except Exception:
             return {}

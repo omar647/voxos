@@ -59,7 +59,7 @@ SIM_DATE = "Thu Jan 15 09:30:00 PST 2026"
 DEFAULT_INSTALLED = ["Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
                      "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude"]
 DEFAULT_DIRS = ["/", "/Users", SIM_HOME, f"{SIM_HOME}/Desktop", f"{SIM_HOME}/Documents", f"{SIM_HOME}/Downloads",
-                f"{SIM_HOME}/Music", f"{SIM_HOME}/Pictures", "/tmp", "/Applications", "/usr", "/usr/bin", "/bin"]
+                f"{SIM_HOME}/Music", f"{SIM_HOME}/Pictures", f"{SIM_HOME}/.Trash", "/tmp", "/Applications", "/usr", "/usr/bin", "/bin"]
 PROJECT_ROOTS = ["", "Desktop", "Documents", "Projects", "projects", "code", "Code", "src", "dev", "Developer",
                  "repos", "git", "work"]
 
@@ -208,6 +208,7 @@ class SimBackend:
         self.settings = {"pane": "General", "wifi": True, "bluetooth": True, "appearance": "Light",
                          "brightness": 75}
         self.finder_dir = SIM_HOME
+        self.finder_selected: str | None = None
         self.opened_files: list[str] = []
         self.executables: set[str] = set()       # files a real Mac would run when opened (chmod +x)
         self.vscode = {"folder": self.cwd, "file": None, "buffer": "", "saved": []}
@@ -1252,7 +1253,7 @@ class SimBackend:
 
     def _finder_open(self, path: str) -> None:
         if self._is_dir(path):
-            self.finder_dir = path
+            self.finder_dir, self.finder_selected = path, None
         else:
             self.opened_files.append(path)
 
@@ -1578,7 +1579,9 @@ class SimBackend:
             "clicks": self.clicks,
             "screen": [b["text"] for b in self.screen_boxes() if b["text"]],
             "opened": list(self.opened_files),
-            "settings": {k: self.settings[k] for k in ("wifi", "bluetooth", "appearance", "brightness")},
+            "settings": {k: self.settings[k] for k in ("wifi", "bluetooth", "appearance", "brightness", "pane")},
+            "dirs": sorted(self.dirs),
+            "finder": {"dir": self.finder_dir, "selected": self.finder_selected},
             "dialogs": {"open": [d["title"] for d in self.dialogs.values()], "answered": self.dialogs_answered},
             "forms": {"submitted": self.form_submissions,
                       "values": {k[5:]: v for k, v in self.page_forms.items() if k.startswith("page:")}},
@@ -2203,6 +2206,14 @@ class SimBackend:
     def _sh_open(self, args, stdin, ctx):
         if len(args) >= 2 and args[0] == "-a":
             self.open_app(args[1])
+            return 0, "", ""
+        if len(args) >= 2 and args[0] == "-R":
+            # reveal in Finder: its folder shown there, with it selected
+            p = self._abs(args[1], ctx.cwd)
+            if not self._exists(p):
+                return 1, "", f"The file {p} does not exist.\n"
+            self._set_front("Finder")
+            self.finder_dir, self.finder_selected = posixpath.dirname(p), p
             return 0, "", ""
         for a in args:
             if re.match(r"^[a-zA-Z][\w+.-]*://", a) or a.startswith("mailto:"):
