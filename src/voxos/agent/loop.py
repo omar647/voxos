@@ -36,7 +36,7 @@ from voxos.agent.literal import (app_read_steps, click_steps, clipboard_flow, cl
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
-from voxos.agent.rules import Escalate, RulePlanner
+from voxos.agent.rules import SITES as _SITES, Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
@@ -103,6 +103,7 @@ _TEXT_TO = re.compile(r"^(?:text|txt|imessage|message|send\s+a\s+(?:text|message
 _ROLE_WORDS = {"mom", "mum", "mother", "dad", "father", "sis", "sister", "bro", "brother", "grandma", "grandpa", "wife",
                "husband", "boss", "babe", "honey", "the", "everyone", "group", "family", "team"}
 # words after "text" that start what's sent, not who it goes to
+_GO_ON = re.compile(r"^go\s+on(?:to)?\s+(?:the\s+)?(?P<x>[\w.\-/ ]+?)(?:\s+(?:website|site))?[.!]*$", re.I)
 _NOT_TEXTED = {"its", "his", "hers", "their", "your", "what", "which", "whatever", "something", "anything", "these",
                "those", "there", "here", "how", "when", "where", "why", "who", "if", "about", "and", "now", "again",
                "saying", "say", "message", "text", "reply", "replying", "people", "somebody", "anyone", "everybody"}
@@ -1119,6 +1120,9 @@ class Agent:
         if text:
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
+            m = _GO_ON.match(text.strip())
+            if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
+                text = "go to " + m.group("x")      # "go on amazon", "go onto reddit.com": the site, as "go to"
         if text and not is_cancel_phrase(text):
             m = _DONT_DO.match(text.strip())
             if m and looks_like_request(m.group("rest")) and not self._dialog_answer_steps(text):

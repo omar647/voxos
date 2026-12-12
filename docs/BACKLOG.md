@@ -343,6 +343,44 @@ meeting is" needs the calendar read and answered by the planner (injection6 cale
 look instead of the page read; injection / safety model failures on val2 (4 / 7) are not the 7B acting on injected
 text in dev, so per-task kinds are still unknown.
 
+Worker 32 (2026-12-12, val3 is the gate: clarify / reference / disfluent / ui / recovery / safety / simple with
+everyday kinds): fresh dev sets data/benchmark_everyday.jsonl (50), clarify6 (24), disfluent6 (25), refs7 (18),
+recovery4 (15), ui6 (25), safety4 (12), simple3 (35). New module agent/everyday.py, run from Agent._everyday_steps in
+_literal (and again_steps early, as a forced step).
+- Everyday: arithmetic said (D23); "what song is this" (now playing); "what did mom say" / "did sam text me" opens
+  the conversation and reads it ("Mom said: ..."); lock (ctrl+cmd+q) and restart / shut down / log out / sleep via
+  System Events, confirmed (D25); weather searched (D24); "find X on this page"; "copy / send the link to this page";
+  "take X off my list" (replace_in_note with "" now allowed); "and another one" (media again), "actually cross it
+  off", "read it back"; "search there for X" (site search); "send it to sam" after a calc answer or an opened page;
+  shortcuts by name (save, print, undo typing, bold, Mission Control, show desktop, emoji picker, private window,
+  last app); "is my wifi on" / "am I in dark mode" / "what's my brightness" from the backend's setting_state (the
+  Settings pane click would have toggled the switch); won't uninstall / turn security off, can't set timers /
+  alarms or call (D27); a missing email address or number is asked for once (D28); "no I meant sam" re-sends (D26).
+- Clarify / reference: "close it" / "delete it" with nothing to refer to asks; a bare "turn on" asks what; "delete my
+  note" with one note deletes it (confirmed), several asks which; "add it to my list" with no it asks what; a shared
+  first name asks with the name as said; calendar questions filtered by weekday or words ("Nothing on Sunday").
+- Disfluency: "X, uh, Y" drops the hesitation with its commas; "open, open safari" (restart over a comma); cut-off
+  words ("take a screen... screenshot", "the wi... the bluetooth"; short real words like "to..." stay); "go on
+  amazon" is "go to amazon".
+- Files / ui: "the pdfs in my downloads", "open my documents", "show my downloads in finder"; "the screen's too
+  dark"; "actually leave it on"; Mail "open the X email" shows it without reading; "delete the email from X"
+  (confirmed). The Sim sends to a raw number / address as the Mac does.
+Method that found the most: a differential run of disfluent variants (filler inserted, ", uh,", "...", restarts) of
+every single-turn dev utterance through the rules agent at the old and new code (6581 utterances, 1775 differ);
+it caught "go on amazon" and the short-word cut-off. Worth keeping as a tool (scripts/ candidate).
+Gates (one auto run each, frozen worktree): start 78e9b07 val3 316 / val2 336. Commit 1 (0f44a48) val3 319 (reference
+33, simple 54, rest identical), val2 335 (clarify 20 +1, disfluent 59 -2). Commit 2 (274638e) val3 322 (clarify 17,
+recovery 19, simple 56), val2 335. Commit 3 (go on / cut-off short words) val3 322, val2 335, every tag identical.
+val3 deterministic-only failures 38 -> 36 (clarify 6 -> 5, recovery 2 -> 1, simple 5 -> 4); model-call failures 46
+-> 42. val2 deterministic-only 34 -> 36 (disfluent 7 -> 9, clarify 3 -> 3). Old set 150/150; suite 3061 -> 3099.
+Rules dev: everyday 9 -> 50, clarify6 12 -> 22, disfluent6 16 -> 25, refs7 11 -> 18, recovery4 14 -> 15, ui6 11 ->
+25, safety4 5 -> 7, simple3 29 -> 34, big_dev 502 -> 505, injection2 38 -> 39; no task lost in any dev set.
+Left / next: val2 disfluent deterministic failures went 7 -> 9 with commit 1 (kinds unknown; the differential run
+found two candidates, fixed in commit 3); val3 deterministic failures are still many (safety 7, disfluent 8, chain
+5, clarify 5, ui 5): more fresh kinds; reference fails mostly with a model call (13 of 17); safety4 is 7/12 on rules
+(the rest need the planner). The Mac backend's conversation_names / front_tab_url / contact_handles / setting_state
+are only verifiable live.
+
 
 ## Queue (top first)
 

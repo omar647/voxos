@@ -273,9 +273,13 @@ def _cut_off(m: re.Match) -> str:
         return before + nxt
     if before and before.strip().lower() == nxt.lower():
         return nxt                                  # "the wi... the bluetooth" -> "the bluetooth"
-    if len(frag) <= 2 and not frag.isdigit():
-        return before + nxt
+    if len(frag) <= 2 and not frag.isdigit() and frag.lower() not in _SHORT_WORDS:
+        return before + nxt                         # "the b... bluetooth"; "set the volume to... 40" keeps "to"
     return m.group(0)
+
+
+_SHORT_WORDS = {"a", "i", "to", "in", "on", "at", "of", "it", "is", "my", "me", "up", "so", "no", "go", "do", "be",
+                "we", "us", "an", "or", "if", "by", "as", "he", "am", "oh", "ok", "tv", "pm", "hi"}
 
 
 _DIGITS_SAID = re.compile(r"(?:(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|\d+)(?:\s+|$))+", re.I)

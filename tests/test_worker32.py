@@ -404,3 +404,24 @@ def test_text_to_a_contact_or_role_does_not_ask():
 def test_text_whose_first_word_is_not_a_person_is_not_asked_about(said):
     _, snap, _ = run(said)
     assert not any("isn't in your contacts" in q for q in snap["asked"])
+
+
+@pytest.mark.parametrize("said,want", [
+    ("set the volume to... 40", "set the volume to... 40"), ("go to... youtube.com", "go to... youtube.com"),
+    ("the b... bluetooth", "the bluetooth"), ("take a screen... screenshot", "take a screenshot"),
+])
+def test_cut_off_keeps_short_words(said, want):
+    from voxos.nlu.normalize import hesitations_off
+    assert hesitations_off(said) == want
+
+
+@pytest.mark.parametrize("said,url", [("go on amazon", "amazon.com"), ("go, go on amazon", "amazon.com"),
+                                      ("go onto reddit.com", "reddit.com")])
+def test_go_on_a_site_opens_it(said, url):
+    steps, _, _ = run(said)
+    assert steps[0][0] == "open_url" and url in steps[0][1]["url"]
+
+
+def test_go_on_alone_is_not_a_site():
+    steps, _, _ = run("go on with the email")
+    assert not steps or steps[0][0] != "open_url"
