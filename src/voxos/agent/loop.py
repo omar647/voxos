@@ -1145,6 +1145,11 @@ class Agent:
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
         if text and forced is None:
+            from voxos.agent.everyday import again_steps
+            # "next song" / "and another one", "add bread to my list" / "actually cross it off": the request just
+            # done, again or taken back (before corrections and follow-ups read the words another way)
+            forced = again_steps(text, list(getattr(self.context, "turn_actions", None) or []))
+        if text and forced is None:
             across = self._same_other_way(tr, text, t0, timings, token)
             if across is not None:
                 # "text him the same thing" after an email, "email it to her too" after a text
@@ -2147,6 +2152,17 @@ class Agent:
         one': a correction of the last request, said on its own. It is that request with the fix in place, as
         apply_correction reads it within one sentence. Anything that is a request of its own stays as said."""
         hist = list(getattr(self.context, "history", []) or [])
+        who = re.match(r"^(?:(?:no|nope|sorry|oops|wait|actually)[\s,]+)+(?:i\s+meant\s+|i\s+mean\s+|(?:it\s+was\s+)?(?:for|to)\s+)?"
+                       r"(?P<n>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)(?:[\s,]+not\s+[a-z][\w'-]*)?[\s.!]*$", text.strip(), re.I)
+        sent = [a for a in (getattr(self.context, "turn_actions", None) or []) if a.tool == "send_message"]
+        if who and len(sent) == 1:
+            name = who.group("n").strip()
+            first = name.lower().split()[0]
+            hits = [c for c in self._contacts() if c.lower() == name.lower() or c.lower().split()[0] == first]
+            was = str(sent[0].args.get("to") or "").lower()
+            if hits and first not in was.split() and not any(h.lower() == was for h in hits):
+                # "text alex see you soon" / "no I meant sam": the same words to Sam (the text to Alex already went)
+                return f"send the same to {name}"
         from voxos.agent.undo import fixed_line, word_fix
         fix = word_fix(text)
         if fix and hist:
@@ -3369,6 +3385,74 @@ class Agent:
             return None
         return parts
 
+    def _everyday_steps(self, text: str, bk, tabs: list[dict]) -> list | None:
+        """Everyday requests with one literal answer (agent/everyday.py)."""
+        from voxos.agent import everyday as ev
+        got = ev.calc_steps(text) or ev.lock_steps(text) or ev.power_steps(text) or ev.weather_steps(text) or \
+            ev.wont_steps(text, self._installed())
+        if got is not None:
+            return got
+        if ev._VOLUME_Q.match(text.strip()) and bk is not None and hasattr(bk, "get_volume"):
+            try:
+                level = int(bk.get_volume())
+            except Exception:
+                level = None
+            got = ev.volume_question_steps(text, level, getattr(bk, "muted", None))
+            if got is not None:
+                return got
+        front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
+                                           else None)
+        got = ev.shortcut_steps(text, front)
+        if got is not None:
+            return got
+        if ev.is_now_playing_question(text):
+            try:
+                running = list(bk.running_apps() or []) if bk is not None else []
+            except Exception:
+                running = []
+            return ev.now_playing_steps(text, running, self._installed())
+        last = list(getattr(self.context, "turn_actions", None) or [])
+        got = ev.search_there_steps(text, last)
+        if got is not None:
+            return got
+        if ev._SEND_IT_TO.match(text.strip()):
+            url = None
+            if last and last[-1].tool in ("open_url", "web_search", "switch_tab", "browser_nav") and \
+                    hasattr(bk, "front_tab_url"):
+                try:
+                    url = bk.front_tab_url()
+                except Exception:
+                    url = None
+            hist = getattr(self.context, "history", None) or []
+            got = ev.send_it_steps(text, last, hist[-1].reply if hist else None, url,
+                                   hist[-1].utterance if hist else None)
+            if got is not None:
+                return got
+        got = ev.off_list_steps(text, getattr(bk, "note_titles", None))
+        if got is not None:
+            return got
+        names = getattr(bk, "conversation_names", None)
+        got = ev.messages_from_steps(text, names, self.context.last("person")) \
+            if names is not None and "Messages" in self._installed() else None
+        if got is not None:
+            return got
+        front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
+                                           else None)
+        if front in _BROWSERS:
+            got = ev.find_on_page_steps(text, front)
+            if got is not None:
+                return got
+            url = None
+            if ev.is_page_link_request(text) and hasattr(bk, "front_tab_url"):
+                try:
+                    url = bk.front_tab_url()
+                except Exception:
+                    url = None
+            got = ev.page_link_steps(text, url)
+            if got is not None:
+                return got
+        return None
+
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
@@ -3460,6 +3544,17 @@ class Agent:
             added = note_add_steps(text, self.context.last_note)
         except Escalate:
             added = None
+        if added is not None and len(added) == 1 and re.fullmatch(r"(?i)(?:it|that|this|them|those|these)",
+                                                                    str(added[0].args.get("text") or "").strip()):
+            # "add it to my shopping list" with nothing said before that "it" can be: what, asked (never "it")
+            if self.ask is None:
+                return None
+            title = str(added[0].args.get("title") or "the note")
+            answer = self._asked(f"What should I add to {title}?", "the request says 'it' and nothing came before")
+            if not answer or _declines(answer) or is_cancel_phrase(answer):
+                return [Action("done", {"summary": f"Okay, I didn't add anything to {title}."}, why=text.strip())]
+            return [Action("add_to_note", {"title": added[0].args.get("title"), "text": answer.strip().rstrip(".")},
+                           why=text.strip())]
         if added is not None:
             return added
         fact = system_fact_steps(text) or clipboard_steps(text)
@@ -3470,6 +3565,9 @@ class Agent:
             tabs = list(bk.list_tabs() or []) if bk is not None and hasattr(bk, "list_tabs") else []
         except Exception:
             tabs = []
+        every = self._everyday_steps(text, bk, tabs)
+        if every is not None:
+            return every                # "what's 15% of 80", "what song is this", "did mom text me", "lock my screen"
         listed = tab_list_steps(text, tabs)
         if listed is not None:
             return listed               # "what tabs do i have open": their titles
@@ -3487,6 +3585,9 @@ class Agent:
             if page is None:
                 from voxos.agent.literal import sender_mail_steps
                 page = sender_mail_steps(text, msgs)   # "what did bob email me about": that email, read
+            if page is None:
+                from voxos.agent.literal import mail_delete_steps
+                page = mail_delete_steps(text, msgs)   # "delete the last email": that one, then Delete (confirmed)
         if page is None and hasattr(bk, "note_titles"):
             from voxos.agent.literal import note_read_steps
             try:
@@ -3870,10 +3971,14 @@ class Agent:
             said = (m.group("t") or "").strip()
             if not said or re.fullmatch(r"(?:that|this|it|the\s+last)", said, re.I):
                 said = self.context.last_note or ""
-            if not said:
-                return None
             from voxos.executors.named import notes_that_fit
-            exact, fit = notes_that_fit(said, titles)
+            if not said:
+                # "delete the note" with nothing said or made before: the one note there is, else which one
+                if not titles:
+                    return [Action("done", {"summary": "There are no notes to delete."}, why=why)]
+                exact, fit = None, list(dict.fromkeys(titles))
+            else:
+                exact, fit = notes_that_fit(said, titles)
             fit = [exact] if exact else fit
             if not fit:
                 return [Action("done", {"summary": f'There\'s no note called "{said}", so I didn\'t delete anything.'},

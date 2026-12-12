@@ -61,6 +61,13 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
         return None
     if re.search(r"\b(?:https?|www)\b|\.(?:com|org|net|io|ai|dev|app|edu|gov)\b|/", low):
         return None
+    loc = re.search(r"\s+(?:in|on|from|inside|under)\s+(?:my|the)\s+(?P<l>downloads|desktop|documents|pictures|music|movies)"
+                    r"(?:\s+folder)?$", low)
+    where = None
+    if loc:
+        # "open the pdf in my downloads": Downloads is where it is, not a word of its name
+        where = loc.group("l").title()
+        low = low[:loc.start()].strip()
     words = re.findall(r"[a-z0-9]+(?:[._-][a-z0-9]+)*", low)
     named = any(looks_like_file(w) for w in words)
     exts: tuple = ()
@@ -70,16 +77,21 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
             exts = KINDS[w]
         elif w not in _FILLER:
             stems.append(w[:-1] if w.endswith("s") and len(w) > 4 and not looks_like_file(w) else w)
-    if not stems:
+    if not stems and not (where and exts):
         return None
     if not named and not exts and len(stems) > 4:
         return None
     try:
-        q = next(w for w in reversed(words) if looks_like_file(w)).rsplit(".", 1)[0] if named else \
-            max((s.split(".")[0] for s in stems), key=len)
-        pool = list(find(q))
+        if stems:
+            q = next(w for w in reversed(words) if looks_like_file(w)).rsplit(".", 1)[0] if named else \
+                max((s.split(".")[0] for s in stems), key=len)
+            pool = list(find(q))
+        else:
+            pool = [p for e in exts for p in find("." + e)]    # "the pdf in my downloads": every pdf there
     except Exception:
         return None
+    if where:
+        pool = [p for p in pool if os.path.dirname(p.rstrip("/")).endswith("/" + where)]
     hits = []
     for p in pool:
         base = os.path.basename(p.rstrip("/")).lower()
@@ -111,7 +123,7 @@ _OPEN_FOLDER = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\
 
 
 _FINDER_GO = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:in\s+(?:the\s+)?finder\s*,?\s*(?:go\s+to|open|"
-                        r"show(?:\s+me)?|switch\s+to|navigate\s+to)\s+(?:the\s+|my\s+)?(?P<a>[\w .-]+?)|(?:go|navigate|switch)\s+to"
+                        r"show(?:\s+me)?|switch\s+to|navigate\s+to)\s+(?:the\s+|my\s+)?(?P<a>[\w .-]+?)|(?:go|navigate|switch)\s+to|(?:show|open|pull\s+up)(?:\s+me)?"
                         r"\s+(?:the\s+|my\s+)?(?P<b>[\w .-]+?)\s+in\s+(?:the\s+)?finder)(?:\s+(?:folder|directory))?[.!?]*$", re.I)
 
 
@@ -123,6 +135,14 @@ def folder_open_steps(text: str, files) -> list[Action] | None:
     if g and files is not None:
         # "in finder go to documents": that folder, shown in Finder
         whole = files.folder(g.group("a") or g.group("b"))
+        if whole:
+            return [Action("open_file", {"path": whole}, why=(text or "").strip())]
+    home = re.match(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:open|show\s+me|pull\s+up|bring\s+up|"
+                    r"go\s+to|take\s+me\s+to)\s+(?:my|the)\s+(?P<n>documents|downloads|desktop|pictures)(?:\s+in\s+(?:the\s+)?finder)?"
+                    r"(?:\s+(?:for\s+me|please))?[.!?]*$", (text or "").strip(), re.I)
+    if home and files is not None:
+        # "open my documents": that folder of the home folder, in Finder (no "folder" said)
+        whole = files.folder(home.group("n"))
         if whole:
             return [Action("open_file", {"path": whole}, why=(text or "").strip())]
     m = _OPEN_FOLDER.match((text or "").strip())

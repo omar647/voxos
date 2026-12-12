@@ -257,7 +257,25 @@ def _base_verb(w: str) -> str | None:
 
 _HESITATION = re.compile(r"(?:^|(?<=[\s,]))(?:u+m+|u+h+|uhm+|e+r+m*|hm+)(?:[\s,]+|$)", re.I)
 _FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
-_RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})\s+(?P=x)\b", re.I)
+_RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})(?:\s+|\s*,\s*)(?P=x)\b", re.I)
+# "uh open, um, open spotify", "quit, uh, slack": a hesitation said between commas goes with its commas
+_HESITATION_COMMAS = re.compile(r"\s*,\s*(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*|^(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*", re.I)
+# "turn off the wi... the bluetooth", "take a screen... screenshot": a word cut off and said again
+_CUT_OFF = re.compile(r"(?P<before>\b[\w']+\s+)?(?P<frag>\b[\w']+)(?:\.\.\.|\u2026|-)\s+(?P<next>[\w']+)", re.I)
+
+
+def _cut_off(m: re.Match) -> str:
+    """A word broken off and said again: kept out when the next word starts with it ("screen... screenshot"), or
+    the words start over at the word before it ("the wi... the bluetooth"), or it is a fragment of 1-2 letters. A
+    whole word with a pause after it ("and brightness... skip the brightness") stays."""
+    before, frag, nxt = m.group("before") or "", m.group("frag"), m.group("next")
+    if nxt.lower().startswith(frag.lower()) and nxt.lower() != frag.lower():
+        return before + nxt
+    if before and before.strip().lower() == nxt.lower():
+        return nxt                                  # "the wi... the bluetooth" -> "the bluetooth"
+    if len(frag) <= 2 and not frag.isdigit():
+        return before + nxt
+    return m.group(0)
 
 
 _DIGITS_SAID = re.compile(r"(?:(?:zero|oh|o|one|two|three|four|five|six|seven|eight|nine|\d+)(?:\s+|$))+", re.I)
@@ -267,7 +285,9 @@ def hesitations_off(text: str) -> str:
     """The request without the sounds people make while thinking and the words they start over with: "set the um
     the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
     "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
-    t = _HESITATION.sub(" ", text or "")
+    t = _HESITATION_COMMAS.sub(" ", text or "")
+    t = _CUT_OFF.sub(_cut_off, t)
+    t = _HESITATION.sub(" ", t)
     t = re.sub(r"\s*,\s*,", ",", re.sub(r"\s{2,}", " ", t)).strip(" ,")
     for _ in range(3):
         # digits said twice are the number's ("zero one zero one", "five five five five"), not a start over
@@ -275,9 +295,9 @@ def hesitations_off(text: str) -> str:
         if u == t:
             break
         t = u
-    m = re.match(r"^(?P<w>[a-z]+)\s+(?P=w)\b", t, re.I)
+    m = re.match(r"^(?P<w>[a-z]+(?:'[a-z]+)?)(?:\s+|\s*,\s*)(?P=w)(?![\w'])", t, re.I)
     if m and m.group("w").lower() not in ("bye", "ha", "no", "not", "yes", "yeah", "knock", "night", "so", "very", "really"):
-        t = t[m.end("w") + 1:].lstrip()          # "open open spotify": the verb said again as it starts over
+        t = t[m.end("w"):].lstrip(" ,")          # "open open spotify": the verb said again as it starts over
     return t if t else (text or "")
 
 

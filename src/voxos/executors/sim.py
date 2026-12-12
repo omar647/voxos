@@ -816,6 +816,12 @@ class SimBackend:
         return [{"browser": browser, "window": 1, "index": i + 1, "url": t["url"], "title": t.get("title", "")}
                 for i, t in enumerate(self.tabs)]
 
+    def front_tab_url(self) -> str | None:
+        """The address of the tab in front (None with no browser open)."""
+        if not self.tabs or not any(KIND.get(a) == "browser" for a in self.running):
+            return None
+        return self.tabs[self.active_tab if 0 <= self.active_tab < len(self.tabs) else -1]["url"]
+
     def close_tab(self, app: str | None = None) -> str:
         if not self.tabs:
             raise BackendError("no browser is open")
@@ -1077,6 +1083,9 @@ class SimBackend:
 
     def note_titles(self) -> list[str]:
         return [n["title"] for n in self.notes]
+
+    def conversation_names(self) -> list[str]:
+        return [c["name"] for c in self.conversations]
 
     def mail_messages(self, limit: int = 50) -> list[dict]:
         """The inbox, newest first as Mail lists it: {id, from, subject}."""

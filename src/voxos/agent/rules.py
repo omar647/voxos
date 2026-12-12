@@ -878,7 +878,8 @@ class RulePlanner:
                         re.sub(r"^\W*(?:(?:and|then|also|now|so)\b\W*)+", "", c.text, flags=re.I), re.I):
                 # "delete the screenshot on my desktop": a screenshot that exists is what it is about, not a new one
                 raise Escalate("a request about an existing screenshot")
-            if not re.search(r"screen|shot|capture|snap|grab", c.text, re.I):
+            if not re.search(r"shot|capture|snap|grab|screen\s*cap|print\s*screen|picture\s+of\s+(?:the\s+|my\s+)?screen|"
+                             r"image\s+of\s+(?:the\s+|my\s+)?screen", c.text, re.I):
                 # "and open it" after "take a screenshot": the clause names no screenshot of its own
                 raise Escalate("a screenshot step that does not say screenshot")
             return [A("screenshot")]
@@ -988,6 +989,13 @@ class RulePlanner:
                     title = c.text[said.end():at + len(title)]
             if title is None and titles and is_reference(titles[0]):
                 title = ctx.resolve(titles[0], kind="note")
+            kind = re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:make|start|create|write|put\s+together)\s+"
+                            r"(?:me\s+)?(?:a|an|my|the)\s+(?:new\s+)?(?P<k>(?:[a-z'-]+\s+){0,2}?list)\s+"
+                            r"(?:with|of|for|containing|that\s+has|saying|:)\s*(?P<x>.+)$", c.text.strip(), re.I)
+            if not named and kind and not re.search(r"\b(?:called|titled|named)\b", c.text, re.I):
+                # "make a grocery list with milk eggs and bread": a note called Grocery list, the items its words
+                title = kind.group("k")[:1].upper() + kind.group("k")[1:].lower()
+                body = kind.group("x").strip().rstrip(".!")
             if not title and body:
                 title = " ".join(body.split()[:6])
             if not title:

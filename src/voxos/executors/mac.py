@@ -861,6 +861,18 @@ class MacBackend:
                 f'  end repeat\n end repeat\n'
                 f" set AppleScript's text item delimiters to linefeed\n return out as text\nend tell")
 
+    def front_tab_url(self, browser: str | None = None) -> str | None:
+        """The address of the front window's current tab in the browser in front (only verifiable live)."""
+        browser = browser or self.frontmost_app()
+        if browser not in (*self._TAB_SCRIPTS, *self._CHROMIUM):
+            return None
+        tab = "current tab" if browser == "Safari" else "active tab"
+        try:
+            url = self.run_applescript(f'tell application "{browser}" to get URL of {tab} of front window').strip()
+        except BackendError:
+            return None
+        return url or None
+
     def list_tabs(self) -> list[dict]:
         """Every tab of every open browser that VoxOS can drive: {browser, window, index, url, title} (window and
         index 1-based, as the browser numbers them). Asks each browser; one that won't answer is left out."""
@@ -1115,6 +1127,11 @@ class MacBackend:
     def note_titles(self) -> list[str]:
         """Every note's title (not Recently Deleted): to tell which note was meant."""
         return [t for t in self.run_applescript(NOTE_TITLES_SCRIPT, timeout=20).splitlines() if t.strip()]
+
+    def conversation_names(self) -> list[str]:
+        """The names of Messages' conversations (only verifiable live): to pick the one a person asked about."""
+        out = self.run_applescript('tell application "Messages" to get name of every chat', timeout=10)
+        return [t.strip() for t in out.split(",") if t.strip() and t.strip() != "missing value"]
 
     def mail_messages(self, limit: int = 50) -> list[dict]:
         """Inbox messages, newest first: {id, from, subject, age (seconds since received)}."""

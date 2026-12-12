@@ -212,6 +212,9 @@ class Context:
                     self.push("note", shown[0])          # "add marshmallows to it" after the note was read
                     self.last_read = shown[1].replace("\\n", "\n")
                     self.last_read_from, self.last_read_title = None, str(shown[0])
+            if t == "click" and str(a.get("app") or "") == "Messages" and a.get("path") and \
+                    not re.fullmatch(r"(?i)send|new message|compose|[\d/]+", str(a.get("path"))):
+                self.push("person", a.get("path"))       # "did alex text me" read, then "text him back ..."
             if str(a.get("app") or "") == "Mail":
                 self._mail_step(t, str(a.get("path") or ""), str(a.get("value") or ""))
         elif t == "open_url":

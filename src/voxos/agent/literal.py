@@ -281,14 +281,16 @@ _MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s
                       r"(?P<g>[\w.'-]+(?:\s+[\w.'-]+)?)\s+e-?mail)|what\s+did\s+(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:e-?mail|send|write)"
                       r"(?:\s+(?:me|to\s+me))?(?:\s+about)?|what(?:'s|\s+is|\s+was)\s+(?:the\s+|(?P<e>[\w.'-]+)'s\s+)?"
                       r"(?P<d>[\w.' -]+?\s+)?e-?mail\s+(?:about|say(?:ing)?)|what\s+does\s+(?P<f>[\w.'-]+)'s\s+e-?mail"
-                      r"\s+say)(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
+                      r"\s+say|(?P<op>open|pull\s+up|bring\s+up|go\s+to)\s+(?:the|that|my)\s+(?:(?!(?:latest|last|new|newest|"
+                      r"first|next|other|same)\b)(?P<h>[\w.'-]+(?:\s+[\w.'-]+){0,2})\s+e-?mail|e-?mail\s+(?:from|about)\s+"
+                      r"(?P<i>[\w.' -]+?)))(?:\s+(?:to\s+me|out\s+loud|in\s+mail|please))?\s*[?.!]*$", re.I)
 
 
 def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
     m = _MAIL_OF.match((text or "").strip())
     if not m or not messages:
         return None
-    who = next((m.group(k) for k in "abcefdg" if m.group(k)), "") or ""
+    who = next((m.group(k) for k in "abcefdghi" if m.group(k)), "") or ""
     who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
     if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
         return None
@@ -297,9 +299,40 @@ def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
     if len(hits) != 1:
         return None                     # none, or several: not this path (the agent asks which elsewhere)
     why = text.strip()
+    shown = [Action("open_app", {"name": "Mail"}, why=why),
+             Action("show_email", {"query": f"id:{hits[0].get('id')}"}, why=why)]
+    if m.group("op"):
+        return shown                    # "open the q3 planning email": that email, shown in Mail
+    return shown + [Action("read_ui", {"app": "Mail"}, why=why)]
+
+
+# "delete the last email", "trash the lunch email", "delete the email from bob": that email selected in Mail, then
+# Mail's Delete (confirmed like any delete). The rules had skipped a track for "last" and made a note called "email".
+_MAIL_DELETE = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|now|and|just)[\s,]+)*(?:delete|trash|remove|bin|"
+                          r"get\s+rid\s+of|throw\s+(?:away|out))\s+(?:the|that|my|this)\s+(?:(?P<pos>last|latest|newest|"
+                          r"most\s+recent|new)\s+e-?mail|(?!(?:last|latest|newest|new|first|next|other|same)\b)"
+                          r"(?P<g>[\w.'-]+(?:\s+[\w.'-]+)?)\s+e-?mail|e-?mail\s+(?:from|about)\s+(?P<w>[\w.' -]+?))"
+                          r"(?:\s+(?:in\s+mail|please|for\s+me))?\s*[?.!]*$", re.I)
+
+
+def mail_delete_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
+    m = _MAIL_DELETE.match((text or "").strip())
+    if not m or not messages:
+        return None
+    if m.group("pos"):
+        hits = [messages[0]]
+    else:
+        from voxos.executors.named import emails_that_fit
+        who = re.sub(r"^(?:the|my|a|an)\s+", "", (m.group("g") or m.group("w") or "").strip(), flags=re.I)
+        if not who:
+            return None
+        hits = emails_that_fit(who, [x for x in messages if isinstance(x, dict)])
+    if len(hits) != 1:
+        return None                     # none, or several: not this path
+    why = text.strip()
     return [Action("open_app", {"name": "Mail"}, why=why),
             Action("show_email", {"query": f"id:{hits[0].get('id')}"}, why=why),
-            Action("read_ui", {"app": "Mail"}, why=why)]
+            Action("click", {"app": "Mail", "path": "Delete"}, why=why)]
 
 
 def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
@@ -314,8 +347,9 @@ def newest_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
 # "read me my camping note", "what does the shopping note say", "what's in my work note", "read me the note jordan
 # shared", "read the note called ideas": that note opened in Notes and read (one note whose title has the words)
 _NOTE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?P<open>open|pull\s+up|bring\s+up|go\s+to)|(?:read|show|open\s+and\s+read)(?:\s+me)?|what(?:'s|\s+is)\s+in|"
+                        r"(?P<on>what(?:'s|\s+is|s)\s+on|what\s+do\s+i\s+(?:have|need)\s+on|tell\s+me\s+what(?:'s|\s+is)\s+on)|"
                         r"what\s+does|tell\s+me\s+what(?:'s|\s+is)\s+in)\s+(?:my|the)\s+(?:(?P<a>[\w' -]+?)\s+note|"
-                        r"note\s+(?:called\s+|named\s+|titled\s+|(?:that\s+)?)?(?P<b>[\w' -]+?))"
+                        r"note\s+(?:called\s+|named\s+|titled\s+|(?:that\s+)?)?(?P<b>[\w' -]+?)|(?P<c>[\w' -]+?\s+list))"
                         r"(?:\s+say)?(?:\s+(?:to\s+me|out\s+loud))?\s*[?.!]*$", re.I)
 _NOTE_SKIP = {"my", "the", "a", "an", "that", "this", "me", "to", "out", "loud", "new", "latest", "last", "called",
               "named", "titled", "by", "from", "of", "with", "say", "says"}
@@ -330,7 +364,9 @@ def note_read_steps(text: str, titles: list[str] | None) -> list[Action] | None:
     m = _NOTE_READ.match((text or "").strip())
     if not m or not titles:
         return None
-    words = {_stem(w) for w in re.findall(r"[a-z0-9']+", (m.group("a") or m.group("b") or "").lower())} - \
+    if m.group("on") and not m.group("c"):
+        return None                         # "what's on my work note": not a list's items (left as before)
+    words = {_stem(w) for w in re.findall(r"[a-z0-9']+", (m.group("a") or m.group("b") or m.group("c") or "").lower())} - \
         {_stem(w) for w in _NOTE_SKIP}
     if not words:
         return None
@@ -423,7 +459,12 @@ def system_fact_steps(text: str) -> list[Action] | None:
 
 # "what's on my calendar this week", "whats my next meeting", "what's new in slack": an app read, and the reply says
 # what it shows (any planner; the 7B clicked the word "Calendar" on an empty screen, or skipped a track for "next").
-_CALENDAR_Q = re.compile(r"\b(?:calendar|schedule|meetings?|appointments?|agenda)\b", re.I)
+_CALENDAR_Q = re.compile(r"\b(?:calendar|schedule|meetings?|appointments?|agenda|one[\s-]on[\s-]one|1\s*on\s*1|1:1)(?:\b|$)",
+                         re.I)
+# "do I have anything on friday", "am I free tomorrow": the calendar asked, without the word
+_FREE_Q = re.compile(r"\b(?:do\s+i\s+have\s+(?:anything|something|any\s+plans|plans)|am\s+i\s+(?:free|busy|booked))\b"
+                     r"(?=.*\b(?:today|tonight|tomorrow|morning|afternoon|evening|week|weekend|monday|tuesday|wednesday|"
+                     r"thursday|friday|saturday|sunday|at\s+\d))", re.I)
 _APP_Q = re.compile(r"^(?:(?:hey|so|um+|uh+|ok(?:ay)?|please)[\s,]+)*(?:(?:can|could) you\s+)?"
                     r"(?:what(?:'s| is)|whats|read(?: me)?|tell me what(?:'s| is))\s+(?:new\s+)?(?:on|in)\s+"
                     r"(?:my\s+|the\s+)?(?P<app>[\w ]+?)(?:\s+app)?(?:\s+(?:today|now|right now|this week|tomorrow))?"
@@ -441,7 +482,7 @@ def app_read_steps(text: str, installed: Iterable[str]) -> list[Action] | None:
     m = _APP_Q.match(t)
     if m:
         app = resolve_app(m.group("app"), inst)
-    if app is None and _CALENDAR_Q.search(t) and "Calendar" in inst and \
+    if app is None and (_CALENDAR_Q.search(t) or _FREE_Q.search(t)) and "Calendar" in inst and \
             not re.search(r"\b(?:email|mail|message|text|note|file|screen|page|tab|folder|desktop|documents|"
                           r"downloads)\b|\w\.[a-z0-9]{1,5}\b", t, re.I):
         app = "Calendar"

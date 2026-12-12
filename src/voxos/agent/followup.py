@@ -67,7 +67,7 @@ _READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|tha
 _RUN_THERE = re.compile(r"^run\s+(?P<cmd>.+?)\s+(?:in\s+)?(?:there|in\s+that\s+(?:folder|directory|project|repo)|in\s+"
                         r"the\s+same\s+(?:folder|directory|place))$", re.I)
 # "turn it back on", "switch that off again": the switch the last request flipped
-_BACK_ON = re.compile(r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?:back\s+)?(?P<s>on|off)(?:\s+again)?$|"
+_BACK_ON = re.compile(r"^(?:turn|switch|flip|put|leave|keep)\s+(?:it|that|them)\s+(?:back\s+)?(?P<s>on|off)(?:\s+again)?$|"
                       r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?P<s2>on|off)\s+again$", re.I)
 # "and bluetooth too" after "turn off wifi": the same switch the same way, for the one named
 _SWITCH_TOO = re.compile(r"^(?:the\s+)?(?P<x>wi-?\s?fi|bluetooth|airdrop|hotspot|personal\s+hotspot|airplane\s+mode|"

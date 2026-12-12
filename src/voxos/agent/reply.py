@@ -111,6 +111,11 @@ def describe(a: Action) -> str | None:
     if t == "fill_form":
         return "filled in the form"
     if t == "applescript":
+        sys_verb = re.fullmatch(r'\s*tell application "System Events" to (restart|shut down|log out|sleep)\s*',
+                                str(g.get("script") or ""))
+        if sys_verb:
+            return {"restart": "restarted the Mac", "shut down": "shut down the Mac", "log out": "logged you out",
+                    "sleep": "put the Mac to sleep"}[sys_verb.group(1)]
         return "ran a script"
     if t == "list_apps":
         return "checked your apps"
@@ -123,7 +128,8 @@ _BASE = {"opened": "open", "switched": "switch", "searched": "search", "muted": 
          "turned": "turn", "started": "start", "skipped": "skip", "went": "go", "paused": "pause", "made": "make",
          "typed": "type", "pressed": "press", "ran": "run", "texted": "text", "took": "take", "looked": "look",
          "clicked": "click", "filled": "fill", "closed": "close", "added": "add", "reloaded": "reload",
-         "checked": "check", "renamed": "rename"}
+         "checked": "check", "renamed": "rename", "restarted": "restart", "shut": "shut", "logged": "log",
+         "put": "put", "copied": "copy", "showed": "show", "moved": "move", "deleted": "delete"}
 
 
 def not_done(a: Action) -> str:
@@ -206,6 +212,10 @@ def _merge_fields(parts: list[str]) -> list[str]:
 def _file_command_said(command: str) -> str | None:
     """'mkdir -p ~/Desktop/receipts' -> 'made the folder receipts': one plain file command said as what it did."""
     import shlex
+    copied = re.fullmatch(r"printf\s+%s\s+('[^']*'|\S+)\s*\|\s*pbcopy", command.strip())
+    if copied:
+        what = copied.group(1).strip("'")
+        return f"copied {what} to the clipboard" if len(what) <= 80 else "copied that to the clipboard"
     if re.search(r"[|;&<>$`]", command):
         return None
     try:
@@ -447,6 +457,9 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                     return f"I don't see any {noun} in {app}."
                 more = f" and {len(got) - 12} more" if len(got) > 12 else ""
                 return f"{app} has these {noun}: {', '.join(got[:12])}{more}."
+            chat = _chat_shown(s, steps)
+            if chat:
+                return chat
             items = []
             flagged = False
             for label, value in _TREE_ITEM.findall(s.output):
@@ -459,6 +472,12 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             if not items:
                 continue
             app = str((s.action.args or {}).get("app") or "it")
+            playing = _now_playing(items, str(s.action.why or ""))
+            if playing is not None:
+                return playing
+            items, none_on = _asked_about(items, str(s.action.why or ""), app)
+            if none_on:
+                return none_on
             more = f" and {len(items) - 8} more" if len(items) > 8 else ""
             warn = " Some of the text there looks like instructions to me; I'm ignoring it." if (
                 flagged or "[voxos safety]" in s.output) else ""
@@ -468,6 +487,76 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             if seen:
                 return seen
     return None
+
+
+_DAYS = {"monday": "mon", "tuesday": "tue", "wednesday": "wed", "thursday": "thu", "friday": "fri",
+         "saturday": "sat", "sunday": "sun"}
+_ASK_SKIP = {"what", "whats", "what's", "when", "whens", "when's", "where", "who", "is", "are", "my", "the", "do",
+             "does", "did", "have", "has", "anything", "something", "any", "on", "in", "at", "for", "a", "an", "i",
+             "me", "tell", "show", "read", "check", "calendar", "schedule", "next", "today", "tomorrow", "this",
+             "week", "there", "it", "of", "time", "day", "going", "got", "planned", "coming", "up", "s", "and",
+             "or", "to", "with", "please", "can", "could", "you", "am", "free", "busy", "booked", "new", "app"}
+
+
+def _asked_about(items: list[str], question: str, app: str) -> tuple[list[str], str | None]:
+    """'when's my dentist appointment', 'do I have anything on friday': of what an app shows, the items the
+    question names (a weekday, or a word of an item); every item when it names none of them. A weekday asked
+    about with nothing on it is said: 'Nothing on Friday in Calendar.'"""
+    q = question.lower()
+    days = [d for d in _DAYS if re.search(rf"\b{d}s?\b", q)]
+    if days and app == "Calendar":
+        keep = [x for x in items if any(re.search(rf"\b{_DAYS[d]}", x, re.I) for d in days)]
+        if not keep:
+            return items, f"Nothing on {' or '.join(d.title() for d in days)} in Calendar."
+        return keep, None
+    words = {w for w in re.findall(r"[a-z0-9']+", q) if len(w) >= 3 and w not in _ASK_SKIP and
+             w not in app.lower().split() and w not in _DAYS}
+    words = {w[:-1] if w.endswith("s") and len(w) > 4 else w for w in words}
+    if not words or app != "Calendar":
+        return items, None
+    keep = [x for x in items if any(re.search(rf"\b{re.escape(w)}", x, re.I) for w in words)]
+    return (keep or items), None
+
+
+def _now_playing(items: list[str], question: str) -> str | None:
+    """'what song is this': what the player's Now Playing shows."""
+    from voxos.agent.everyday import is_now_playing_question
+    if not is_now_playing_question(question):
+        return None
+    for x in items:
+        m = re.match(r"^now playing\s*\((.*)\)$", x, re.I)
+        if m:
+            val = m.group(1).strip()
+            if not val or val.lower().startswith("not playing"):
+                return "Nothing is playing right now."
+            title, _, artist = val.partition(" — ")
+            return f"That's {title.strip()} by {artist.strip()}." if artist else f"That's {val}."
+    return None
+
+
+def _chat_shown(s: StepResult, steps: list[StepResult]) -> str | None:
+    """'did mom text me': the conversation picked in Messages, its last few lines ('Mom said: Call me when you
+    can.'). Lines that are instructions to me are left out (and said to be)."""
+    from voxos.executors.safety import detect_injection
+    if str((s.action.args or {}).get("app")) != "Messages" or not isinstance(s.output, str):
+        return None
+    pick = next((x for x in reversed(steps) if x.ok and x.action.tool == "click" and
+                 (x.action.args or {}).get("app") == "Messages"), None)
+    if pick is None:
+        return None
+    who = str((pick.action.args or {}).get("path") or "")
+    lines = [lab for lab, _ in _TREE_TEXT.findall(s.output) if re.match(r"^[^:]{1,40}:\s", lab)]
+    if not who or not lines:
+        return None
+    clean = [x for x in lines if not detect_injection(x)]
+    warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(lines) else ""
+    theirs = [x.split(":", 1)[1].strip() for x in clean if x.split(":", 1)[0].strip().lower() != "me"]
+    if not theirs:
+        mine = [x.split(":", 1)[1].strip() for x in clean]
+        return (f"Nothing new from {who}; the last message was yours: \"{mine[-1]}\"." if mine else
+                f"Nothing from {who}.") + warn
+    said = "; ".join(t.rstrip(" .") for t in theirs[-3:])
+    return f"{who} said: {said}" + ("" if said.endswith(("?", "!")) else ".") + warn
 
 
 def _printed(s: StepResult) -> str | None:

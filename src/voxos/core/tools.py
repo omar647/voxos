@@ -96,7 +96,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec("add_to_note", "Add text to the end of an existing note in Notes, found by its title.",
              {"title": S, "text": S}, ("title", "text"), Risk.MODERATE),
     ToolSpec("replace_in_note", "Replace words in an existing note in Notes, found by its title: the last place "
-             "'old' appears becomes 'new' ('' takes it out).", {"title": S, "old": S, "new": S}, ("title", "old", "new"),
+             "'old' appears becomes 'new' ('' takes it out).", {"title": S, "old": S, "new": S}, ("title", "old"),
              Risk.MODERATE, planner=False),
     ToolSpec("restore_note", "Put a deleted note back from Notes' Recently Deleted, found by its title.",
              {"title": S}, ("title",), Risk.MODERATE, planner=False),

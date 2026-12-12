@@ -26,9 +26,12 @@ READ_ONLY_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "scre
 OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_shell", "applescript", "ask_user",
                              "show_email", "switch_tab", "close_tab"})
 
-_LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just)[\s,]+)*"
+_LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just|wait|oh|hmm+)[\s,]+)*"
 _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"
+                   r"any (?:new |more )?(?:texts?|messages?|imessages?|e-?mails?)\b|when(?:'s| is| are| does| do| did| was)|whens|who(?:'s| is| sings| sang| sent| did| was)|"
+                   r"do i have (?:anything|any|something|a|an|plans|meetings?|appointments?)|am i (?:free|busy)|what (?:song|track|tune)|"
+                   r"(?:did|has|have) \w+(?: \w+)? (?:texted|text|messaged|message|written|write|replied|emailed|email)(?= me\b| back\b|\s*[?.!]*$)|"
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
@@ -78,9 +81,13 @@ _SCREEN_ASKS = {
 }
 
 
+# "what's the weather like today": answered by a web search (D24), not by reading what is on the Mac
+_WEB_ANSWERED = re.compile(r"\b(?:weather|forecast)\b", re.I)
+
+
 def is_read_only_request(utterance: str) -> bool:
     u = utterance.strip()
-    return bool(_READ.match(u)) and not _ACTS.search(u)
+    return bool(_READ.match(u)) and not _ACTS.search(u) and not _WEB_ANSWERED.search(u)
 
 
 def _strings(v) -> list[str]:
@@ -95,7 +102,7 @@ def _strings(v) -> list[str]:
 
 def _reads_only(action: Action) -> bool:
     """A shell command the safety policy rates SAFE (whoami, ls, git status ...): it reads and changes nothing."""
-    if action.tool == "click" and str((action.args or {}).get("app") or "") == "Notes":
+    if action.tool == "click" and str((action.args or {}).get("app") or "") in ("Notes", "Messages"):
         # a note picked in Notes' list to read it ("read me my camping note"): selecting it changes nothing
         label = str((action.args or {}).get("path") or "")
         from voxos.executors.safety import DANGEROUS_LABELS

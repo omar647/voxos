@@ -61,12 +61,15 @@ _BRIGHT_ALL = re.compile(r"^(?:turn|put|set|crank|bring|make)?\s*(?:the\s+)?(?:s
 _DIM = re.compile(r"^(?:dim|darken)\s+(?:the\s+|my\s+)?(?:screen|display|brightness)(?P<bit>\s+(?:a\s+(?:little\s+)?bit|a\s+little|"
                   r"slightly|a\s+tad))?$|^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+down(?P<bit2>\s+a\s+(?:little\s+)?bit)?$|"
                   r"^(?:make\s+)?(?:the\s+)?screen\s+(?:a\s+(?:little\s+)?bit\s+)?(?:darker|dimmer)$|"
-                  r"^lower\s+(?:the\s+)?(?:screen\s+)?brightness$", re.I)
+                  r"^lower\s+(?:the\s+)?(?:screen\s+)?brightness$|"
+                  r"^(?:(?:it's|it\s+is|its)\s+)?(?:the\s+|my\s+)?(?:screen|display)(?:'s|\s+is|s)\s+(?:(?:way|a\s+bit|kind\s+of|kinda|really|so)\s+)?"
+                  r"too\s+bright$|^(?:the\s+)?screen\s+is\s+(?:blinding|hurting\s+my\s+eyes)$", re.I)
 _BRIGHTER = re.compile(r"^(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?brighter|"
                        r"^(?:brighten|light up)\s+(?:the\s+|my\s+)?(?:screen|display)|"
                        r"^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+up|^(?:raise|increase)\s+(?:the\s+)?(?:screen\s+)?brightness|"
                        r"\b(?:can't|cannot|can barely|hard to|barely)\s+see\s+(?:the|my)\s+screen\b|"
-                       r"^(?:the\s+)?screen\s+is\s+(?:too\s+)?dark$", re.I)
+                       r"^(?:(?:it's|it\s+is|its)\s+)?(?:the\s+|my\s+)?(?:screen|display)(?:'s|\s+is|s)\s+(?:(?:way|a\s+bit|kind\s+of|kinda|really|so)\s+)?"
+                       r"(?:too\s+)?(?:dark|dim)$", re.I)
 # a pane said by name ("open the sound settings", "show me the wi-fi settings", "go to bluetooth in system settings",
 # "in system settings open the battery pane"): spoken name -> the pane's row in the sidebar
 PANES = {"wi-fi": "Wi-Fi", "wifi": "Wi-Fi", "wi fi": "Wi-Fi", "wireless": "Wi-Fi", "bluetooth": "Bluetooth",

@@ -81,6 +81,19 @@ other outcome should be changed to match (or accept both while the change lands)
   the read text asks to open, and typing the read text asks for, are D20 kinds too when the user's words never asked
   to open a page / type. "read X and do what it says" is not a read-only request (it hands the text over: confirmed).
 
+- D23 (worker 32, 2026-12-12) **Plain arithmetic** ("what's 15 percent of 80", "12 times 7", "the square root of 81") is
+  worked out by VoxOS itself and said ("15% of 80 is 12."); nothing runs, and a sentence with units, dates or anything
+  else is not arithmetic (left to the planners). "text that to sam" right after passes the sentence said.
+- D24 (worker 32) **Weather questions** ("what's the weather like today", "is it going to rain tomorrow"): VoxOS has no
+  weather of its own, so the question is searched on the web as said (web_search); it never makes a forecast up.
+- D25 (worker 32) **The Mac itself:** "restart / shut down the mac", "log me out", "put the computer to sleep" are
+  System Events (restart / shut down / log out / sleep) and confirmed first like any AppleScript (restart, shut down
+  and log out close every app; a "no" is a no). "lock my screen" is the Lock Screen shortcut (ctrl+cmd+q), never a
+  screenshot; "turn off the screen" isn't a screenshot either.
+- D26 (worker 32) **"no I meant sam" right after a text to someone else** sends the same words to Sam (a correction of
+  who, said as a contact's name); the text that went already can't be taken back. A name that isn't a contact, or
+  the same person, stays what it was (the word fix of D18).
+
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
 for an app said and missing is asked the same first; Mac-only apps and file names offer nothing), D2 (open_url's

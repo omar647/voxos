@@ -860,7 +860,7 @@ class ToolRegistry:
         self._need("add_to_note")(str(title), str(text))
         return f"added to note {title!r}"
 
-    def _t_replace_in_note(self, title: str, old: str, new: str) -> str:
+    def _t_replace_in_note(self, title: str, old: str, new: str = "") -> str:
         self._need("replace_in_note")(str(title), str(old), str(new))
         return f"changed {old!r} to {new!r} in note {title!r}" if new else f"took {old!r} out of note {title!r}"
 

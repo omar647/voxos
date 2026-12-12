@@ -38,7 +38,8 @@ def _clean(answer: str) -> str:
 
 # ------------------------------------------------------------------------------------------- nothing to refer to
 _REF = (r"(?:it|that|this|those|these|them|the\s+thing|that\s+thing|this\s+thing|the\s+stuff|that\s+stuff|"
-        r"(?:the|that|this)\s+(?:link|website|site|web\s*page|page|file|document|doc|song|track|video|photo|picture))")
+        r"(?:the|that|this)\s+(?:link|website|site|web\s*page|page|file|document|doc|song|track|video|photo|picture|"
+        r"app|application|program|folder))")
 # (verb as said, what the question asks, how the answer is put back): {x} is the answer
 _VAGUE = (
     (r"fix|repair", "What should I fix?", "fix {x}"),
@@ -48,6 +49,8 @@ _VAGUE = (
     (r"play|put\s+on", "What should I play?", "play {x}"),
     (r"turn\s+on|switch\s+on|enable", "What should I turn on?", "turn on {x}"),
     (r"turn\s+off|switch\s+off|disable", "What should I turn off?", "turn off {x}"),
+    (r"close|quit|exit|shut\s+down|kill", "What should I close?", "quit {x}"),
+    (r"delete|remove|trash|erase", "What should I delete?", "delete {x}"),
     (r"look\s+up|google|search(?:\s+for)?|search\s+the\s+web\s+for|find", "What should I search for?",
      "search for {x}"),
 )
@@ -69,7 +72,8 @@ _PARTICLE_AFTER = {"turn on": ("turn", "on"), "turn off": ("turn", "off"), "swit
 def _vague_pattern(verbs: str) -> re.Pattern:
     split = [f"{a}\\s+{_REF}\\s+{b}" for v, (a, b) in _PARTICLE_AFTER.items() if re.fullmatch(verbs, v)]
     alts = [f"(?:{verbs})\\s+{_REF}"] + split
-    bare = f"|(?:{verbs})" if re.fullmatch(verbs, "search") or re.fullmatch(verbs, "google") else ""
+    bare = f"|(?:{verbs})" if re.fullmatch(verbs, "search") or re.fullmatch(verbs, "google") or \
+        re.fullmatch(verbs, "turn on") or re.fullmatch(verbs, "turn off") else ""
     # "send that to him": a person never named either
     # "send the file to sam": the person is said, the thing isn't
     return re.compile(rf"^{_LEAD}(?:{'|'.join(alts)}{bare})(?:\s+(?:to|for|with)\s+(?:him|her|them)|\s+to\s+(?!the\b|my\b)[a-z]+(?:\s+[a-z]+)?)?(?:\s+again)?"
@@ -499,7 +503,8 @@ def recipient_or(text: str, contacts: list[str]) -> Question | None:
     def known(name: str) -> str | None:
         n = name.strip().lower()
         hits = [c for c in contacts if c.lower() == n or c.lower().split()[0] == n]
-        return hits[0] if len(hits) == 1 else None
+        # two contacts with that first name: the name as said (sending to it asks which of them)
+        return hits[0] if len(hits) == 1 else (name.strip().title() if hits else None)
     a, b = known(m.group("a")), known(m.group("b"))
     if not a or not b or a == b:
         return None
