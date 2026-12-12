@@ -289,6 +289,23 @@ def mismatched_steps(utterance: str, actions: Iterable[Action]) -> list[str]:
 _TAB_NAMED = re.compile(r"\b(?!(?:this|that|the|a|new|same|current|my|its|in|one)\s)(?P<q>\w+)\s+tab\b", re.I)
 
 
+def repairable(utterance: str, actions: list[Action]) -> bool:
+    """Can repair_mismatched put every mismatched step right from the words alone, with no doubt about what goes in
+    its place? (A level for the brightness; exactly one tab named.) Then the plan is repaired without asking the
+    model again (a re-ask was a whole plan's output again, ~9 s)."""
+    bad = [a for a in actions if mismatched_steps(utterance, [a])]
+    if not bad:
+        return False
+    for a in bad:
+        if a.tool == "set_volume" and isinstance((a.args or {}).get("level"), (int, float)) and \
+                "delta" not in (a.args or {}):
+            continue
+        if a.tool == "browser_nav" and len(_TAB_NAMED.findall(utterance or "")) == 1:
+            continue
+        return False
+    return True
+
+
 def repair_mismatched(utterance: str, actions: list[Action]) -> list[Action]:
     """A step still acting on something other than what was said after the model was told: put right where the
     request says plainly what it is. The volume set in a brightness request is the Brightness slider at that level;
@@ -311,6 +328,35 @@ def repair_mismatched(utterance: str, actions: list[Action]) -> list[Action]:
                 out.append(Action("switch_tab", {"query": m.group("q").lower()}, why=a.why))
                 continue
             continue                        # nothing said to put in its place: not done at all
+        out.append(a)
+    return out
+
+
+_TO_LEVEL = re.compile(r"\b(?:to|at)\s+(?:\d+|zero|ten|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|"
+                       r"(?:a\s+)?hundred|max\w*|min\w*|full|half)\b|\b\d+\s*(?:%|percent)", re.I)
+_BY_DELTA = re.compile(r"\b(?:up|down|louder|quieter|softer|lower|raise|increase|decrease|reduce|bump|boost|by)\b", re.I)
+
+
+def one_volume(utterance: str, actions: list[Action]) -> list[Action]:
+    """set_volume with both a level and a delta fails ("give exactly one") and cost a model call to put right. Keep
+    the one the words say: a delta of 0 is nothing; "to 30" / "30 percent" is the level; "up" / "down" / "by" the
+    delta. Words that say neither (or both): left as it is, for the planner to be told."""
+    out = []
+    for a in actions:
+        g = a.args or {}
+        if a.tool == "set_volume" and "level" in g and "delta" in g:
+            to, by = bool(_TO_LEVEL.search(utterance or "")), bool(_BY_DELTA.search(utterance or ""))
+            if g.get("delta") in (0, 0.0):
+                keep = "level"
+            elif to and not by:
+                keep = "level"
+            elif by and not to:
+                keep = "delta"
+            else:
+                keep = None
+            if keep:
+                drop = "delta" if keep == "level" else "level"
+                a = Action(a.tool, {k: v for k, v in g.items() if k != drop}, why=a.why, id=a.id)
         out.append(a)
     return out
 

@@ -92,7 +92,15 @@ def test_a_mismatched_plan_is_sent_back_once():
         return httpx.Response(200, json={"message": {"content": replies.pop(0)}})
 
     p = OllamaPlanner(client=httpx.Client(transport=httpx.MockTransport(handler)))
+    # a level said for the brightness: put right from the words, without a second call (worker 28)
     plan = p.plan("dim the screen brightness to 30", None, Context(), None)
+    assert [a.tool for a in plan.actions][:3] == ["open_app", "click", "set_field"] and len(rec) == 1
+    assert plan.actions[2].args == {"app": "System Settings", "path": "Brightness", "value": "30"}
+    # no level to carry over: sent back once with why
+    replies[:] = ['{"actions": [{"tool": "set_volume", "args": {"delta": 10}}], "done": true}',
+                  '{"actions": [{"tool": "open_app", "args": {"name": "System Settings"}}], "done": true}']
+    rec.clear()
+    plan = p.plan("make the screen brighter", None, Context(), None)
     assert plan.actions[0].tool == "open_app" and len(rec) == 2
     assert "Brightness" in rec[1]["messages"][-1]["content"]
 

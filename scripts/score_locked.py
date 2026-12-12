@@ -65,7 +65,30 @@ def format_latency(report: dict) -> str:
     return (f"  turns {len(turns)}: latency mean {lat['mean']:.0f} ms, p95 {lat['p95']:.0f} ms\n"
             f"  model time per turn with a model call ({len(with_llm)} turns, {calls} calls): "
             f"mean {mean(with_llm):.0f} ms, p95 {pct(with_llm, 0.95):.0f} ms\n"
-            f"  calls by reason: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items())))
+            f"  calls by reason: " + ", ".join(f"{k} {v}" for k, v in sorted(why.items())) + "\n" +
+            _per_call([c for t in turns for c in t["llm_calls"]]) + "\n" +
+            "  replans after: " + ", ".join(f"{k} {v}" for k, v in sorted(
+                _count(c.get("cause") or "?" for t in turns for c in t["llm_calls"] if c.get("why") == "replan").items(),
+                key=lambda kv: -kv[1])))
+
+
+def _count(xs) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for x in xs:
+        out[x] = out.get(x, 0) + 1
+    return out
+
+
+def _per_call(cs: list[dict]) -> str:
+    """Per model call (aggregates): prompt tokens and the time spent reading them, output tokens and the time spent
+    writing them, model loads. Shows whether a call's time goes to the prompt or to the answer."""
+    def m(key):
+        xs = [c.get(key) or 0 for c in cs]
+        return sum(xs) / len(xs) if xs else 0.0
+    loads = sum(1 for c in cs if (c.get("load_ms") or 0) > 1000)
+    return (f"  per call: prompt {m('prompt_tokens'):.0f} tok in {m('prompt_ms'):.0f} ms, "
+            f"output {m('out_tokens'):.0f} tok in {m('eval_ms'):.0f} ms, total {m('total_ms'):.0f} ms; "
+            f"loads over 1 s: {loads}")
 
 
 def format_failures(report: dict) -> str:

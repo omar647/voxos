@@ -719,6 +719,7 @@ class Agent:
                 self._pre_steps = []
                 self._substitutes = {}      # app not installed -> whether the user said to use something else
                 self._llm_down_turn = False
+                self._thinking_said = False     # "thinking" is emitted once per turn, at its first model call
                 self._said = text           # the words as said ("... then a new tab with wikipedia")
                 if hasattr(self.registry, "said"):
                     self.registry.said = text   # D14: a Sign up / Submit the user named is pressed without asking
@@ -1334,6 +1335,12 @@ class Agent:
                     filled = self._fill_required(step, steps)
                     if filled is not None:
                         step = filled
+                if not step.ok and not step.skipped and not token.cancelled:
+                    # switch_tab "Mail" (an app, not a tab): that app brought to the front
+                    app_step = self._tab_is_app(step)
+                    if app_step is not None:
+                        step = app_step
+                no_tab = not step.ok and not step.skipped and self._no_such_tab(step)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
                 self._emit("step", step)
@@ -1344,6 +1351,10 @@ class Agent:
                     break
                 if step.skipped:
                     refused.add(sig)
+                    continue
+                if no_tab:
+                    # "close the reddit tab" with no reddit tab open: there is nothing to close, and the reply says so.
+                    # The rest of the plan goes on; asking the planner again only guessed other tabs (2-3 calls)
                     continue
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
@@ -2077,6 +2088,34 @@ class Agent:
             self._emit("step", put)
         return self._execute(failed.action)
 
+    def _tab_is_app(self, failed: StepResult) -> StepResult | None:
+        """switch_tab whose query is an app's name and fits no tab ("check my mail" planned as switch_tab "Mail"):
+        that app brought to the front, which is what was meant. None for anything else."""
+        a = failed.action
+        if a.tool != "switch_tab" or not re.match(r"no (?:open tab matches|browser tab is open)", failed.error or ""):
+            return None
+        q = str((a.args or {}).get("query") or "").strip().lower()
+        app = next((x for x in self._installed() if x.lower() == q), None)
+        if app is None:
+            return None
+        fn = getattr(getattr(self.registry, "backend", None), "running_apps", None)
+        try:
+            running = list(fn()) if callable(fn) else []
+        except Exception:
+            running = []
+        tool = "focus_app" if app in running else "open_app"
+        st = self._execute(Action(tool, {"name": app}, why=a.why, id=a.id))
+        return st if st.ok else None
+
+    def _no_such_tab(self, failed: StepResult) -> bool:
+        """A tab asked for by name that isn't open ("close the reddit tab" with no reddit tab): nothing to do for that
+        step, said in the reply; not a reason to plan again. A name that is an app is not this (see _tab_is_app)."""
+        a = failed.action
+        if a.tool not in ("switch_tab", "close_tab") or not (failed.error or "").startswith("no open tab matches"):
+            return False
+        q = str((a.args or {}).get("query") or "").strip().lower()
+        return bool(q) and not any(x.lower() == q for x in self._installed())
+
     def _open_then(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
         """A switch or a label in an app that isn't running ("System Settings is not running; open it first"), the app
         named in the step itself: that app opened, then the step again. When the step still fails, the app is quit
@@ -2626,6 +2665,8 @@ class Agent:
             planner = self.planners.get(name)
             if planner is None:
                 continue
+            if name != "rules":
+                self._thinking()
             try:
                 plan = planner.plan(text, router, self.context, self.tools)
             except Escalate as e:
@@ -2654,8 +2695,13 @@ class Agent:
             order = llms[llms.index(pname):]
         else:
             order = llms   # rules/replay escalate to the LLM chain
+        last = next((s for s in reversed(steps) if not s.skipped), None)
+        cause = (("rules plan, " if pname in ("rules", "replay") else "") +
+                 (f"{'saw' if last.ok else 'failed'} {last.action.tool}" if last is not None else "no step ran"))
         for name in order:
             planner = self.planners[name]
+            self._thinking()
+            planner.replan_cause = cause    # why it was asked again (profiling: bench --json, score_locked --latency)
             try:
                 plan = planner.replan(text, list(steps), self.context, self.tools)
             except Exception as e:
@@ -4242,6 +4288,13 @@ class Agent:
                 return v
         from voxos.core.tools import planner_schemas
         return planner_schemas()
+
+    def _thinking(self) -> None:
+        """The turn is about to wait on a model call (seconds, not milliseconds): say so once, so the voice session
+        can acknowledge ("On it.") instead of leaving the user in silence. Turns the rules answer never emit it."""
+        if not getattr(self, "_thinking_said", False):
+            self._thinking_said = True
+            self._emit("thinking", self._said if hasattr(self, "_said") else None)
 
     def _emit(self, kind: str, payload: Any) -> None:
         if self.on_event is not None:

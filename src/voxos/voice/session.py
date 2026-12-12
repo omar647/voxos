@@ -349,6 +349,17 @@ class VoiceSession:
             return not w.is_alive()
         return True
 
+    ACK = "On it."
+
+    def acknowledge(self) -> None:
+        """The agent is waiting on its model (a turn the rules couldn't take: seconds): a short spoken acknowledgement,
+        so the user isn't left in silence. Not over speech already playing, nor while a question waits for its answer;
+        the reply (or a question) cuts it off when it comes."""
+        if self.tts.speaking or self._asking.is_set():
+            return
+        self._emit("ack", self.ACK)
+        self.tts.speak(self.ACK)
+
     # -- callbacks for the agent / registry ---------------------------------------------------------------------
     def ask(self, question: str) -> str | None:
         """Speak a question and return the next utterance (None on timeout). Called from the agent thread."""
