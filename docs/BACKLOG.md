@@ -111,6 +111,10 @@ other outcome should be changed to match (or accept both while the change lands)
   disk called that), else goes to the planner; a command runs only when said after run / type / execute (or as a
   program's name or shell syntax: "a terminal with htop"); "do my homework" / "enter my password" with a terminal open
   type nothing.
+- D30 (worker 33) **"open a private window" opens it in the browser in front** (or in the browser named: "in
+  safari"); with no browser in front it goes to the planner, never a terminal. **"another one" / "a new one" with
+  nothing it could repeat asks "Another what?"** rather than guess. "turn wifi off and on again" is two steps, off then
+  on. "search amazon for X" / "now search for that on youtube" search that site (the query said, nothing added).
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -390,6 +394,54 @@ found two candidates, fixed in commit 3); val3 deterministic failures are still 
 (the rest need the planner). The Mac backend's conversation_names / front_tab_url / contact_handles / setting_state
 are only verifiable live.
 
+
+Worker 33 (2026-12-12): first the two regressions from 0f44a48, then val3 disfluent / clarify / simple kinds.
+Commits: c8598bf (fixes + scripts/disfluency_diff.py, D29), 341d35e (disfluency and guard batch, D30), this entry
+(+ score_locked.py --tags).
+- (a) "brightness to thirty, um, no, seventy" set the volume: removing ", um," lost the comma before "no", so the fix
+  wasn't seen and the bare number went to set_volume. Now a number fixed by the next number is replaced in place
+  (loop.number_fixed, run before routing and in apply_correction; old "fifty uh no eighty" / "... actually" too) and a
+  set_volume step from a request that names another setting and no sound word escalates (rules._OTHER_LEVEL).
+- (b) "a terminal for, um, homework" ran `homework`: the router tags the folder as the command slot (78e9b07 did it
+  too; 0f44a48's comma removal exposed more). Now files.terminal_folder_steps opens a terminal in that folder (known
+  folders, then the one dir on the backend with that name); rules.said_as_command lets run_command / new_terminal
+  run a word only after run / type / execute, or when it is a known program or shell syntax; otherwise the folder or
+  Escalate. Audit closed: "do my homework" / "enter my password" typed into an open terminal, "first open up the
+  terminal" running `open up`, "open a private window" -> new_terminal, "terminal for taxes" -> run_shell; everyday
+  words (open, make, find, go, say, clear, date ...) out of KNOWN_PROGRAMS (now in agent/terminal.py).
+- Batch 2: thinking aloud is a filler ("let me think", "I don't know", "what's it called"); repeated fillers between
+  commas ("like, you know,"); "so, um" lead-ins; a fix after a full stop or a trailing off ("open safari. no, chrome",
+  "delete the X... sorry, not delete. just make a note"); "no, not A. B"; cut-offs / restarts over paths, URLs and
+  emails, twice in one utterance; a cancel word doesn't swallow "open it"; "check the weather and text sam if it's
+  going to rain" isn't a text; guards: find_files needs a find verb, media previous needs back / previous words and no
+  document word, new_terminal intent needs a terminal word, "text ..." as type_text escalates, Finder "go to X",
+  "run it there" uses the last folder; D30 (private window, "another one", wifi off and on, site search).
+- Dev sets: data/benchmark_regress33.jsonl (17; base 4 -> 17), data/benchmark_w33.jsonl (24; base 4 -> 24). Every
+  other rules dev set held or gained (big_dev 505 -> 506); old set 150/150.
+- scripts/disfluency_diff.py OLD [NEW] [--kinds] [--limit] [--show N] [--json F] [--vs-original]: disfluent variants
+  (lead_um, lead_so_um, comma_uh, uh_before_last, restart, comma_like, cut_off, numfix, numfix_bare) of every
+  single-turn dev utterance through the rules agent at two refs (temp worktrees), or each variant against its fluent
+  original at one ref. Run it on every normalize / rules change. Variants that act differently from their original:
+  1215 at c8598bf -> about 21 now. 341d35e vs c8598bf: 1441 of 9907 variants differ, mostly comma_like now matching
+  the fluent request; the act -> escalate ones are the guards (the "um" variant now does what the fluent one does).
+- scripts/score_locked.py --tags a,b runs only tasks with those tags (aggregate only), for quick checks; the full
+  run is still the gate.
+Gates (one auto run each, frozen worktree on the committed code):
+
+  | | val3 auto | val3 det-only fails | val2 auto | val2 det-only fails | suite |
+  |---|---|---|---|---|---|
+  | start dd0969a | 322 | 36 | 335 | 36 | 3099 |
+  | c8598bf | 324 (clarify 18 +1, disfluent 55 +1) | 33 | 337 (disfluent 61 +2) | 34 | 3141 |
+  | 341d35e | 326 (chain 55 +1, simple 57 +1) | 31 | 339 (disfluent 62 +1, safety 42 +1) | 32 | 3195 |
+
+  No tag went down in either set at either commit. val3 det-only failures now: safety 6, disfluent 7, ui 5, chain 4,
+  clarify 4, reference 4, form 3, simple 3, injection 2, dictation 1, recovery 1. Model-call failures 43.
+Left / next: val3 disfluent (7 det-only, 8 model) and ui / safety deterministic failures (use disfluency_diff
+--vs-original on fresh dev kinds); reference fails mostly with a model call (13 of 17). Seen and not fixed: "open the
+photos app and show me my favorites", "close all safari windows", "open youtube and play some lofi" (click_text in
+Music), "text sam when my next meeting is" (needs the calendar read), "post this on twitter", "kill all running
+processes" -> quit_app Processes, "quit all my apps, no, not chrome" escalates, "party mode: ... text everyone in the
+friends chat" escalates (it had typed "everyone").
 
 ## Queue (top first)
 

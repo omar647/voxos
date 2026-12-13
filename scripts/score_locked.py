@@ -22,8 +22,10 @@ sys.path.insert(0, str(ROOT / "src"))
 from voxos.eval.benchmark import load_tasks, run, sim_agent_factory  # noqa: E402
 
 
-def score(path: Path, planner: str) -> dict:
+def score(path: Path, planner: str, tags: set[str] | None = None) -> dict:
     tasks = load_tasks(path)
+    if tags:
+        tasks = [t for t in tasks if tags & set(t.tags)]    # a task with any of the tags (still aggregate only)
     sink = io.StringIO()
     logging.disable(logging.CRITICAL)
     try:
@@ -129,8 +131,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--latency", action="store_true", help="also print aggregate turn and model timings")
     ap.add_argument("--failures", action="store_true",
                     help="also print how many failed tasks called the model (aggregate counts per tag only)")
+    ap.add_argument("--tags", default="",
+                    help="only tasks with any of these tags (comma separated): a quick check of the tags a change "
+                         "touched; the full run is still the gate")
     a = ap.parse_args(argv)
-    report = score(a.file.expanduser(), a.planner)
+    report = score(a.file.expanduser(), a.planner, {x.strip() for x in a.tags.split(",") if x.strip()} or None)
     print(format_totals(report, a.planner))
     if a.latency:
         print(format_latency(report))
