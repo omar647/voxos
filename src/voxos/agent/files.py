@@ -167,3 +167,36 @@ def folder_open_steps(text: str, files) -> list[Action] | None:
     if len(hits) != 1:
         return None
     return [Action("open_file", {"path": hits[0]}, why=(text or "").strip())]
+
+
+# "open a terminal for recipes", "can you open a terminal in the taxes folder", "terminal for taxes please": a terminal
+# whose folder is the one of that name (never a command called that)
+_TERMINAL_IN = re.compile(r"^(?:(?:please|can you|could you|would you|uh|um|so|hey|just|like|ok(?:ay)?)[\s,]+)*"
+                          r"(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+up|get\s+me|give\s+me|i\s+need|i\s+want)"
+                          r"(?:\s+up)?\s+)?(?:(?:a|an|the|another|one\s+more)\s+)?(?:new\s+)?(?:terminal|shell)"
+                          r"(?:\s+(?:window|tab|session))?\s+(?:in|for|at|inside|into)\s+(?:the\s+|my\s+|our\s+)?"
+                          r"(?P<name>[\w.-]+(?:\s+[\w.-]+){0,2}?)(?:\s+(?:folder|directory|project|repo))?"
+                          r"(?:\s+(?:for\s+me|please))?[.!?]*$", re.I)
+
+
+def terminal_folder_steps(text: str, files) -> list[Action] | None:
+    """A new terminal in the one folder called what was said ("open a terminal for recipes" with ~/Documents/recipes).
+    None when the words aren't that or no single folder has that name (the planners take it; the word is never run)."""
+    m = _TERMINAL_IN.match((text or "").strip())
+    if not m or files is None:
+        return None
+    name = m.group("name").strip()
+    if re.search(r"\b(?:and|then|run|type|with)\b", name, re.I) or name.lower() in ("it", "there", "here", "this", "that"):
+        return None
+    whole = files.folder(name)
+    if not whole:
+        try:
+            pool = list(files.find(name)) if files.find else []
+        except Exception:
+            return None
+        hits = sorted({p.rstrip("/") for p in pool if _tok(os.path.basename(p.rstrip("/"))) == _tok(name)
+                       and not looks_like_file(p)})
+        if len(hits) != 1:
+            return None
+        whole = hits[0]
+    return [Action("new_terminal", {"cwd": whole}, why=(text or "").strip())]

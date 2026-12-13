@@ -49,9 +49,9 @@ _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|
                    r"\s+(?:in|into|to)\s+(?:the\s+)?(?P<m4>dark|light)\s+(?:mode|theme)|"
                    r"^(?:the\s+)?(?P<m5>dark|light)\s+(?:mode|theme)(?:\s+on)?$", re.I)
 # the screen's brightness (System Settings > Displays): a level, all the way, or a step said as "dim" / "brighter"
-_BRIGHT_SET = re.compile(r"^(?:(?:set|put|change|make|turn)\s+)?(?:the\s+)?(?:screen(?:'s)?\s+|display\s+)?brightness"
+_BRIGHT_SET = re.compile(r"^(?:(?:set|put|change|make|turn)\s+)?(?:the\s+|my\s+)?(?:screen(?:'s)?\s+|display\s+)?brightness"
                          r"(?:\s+(?:to|at|up to|down to))?\s+(?P<n>\d{1,3})\s*(?:percent|%)?$|"
-                         r"^(?:set|put|turn|change)\s+(?:the\s+)?(?:screen|display)\s+(?:brightness\s+)?(?:to|at)\s+"
+                         r"^(?:set|put|turn|change)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:brightness\s+)?(?:to|at)\s+"
                          r"(?P<m>\d{1,3})\s*(?:percent|%)?$", re.I)
 _BRIGHT_ALL = re.compile(r"^(?:turn|put|set|crank|bring|make)?\s*(?:the\s+)?(?:screen\s+)?brightness\s+(?:all\s+the\s+way\s+|"
                          r"right\s+)?(?P<d>up|down)(?:\s+all\s+the\s+way)?$|"

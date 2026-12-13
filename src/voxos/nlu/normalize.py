@@ -260,6 +260,9 @@ _FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
 _RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})(?:\s+|\s*,\s*)(?P=x)\b", re.I)
 # "uh open, um, open spotify", "quit, uh, slack": a hesitation said between commas goes with its commas
 _HESITATION_COMMAS = re.compile(r"\s*,\s*(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*|^(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*", re.I)
+# "brightness to thirty, um, no, seventy": before a correction word the comma stays (it says where the fix starts)
+_FIX_NEXT = re.compile(r"(?:no|nah|nope|sorry|actually|wait|i\s+mean|i\s+meant|scratch\s+that|or\s+rather|never\s*mind|"
+                       r"make\s+(?:it|that)|change\s+(?:it|that))\b", re.I)
 # "turn off the wi... the bluetooth", "take a screen... screenshot": a word cut off and said again
 _CUT_OFF = re.compile(r"(?P<before>\b[\w']+\s+)?(?P<frag>\b[\w']+)(?:\.\.\.|\u2026|-)\s+(?P<next>[\w']+)", re.I)
 
@@ -289,7 +292,7 @@ def hesitations_off(text: str) -> str:
     """The request without the sounds people make while thinking and the words they start over with: "set the um
     the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
     "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
-    t = _HESITATION_COMMAS.sub(" ", text or "")
+    t = _HESITATION_COMMAS.sub(lambda m: ", " if m.start() and _FIX_NEXT.match(m.string, m.end()) else " ", text or "")
     t = _CUT_OFF.sub(_cut_off, t)
     t = _HESITATION.sub(" ", t)
     t = re.sub(r"\s*,\s*,", ",", re.sub(r"\s{2,}", " ", t)).strip(" ,")

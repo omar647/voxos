@@ -17,6 +17,7 @@ from voxos.agent.browser import browser_steps
 from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.files import looks_like_file
+from voxos.agent.terminal import KNOWN_PROGRAMS as _KNOWN_PROGRAMS
 from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.nlu.normalize import looks_like_request
 from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
@@ -122,6 +123,27 @@ _CMD_TRAIL = [re.compile(p, re.I) for p in (
     r"\s+(?:in|inside|from|under)\s+(?:the\s+|that\s+|this\s+)?(?:same\s+)?(?:folder|directory|dir|project|repo)$",
     r"[.!?]+$",
 )]
+
+
+_RUN_VERB = r"(?:run|runs|running|execute|executes|executing|type|typing|enter|do|start|starting|launch|launching)"
+
+
+def said_as_command(cmd: str, text: str) -> bool:
+    """Whether the words tagged as a command were said as one: after "run" / "type" / "execute" ("run homework" is
+    run as said), or a program's name / shell syntax not said as where or what for ("a terminal with htop"). "a
+    terminal for recipes" / "terminal in taxes" name a folder or a purpose, never a command to run: a spoken word is
+    never run as a shell command on a guess."""
+    cmd = (cmd or "").strip()
+    if not cmd:
+        return False
+    first = cmd.split()[0].lower()
+    before = text[:max(text.lower().find(cmd.lower()), 0)]
+    if re.search(rf"\b{_RUN_VERB}\s+(?:(?:the|a)\s+command\s+|the\s+)?$", before, re.I):
+        return True
+    if re.search(r"\b(?:for|in|inside|into|at|from|on|about|of)\s+(?:the\s+|my\s+|our\s+)?$", before, re.I):
+        return False                    # "a terminal for recipes", "terminal in taxes": where / what for
+    return first in _KNOWN_PROGRAMS or bool(re.match(r"^(?:\.{0,2}/|~|\$)", first)) or \
+        bool(re.search(r"[|&;<>=]|\s-{1,2}\w", cmd))
 
 
 def _full_command(cmd: str, text: str) -> str:
@@ -581,6 +603,11 @@ class RulePlanner:
                 ctx.observe(a)
         if not actions and not notes:
             raise Escalate("nothing to do")
+        if any(a.tool == "set_volume" for a in actions) and _OTHER_LEVEL.search(utterance) and \
+                not _SOUND_SAID.search(utterance):
+            # "brightness to thirty, seventy": a number said after another setting's is that setting's (a fix, or
+            # two values); it is never the volume, which nothing said
+            raise Escalate("a number with no setting of its own")
         actions = self._one_folder(utterance, actions, ctx)
         return Plan(actions=self._in_app(utterance, actions), source=self.name, utterance=utterance, notes=notes)
 
@@ -890,6 +917,11 @@ class RulePlanner:
             if re.search(r"\b(?:into|to|in)\s+(?:a\s+file\s+(?:called\s+)?)?[\w-]+\.(?:py|txt|md|js|ts|sh|json|html|css|csv|yaml|yml)\b",
                          c.text, re.I):
                 raise Escalate("writing a file isn't typing")   # "write 'hello world' into hello.py in voxos"
+            if re.match(r"^\W*(?:(?:please|now|and|then|just|can\s+you)\s+)*(?:enter|put\s+in|fill\s+in|input)\s+"
+                        r"(?:my|your|our|his|her|their)\s+\w+", c.text, re.I) and \
+                    re.match(r"^(?:my|your|our|his|her|their)\b", text, re.I):
+                # "enter my password", "put in my address": what that is, not those words typed
+                raise Escalate("a thing of the user's to enter, not words to type")
             return [A("type_text", text=text)]
         if i == "press_keys":
             keys = c.slot("keys")
@@ -906,6 +938,15 @@ class RulePlanner:
             except KeyComboError:
                 raise Escalate("not keys that can be pressed")      # "delete my zsh history" heard as zsh+history
             return [A("press_keys", keys=normalize_keys(keys))]
+        if i in ("run_command", "new_terminal") and c.slot("command") and \
+                not said_as_command(_full_command(c.slot("command"), c.text), c.text):
+            # "open a terminal for recipes", "terminal for taxes": a folder of that name is where it opens; a word
+            # that names no folder goes to the planner (never run as a command)
+            from voxos.agent.terminal import known_folder
+            f = known_folder(c.slot("command"), self.folders) or self._path_from_text(c, ctx, required=False)
+            if f and re.search(r"\b(?:terminal|shell|iterm)\b", c.text, re.I):
+                return [A("new_terminal", cwd=f)]
+            raise Escalate("a word that wasn't said as a command")
         if i == "run_command":
             cmd = c.slot("command")
             if not cmd:
@@ -1136,6 +1177,12 @@ class RulePlanner:
         if required:
             raise Escalate("no folder")
         return None
+
+
+# a level setting other than the volume, and the words that say the sound is meant
+_OTHER_LEVEL = re.compile(r"\b(?:brightness|bright|brighter|dim|dimmer|display|screen)\b", re.I)
+_SOUND_SAID = re.compile(r"\b(?:volume|sound|audio|loud\w*|quiet\w*|mute|unmute|speakers?|music|song|hear|turn\s+it\s+(?:up|down))\b",
+                         re.I)
 
 
 # "for the website project: ...", "in my dotfiles folder, ...": where the whole request happens, said once up front

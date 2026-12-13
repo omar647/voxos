@@ -53,6 +53,20 @@ _NEW_TERM = re.compile(rf"^(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+
                        rf"\s+(?:in|at|inside|into|for)\s+{_FOLDER_AT}$", re.I)
 _CD_IN_TERM = re.compile(rf"^(?:cd|go|change\s+directory|switch)\s+(?:in)?to\s+{_FOLDER_AT}\s+(?:in|inside|from|using)\s+"
                          rf"(?P<which>(?:a|the|my|that|this)\s+)?(?:new\s+)?(?:terminal|shell)(?:\s+window)?$", re.I)
+# programs people name as a command without saying "run" ("a new terminal with htop", "new terminal running npm start")
+KNOWN_PROGRAMS = {
+    "git", "npm", "npx", "pnpm", "yarn", "node", "deno", "bun", "python", "python3", "pip", "pip3", "pytest", "ipython",
+    "jupyter", "make", "cmake", "cargo", "rustc", "go", "java", "javac", "mvn", "gradle", "ruby", "gem", "bundle",
+    "rails", "php", "composer", "brew", "docker", "kubectl", "terraform", "ssh", "scp", "rsync", "curl", "wget", "ping",
+    "top", "htop", "btop", "ls", "ll", "pwd", "cd", "cat", "less", "more", "head", "tail", "grep", "find", "echo",
+    "touch", "mkdir", "rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "kill", "killall", "ps", "df", "du", "whoami",
+    "date", "cal", "uptime", "clear", "history", "vim", "vi", "nvim", "nano", "emacs", "code", "open", "say",
+    "tmux", "screen", "zsh", "bash", "sh", "fish", "sudo", "man", "which", "env", "export", "source", "tree", "wc",
+    "sort", "uniq", "diff", "tar", "zip", "unzip", "gzip", "sed", "awk", "jq", "sqlite3", "psql", "mysql", "redis-cli",
+    "ollama", "claude", "gh", "swift", "xcodebuild", "defaults", "caffeinate", "networksetup", "pmset", "diskutil",
+    "ifconfig", "netstat", "lsof", "traceroute", "nslookup", "dig", "printf", "pbcopy", "pbpaste", "afplay",
+    "softwareupdate", "uv", "poetry", "conda", "tsc", "eslint", "prettier", "flutter", "dart", "mongo", "neofetch",
+}
 _RUN = re.compile(r"^(?:(?:run|type|enter|do|execute)\s+)(?P<cmd>.+?)(?:\s+(?:there|in\s+there|here|in\s+it))?$", re.I)
 _BARE_CMD = re.compile(r"^(?P<cmd>(?:git|npm|pnpm|yarn|pytest|python3?|ls|pwd|make|cargo|go|node|pip3?|brew|cat|echo)"
                        r"(?:\s+.*)?)$", re.I)
@@ -157,10 +171,19 @@ def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=N
                 return None          # "run pytest in voxos": in that folder, which may not be where this terminal is
             if not re.match(r"^[\w./~-]", cmd) or re.search(r"\b(?:claude|the\s+tests?)\b", cmd, re.I):
                 return None
+            if re.match(r"^(?:do|enter)\s", t, re.I) and not _command_shaped(cmd):
+                return None          # "do my homework", "enter my password": words, never typed in and run
     if not cmd:
         return None
     return [Action("focus_app", {"name": "Terminal"}, why=why), Action("type_text", {"text": cmd}, why=why),
             Action("press_keys", {"keys": "return"}, why=why)]
+
+
+def _command_shaped(cmd: str) -> bool:
+    """A program's name first, a path, or shell syntax: what "do X" / "enter X" can mean as a command."""
+    first = cmd.split()[0].lower() if cmd.split() else ""
+    return first in KNOWN_PROGRAMS or bool(re.match(r"^(?:\.{0,2}/|~|\$)", first)) or \
+        bool(re.search(r"[|&;<>=]|\s-{1,2}\w", cmd))
 
 
 def _q(path: str) -> str:

@@ -102,6 +102,15 @@ other outcome should be changed to match (or accept both while the change lands)
   "Maria isn't in your contacts. What's their number?". An answer with an address / a 7-15 digit number is used as
   said (still confirmed); anything else ends with nothing sent ("Okay, I didn't text Maria: there's no contact called
   Maria."). Roles (mom, boss), pronouns and names close to a contact are never asked about.
+- D29 (worker 33, 2026-12-12) **A number fixed by the number said right after it** ("brightness to thirty, um, no,
+  seventy", "volume to ten actually thirty", "running 20 no 10 minutes late") is that number, in the same place,
+  wherever it was said (settings, chains, texts, notes, commands); "no" counts here only between two numbers ("two no
+  one answered" stays). A bare number never becomes the volume when the request named another setting and no sound
+  word ("brightness to thirty, seventy" goes to the planner). **A spoken word is never run as a command:** "a terminal
+  for recipes" / "terminal in taxes" opens a terminal in the folder of that name (known folders, then the one folder on
+  disk called that), else goes to the planner; a command runs only when said after run / type / execute (or as a
+  program's name or shell syntax: "a terminal with htop"); "do my homework" / "enter my password" with a terminal open
+  type nothing.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

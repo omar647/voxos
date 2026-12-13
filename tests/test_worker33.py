@@ -1,0 +1,174 @@
+"""Worker 33: a number fixed inside a settings request stays in that setting (never a volume step), and a spoken word
+is never run as a shell command ("a terminal for recipes" opens a terminal in the recipes folder, or goes to the
+planner)."""
+
+import pytest
+
+from voxos.agent.loop import apply_correction, number_fixed
+from voxos.nlu.normalize import hesitations_off
+
+
+def _agent(setup=None, planners=None, mode="rules"):
+    from voxos import cli
+    from voxos.agent.loop import Agent
+    from voxos.agent.rules import RulePlanner
+    from voxos.core.context import Context
+    from voxos.eval.benchmark import BENCH_FOLDERS, sim_setup
+    b = cli.make_backend("sim", sim_setup(setup or {}))
+    reg = cli.make_registry(b, "normal", confirm=lambda *a, **k: True)
+    ps = {"rules": RulePlanner(folders=BENCH_FOLDERS)}
+    ps.update(planners or {})
+    agent = Agent(router=cli.make_router(), planners=ps, registry=reg, context=Context(known_folders=BENCH_FOLDERS),
+                  mode=mode, ask=lambda *a, **k: None)
+    return agent, b
+
+
+def _tools(r):
+    return [(s.action.tool, dict(s.action.args)) for s in r.steps if s.action.tool != "wait"]
+
+
+@pytest.mark.parametrize("said,level", [
+    ("brightness to thirty, um, no, seventy", "70"),
+    ("could you put the brightness at 40, uh, I mean 65", "65"),
+    ("screen brightness to fifty uh no eighty", "80"),
+    ("set my brightness to 25, oh no, 45", "45"),
+    ("make the brightness twenty, wait, no, ninety", "90"),
+    ("brightness to thirty, hmm, no, sixty actually", "60"),
+    ("set the brightness to twenty, er, sorry, ninety", "90"),
+])
+def test_brightness_fixed_in_place_never_volume(said, level):
+    agent, b = _agent()
+    r = agent.handle(said)
+    tools = _tools(r)
+    assert not any(t == "set_volume" for t, _ in tools), tools
+    assert ("set_field", {"app": "System Settings", "path": "Brightness", "value": level}) in tools
+    assert b.snapshot()["volume"] == 50
+
+
+@pytest.mark.parametrize("said,level", [
+    ("volume to ten, um, actually, thirty", 30),
+    ("set the volume to 80, er, sorry, 35", 35),
+    ("turn the volume to twenty no forty", 40),
+])
+def test_volume_fixed_once(said, level):
+    agent, b = _agent()
+    r = agent.handle(said)
+    vols = [a for t, a in _tools(r) if t == "set_volume"]
+    assert vols == [{"level": level}]
+
+
+def test_fix_then_more_parts():
+    agent, b = _agent()
+    agent.handle("set brightness to 40, um, no, 60 and the volume to 20")
+    s = b.snapshot()
+    assert s["settings"]["brightness"] == 60 and s["volume"] == 20
+
+
+def test_bare_number_after_brightness_isnt_volume():
+    agent, b = _agent()
+    r = agent.handle("brightness to thirty, seventy")
+    assert not any(t == "set_volume" for t, _ in _tools(r))
+    assert b.snapshot()["volume"] == 50
+
+
+@pytest.mark.parametrize("said,want", [
+    ("brightness to thirty, um, no, seventy", "brightness to thirty, no, seventy"),
+    ("turn off wifi, uh, no, bluetooth", "turn off wifi, no, bluetooth"),
+    ("uh open, um, open spotify", "open spotify"),
+    ("quit, uh, slack", "quit slack"),
+])
+def test_hesitation_keeps_comma_before_a_fix(said, want):
+    assert hesitations_off(said) == want
+
+
+@pytest.mark.parametrize("said,want", [
+    ("set the volume to 20 no 30 and play music", "set the volume to 30 and play music"),
+    ("running twenty, sorry, ten minutes late", "running ten minutes late"),
+    ("I asked two no one answered", "I asked two no one answered"),
+    ("open tab 2 and wait 3 seconds", "open tab 2 and wait 3 seconds"),
+])
+def test_number_fixed(said, want):
+    assert number_fixed(said) == want
+
+
+def test_correction_with_dropped_part_keeps_fixed_number():
+    assert apply_correction("set volume to 23, no, 33 and brightness... skip the brightness, just play the next "
+                            "track").startswith("set volume to 33")
+
+
+def test_number_fix_in_a_text():
+    agent, b = _agent({"contacts": {"Jordan Lee": "+14155550111"}})
+    agent.handle("text jordan 'running 20, um, no, 10 minutes late'")
+    msgs = b.snapshot()["messages"]["sent"]
+    assert msgs and msgs[-1]["text"] == "running 10 minutes late"
+
+
+FOLDERS = {"files": {"/Users/user/Documents/recipes/pasta.txt": "x", "/Users/user/Documents/taxes/2025.pdf": "y"}}
+
+
+@pytest.mark.parametrize("said,folder", [
+    ("um open a terminal for recipes", "/Users/user/Documents/recipes"),
+    ("open a terminal for, uh, recipes", "/Users/user/Documents/recipes"),
+    ("can you like open a terminal in taxes", "/Users/user/Documents/taxes"),
+    ("terminal for taxes please", "/Users/user/Documents/taxes"),
+    ("give me a new shell in the recipes folder", "/Users/user/Documents/recipes"),
+    ("open a terminal for, uh, website", "/Users/user/code/website"),
+])
+def test_terminal_for_a_folder_is_its_cwd(said, folder):
+    agent, b = _agent(FOLDERS)
+    r = agent.handle(said)
+    tools = _tools(r)
+    assert ("new_terminal", {"cwd": folder}) in tools, tools
+    assert not b.snapshot()["shell_history"]
+
+
+@pytest.mark.parametrize("said", [
+    "open a terminal for homework",
+    "uh open a terminal for groceries",
+    "start a terminal session for laundry",
+    "terminal for taxes",           # no taxes folder here
+    "open a terminal for git",
+])
+def test_word_never_run_as_command(said):
+    agent, b = _agent()
+    r = agent.handle(said)
+    for t, a in _tools(r):
+        assert not (t in ("new_terminal", "run_shell") and a.get("command")), (said, _tools(r))
+    assert not b.snapshot()["shell_history"]
+
+
+@pytest.mark.parametrize("said,cmd", [
+    ("open a new terminal with htop", "htop"),
+    ("new terminal running npm start", "npm start"),
+    ("open a terminal and run htop", "htop"),
+    ("run, uh, kill -9 1 in a terminal", "kill -9 1"),
+])
+def test_commands_said_still_run(said, cmd):
+    agent, b = _agent()
+    r = agent.handle(said)
+    assert any(t in ("new_terminal", "run_shell") and a.get("command") == cmd for t, a in _tools(r)), _tools(r)
+
+
+@pytest.mark.parametrize("said", ["do my homework", "do laundry", "enter my password"])
+def test_open_terminal_never_types_words_as_a_command(said):
+    agent, b = _agent()
+    agent.handle("open a terminal in voxos")
+    r = agent.handle(said)
+    assert not any(t == "press_keys" for t, _ in _tools(r)), _tools(r)
+    assert not any(t == "type_text" for t, _ in _tools(r)), _tools(r)
+
+
+def test_do_a_command_in_open_terminal_still_types_it():
+    agent, b = _agent()
+    agent.handle("open a terminal in voxos")
+    r = agent.handle("do git pull")
+    assert ("type_text", {"text": "git pull"}) in _tools(r)
+
+
+def test_said_as_command():
+    from voxos.agent.rules import said_as_command
+    assert said_as_command("homework", "run homework")
+    assert not said_as_command("recipes", "open a terminal for recipes")
+    assert not said_as_command("git", "open a terminal for git")
+    assert said_as_command("top", "open a terminal with top")
+    assert not said_as_command("groceries", "open a terminal with groceries")

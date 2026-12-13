@@ -240,11 +240,36 @@ def _site_put_on(text: str) -> str:
     return _PUT_ON.sub(one, text or "")
 
 
+_NUM_SAID = (r"(?:\d+(?:\.\d+)?(?:\s*%|\s+percent)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+             r"(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|"
+             r"ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|a\s+hundred|hundred)"
+             r"(?:\s+percent)?)")
+# "brightness to fifty no eighty", "volume to ten, actually, thirty": a number fixed by a number right after it, with
+# or without commas, is the same correction as "fifty, no, eighty" (the new number replaces the old one in place)
+_NUM_FIX = re.compile(rf"\b(?P<a>{_NUM_SAID})[\s,]+(?:(?:oh|wait|um|uh)[\s,]+)*"
+                      r"(?:no|nah|nope|sorry|actually|oops|wait|i\s+mean|i\s+meant)"
+                      r"(?:[\s,]+(?:no|wait|actually|sorry|sorry|make\s+(?:it|that)|i\s+mean))*[\s,]+"
+                      rf"(?P<b>{_NUM_SAID})(?:[\s,]+(?:actually|instead))?(?=[\s,.!?]|$)", re.I)
+
+
+def number_fixed(text: str) -> str:
+    """'brightness to thirty, um, no, seventy' -> 'brightness to seventy': a number fixed by the number said right
+    after it ("no" / "sorry" / "actually" / "I mean" between them). "two no one ..." stays ("no one" is words)."""
+    def fix(m: re.Match) -> str:
+        if m.group("b").lower() == "one" and re.search(r"\bno[\s,]+$", m.string[:m.start("b")], re.I):
+            return m.group(0)
+        return m.group("b")
+    return _NUM_FIX.sub(fix, text or "")
+
+
 def apply_correction(text: str) -> str:
     """What was meant after a spoken correction, said literally: "quit slack I mean spotify" -> "quit spotify" (the
     correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
     (a new request replaces the old one), "never mind, close it" -> "close it". Unchanged without a correction, or
     when nothing follows it (that's a cancel)."""
+    fixed = number_fixed(text or "")
+    if fixed != text:
+        return apply_correction(fixed)      # the new number in place of the old; anything else said stays
     dropped = drop_part(text)
     if dropped != text:
         return dropped
@@ -1119,6 +1144,9 @@ class Agent:
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
+            # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
+            # number said right after it is that number, wherever it was said (D29)
+            text = number_fixed(text)
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
             m = _GO_ON.match(text.strip())
             if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
@@ -3730,8 +3758,13 @@ class Agent:
                                       getattr(bk, "path_exists", None), here=self.context.last_folder))
         if read is not None:
             return read                 # "what does receta.txt in my documents say": cat it, and say what it says
-        from voxos.agent.files import file_open_steps, folder_open_steps
+        from voxos.agent.files import file_open_steps, folder_open_steps, terminal_folder_steps
         from voxos.agent.rules import APP_ALIASES
+        term = terminal_folder_steps(text, Files(folders, getattr(bk, "resolve_dir", None),
+                                                 getattr(bk, "find_files", None), getattr(bk, "path_exists", None),
+                                                 here=self.context.last_folder))
+        if term is not None:
+            return term                 # "open a terminal for recipes": a terminal in that folder
         opened = folder_open_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
                                                getattr(bk, "path_exists", None), here=self.context.last_folder))
         if opened is not None:
