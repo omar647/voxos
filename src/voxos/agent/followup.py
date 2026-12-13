@@ -486,8 +486,37 @@ def _file_followups(t: str, ctx, last) -> str | None:
     return None
 
 
+_SAID_PREFIX = re.compile(r"^(?:[^:]{1,60}?\b(?:shows?|says?|said|printed|found|reads?)|ran\s+[^:]{1,80}?)\s*:\s+", re.I)
+_NOTE_ANSWER = re.compile(r"^(?:put|save|write|add|jot(?:\s+down)?|store|keep)\s+(?:that|it|this|the)(?:\s+(?:number|answer|"
+                          r"result|count|total|list|output|info))?\s+(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
+                          r"(?:called|named|titled)\s+(?P<t>[\w' -]{1,40}?)\s*[.!]?$", re.I)
+
+
+def answer_said(ctx) -> str | None:
+    """What the last request read out or worked out, as VoxOS said it, without its lead ("Ran ls ... | wc -l: 3." ->
+    "3", "Calendar shows: Standup (Thu 10:00)." -> "Standup (Thu 10:00)."); None when the last request did
+    something else, or said it couldn't."""
+    hist = list(getattr(ctx, "history", None) or [])
+    if not hist:
+        return None
+    last = hist[-1]
+    tools = set(last.tools or [])
+    if tools - {"read_ui", "look", "run_shell", "show_email", "open_app", "focus_app", "find_files", "say"}:
+        return None
+    reply = " ".join(str(last.reply or "").split())
+    if not reply or re.match(r"^(?:sorry|okay|i\s+(?:didn't|can't|won't|couldn't))\b", reply, re.I):
+        return None
+    return _SAID_PREFIX.sub("", reply, count=1).strip().rstrip(".") or None
+
+
 def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     """Switches, pages, notes, files and apps referred to the way the last request left them (worker 22)."""
+    m = _NOTE_ANSWER.match(t)
+    if m:
+        said = answer_said(ctx)
+        if said and len(said) <= 300:
+            # "how many files are in my downloads", "put that number in a note called count": what was said
+            return f"create a note called {m.group('t').strip()} with the body {said}"
     acts = list(_acts(ctx) or [])
     m = _SWITCH_TOO.match(t)
     switched = [a for a in acts if a.tool == "set_toggle" and "on" in (a.args or {})]

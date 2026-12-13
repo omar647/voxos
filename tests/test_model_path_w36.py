@@ -164,3 +164,17 @@ def test_a_file_named_whole_is_not_swapped_for_a_near_one():
                        plans=[[A("open_file", path="/Users/user/Downloads/flight.docx")]],
                        setup={"files": {"/Users/user/Downloads/flight-confirmation.pdf": "x"}})
     assert snap["opened"] == []
+
+
+def test_screenshot_saved_where_said_and_no_guessed_open():
+    res, snap, _ = run(["take a screenshot and save it in my downloads folder"],
+                       plans=[[A("screenshot"), A("open_file", path="/Users/user/Downloads/screenshot.png")]])
+    assert snap["screenshots"] and snap["screenshots"][0].startswith("/Users/user/Downloads/")
+    assert snap["opened"] == []
+
+
+def test_that_number_in_a_note_after_a_count():
+    res, snap, _ = run(["how many files are in my downloads", "put that number in a note called count"],
+                       plans=[[A("run_shell", command="ls /Users/user/Downloads | wc -l"), A("done", summary="")]],
+                       setup={"files": {"/Users/user/Downloads/a.txt": "a", "/Users/user/Downloads/b.txt": "b"}})
+    assert [(n["title"], n["body"]) for n in snap["notes"]] == [("count", "2")]

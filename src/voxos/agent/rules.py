@@ -1200,6 +1200,10 @@ class RulePlanner:
                 gap = c.text[said.end():at] if at > said.end() else ""
                 if gap and len(gap.split()) <= 3 and not re.search(r"\b(?:saying|says|with|and|that)\b", gap, re.I):
                     title = c.text[said.end():at + len(title)]
+            if title and body:
+                # "a note called count with the body 2": the title span ran into the words that start the body
+                title = re.sub(r"\s+(?:with(?:\s+the\s+(?:body|text|content))?|saying|that\s+says|which\s+says)\s*:?$",
+                               "", title, flags=re.I) or title
             if title is None and titles and is_reference(titles[0]):
                 title = ctx.resolve(titles[0], kind="note")
             kind = re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:make|start|create|write|put\s+together)\s+"

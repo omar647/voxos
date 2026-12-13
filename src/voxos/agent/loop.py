@@ -1705,6 +1705,9 @@ class Agent:
                     if self._unasked_step(action, text):
                         continue            # a volume change nothing asked for (an example's), an app said to keep
                     action = self._bare_reference_text(action, text, steps)
+                    action = self._screenshot_where_said(action, text)
+                    if self._opens_shot_unasked(action, text, steps):
+                        continue            # "save it to my documents" planned as opening a guessed screenshot file
                     action = self._known_folder(action)
                     action = self._shown_in_terminal(action, text, steps)
                     action = self._options_named(action, steps)
@@ -2585,9 +2588,6 @@ class Agent:
     _BARE_TEXT = re.compile(r"^\s*(?:it|that|this|those|these|the\s+same(?:\s+thing)?|same\s+thing|that\s+one|"
                             r"what\s+(?:it|that)\s+(?:says?|said)|what\s+you\s+(?:said|found|read)|the\s+answer|"
                             r"the\s+result|that\s+(?:answer|result|number|list))\s*[.!]?\s*$", re.I)
-    _SAID_PREFIX = re.compile(r"^(?:[^:]{1,60}?\b(?:shows?|says?|said|printed|found|reads?)|ran\s+[^:]{1,80}?)\s*:\s+",
-                              re.I)
-
     def _bare_reference_text(self, action: Action, text: str, steps: list[StepResult]) -> Action:
         """The planner wrote the user's reference itself as the words to send or write ("text that to dad" ->
         send_message text "that"; "email it to nina" -> text "it"). Those words are what the last request read,
@@ -2609,6 +2609,27 @@ class Agent:
             return action
         return Action(action.tool, {**g, key: value}, why=action.why, id=action.id)
 
+    _SHOT_TO = re.compile(r"\b(?:to|in|into|on|under)\s+(?:my|the)\s+(?P<f>desktop|documents|downloads|pictures)"
+                          r"(?:\s+folder)?\b", re.I)
+
+    def _screenshot_where_said(self, action: Action, text: str) -> Action:
+        """'take a screenshot and save it in my downloads folder' planned as a screenshot with no path: there."""
+        if action.tool != "screenshot" or (action.args or {}).get("path"):
+            return action
+        m = self._SHOT_TO.search(text or "")
+        if not m or not re.search(r"\bscreen\s?shot|\bscreen\s+grab|\bcapture\b", text or "", re.I):
+            return action
+        return Action("screenshot", {**(action.args or {}), "path": "~/" + m.group("f").capitalize()},
+                      why=action.why, id=action.id)
+
+    @staticmethod
+    def _opens_shot_unasked(action: Action, text: str, steps: list[StepResult]) -> bool:
+        """An open_file of a screenshot right after one was taken, in a request that never said open / show it."""
+        if action.tool != "open_file" or re.search(r"\b(?:open|show|view|look\s+at|preview)\b", text or "", re.I):
+            return False
+        name = os.path.basename(str((action.args or {}).get("path") or "")).lower()
+        return name.startswith("screenshot") and any(s.ok and s.action.tool == "screenshot" for s in steps)
+
     def _last_turn_words(self) -> str | None:
         """What "it" / "that" is when the words of the last request are meant: the text it sent, the note it made,
         or what it read and said (the reply without its "X says:" lead)."""
@@ -2625,10 +2646,8 @@ class Agent:
             if body:
                 return body
         if tools & {"read_ui", "look", "run_shell", "show_email"} or not tools:
-            reply = " ".join(str(last.reply or "").split())
-            if not reply or re.match(r"^(?:sorry|okay|i\s+(?:didn't|can't|won't))\b", reply, re.I):
-                return None
-            return self._SAID_PREFIX.sub("", reply, count=1).strip() or None
+            from voxos.agent.followup import answer_said
+            return answer_said(self.context)
         return None
 
     def _known_folder(self, action: Action) -> Action:
