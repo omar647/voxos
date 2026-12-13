@@ -242,7 +242,8 @@ def test_key_times(said, key, n):
 
 
 def test_go_back_two_pages():
-    steps, _, _ = run("go back two pages", SAF)
+    steps, _, _ = run("go back two pages", {**SAF, "tabs": [{"url": "https://example.com",
+                                                             "back": ["https://a.example", "https://b.example"]}]})
     assert steps == [("browser_nav", {"action": "back"})] * 2
 
 

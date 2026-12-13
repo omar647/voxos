@@ -29,7 +29,7 @@ _IN = re.compile(r"^(?:in|on|open)\s+(?:the\s+)?(?:system\s+settings|system\s+pr
 _LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|would you(?: please)?|will you|just|"
                    r"actually|hey|yo|uh|um|oh|sorry|can i get|could i get|i want|i'd like|give me)[\s,]+)+", re.I)
 # said after the request: "switch off bluetooth please", "turn bluetooth on again", "... airplane mode basically"
-_TRAIL = re.compile(r"(?:[\s,]+(?:please|pls|thanks|thank you|thx|for me|again|now|basically|real quick|"
+_TRAIL = re.compile(r"(?:[\s,]+(?:please|pls|thanks|thank you|thx|for me|again|now|basically|real quick|too|as well|also|"
                     r"airplane mode(?: basically)?|(?:from|in|on|using|via|through)\s+(?:the\s+)?(?:menu\s*bar|"
                     r"control\s+cent(?:er|re))))+$", re.I)
 # "turn off the wifi but leave bluetooth alone": the part that is left as it is isn't a step

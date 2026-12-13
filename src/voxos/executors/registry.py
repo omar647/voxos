@@ -796,13 +796,33 @@ class ToolRegistry:
                     break
                 time.sleep(0.1)
         self._turn_app = browser
+        before = self._page_urls(browser) if act in ("back", "forward") else None
         scripted = getattr(b, "browser_nav", None)
         if scripted is None or not scripted(browser, act):
             if b.frontmost_app() != browser:
                 # the keys go to whatever is in front: never into another app (Cmd+R reloads an editor's file)
                 raise BackendError(f"{browser} didn't come to the front, so I didn't press {act}")
             b.key_combo(keys)
+        if before:
+            # Back on a page with nothing before it does nothing: said, not "went back" (the addresses of the
+            # browser's tabs are read again for a moment; a page that changed is a page gone back to)
+            for _ in range(1 if getattr(b, "name", "") == "sim" else 10):
+                after = self._page_urls(browser)
+                if after is None or after != before:
+                    break
+                time.sleep(0.1)
+            else:
+                raise BackendError(f"there's no page to go {act} to in {browser}")
         return f"{'reloaded the page' if act == 'reload' else 'went ' + act} in {browser}"
+
+    def _page_urls(self, browser: str) -> list[str] | None:
+        """The addresses of that browser's tabs, in order (None when they can't be read)."""
+        try:
+            tabs = self.backend.list_tabs() or []
+        except Exception:
+            return None
+        urls = [str(t.get("url") or "") for t in tabs if isinstance(t, dict) and t.get("browser") in (browser, None)]
+        return urls or None
 
     def _t_web_search(self, query: str) -> str:
         url = "https://www.google.com/search?q=" + quote_plus(query)

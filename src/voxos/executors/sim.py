@@ -15,7 +15,8 @@ Construction and snapshot shape are a contract with the benchmark (docs/ARCHITEC
 
   tabs:      [{"url": "https://example.com/post", "title": "Post", "text": "..." | ["...", ...]}] browser tabs open
              at the start (Safari is running if no browser is), the last one active; "title" defaults to the
-             page's usual title, "text" is what the page says (static text on it, someone else's words).
+             page's usual title, "text" is what the page says (static text on it, someone else's words); "back":
+             [urls] the pages visited in that tab before it, oldest first (none: Back does nothing there).
   clipboard: text on the clipboard at the start; `pbpaste` prints it, `pbcopy` replaces it.
 
   dialogs:   [{"app": "Mail", "title": "Welcome to Mail", "text": "...", "buttons": ["Not Now", "Continue"]}]
@@ -269,6 +270,7 @@ class SimBackend:
             t = self._tab(url)
             if tb.get("title"):
                 t["title"] = str(tb["title"])
+            t["back"] = [self._to_url(str(u).strip()) for u in (tb.get("back") or [])]   # pages visited before it
             self.tabs.append(t)
             text = tb.get("text")
             if text:

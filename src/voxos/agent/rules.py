@@ -1092,6 +1092,10 @@ class RulePlanner:
                     and not re.search(r"\bwindows?\b", c.text, re.I)):
                 # "open safari" / "close it": "it" is Safari, and "close Safari" quits it
                 return [A("quit_app", name=top.value)]
+            if (re.search(r"\bclose\s+(?:it|that|this)(?:\s+(?:page|site|one))?\s*[.!]*$", c.text, re.I) and top is not None
+                    and top.kind == "url"):
+                # "open youtube.com" / "close it": that page's tab (so "undo that" can open it again), not Cmd+W
+                return [A("close_tab")]
             last = ctx.last_app
             # a window: bring the app it belongs to forward first, so Cmd+W can't land in another app
             return ([A("focus_app", name=last)] if last else []) + [A("press_keys", keys="cmd+w")]
@@ -1268,6 +1272,12 @@ class RulePlanner:
                 # "make a grocery list with milk eggs and bread": a note called Grocery list, the items its words
                 title = kind.group("k")[:1].upper() + kind.group("k")[1:].lower()
                 body = kind.group("x").strip().rstrip(".!")
+            if not title and not body:
+                said_body = re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:make|create|write|jot\s+down|take|start)\s+"
+                                     r"(?:me\s+)?(?:a\s+)?(?:new\s+|quick\s+)?note\s+(?:saying|that\s+says|which\s+says|"
+                                     r"to\s+say)\s+(?P<x>\S.*)$", c.text.strip(), re.I)
+                if said_body:
+                    body = said_body.group("x").strip().rstrip(".!")    # "make a note saying bring snacks": its words
             if not title and body:
                 title = " ".join(body.split()[:6])
             if not title:
@@ -1286,6 +1296,13 @@ class RulePlanner:
             if not re.search(r"\b(?:find|look|search|locate|where|show|get|which|seek|hunt|dig)\w*\b|"
                              r"\b(?:is|are)\s+there\b|\bdo\s+i\s+(?:have|still\s+have)\b|\bhave\s+i\s+got\b|\bany\s+files?\b",
                              c.text, re.I):
+                opened = re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:open|pull\s+up|bring\s+up)\s+(?:the\s+file\s+)?"
+                                  r"(?P<f>[\w-]+(?:\.[\w-]+)*\.[a-z0-9]{1,5})\s+(?:in|from|on)\s+(?:my\s+|the\s+)?"
+                                  r"(?P<d>documents|downloads|desktop|pictures|music|movies)(?:\s+folder)?[.!]*$",
+                                  c.text.strip(), re.I)
+                if opened:
+                    # "open notes.txt in documents": that file, in that home folder (heard as a file search)
+                    return [A("open_file", path=f"~/{opened.group('d').capitalize()}/{opened.group('f')}")]
                 raise Escalate("not a request to find a file")    # "change my wallpaper" was a file search
             if re.search(r"\b(?:e-?mails?|mail|inbox|messages|texts|notes|calendar|contacts|tabs|history|bookmarks)\b", c.text, re.I):
                 raise Escalate("a search inside an app, not for a file")   # "search my email for invoices"

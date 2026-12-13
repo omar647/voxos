@@ -12,6 +12,7 @@ one" is always the second most recent *distinct* value of a kind.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 from collections import deque
@@ -23,6 +24,10 @@ from voxos.core.types import Action, StepResult, TurnResult
 # worker 34: VoxOS's last two replies and the last text sent go in the planner's context; VOXOS_CTX_REPLY=0 leaves
 # them out (for measuring it, worker 35)
 _REPLY_IN_CONTEXT = os.environ.get("VOXOS_CTX_REPLY", "1") != "0"
+# worker 38: the steps the last request ran, with their arguments ("same for new york", "do that for todo.txt" are
+# that request again with one thing changed); VOXOS_CTX_STEPS=0 leaves them out
+_STEPS_IN_CONTEXT = os.environ.get("VOXOS_CTX_STEPS", "1") != "0"
+_NO_STEP = ("wait", "done", "say", "focus_app")
 
 KINDS = ("app", "url", "file", "folder", "terminal", "note", "query", "text", "person")
 # kinds a bare "it"/"this"/"that" can mean (typed text and search queries are rarely what "it" points at)
@@ -376,7 +381,7 @@ class Context:
         return self.last(k, rank)
 
     # -- prompts ------------------------------------------------------------------------------------------------
-    def summary(self, max_chars: int = 1200) -> str:
+    def summary(self, max_chars: int = 1500) -> str:
         lines: list[str] = []
         if self.frontmost:
             lines.append(f"Frontmost app (last known): {self.frontmost}")
@@ -393,6 +398,13 @@ class Context:
                 said = f' VoxOS said: "{_clip(r.reply, 140)}"' if r.reply and k >= len(recent) - 2 and \
                     _REPLY_IN_CONTEXT else ""
                 lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]{said}")
+        acts = [a for a in (self.turn_actions or []) if a.tool not in _NO_STEP]
+        if acts and self.history and _STEPS_IN_CONTEXT:
+            def one(a) -> str:
+                g = ", ".join(f"{k}={_clip(json.dumps(v, ensure_ascii=False), 50)}" for k, v in (a.args or {}).items()
+                              if v not in (None, "", [], {}))
+                return f"{a.tool}({g})"
+            lines.append("Last request's steps: " + "; ".join(one(a) for a in acts[-5:]))
         if self.last_message and self.last_message[1] and _REPLY_IN_CONTEXT:
             # "what did I tell her", "send him the same": who got which words last
             lines.append(f'Last text sent: to {_clip(self.last_message[0], 40)}: "{_clip(self.last_message[1], 80)}"')

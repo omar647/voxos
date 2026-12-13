@@ -194,7 +194,8 @@ _SLACK_READ = re.compile(
     r"(?:read|show|tell)(?:\s+me)?\s+(?:what(?:'s|\s+is)\s+(?:new\s+)?in\s+|(?:the\s+)?(?:latest|last|new|recent)\s+"
     r"(?:messages?\s+|posts?\s+)?(?:in|from|on)\s+|(?:the\s+)?(?:messages?|posts?)\s+(?:in|from|on)\s+)?" + _CHAN.format(k=3) + "|"
     r"(?:check|catch\s+me\s+up\s+on)\s+" + _CHAN.format(k=4) + "|"
-    r"what\s+did\s+(?:people|everyone|they)\s+(?:say|post)\s+(?:in|on)\s+" + _CHAN.format(k=5) +
+    r"what\s+did\s+(?:people|everyone|they)\s+(?:say|post)\s+(?:in|on)\s+" + _CHAN.format(k=5) + "|"
+    r"what(?:'s|\s+is|s)\s+(?:new\s+)?(?:in|on)\s+" + _CHAN.format(k=6) +
     r")" + _IN_SLACK + r"\s*[?.!]*$", re.I)
 _NOT_CHANNELS = {"it", "that", "this", "there", "here", "me", "my", "messages", "message", "slack", "the", "mail",
                  "email", "texts", "text", "news", "page", "file", "screen", "chat"}

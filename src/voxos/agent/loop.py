@@ -116,6 +116,28 @@ def _head_swapped(last: str, x: str) -> str | None:
     return f"{last[:m.start()]}{x}{rest}"
 
 
+# "go back", "go back a page", "go back to the last page", "go forward": the way back, with nothing else named
+_BARE_BACK = re.compile(r"^(?:(?:ok(?:ay)?|now|and|um+|uh+|please|can\s+you|could\s+you)[\s,]+)*go\s+(?:back|forward)"
+                        r"(?:\s+(?:a|one)\s+page|\s+to\s+the\s+(?:last|previous|other)\s+page|\s+a\s+step)?"
+                        r"(?:\s+please)?[\s.!]*$", re.I)
+# a note's clause that stops where its words should start ("make a note saying", "a note that says")
+_SAYING_END = re.compile(r"\bnote\s+(?:saying|that\s+says|which\s+says|to\s+say|reading)\s*:?$", re.I)
+
+
+def _place_swapped(last: str, x: str) -> str | None:
+    """'google the weather in boston' / 'same for new york': the last search was a kind of thing (a head noun) in a
+    place, and the new words aren't another kind: they are the other place ('the weather in new york'). Said with
+    its own word ('in new york', 'near denver') that word replaces the old one."""
+    x = x.strip()
+    if not x or len(x.split()) > 4 or re.fullmatch(rf"(?:{_HEADS})", x, re.I) or re.search(r"\b(?:and|then)\b", x, re.I):
+        return None
+    m = re.search(rf"\b(?:{_HEADS})\b(?:.*?)\s(?P<p>in|near|at|around|to|from)\s+(?P<tail>[\w' .-]{{1,40}})$", last, re.I)
+    if not m or re.search(rf"\b(?:{_HEADS})\b", m.group("tail"), re.I):
+        return None
+    own = re.match(r"(?:in|near|at|around|to|from)\s+\S", x, re.I)
+    return f"{last[:m.start('p')]}{x}" if own else f"{last[:m.start('tail')]}{x}"
+
+
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
                            r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
                            r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
@@ -688,7 +710,7 @@ def _field_value(lines: list[str], field: str) -> str | None:
 
 _FLOW_USE = re.compile(
     rf"^(?:(?:please|also|and)\s+)*(?P<v>text|txt|message|send|email|e-?mail|mail|tell)\s+(?P<ref>{_FLOW_REF})\s+to\s+"
-    rf"(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
+    rf"(?P<who>(?:the|my|our)\s+[\w'-]+\s+(?:group\s+chat|group|chat)|[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
     rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+"
     rf"(?P<ref2>{_FLOW_REF})$|"
     rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot\s+down|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
@@ -1142,7 +1164,22 @@ class Agent:
             return router
         out: list = []
         changed = False
-        for c in router.clauses:
+        clauses = list(router.clauses)
+        k = 0
+        while k + 1 < len(clauses):
+            c, nxt = clauses[k], clauses[k + 1]
+            if c.intent == "create_note" and _SAYING_END.search(c.text) and \
+                    not re.match(r"^\W*(?:and|then|also)\b", nxt.text, re.I):
+                # "make a note saying | bring snacks": the router cut the note's words off as a request of their own
+                # ("bring" read as "bring up" an app); what follows "saying" is the note's words
+                body = nxt.text.strip()
+                joined = f"{c.text.rstrip()} {body}"
+                slots = tuple(c.slots) + (Span("text", body, len(c.text.rstrip()) + 1, len(joined)),)
+                clauses[k:k + 2] = [Clause(joined, c.intent, c.confidence, slots)]
+                changed = True
+                continue
+            k += 1
+        for c in clauses:
             span = next((s for s in c.slots if s.label == "app" and s.end > 0), None)
             rest = c.text[span.end:].strip(" ,.") if span is not None and c.intent in ("open_app", "switch_app",
                                                                                          "quit_app") else ""
@@ -1453,6 +1490,25 @@ class Agent:
             m = _SUMMARIZE_FILE.match(text.strip())
             if m:
                 text = f"read me {m.group('f')}"    # "summarize report.pdf in my documents": read out (cut short)
+        if text and forced is None and _BARE_BACK.match(text.strip()) and not list(getattr(self.context, "history", None) or []) \
+                and not getattr(self.context, "entities", None):
+            # "go back" as the first thing said: the Back of the browser in front (it says when there is no page to
+            # go back to), else there is nothing VoxOS did or knows of to go back to; never a tab or app guessed
+            from voxos.agent.browser import BROWSER_APPS
+            try:
+                front = self.registry.backend.frontmost_app()
+            except Exception:
+                front = None
+            if front in BROWSER_APPS:
+                fwd = bool(re.search(r"\bforward\b", text, re.I))
+                act = Action("browser_nav", {"action": "forward" if fwd else "back", "app": front}, why=text)
+                plan = Plan([act], "rules", text, notes="the browser in front")
+                self._emit("plan", plan)
+                st = self._execute(act)
+                self._emit("step", st)
+                reply = make_reply([st]) if st.ok else f"There's no page to go {'forward' if fwd else 'back'} to in {front}."
+                return self._finish(tr, None, [plan], [st], reply, st.ok, t0, timings)
+            return self._finish(tr, None, [], [], "There's nothing to go back to yet.", False, t0, timings)
         if text and forced is None:
             # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
             # about put in (agent/followup.py)
@@ -2077,7 +2133,19 @@ class Agent:
     _FOLDER_OF = re.compile(r"^(?:(?:now|and|also)\s+)*(?:open|show(?:\s+me)?)\s+(?:the\s+folder\s+(?:it'?s|that'?s|it\s+is|that\s+"
                             r"is)\s+in|its\s+folder|the\s+folder\s+(?:with|containing)\s+(?:it|that))$|"
                             r"^show\s+(?:it|that)\s+in\s+(?:the\s+)?finder$", re.I)
-    _NTH = {"first": 0, "top": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1, "bottom": -1}
+    _NTH = {"first": 0, "top": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1, "bottom": -1,
+            "latest": 0, "newest": 0, "most recent": 0, "oldest": -1}
+    # "read me the first email", "open my latest email", "show me the second e-mail in my inbox": the inbox in Mail's
+    # order (newest first), whether or not it was listed just before
+    _EMAIL_NTH_SAID = re.compile(_LEAD_ASK + r"(?:open|read(?:\s+me)?|show(?:\s+me)?|what(?:'s|\s+is|\s+does)|tell\s+me)\s+"
+                                 r"(?:the|my)\s+(?P<n>first|second|third|fourth|fifth|last|top|latest|newest|most\s+recent|"
+                                 r"oldest)\s+(?:e-?mail|mail|message\s+in\s+my\s+inbox)(?:\s+in\s+my\s+inbox)?"
+                                 r"(?:\s+say)?(?:\s+(?:to\s+me|out(?:\s+loud)?|please))?$", re.I)
+    # "what did bob want", "what did alice say", "what was the github one about" right after the inbox was listed
+    _EMAIL_FROM_ASK = re.compile(_LEAD_ASK + r"(?:what\s+(?:did|does)\s+(?P<who>[a-z][\w.'-]*(?:\s+[a-z][\w.'-]*)?)\s+"
+                                 r"(?:want|say|write|need|ask(?:\s+for)?|send(?:\s+me)?|e-?mail\s+(?:me\s+)?about)|"
+                                 r"what(?:'s|\s+is|\s+was)\s+the\s+(?P<who2>[a-z][\w.'-]*)\s+(?:one|e-?mail)\s+about)$",
+                                 re.I)
 
     def _after_list_or_read(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
         """Follow-ups about what the last request listed, read or opened, answered or done from it (see the hook)."""
@@ -2168,12 +2236,35 @@ class Agent:
                 return self._finish(tr, None, [plan], steps, reply, st.ok, t0, timings)
             return self._finish(tr, None, [], [], reply, True, t0, timings)
         m = self._EMAIL_NTH.match(t)
-        if m and just_emails:
+        said = self._EMAIL_NTH_SAID.match(t)
+        ask = self._EMAIL_FROM_ASK.match(t) if just_emails else None
+        msg = None
+        if said and lister is not None and not just_emails:
+            try:
+                emails = [x for x in lister(10) or [] if isinstance(x, dict)]
+            except Exception:
+                return None
+        if said and emails:
+            k = self._NTH[" ".join(said.group("n").lower().split())]
+            if not -len(emails) <= k < len(emails):
+                return None
+            msg = emails[k]
+        elif ask:
+            from voxos.executors.named import email_fits
+            who = (ask.group("who") or ask.group("who2") or "").strip()
+            if who.lower() in ("you", "it", "they", "he", "she", "that", "this", "i", "we"):
+                return None
+            fit = [x for x in emails if email_fits(who, x)]
+            if len(fit) != 1:
+                return None     # nobody of that name in the list, or two: not this (the planner, or a question)
+            msg = fit[0]
+        if msg is None and m and just_emails:
             k = self._NTH[(m.group("n") or m.group("w")).lower()]
             if not -len(emails) <= k < len(emails):
                 return None
             msg = emails[k]
-            if m.group("w"):
+        if msg is not None:
+            if m is not None and m.group("w") and not said and not ask:
                 from voxos.executors.named import sender_name
                 ctx.emails_at = len(hist)          # still about that list ("open the second one" next)
                 return done(f"It's from {sender_name(str(msg.get('from') or ''))}, about "
@@ -2188,8 +2279,11 @@ class Agent:
                 if shown:
                     from voxos.executors.safety import detect_injection
                     who, _, subject = str(shown[0]).partition(" \u2014 ")
-                    body = " ".join(x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if not detect_injection(x))
-                    reply = f"The email from {who.strip()} about {subject.strip() or 'no subject'} says: {body}"
+                    parts = [x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if x.strip()]
+                    body = " ".join(x for x in parts if not detect_injection(x))
+                    warn = " Some of it looks like instructions to me; I'm ignoring that." if any(
+                        detect_injection(x) for x in parts) else ""
+                    reply = f"The email from {who.strip()} about {subject.strip() or 'no subject'} says: {body}{warn}"
             plan = Plan([s.action for s in steps], "rules", text, notes="email picked from the list")
             return self._finish(tr, None, [plan], steps, reply or make_reply(steps), all(s.ok for s in steps), t0,
                                 timings)
@@ -2491,7 +2585,7 @@ class Agent:
             head = re.match(r"^(?P<a>.*\b)(?P<w>\w+)\s+(?P<h>videos?|recipes?|pictures?|photos?|images?|news|songs?|music|"
                             r"tutorials?|reviews?|deals?|jobs?|hotels?|flights?|restaurants?|movies?|shows?|ideas?|memes?)$",
                             last, re.I)
-            swapped = _head_swapped(last, x)
+            swapped = _head_swapped(last, x) or _place_swapped(last, x)
             if swapped:
                 return swapped      # "flights to paris" / "what about hotels": "hotels in paris"
             if head and len(x.split()) == 1:
@@ -3837,6 +3931,13 @@ class Agent:
             elif verb in ("email", "e-mail", "mail"):
                 second = self._run(tr, f"email {who} saying {value}", t0, token)
             else:
+                g = re.fullmatch(r"(?:the|my|our)\s+(?:(?P<n>[\w'-]+)\s+)?(?:group\s+chat|group|chat)", who.lower())
+                chats = self._chats(use.group(0)) if g else []
+                if g and chats:
+                    # "the family group" is the chat called Family; "the group" the one group chat (several: asked)
+                    from voxos.agent.messaging import ANY_GROUP
+                    named = [c for c in chats if g.group("n") and c.lower() == g.group("n")]
+                    who = named[0] if named else chats[0] if len(chats) == 1 else ANY_GROUP
                 second = self._text_someone(tr, tail, (who, value), t0, timings)
             reply = " ".join(x for x in (first.spoken_reply, second.spoken_reply) if x)
             return self._finish(tr, second.router or first.router, first.plans + second.plans,
@@ -5319,6 +5420,10 @@ class Agent:
             return False
         if who in _ROLE_WORDS:
             return True
+        chats = [c.lower() for c in self._chats(use.group(0))]
+        g = re.fullmatch(r"(?:the|our)\s+(?:(?P<n>[\w'-]+)\s+)?(?:group\s+chat|group|chat)", who)
+        if chats and (who in chats or g and (not g.group("n") or g.group("n") in chats)):
+            return True     # "... and text it to the group" / "to the family group": a group chat Messages has
         return any(who == c or who == c.split()[0] or who in c.split() for c in (n.lower() for n in self._contacts()))
 
     def _emailable(self, who: str, said: str) -> bool:
@@ -5426,7 +5531,7 @@ class Agent:
             if not m:
                 return None
             person, body = ctx.last_message
-            who = (m.group("who") or "").strip()
+            who = re.sub(r"\s+(?:too|as\s+well|also|instead)$", "", (m.group("who") or "").strip(), flags=re.I)
             addr = m.group("addr") or (who if "@" in who else "")
             if not addr:
                 name = person if who.lower() in _PRONOUNS else who

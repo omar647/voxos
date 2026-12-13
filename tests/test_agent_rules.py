@@ -366,8 +366,8 @@ def test_close_it_or_quit_it_after_an_app_quits_that_app(rp):
     assert calls(plan1(rp, "close_window", "close it", ctx=ctx)) == [("quit_app", {"name": "Music"})]
     assert calls(plan1(rp, "close_window", "close the window", ctx=ctx)) == [("focus_app", {"name": "Music"}),
                                                                            ("press_keys", {"keys": "cmd+w"})]
-    ctx.push("url", "https://github.com")         # "it" is now the page: a window/tab, not the app
-    assert calls(plan1(rp, "close_window", "close it", ctx=ctx))[-1] == ("press_keys", {"keys": "cmd+w"})
+    ctx.push("url", "https://github.com")         # "it" is now the page: its tab (worker 38), not the app
+    assert calls(plan1(rp, "close_window", "close it", ctx=ctx))[-1] == ("close_tab", {})
 
 
 @pytest.mark.parametrize("said,meant", [

@@ -45,6 +45,12 @@ _ORDINAL = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "
 _APP_PICK = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?|switch\s+(?:back\s+)?to|go\s+(?:back\s+)?to|focus(?:\s+on)?|"
                        r"bring\s+up|open)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|previous|other)"
                        r"(?:\s+(?:one|app|application|program))?(?:\s+(?:i|we)\s+opened)?$", re.I)
+# "quit the first two", "close the last three apps" right after opening several
+_APP_PICK_MANY = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?)\s+the\s+(?P<n>first|1st|last)\s+(?P<k>two|2|three|3)"
+                            r"(?:\s+(?:ones|apps|applications|programs|of\s+them))?(?:\s+(?:i|we)\s+opened)?$", re.I)
+# "reply ok", "reply saying I'll be there", "write back sounds good", "text her back see you soon"
+_REPLY_CHAT = re.compile(r"^(?:reply|respond|answer|write\s+back|text\s+(?:him|her|them)\s+back)(?:\s+(?:to\s+(?:him|her|them|"
+                         r"it|that)|back))?(?:\s*[:,]|\s+(?:with|saying|that|and\s+say))?\s+(?!(?:to|all|the\s+e-?mail)\b)(?P<x>\S.*)$", re.I)
 _BROWSER = r"(?P<b>(?:google\s+)?chrome|firefox|safari|arc|(?:microsoft\s+)?edge|brave)"
 _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|that|this|(?:that|the|this)\s+(?:same\s+)?"
                         r"(?:page|site|website|link|url|tab|one|address))(?:\s+again)?\s+(?:in|on|with|using)\s+"
@@ -121,6 +127,8 @@ _NOTE_OF = re.compile(r"^(?:make|create|start|write)\s+(?:a\s+)?(?:new\s+)?note\
                       r"^(?:save|put|add|keep|jot\s+down|write\s+down)\s+(?P<page2>(?:that|this|the)\s+(?:link|page|url|address)|"
                       r"what\s+i\s+(?:searched\s+for|looked\s+up))\s+(?:in|into|to|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
                       r"(?:called|named|titled)\s+(?P<t2>.+)$", re.I)
+_FILE_NAME = re.compile(r"\b[\w-]+(?:\.[\w-]+)*\.[a-z0-9]{1,5}\b", re.I)
+_URL_TLD = re.compile(r"\.(?:com|org|net|io|ai|dev|edu|gov|co|app|me|us|uk)\b", re.I)
 _URL_IN = re.compile(r"\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./~%#?=&+-]*)?", re.I)
 
 
@@ -281,14 +289,17 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 if x and not looks_like_request(x) and not _is_contact(x, contacts) and len(x.split()) <= 6:
                     return f"add {x} to the {note} note"
     if last is not None and last.tool == "send_message":
-        m = re.match(r"^(?:send|text|forward|message)\s+(?:that|it|this|the\s+(?:message|text)|the\s+same(?:\s+thing)?)\s+"
-                     r"to\s+(?P<to>.+?)(?:\s+(?:too|as\s+well|also))?$", t, re.I)
+        m = re.match(r"^(?:(?:actually|no|sorry|oops|wait)[\s,]+)*(?:send|text|forward|message)\s+(?:that|it|this|the\s+"
+                     r"(?:message|text)|the\s+same(?:\s+thing)?)\s+to\s+(?P<to>.+?)(?:\s+(?:too|as\s+well|also|instead))?$",
+                     t, re.I)
         if m:
             return f"send the same to {m.group('to')}"
     if _READ_IT.match(t) and last is not None and last.tool in ("find_files", "screenshot", "open_file"):
         # "look for list.md and read it to me": the file just found, printed
         f = ctx.last("file") if hasattr(ctx, "last") else None
         if f and re.search(r"\.[a-z0-9]{1,5}$", f, re.I):
+            if f.startswith("~/") and f.count("/") == 2:     # "~/Documents/notes.txt": said the way a request names it
+                return f"read {os.path.basename(f)} in my {f.split('/')[1].lower()}"
             return f"read {f}"
     m = _RUN_THERE.match(t)
     if m and hasattr(ctx, "last") and not (last is not None and last.tool == "new_terminal") and \
@@ -355,6 +366,13 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 return f"search for {query} on {site}"    # "search for headphones" / "do the same on amazon"
         if last.tool == "send_message" and g.get("text") and prep != "in":
             return f"send the same to {who}"
+        hist = list(getattr(ctx, "history", None) or [])
+        said = (hist[-1].utterance or "") if hist else ""
+        if prep == "for" and _FILE_NAME.fullmatch(who.strip()) and not _URL_TLD.search(who.strip()):
+            names = [x for x in _FILE_NAME.findall(said) if not _URL_TLD.search(x)]
+            if len(names) == 1 and names[0].lower() != who.strip().lower():
+                # "copy notes.txt to the desktop" / "now do the same for todo.txt": that request, for the file named now
+                return re.sub(rf"\b{re.escape(names[0])}\b", who.strip(), said, count=1)
         if last.tool in ("run_shell", "new_terminal") and g.get("command") and prep in ("in", "for"):
             return f"run {g['command']} in the {re.sub(r'^(?:the|my)\s+', '', who, flags=re.I)} folder"
         what = re.sub(r"^(?:the|my)\s+", "", who, flags=re.I).lower()
@@ -418,6 +436,23 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
             if x and not looks_like_request(x) and not _is_contact(x, contacts):
                 site = (last.args or {}).get("site") or (last.args or {}).get("engine")
                 return f"search for {x}" + (f" on {site}" if site else "")
+    m = _REPLY_CHAT.match(t)
+    acts = _acts(ctx)
+    chat = next((str((a.args or {}).get("path") or "") for a in reversed(acts)
+                 if a.tool == "click" and (a.args or {}).get("app") == "Messages"), "")
+    if m and chat and "/" not in chat and any(a.tool == "read_ui" for a in acts) and \
+            not any(a.tool == "send_message" for a in acts):
+        # "read me alex's last message" / "reply ok": a text back to that chat (a Mail reply is the email's own)
+        return f"text {chat} saying {m.group('x').strip()}"
+    m = _APP_PICK_MANY.match(t)
+    if m and _opened_apps_last(ctx):
+        apps = _apps_opened(ctx)
+        n = {"two": 2, "2": 2, "three": 3, "3": 3}[m.group("k").lower()]
+        if len(apps) > n:
+            pick = apps[:n] if m.group("n").lower() in ("first", "1st") else apps[-n:]
+            verb = m.group("v").lower()
+            verb = "quit" if verb in ("kill", "exit", "shut", "shut down") else verb
+            return f"{verb} {', '.join(pick[:-1])} and {pick[-1]}"
     m = _APP_PICK.match(t)
     if m and _opened_apps_last(ctx):
         apps = _apps_opened(ctx)
@@ -521,7 +556,8 @@ def answer_said(ctx) -> str | None:
         return None
     last = hist[-1]
     tools = set(last.tools or [])
-    if tools - {"read_ui", "look", "run_shell", "show_email", "open_app", "focus_app", "find_files", "say"}:
+    if tools - {"read_ui", "look", "run_shell", "show_email", "open_app", "focus_app", "find_files", "say"} - \
+            ({"click"} if "read_ui" in tools else set()):     # a chat / channel picked, then read
         return None
     reply = " ".join(str(last.reply or "").split())
     if not reply or re.match(r"^(?:sorry|okay|i\s+(?:didn't|can't|won't|couldn't))\b", reply, re.I):
@@ -549,6 +585,9 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     if m and url and paged:
         return f"open {_bare(url)} in {m.group('b') or m.group('b2')}"
     m = _SEND_PAGE.match(t)
+    if m and not url and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
+        from urllib.parse import quote_plus      # "look up flights to tokyo" / "text that link to sam": the results page
+        url = "https://www.google.com/search?q=" + quote_plus(str(last.args["query"]))
     if m and url and paged and (m.group("to1") or m.group("to2")):
         return f"text {(m.group('to2') or m.group('to1')).strip()} {_bare(url)}"
     m = _NOTE_OF.match(t)
@@ -707,4 +746,11 @@ def _it_again(t: str, ctx, last) -> str | None:
         if lines and len(" ".join(lines)) <= 300:
             # what was just read (context.last_read), its instruction-like lines left out
             return f"text {m.group('who').strip()} saying {'; '.join(lines)}"
+    if m and m.group("v").lower() != "forward" and not getattr(ctx, "last_read", None) and \
+            any(a.tool in ("read_ui", "look") for a in acts) and not any(a.tool == "send_message" for a in acts):
+        said = answer_said(ctx)
+        from voxos.executors.safety import detect_injection
+        if said and len(said) <= 200 and not detect_injection(said):
+            # "what's playing" / "text it to sam": what VoxOS said it is ("That's Blinding Lights by The Weeknd")
+            return f"text {m.group('who').strip()} saying {said}"
     return None

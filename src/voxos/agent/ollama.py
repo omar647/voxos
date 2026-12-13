@@ -64,7 +64,7 @@ Notes:
 
 
 def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int = 15,
-                why_required: bool = False, no_why: bool = False) -> dict | str:
+                why_required: bool = False, no_why: bool = False, plan_why: bool = False) -> dict | str:
     """The JSON schema the answer is decoded under (Ollama's structured outputs: the grammar only lets the model
     write what parses). "tool" is one of the tools listed, so a made-up tool, a garbled tail or an answer cut off
     mid-object can't be written at all. mode "schema": args a free object (checked by validate_action as before);
@@ -91,17 +91,28 @@ def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int
                  "required": need}     # "why" as before: written when the model wants to
         if no_why:
             del items["properties"]["why"]      # "schema-why": no reason written per step (fewer output tokens)
+    if plan_why:
+        # "schema-pwhy": one short reason for the whole plan, written first (before any step), none per step
+        items["properties"].pop("why", None)
+        return {"type": "object",
+                "properties": {"why": {"type": "string"},
+                               "actions": {"type": "array", "items": items, "maxItems": max_actions},
+                               "done": {"type": "boolean"}},
+                "required": ["why", "actions", "done"]}
     return {"type": "object",
             "properties": {"actions": {"type": "array", "items": items, "maxItems": max_actions},
                            "done": {"type": "boolean"}},
             "required": ["actions", "done"]}
 
 
-def system_prompt(tools: list[dict] | None, no_why: bool = False) -> str:
+def system_prompt(tools: list[dict] | None, no_why: bool = False, plan_why: bool = False) -> str:
     fmt, ex = OUTPUT_FORMAT, EXAMPLE
-    if no_why:
+    if no_why or plan_why:
         fmt = fmt.replace(', "why": "<short reason>"', "")
         ex = re.sub(r', "why": "[^"]*"', "", ex)
+    if plan_why:
+        fmt = fmt.replace('{"actions": [', '{"why": "<what the request asks for, in a few words>", "actions": [', 1)
+        ex = ex.replace('{"actions": [', '{"why": "terminal and claude in voxos, a search, volume down", "actions": [', 1)
     return (
         "You are VoxOS, a voice assistant that operates a Mac by calling tools. The user spoke a request; "
         "speech-to-text may have mangled words, so interpret generously (\"saffari\" is Safari).\n\n"
@@ -514,9 +525,11 @@ class OllamaPlanner:
     def _chat(self, messages: list[dict]) -> str:
         self._ensure_loaded()
         body = {"model": self.model, "messages": messages, "stream": False,
-                "format": plan_schema(self._tools, self.output_format.removesuffix("+why").removesuffix("-why"),
+                "format": plan_schema(self._tools, self.output_format.removesuffix("+why").removesuffix("-why")
+                                      .removesuffix("-pwhy"),
                                       self.max_actions, why_required=self.output_format.endswith("+why"),
-                                      no_why=self.output_format.endswith("-why")),
+                                      no_why=self.output_format.endswith("-why"),
+                                      plan_why=self.output_format.endswith("-pwhy")),
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "seed": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
             body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
@@ -567,7 +580,7 @@ class OllamaPlanner:
 
     def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
              history: list[StepResult] | None = None) -> Plan:
-        messages = [{"role": "system", "content": system_prompt(tools, self.output_format.endswith("-why"))},
+        messages = [{"role": "system", "content": system_prompt(tools, self.output_format.endswith("-why"), self.output_format.endswith("-pwhy"))},
                     {"role": "user", "content": user}]
         self._tools = tools
         self._why = "replan" if history else "plan"
