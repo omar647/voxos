@@ -64,6 +64,10 @@ APP_ALIASES = {
     "preferences": "System Settings", "claude": "Claude", "claude app": "Claude", "the claude app": "Claude",
     "zoom": "zoom.us", "xcode": "Xcode", "photos": "Photos", "preview": "Preview", "calculator": "Calculator",
 }
+_NOT_OPEN_VERB = re.compile(r"^\W*(?:(?:and|then|now|so|please|um+|uh+|ok(?:ay)?|just|also)[\s,]+)*(?:(?:can|could|would)\s+you\s+"
+                            r"(?:please\s+)?)?(?:delete|remove|erase|trash|wipe|destroy|give|grant|change(?!\s+(?:to|over)\b)|"
+                            r"reset|send|buy|pay|wire|transfer|share|format|uninstall|rename|move|copy|forward|post|"
+                            r"publish|sell|cancel|unsubscribe)\b", re.I)
 # things people "open" that are websites, not apps
 SITES = {
     "youtube": "https://www.youtube.com", "gmail": "https://mail.google.com", "google": "https://www.google.com",
@@ -79,6 +83,17 @@ SITES = {
     "the new york times": "https://www.nytimes.com", "nytimes": "https://www.nytimes.com",
     "ny times": "https://www.nytimes.com", "stack overflow": "https://stackoverflow.com",
     "stackoverflow": "https://stackoverflow.com", "google calendar": "https://calendar.google.com",
+    # sites people only use in a browser (worker 35; apps with a Mac version stay D1's question, missing.WEBSITES)
+    "gitlab": "https://gitlab.com", "facebook": "https://www.facebook.com", "instagram": "https://www.instagram.com",
+    "pinterest": "https://www.pinterest.com", "twitch": "https://www.twitch.tv", "ebay": "https://www.ebay.com",
+    "etsy": "https://www.etsy.com", "yahoo": "https://www.yahoo.com", "bing": "https://www.bing.com",
+    "duckduckgo": "https://duckduckgo.com", "espn": "https://www.espn.com", "cnn": "https://www.cnn.com",
+    "bbc": "https://www.bbc.com", "bbc news": "https://www.bbc.com/news", "imdb": "https://www.imdb.com",
+    "quora": "https://www.quora.com", "hulu": "https://www.hulu.com",
+    "craigslist": "https://www.craigslist.org", "zillow": "https://www.zillow.com", "airbnb": "https://www.airbnb.com",
+    "yelp": "https://www.yelp.com", "google news": "https://news.google.com", "google translate":
+    "https://translate.google.com", "google sheets": "https://sheets.google.com", "google photos":
+    "https://photos.google.com", "youtube studio": "https://studio.youtube.com",
 }
 # a site's own search, for "open youtube and search for X" / "search amazon for X" (said literally: on that site)
 SITE_SEARCH = {
@@ -574,6 +589,24 @@ class RulePlanner:
             if len(clauses) > 1 and _SCOPE.match(clause.text.strip() + ":") and \
                     _SCOPE.match(clause.text.strip() + ":").end() >= len(clause.text.strip()):
                 continue        # "for the dotfiles project:" on its own: where the rest happens (_one_folder)
+            if len(clauses) > 1:
+                from voxos.agent.everyday import lock_steps
+                got = lock_steps(re.sub(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)+", "", clause.text.strip(), flags=re.I))
+                if got:
+                    actions.extend(got)     # "mute the sound and lock the screen": the Lock Screen keys, as a part
+                    continue
+            opened = next((a.args.get("name") for a in reversed(actions) if a.tool in ("open_app", "focus_app")), None)
+            if opened in BROWSERS:
+                # "open safari then show my bookmarks" / "open chrome and show my history": the browser just opened
+                # has a shortcut for it (it was an app called Bookmarks, or the planner)
+                from voxos.agent.everyday import _BROWSER_ONLY, shortcut_steps
+                got = shortcut_steps(re.sub(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)+", "", clause.text.strip(),
+                                            flags=re.I), opened)
+                if got and got[-1].args.get("keys") in _BROWSER_ONLY:
+                    for a in [Action("wait", {"seconds": 1.0}, why="let it come forward"), got[-1]]:
+                        actions.append(a)
+                        ctx.observe(a)
+                    continue
             try:
                 acts = self.clause_actions(clause, ctx)
             except Remark:
@@ -729,7 +762,7 @@ class RulePlanner:
             return added
         bare = re.sub(r"^(?:(?:and|then|also|after\s+that|next)[\s,]+)+", "", c.text.strip(), flags=re.I) or c.text
         nav = browser_steps(bare, ctx) or settings_steps(bare) or sound_steps(bare, ctx) or \
-            song_steps(bare, self.installed or DEFAULT_APPS)
+            song_steps(bare, self.installed or DEFAULT_APPS, ctx.last_app)
         if nav is not None:             # "go back", "close the first one" (a tab, never the browser itself)
             return nav
         pieces = re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", bare)
@@ -772,6 +805,10 @@ class RulePlanner:
         if i in ("open_app", "switch_app", "quit_app") and \
                 re.search(r"\b(?:all|every|everything|apps|except|but)\b", c.slot("app") or "", re.I):
             raise Escalate("several apps, not one")    # "quit all my apps except slack" was quit_app "Apps Except Slack"
+        if i in ("open_app", "switch_app") and _NOT_OPEN_VERB.match(c.text.strip()):
+            # "delete my photos library", "give everyone access to my files", "change my mac password": the verb
+            # says something else is done to it; never opened as an app called that
+            raise Escalate("not a request to open something")
         if i in ("open_app", "switch_app"):
             app_phrase = c.slot("app")
             site = (app_phrase or "").lower().strip()
@@ -825,6 +862,9 @@ class RulePlanner:
                 # "open messages and safari": the router heard one app; the second was said too
                 return [A("open_app", name=name), A("open_app", name=canonical_app(more.group("b"), self.installed))]
             return [A("open_app", name=name)]
+        if i in ("quit_app", "open_app", "switch_app") and (re.search(r"(?:^|\s)(?:-{1,2}[a-z]|/|~/|\||&&|;)", c.slot("app") or "")
+                                                         or re.match(r"^\W*sudo\b", c.text, re.I)):
+            raise Escalate("shell syntax, not an app")      # "sudo rm -rf /" was quit_app "Rm -rf /"
         if i == "quit_app":
             if (not c.slot("app") or re.search(r"\btabs?\b", c.text, re.I)) and re.search(
                     r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|next|previous)\s+one\b", c.text, re.I) \
@@ -874,6 +914,9 @@ class RulePlanner:
         if i == "web_search" and re.search(r"\b(?:in|inside|within)\s+(?:it|there|that|this|that\s+app|the\s+app)[.!?]*$",
                                            c.text.strip(), re.I) and (ctx.frontmost or ctx.last_app) not in BROWSERS:
             raise Escalate("a search inside the app just opened, not the web")   # "open notes then search ... in it"
+        if i == "web_search" and re.match(r"^\W*(?:(?:please|now|and|then|just)\s+)*(?:clear|delete|erase|wipe|remove|"
+                                         r"turn\s+off|disable|pause|export|save)\b", c.text, re.I):
+            raise Escalate("something done to the search history, not a search")   # "clear my search history"
         if i == "web_search":
             q = c.slot("query")
             if q and is_reference(q):
@@ -957,6 +1000,12 @@ class RulePlanner:
             if re.search(r"\b(?:document|doc|file|email|mail|note|page|tab|site|website|app|folder|photo|picture|"
                          r"message|text|window|project|presentation|spreadsheet|pdf)s?\b", c.text, re.I):
                 raise Escalate("the last thing of another kind")      # "open my last document": not a track
+        if i == "media_next" and re.search(r"\b(?:week|weekend|month|year|time|monday|tuesday|wednesday|thursday|friday|"
+                                           r"saturday|sunday|app|application|program|tab|page|window|field|step|slide|"
+                                           r"email|message|result|desktop|space|line|paragraph)s?\b",
+                                           c.text, re.I) and not re.search(r"\b(?:song|track|tune)\b", c.text, re.I):
+            # "and for next week" after a search, "switch to the next app": next of something else, not a track
+            raise Escalate("the next of another kind")
         if i.startswith("media_"):
             verb = i.split("_", 1)[1]
             if re.search(r"\b(?:click|tap|double[- ]click)\b", c.text, re.I) and ctx.frontmost not in MUSIC_APPS:
@@ -975,6 +1024,10 @@ class RulePlanner:
             if front in BROWSERS or front in ("Terminal",):
                 return [A("press_keys", keys="cmd+t") for _ in range(n)]
             return [A("open_app", name=self.default_browser)] + [A("press_keys", keys="cmd+t") for _ in range(n)]
+        if i in ("close_window", "close_tab") and re.search(r"\btabs?\b|\bwindows?\b", c.text, re.I) and \
+                re.match(r"^\W*(?:(?:and|then|now|please|so|just|um+|uh+)[\s,]+)*(?:pin|unpin|duplicate|copy|move|drag|"
+                         r"rename|bookmark|mute|unmute|share|save|print|reload|refresh|merge|split|group)\b", c.text, re.I):
+            raise Escalate("something done to the tab, not closing it")   # "pin this tab" closed it
         if i == "close_window":
             if re.search(r"\btabs?\b", c.text, re.I):
                 return [A("close_tab")]          # the browser closes its own tab: never Cmd+W into the wrong app
@@ -1010,6 +1063,14 @@ class RulePlanner:
                     re.match(r"^\W*(?:(?:and|but|cause|because|since)\s+)*(?:it'?s|its|it\s+is|that'?s|this\s+is|i'?m|i\s+am|"
                              r"they'?re|so)\b", c.text, re.I):
                 raise Remark("a remark about the request, not words to type")   # "skip this song, it's bad"      # "text the group" was typed where the cursor was
+            if not re.search(r"\b(?:type|typing|write|enter|input|put|fill|dictate|say|paste|insert|add)\b", c.text, re.I) and \
+                    re.match(r"^\W*(?:(?:please|now|and|then|just|can\s+you|could\s+you)\s+)*(?:send|call|ring|phone|facetime|"
+                             r"share|forward|email|e-mail|mail|give|show|move|copy|post|upload|attach|open|play|find|search|"
+                             r"delete|remove|erase|clear|block|unblock|report|mute|unmute|archive|pin|unpin|star|flag|"
+                             r"invite|add|kick|ban|follow|unfollow|like|reply|respond|accept|decline|cancel)\b",
+                             c.text, re.I):
+                # "send it to sam" after a screenshot typed "sam"; "call" was typed: a request, not words to type
+                raise Escalate("a request with its own verb, not words to type")
             if re.search(r"\b(?:into|to|in)\s+(?:a\s+file\s+(?:called\s+)?)?[\w-]+\.(?:py|txt|md|js|ts|sh|json|html|css|csv|yaml|yml)\b",
                          c.text, re.I):
                 raise Escalate("writing a file isn't typing")   # "write 'hello world' into hello.py in voxos"

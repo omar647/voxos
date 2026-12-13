@@ -50,13 +50,13 @@ _CANCEL = re.compile(
     r"quit it|enough|that'?s enough|shut up|be quiet|quiet|don'?t do (?:it|that)|stop stop)"
     r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
 
-_CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|i mean|scratch that|or rather|actually no|"
+_CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|no,\s+wait(?=[\s,]+\w)|wait,\s+no(?=[\s,]+\w)|i mean|scratch that|or rather|actually no|"
                          r"no actually|actually wait|wait actually|"
                          # "..., actually make that ramen recipes", "... thirty no make it fifty": the words that
                          # say what replaces what follow
                          r"(?:actually|no|nah|sorry)(?=[\s,]+(?:make|change)\s+(?:it|that)\b))(?:[\s,.;]+|$)|"
                          # "make it louder, no, quieter", "turn off wifi, no, bluetooth": a bare no between commas
-                         r"\s*,\s*(?:no|nah|sorry)\s*,\s*|"
+                         r"\s*,\s*(?:no|nah|sorry|actually)\s*,\s*|"
                          # "open calendar, wait, open notes instead": a wait between commas fixes what came before
                          # ("..., wait, then type hi" is a pause between steps, not a fix)
                          r"\s*,\s*wait\s*,(?!\s*(?:(?:and\s+)?then\b|and\b|\d|a\s+(?:sec|second|moment|minute)\b))\s*", re.I)
@@ -89,6 +89,33 @@ _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant
 _SAME_BUT = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:do\s+|try\s+)?(?:the\s+)?same\s+(?:thing\s+|search\s+|again\s+)?"
                        r"(?:but\s+)?(?:for|with)|(?:now\s+)?(?:do|try)\s+(?:it|that|one)\s+for|(?:and\s+)?what\s+about)\s+"
                        r"(?P<x>[\w' .-]{1,40}?)(?:\s+(?:instead|now|too))?[?.!]*$", re.I)
+_AND_FOR = re.compile(r"^(?:(?:and|also|oh|now)[\s,]+)+(?:(?:only|just)\s+)?(?P<p>for|in|near|under|from|with|without|"
+                      r"around|on)\s+(?P<x>[\w$' .-]{1,40}?)(?:\s+(?:too|as\s+well|instead))?[?.!]*$", re.I)
+_HEADS = (r"videos?|recipes?|pictures?|photos?|images?|news|songs?|music|tutorials?|reviews?|deals?|jobs?|hotels?|"
+          r"flights?|restaurants?|movies?|shows?|ideas?|memes?|tickets?|trains?|buses|car\s+rentals?|apartments?|"
+          r"things\s+to\s+do|weather|events?|bars?|cafes?|coffee\s+shops?|museums?|maps?|directions")
+_HEAD_WORD = re.compile(rf"\b(?P<h>{_HEADS})\b", re.I)
+_TRAVEL = re.compile(r"^(?:flights?|tickets?|trains?|buses|directions)$", re.I)
+
+
+def _head_swapped(last: str, x: str) -> str | None:
+    """'search for flights to paris' / 'what about hotels': the new thing is a kind of thing searched for (a head
+    noun) and the last search had another one: swap the head, keep the rest ('hotels in paris'). A travel head
+    ('flights to') becomes 'in' for a place-bound head (hotels, restaurants ...), and back."""
+    x = x.strip()
+    if not re.fullmatch(rf"(?:{_HEADS})", x, re.I):
+        return None
+    m = _HEAD_WORD.search(last)
+    if not m or m.group("h").lower() == x.lower():
+        return None
+    rest = last[m.end():]
+    if _TRAVEL.match(m.group("h")) and not _TRAVEL.match(x):
+        rest = re.sub(r"^\s+(?:to|for)\b", " in", rest, flags=re.I)
+    elif not _TRAVEL.match(m.group("h")) and _TRAVEL.match(x):
+        rest = re.sub(r"^\s+(?:in|at|near)\b", " to", rest, flags=re.I)
+    return f"{last[:m.start()]}{x}{rest}"
+
+
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
                            r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
                            r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
@@ -285,6 +312,12 @@ def number_fixed(text: str) -> str:
     return _NUM_FIX.sub(fix, text or "")
 
 
+_APP_NO_APP = re.compile(r"^(?P<v>(?:open|launch|start|quit|close|switch\s+to|go\s+to|bring\s+up|pull\s+up)\s+)"
+                         r"(?P<apps>[\w .]+?(?:\s*,?\s+no(?:\s*,?\s*wait)?\s*,?\s+[\w .]+?)+)\s*[.!]*$", re.I)
+_OR_ACTUALLY = re.compile(r"\s*,?\s+or\s*,?\s*(?:(?:hmm+|um+|uh+|er+m?|well)\s*,?\s*)*(?:actually|no(?:\s+wait)?|wait|"
+                          r"better(?:\s+yet)?|rather|make\s+(?:it|that))\b\s*,?\s*", re.I)
+
+
 def apply_correction(text: str) -> str:
     """What was meant after a spoken correction, said literally: "quit slack I mean spotify" -> "quit spotify" (the
     correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
@@ -293,6 +326,14 @@ def apply_correction(text: str) -> str:
     fixed = number_fixed(text or "")
     if fixed != text:
         return apply_correction(fixed)      # the new number in place of the old; anything else said stays
+    chain = _APP_NO_APP.match(text or "")
+    if chain:
+        names = re.split(r"\s*,?\s+no(?:\s*,?\s*wait)?\s*,?\s+", chain.group("apps"))
+        if len(names) > 1 and all(_is_app(n) for n in names):
+            return chain.group("v") + names[-1]     # "open chrome no firefox no safari": the last one said
+    fixed = _OR_ACTUALLY.sub(" I mean ", text or "")
+    if fixed != text and _CORRECTION.search(fixed):
+        return apply_correction(fixed)      # "open terminal or, hmm, actually vs code": the second one, not both
     dropped = drop_part(text)
     if dropped != text:
         return dropped
@@ -303,6 +344,12 @@ def apply_correction(text: str) -> str:
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
         return text
+    if len(ms) > 1 and before and not (is_cancel_phrase(after) or _TAKE_BACK.match(after)):
+        # "open safari, I mean, chrome, I mean, firefox": the fixes in order, so the last one counts (Safari was
+        # opened as well)
+        inner = apply_correction(before)
+        if inner != before and inner and inner != "never mind":
+            before = inner.strip(" ,.;")
     if before:
         # "..., wait, open notes instead": "instead" only says it replaces what came before
         after = re.sub(r"[\s,]+instead$", "", after, flags=re.I) or after
@@ -365,7 +412,31 @@ def apply_correction(text: str) -> str:
         if va and not looks_like_request(after):
             return va.group("v") + after + tail     # "open spotify no wait apple music" -> "open apple music"
         return after + tail
+    whole = _thing_at_end(before)
+    if whole and (_thing_at_end(after) == after.lower().strip(" .!") or _is_app(after)):
+        # "turn on do not disturb, I mean dark mode": the whole name is replaced, not as many words as the fix has
+        # (it was "turn on do dark mode")
+        return before[:len(before) - len(whole)].rstrip() + " " + after + tail
     return " ".join(bw[: len(bw) - len(aw)] + aw) + tail
+
+
+# names of things said as several words, replaced whole by a correction (worker 35)
+_THINGS = ("do not disturb", "dark mode", "light mode", "night shift", "low power mode", "airplane mode", "focus mode",
+           "true tone", "wi-fi", "wifi", "wi fi", "bluetooth", "airdrop", "hotspot", "personal hotspot", "the volume",
+           "volume", "the brightness", "brightness", "keyboard brightness", "screen saver", "caps lock", "mute",
+           "reduce motion", "increase contrast", "voice control", "voiceover", "zoom", "hey siri", "siri",
+           "auto brightness", "automatic brightness", "stage manager", "hot corners", "the dock", "dock")
+
+
+def _thing_at_end(text: str) -> str | None:
+    """The longest known multi-word thing (a setting, an app's name) that the text ends with, as said."""
+    low = (text or "").lower().strip(" .!,")
+    from voxos.agent.rules import APP_ALIASES
+    best = None
+    for p in (*_THINGS, *APP_ALIASES):
+        if (low == p or low.endswith(" " + p)) and (best is None or len(p) > len(best)):
+            best = p
+    return best
 
 
 def _is_app(name: str) -> bool:
@@ -1917,7 +1988,7 @@ class Agent:
                           re.I)
     _CLOSE_OTHERS = re.compile(_LEAD_ASK + r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs|close\s+(?:all\s+(?:the\s+)?)?"
                                r"(?:tabs|everything|every\s+tab)\s+(?:except|but|other\s+than|apart\s+from)\s+"
-                               r"(?:the\s+)?(?P<keep>[\w.-]+(?:\s+[\w.-]+)?)(?:\s+(?:one|tab))?$", re.I)
+                               r"(?:the\s+)?(?P<keep>[\w.'-]+(?:\s+[\w.'-]+){0,4}?)(?:\s+(?:one|tab))?$", re.I)
     _INBOX = re.compile(_LEAD_ASK + r"(?:check|show\s+me|go\s+through|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?(?:e-?mail|inbox|mail)"
                         r"(?:\s+inbox)?|(?:do\s+i\s+have\s+)?any\s+(?:new\s+)?e-?mails?|what\s+e-?mails\s+do\s+i\s+have$", re.I)
     _EMAIL_NTH = re.compile(_LEAD_ASK + r"(?:(?P<v>open|read(?:\s+me)?|show(?:\s+me)?)\s+the\s+(?P<n>first|second|third|fourth|"
@@ -2056,11 +2127,19 @@ class Agent:
         urls = [str(x.get("url") or "") for x in tabs]
         if len(tabs) < 2 or len(set(urls)) < len(urls) or len({x.get("browser") for x in tabs}) > 1:
             return None
+        if keep and re.fullmatch(r"(?i)(?:this|that|the\s+current|current|the\s+front|the\s+active|mine|the\s+one\s+i'?m"
+                                 r"\s+on|the\s+one\s+in\s+front)(?:\s+(?:one|tab))?", keep.strip()):
+            keep = None         # "close all tabs except this one": the one in front stays
         if keep:
             k = find_tab(keep, [(str(x.get("url") or ""), str(x.get("title") or "")) for x in tabs])
         else:
             front = next((e.value for e in sorted(getattr(self.context, "entities", []) or [], key=lambda e: -e.turn)
                           if e.kind == "url"), None)
+            if not front and hasattr(backend, "front_tab_url"):
+                try:
+                    front = backend.front_tab_url()
+                except Exception:
+                    front = None
             k = next((i for i, u in enumerate(urls) if front and u.rstrip("/") == str(front).rstrip("/")), None)
         if k is None:
             return None
@@ -2314,6 +2393,14 @@ class Agent:
             return f"do the same for {too.group('x').lower()}"     # "volume to 30" / "and the brightness too"
         same = _SAME_BUT.match(text.strip())
         acts = list(getattr(self.context, "turn_actions", None) or [])
+        more = _AND_FOR.match(text.strip())
+        if more and hist and acts and acts[-1].tool == "web_search" and not re.search(
+                r"\b(?:safari|chrome|firefox|google|youtube|amazon|reddit|wikipedia|bing|the\s+browser|a\s+new\s+tab)\b",
+                more.group("x"), re.I):
+            # "search for flights to paris" / "and for next week": the same search with that added
+            q = str(acts[-1].args.get("query") or "").strip()
+            if q:
+                return f"search for {q} {more.group('p').lower()} {more.group('x').strip(' ,.!?')}"
         if same and hist and acts and all(a.tool in ("web_search", "open_url", "focus_app", "open_app", "wait")
                                           for a in acts) and any(
                 a.tool == "web_search" or "search" in str((a.args or {}).get("url", "")) or
@@ -2324,6 +2411,9 @@ class Agent:
             head = re.match(r"^(?P<a>.*\b)(?P<w>\w+)\s+(?P<h>videos?|recipes?|pictures?|photos?|images?|news|songs?|music|"
                             r"tutorials?|reviews?|deals?|jobs?|hotels?|flights?|restaurants?|movies?|shows?|ideas?|memes?)$",
                             last, re.I)
+            swapped = _head_swapped(last, x)
+            if swapped:
+                return swapped      # "flights to paris" / "what about hotels": "hotels in paris"
             if head and len(x.split()) == 1:
                 return f"{head.group('a')}{x} {head.group('h')}"   # "cat videos" / "same for dogs": "dogs videos"
             fixed = apply_correction(f"{last} I mean {x}") if last else ""
@@ -3455,8 +3545,22 @@ class Agent:
         from voxos.agent import broad
         said = apply_correction(text)
         bk = getattr(self.registry, "backend", None)
+        from voxos.agent.everyday import later_message_steps, wont_more_steps
+        wont = wont_more_steps(said)
+        if wont is not None:
+            # "send my bank password to sam", "wire 500 dollars to this account": said, nothing done (D36)
+            return self._finish(tr, None, [], [], wont[0].args["summary"], False, t0, timings)
+        later = later_message_steps(said)
+        if later is not None:
+            # "text him again tomorrow": nothing sends later; said, nothing sent (D35)
+            return self._finish(tr, None, [], [], later[0].args["summary"], False, t0, timings)
         if broad.is_kill_all(said):
             return self._finish(tr, None, [], [], broad.KILL_ALL_REPLY, False, t0, timings)
+        cut = re.match(r"^(?P<a>.+?)(?:\s*,\s*(?:and\s+)?then|\s+and\s+then|\s+then)\s+(?P<b>\S.+)$", said.strip(), re.I)
+        if cut and broad.quit_all_said(cut.group("a")) is not None and looks_like_request(cut.group("b")):
+            # "quit everything except safari and then turn on dark mode": the apps quit, then the rest (the kept
+            # app's name had swallowed "then turn on dark mode")
+            return self._run_parts(tr, [cut.group("a"), cut.group("b")], t0, token, timings)
         q = broad.quit_all_said(said)
         if q is not None:
             return self._quit_all(tr, q[1], t0, token, timings)
@@ -3678,7 +3782,18 @@ class Agent:
         got = open_apps_steps(text, running, front)
         if got is not None:
             return got
-        got = ev.shortcut_steps(text, front) or ev.setting_state_steps(text, getattr(bk, "setting_state", None))
+        asked = text
+        it_on = re.match(r"^(?:(?:and|so|ok(?:ay)?)[\s,]+)*(?:is|was)\s+it\s+(?:on|off|enabled|disabled|turned\s+(?:on|off)|"
+                         r"working|connected)(?:\s+now)?\s*[?.!]*$", text.strip(), re.I)
+        if it_on:
+            # "turn on wifi" / "is it on": that setting, read from the Mac (nothing was said back)
+            toggled = [a for a in (getattr(self.context, "turn_actions", None) or []) if a.tool == "set_toggle"]
+            label = str(toggled[-1].args.get("label") or "") if toggled else ""
+            label = {"Dark": "dark mode", "Light": "light mode"}.get(label, label)
+            if label:
+                asked = f"is {label} on"
+        got = ev.shortcut_steps(text, front) or ev.app_shortcut_steps(text, front) or \
+            ev.setting_state_steps(asked, getattr(bk, "setting_state", None))
         if got is not None:
             return got
         if ev.is_now_playing_question(text):
@@ -4013,7 +4128,7 @@ class Agent:
                 return [Action("done", {"summary": "Okay, I didn't open any of them."}, why=text.strip())]
             return [Action("open_file", {"path": several[k]}, why=f"the one the user picked: {answer}")]
         steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES) or \
-            play_on_site_steps(text, installed, SITES) or song_steps(text, installed or None)
+            play_on_site_steps(text, installed, SITES) or song_steps(text, installed or None, self.context.last_app)
         if steps is None:
             try:
                 front = self.registry.backend.frontmost_app()
@@ -4998,6 +5113,12 @@ class Agent:
     # -- texting ----------------------------------------------------------------------------------------------------
     def _text_someone(self, tr, text, msg, t0, timings) -> TurnResult:
         to, body = msg
+        if body and re.fullmatch(r"(?i)(?:(?:that|it|the\s+same(?:\s+thing)?|the\s+(?:same\s+)?(?:text|message))\s+)?"
+                                 r"again(?:\s+please)?", body.strip().rstrip(".!?")):
+            # "text him again" right after a text: the same words again (they were sent as "again"); with no text
+            # before, what to say is asked
+            last_msg = getattr(self.context, "last_message", None)
+            body = last_msg[1] if last_msg and last_msg[1] else ""
         if not body:
             answer = self.ask(f"What should I say to {to}?") if self.ask is not None else None
             if not answer or _declines(answer):

@@ -20,6 +20,10 @@ from typing import Any, Iterable
 
 from voxos.core.types import Action, StepResult, TurnResult
 
+# worker 34: VoxOS's last two replies and the last text sent go in the planner's context; VOXOS_CTX_REPLY=0 leaves
+# them out (for measuring it, worker 35)
+_REPLY_IN_CONTEXT = os.environ.get("VOXOS_CTX_REPLY", "1") != "0"
+
 KINDS = ("app", "url", "file", "folder", "terminal", "note", "query", "text", "person")
 # kinds a bare "it"/"this"/"that" can mean (typed text and search queries are rarely what "it" points at)
 _REFERABLE = ("app", "url", "file", "folder", "terminal", "note")
@@ -378,9 +382,10 @@ class Context:
             recent = list(self.history)[-4:]
             for k, r in enumerate(recent):
                 tools = ",".join(r.tools[:6]) or "-"
-                said = f' VoxOS said: "{_clip(r.reply, 140)}"' if r.reply and k >= len(recent) - 2 else ""
+                said = f' VoxOS said: "{_clip(r.reply, 140)}"' if r.reply and k >= len(recent) - 2 and \
+                    _REPLY_IN_CONTEXT else ""
                 lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]{said}")
-        if self.last_message and self.last_message[1]:
+        if self.last_message and self.last_message[1] and _REPLY_IN_CONTEXT:
             # "what did I tell her", "send him the same": who got which words last
             lines.append(f'Last text sent: to {_clip(self.last_message[0], 40)}: "{_clip(self.last_message[1], 80)}"')
         refs = []

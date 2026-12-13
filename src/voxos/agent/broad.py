@@ -25,7 +25,7 @@ _KEEP = r"(?:\s*,?\s*(?:except(?:\s+for)?|but(?:\s+not)?|other\s+than|apart\s+fr
 _QUIT_ALL = (re.compile(_P + r"(?:quit|close|exit|shut\s+down|kill|force\s+quit)\s+(?:out\s+of\s+)?(?:all|every|each)\s+"
                         r"(?:of\s+)?(?:the\s+|my\s+|these\s+)?(?:open\s+|running\s+|other\s+)?(?:apps?|applications?|programs?)"
                         r"(?:\s+(?:that\s+are\s+|i\s+have\s+)?(?:open|running))?" + _KEEP + _E, re.I),
-             re.compile(_P + r"(?:quit|exit|shut\s+down)\s+everything(?:\s+(?:that'?s\s+)?(?:open|running))?" + _KEEP + _E,
+             re.compile(_P + r"(?:quit|exit|shut\s+down|force\s+quit)\s+everything(?:\s+(?:that'?s\s+)?(?:open|running))?" + _KEEP + _E,
                         re.I))
 _KILL_ALL = re.compile(_P + r"(?:kill|end|terminate|stop|quit|force\s+quit|shut\s+down)\s+(?:off\s+)?(?:all|every|each)\s+"
                        r"(?:of\s+)?(?:the\s+|my\s+)?(?:running\s+|active\s+|open\s+|background\s+)?(?:process(?:es)?|tasks?)"

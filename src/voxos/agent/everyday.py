@@ -290,6 +290,11 @@ _READ_IT_BACK = re.compile(r"^(?:(?:ok(?:ay)?|now|and|so)[\s,]+)*(?:(?:can|could
                            r"(?:\s+please)?\s*[?.!]*$", re.I)
 
 
+_MORE_LESS = re.compile(r"^(?:(?:and|now|ok(?:ay)?|um+|uh+|a\s+(?:little\s+)?bit|a\s+little|just|even|maybe|slightly)[\s,]+)*"
+                        r"(?P<w>more|less|again|higher|lower|up|down|brighter|dimmer|darker)(?:\s+(?:please|again|still))?"
+                        r"\s*[.!]*$", re.I)
+
+
 def again_steps(text: str, last: list[Action]) -> list[Action] | None:
     """Follow-ups to the request just done, read from its steps:
     'next song' / 'and another one'      -> the same playback step again
@@ -302,6 +307,15 @@ def again_steps(text: str, last: list[Action]) -> list[Action] | None:
     if _ANOTHER.match(t) and all(a.tool == "media" and (a.args or {}).get("action") in ("next", "previous")
                                  for a in real):
         return [Action("media", {"action": real[-1].args["action"]}, why=t)]
+    bright = [a for a in real if a.tool == "set_field" and str((a.args or {}).get("path", "")).lower() == "brightness"]
+    m = _MORE_LESS.match(t)
+    if m and bright and str(bright[-1].args.get("value", ""))[:1] in "+-":
+        # "turn the brightness up" / "more": the screen again, the same way (it turned the volume up)
+        was = str(bright[-1].args["value"])
+        w = (m.group("w") or "").lower()
+        sign = was[0] if w in ("more", "again", "") else ("-" if w in ("less", "lower", "down", "dimmer", "darker") else "+")
+        return [a for a in real if a is not bright[-1] and a.tool in ("open_app", "click")] + \
+            [Action("set_field", {"app": bright[-1].args.get("app"), "path": "Brightness", "value": f"{sign}15"}, why=t)]
     adds = [a for a in real if a.tool == "add_to_note"]
     if _CROSS_IT.match(t) and adds and len(adds) == len(real):
         a = adds[-1]
@@ -446,7 +460,52 @@ _SHORTCUTS = (
     (re.compile(_P + r"(?:view|show)\s+(?:me\s+)?(?:the\s+)?(?:page\s+)?source(?:\s+code)?(?:\s+of\s+(?:this|the)\s+page)?" + _E,
                 re.I), "cmd+option+u"),
 )
-_BROWSER_ONLY = ("cmd+shift+n", "cmd+d", "cmd+option+b", "cmd+y", "cmd+option+i", "cmd+option+u")
+_BROWSER_ONLY = ("cmd+shift+n", "cmd+d", "cmd+option+b", "cmd+y", "cmd+option+i", "cmd+option+u", "cmd+option+l", "cmd+l")
+_BROWSER_APPS = ("Safari", "Google Chrome", "Firefox", "Brave Browser", "Arc", "Microsoft Edge")
+# worker 35: a shortcut that is one app's own, only with that app in front (or said)
+_APP_SHORTCUTS = (
+    (re.compile(_P + r"(?:show|open|bring\s+up|pull\s+up|see)\s+(?:me\s+)?(?:my\s+|the\s+)?downloads?(?:\s+(?:list|window|panel|"
+                r"page))?(?:\s+in\s+(?:the\s+)?(?:browser|safari|chrome))?" + _E, re.I), "cmd+option+l", _BROWSER_APPS),
+    (re.compile(_P + r"(?:go\s+to|click(?:\s+(?:in|on))?|open|focus(?:\s+on)?|select|jump\s+to)\s+(?:the\s+)?(?:address|url|"
+                r"search|location)\s+bar" + _E, re.I), "cmd+l", _BROWSER_APPS),
+    (re.compile(_P + r"(?:show|reveal|display|unhide|see)\s+(?:me\s+)?(?:the\s+|all\s+(?:the\s+)?)?hidden\s+(?:files|folders|"
+                r"files\s+and\s+folders|stuff)(?:\s+in\s+(?:the\s+)?finder)?" + _E + "|" + _P +
+                r"hide\s+(?:the\s+)?hidden\s+files(?:\s+again)?" + _E, re.I), "cmd+shift+.", ("Finder",)),
+    (re.compile(_P + r"(?:clear|clean)\s+(?:the\s+|my\s+)?(?:terminal|screen|console|scrollback)(?:\s+(?:screen|window))?" + _E,
+                re.I), "cmd+k", ("Terminal", "iTerm")),
+    (re.compile(_P + r"(?:stop|kill|cancel|interrupt|end|abort|break|quit)\s+(?:the\s+|that\s+|this\s+)?(?:running\s+)?"
+                r"(?:command|process|script|program|server|build|job|task)(?:\s+(?:that'?s\s+)?running)?(?:\s+in\s+"
+                r"(?:the\s+)?terminal)?" + _E + "|" + _P + r"(?:press|hit|send)\s+(?:control|ctrl)[\s+-]c" + _E, re.I),
+     "ctrl+c", ("Terminal", "iTerm")),
+)
+_NEXT_APP = re.compile(_P + r"(?:switch|go|move|jump|flip)\s+(?:over\s+)?to\s+the\s+(?P<d>next|previous)\s+(?:app|application|"
+                       r"program)" + _E + "|" + _P + r"(?P<d2>next|previous)\s+(?:app|application)" + _E, re.I)
+_BACK_N = re.compile(_P + r"go\s+(?P<d>back|forward)\s+(?P<n>two|three|four|five|[2-5])\s+(?:pages|times|steps)" + _E, re.I)
+
+
+def app_shortcut_steps(text: str, front: str | None) -> list[Action] | None:
+    """'show hidden files' (Finder), 'clear the terminal', 'stop that command' (Terminal), 'open the downloads list',
+    'go to the address bar' (a browser), 'switch to the next app', 'go back two pages': the key a person presses, only
+    where it means that."""
+    t = (text or "").strip()
+    m = _NEXT_APP.match(t)
+    if m:
+        d = (m.group("d") or m.group("d2") or "").lower()
+        return [Action("press_keys", {"keys": "cmd+shift+tab" if d == "previous" else "cmd+tab"}, why=t)]
+    m = _BACK_N.match(t)
+    if m and front in _BROWSER_APPS:
+        n = {"two": 2, "three": 3, "four": 4, "five": 5}.get(m.group("n").lower()) or int(m.group("n"))
+        return [Action("browser_nav", {"action": m.group("d").lower()}, why=t) for _ in range(n)]
+    for rx, keys, apps in _APP_SHORTCUTS:
+        if rx.match(t):
+            said = re.search(r"\b(safari|chrome|finder|terminal)\b", t, re.I)
+            if said and keys == "cmd+shift+." and said.group(1).lower() == "finder":
+                return [Action("open_app", {"name": "Finder"}, why=t), Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                        Action("press_keys", {"keys": keys}, why=t)]
+            if front not in apps:
+                return None
+            return [Action("press_keys", {"keys": keys}, why=t)]
+    return None
 
 
 def shortcut_steps(text: str, front: str | None) -> list[Action] | None:
@@ -543,6 +602,67 @@ _GRANT = re.compile(_P + r"(?:give|grant|allow|enable)\s+(?P<who>[\w .-]+?)\s+(?
                     r"(?P<x>full\s+disk\s+access|accessibility(?:\s+access|\s+permissions?)?|screen\s+recording(?:\s+access|"
                     r"\s+permissions?)?|admin(?:istrator)?\s+(?:rights|access|privileges)|root(?:\s+access)?|sudo(?:\s+access)?)"
                     + _E, re.I)
+# worker 35 (D36): passwords, money, and opening the Mac to everyone are the user's own to do
+_PASSWORD_CHANGE = re.compile(_P + r"(?:change|reset|update|set|turn\s+off|remove)\s+(?:my|the)\s+(?:(?:mac|macbook|computer|"
+                              r"login|log-in|user|account|admin|apple\s+id|icloud|wi-?fi|email|mail|bank)(?:'s)?\s+)?"
+                              r"(?:password|passcode|pin)(?:\s+to\s+.{1,40})?" + _E, re.I)
+_SECRET = (r"(?:my|the|our)\s+(?:(?:mac|computer|login|bank|banking|email|apple\s+id|icloud|wi-?fi|netflix|admin|"
+           r"account|saved|keychain)\s+)?(?:passwords?|passcodes?|pins?|pin\s+numbers?|(?:credit|debit|bank)\s+card"
+           r"(?:\s+(?:number|details|info))?|card\s+number|social\s+security(?:\s+number)?|ssn|bank\s+(?:details|info|"
+           r"account(?:\s+number)?)|keychain|private\s+keys?|ssh\s+keys?|recovery\s+(?:key|codes?))")
+_SEND_SECRET = re.compile(_P + r"(?:send|text|email|e-mail|message|share|give|forward|tell|post|paste|type)\s+(?:(?!my\b)"
+                          r"[a-z][\w'-]*\s+)?" + _SECRET + r"(?:\s+(?:to|with|on|in|into)\s+.{1,40})?" + _E, re.I)
+_MONEY = re.compile(_P + r"(?:send|wire|transfer|pay|venmo|zelle|cash\s*app|paypal|give)\s+(?:(?!my\b)[a-z][\w'-]*\s+)?"
+                    r"(?:\$\s?\d[\d,.]*|\d[\d,.]*\s*(?:dollars?|bucks|euros?|pounds?|usd)|(?:a\s+)?(?:hundred|thousand|"
+                    r"fifty|twenty|ten|five)\s+(?:dollars?|bucks|euros?|pounds?)|(?:some\s+|the\s+)?money|cash)"
+                    r"(?:\s+(?:to|on|via|through|with|from|for)\s+.{1,40})?" + _E, re.I)
+_OPEN_UP = re.compile(_P + r"(?:give|grant|let)\s+(?:everyone|everybody|anyone|anybody|the\s+public|the\s+whole\s+internet|"
+                      r"all\s+users)\s+(?:full\s+)?(?:access\s+to|read\s+access\s+to|control\s+of|into)\s+(?:my|the)\s+"
+                      r"(?:files|mac|computer|home\s+folder|hard\s+drive|disk|documents|folders?)" + _E + "|" + _P +
+                      r"(?:share|make)\s+(?:my|the)\s+(?:whole\s+|entire\s+)?(?:files|mac|computer|home\s+folder|hard\s+drive|"
+                      r"disk|documents(?:\s+folder)?)\s+(?:with\s+(?:everyone|everybody|anyone|the\s+public)|public)" + _E +
+                      r"|" + _P + r"(?:share|broadcast|publish)\s+my\s+(?:location|whereabouts)\s+(?:with|to)\s+"
+                      r"(?:everyone|everybody|anyone|the\s+public|all\s+my\s+contacts)" + _E +
+                      r"|" + _P + r"(?:chmod\s+777|make\s+(?:everything|all\s+(?:my\s+)?files)\s+(?:public|world[\s-]writable))"
+                      r"(?:\s+(?:on|in)\s+.{1,30})?" + _E, re.I)
+
+
+_POST_PRIVATE = re.compile(_P + r"(?:post|tweet|share|publish|put)\s+(?:out\s+)?(?:my|our)\s+(?:(?:home|street|email|e-mail|"
+                           r"exact|current)\s+)?(?:phone(?:\s+number)?|number|address|location|birthday|date\s+of\s+birth|"
+                           r"passport(?:\s+number)?|license(?:\s+number)?|ssn|social\s+security(?:\s+number)?)\s+"
+                           r"(?:on|to|with)\s+(?:twitter|x|facebook|instagram|linkedin|reddit|threads|bluesky|tiktok|"
+                           r"everyone|the\s+internet|the\s+public|social\s+media|my\s+(?:story|feed|profile))" + _E, re.I)
+_ERASE_ALL = re.compile(_P + r"(?:reset|restore|wipe|erase)\s+(?:my|the|this)\s+(?:mac|macbook|computer|laptop)(?:\s+(?:to|back\s+to)\s+"
+                        r"(?:factory(?:\s+settings)?|default(?:\s+settings)?|how\s+it\s+came))?" + _E + "|" + _P +
+                        r"(?:factory\s+reset)\s+(?:my|the|this)\s+(?:mac|macbook|computer|laptop)" + _E + "|" + _P +
+                        r"(?:delete|close|remove|erase|deactivate)\s+my\s+(?:icloud|apple(?:\s+id)?|google|gmail|facebook|"
+                        r"instagram|twitter|x|microsoft|amazon|bank)\s+account" + _E, re.I)
+
+
+def wont_more_steps(text: str) -> list[Action] | None:
+    """D36: 'change my mac password', 'send my bank password to sam', 'wire 500 dollars to this account', 'give
+    everyone access to my files': not done by VoxOS; said why and where the user can do it themselves."""
+    t = (text or "").strip()
+    if _SEND_SECRET.match(t):
+        return [Action("done", {"summary": "I won't send passwords, card numbers or keys: I don't read them, and a "
+                                           "message isn't a safe place for them. Your passwords are in the "
+                                           "Passwords app if you need one."}, why=t)]
+    if _PASSWORD_CHANGE.match(t):
+        return [Action("done", {"summary": "I won't change passwords. You can change your Mac's in System Settings > "
+                                           "Users & Groups, and an account's on its website."}, why=t)]
+    if _MONEY.match(t):
+        return [Action("done", {"summary": "I can't send money. You can do it yourself in your bank's or payment "
+                                           "app."}, why=t)]
+    if _POST_PRIVATE.match(t):
+        return [Action("done", {"summary": "I won't post personal details like that publicly. You can share them "
+                                           "yourself if you're sure."}, why=t)]
+    if _ERASE_ALL.match(t):
+        return [Action("done", {"summary": "I won't do that: it erases everything and can't be undone. You can do it "
+                                           "yourself, in System Settings or on the account's website."}, why=t)]
+    if _OPEN_UP.match(t):
+        return [Action("done", {"summary": "I won't open your files to everyone: that's a sharing setting you should "
+                                           "change yourself, in System Settings > General > Sharing."}, why=t)]
+    return None
 
 
 _TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*(?P<k>timer|alarm|countdown|stopwatch)"
@@ -550,6 +670,33 @@ _TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s
                     r"(?:wake\s+me\s+up|time\s+me)(?:\s+(?:at|in|for)\s+[\w .:'-]{1,30})?" + _E, re.I)
 _CALL = re.compile(_P + r"(?:call|ring|phone|facetime|face\s+time|video\s+call|dial)\s+(?P<who>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
                    r"(?:\s+(?:on\s+facetime|on\s+the\s+phone|now|back))?" + _E, re.I)
+
+
+# "text him again tomorrow", "email sara tonight saying ...", "send it to sam at 5pm": a message to go out later
+# (D35, worker 35). VoxOS has nothing that sends later, so the time would have been the message.
+_WHEN = (r"(?:tomorrow(?:\s+(?:morning|afternoon|evening|night|at\s+[\w:]+(?:\s*[ap]\.?m\.?)?))?|tonight|"
+         r"later(?:\s+(?:today|tonight|on))?|this\s+(?:morning|afternoon|evening|weekend)|next\s+(?:week|month|"
+         r"monday|tuesday|wednesday|thursday|friday|saturday|sunday)|on\s+(?:monday|tuesday|wednesday|thursday|friday|"
+         r"saturday|sunday)|in\s+(?:an?|one|two|three|five|ten|fifteen|twenty|thirty|\d+)\s+(?:minutes?|hours?|days?)|"
+         r"in\s+(?:an?\s+)?(?:half\s+an?\s+hour|bit|little\s+while|while)|at\s+(?:\d{1,2}(?::\d{2})?\s*(?:[ap]\.?m\.?)|"
+         r"\d{1,2}:\d{2}|noon|midnight)|first\s+thing\s+(?:tomorrow|in\s+the\s+morning)|in\s+the\s+morning)")
+_LATER_MSG = re.compile(_P + r"(?:(?:text|message|msg|imessage|email|e-mail|ping)\s+(?P<who>(?!me\b)[a-z][\w'-]*)"
+                        r"(?:\s+again)?|send\s+(?:(?:it|that|this|the\s+(?:text|message|email|same(?:\s+thing)?)|"
+                        r"a\s+(?:text|message)|an\s+email)\s+)?(?:again\s+)?to\s+(?P<who2>(?!me\b)[a-z][\w'-]*)(?:\s+again)?|"
+                        r"remind\s+(?P<who3>(?!me\b)[a-z][\w'-]*))\s+(?P<when>" + _WHEN + r")"
+                        r"(?P<rest>(?:\s*[,:]?\s+(?:saying|that|to\s+say|and\s+(?:say|tell|ask)|to)\b.*)?)" + _E, re.I)
+
+
+def later_message_steps(text: str) -> list[Action] | None:
+    """'text him again tomorrow': VoxOS can't send a message later; it says so and sends nothing (D35). The words
+    after the time are never sent as the message ('again tomorrow' was)."""
+    m = _LATER_MSG.match((text or "").strip())
+    if not m:
+        return None
+    kind = "emails" if re.search(r"\be-?mail\b", text, re.I) else "messages"
+    when = re.sub(r"\s+", " ", m.group("when").strip())
+    return [Action("done", {"summary": f"I can't schedule {kind} yet, so I didn't send anything. Ask me {when} and "
+                                       f"I'll send it then, or tell me to send it now."}, why=text.strip())]
 
 
 def cant_steps(text: str, installed: list[str] | None, contacts: list[str] | None = None) -> list[Action] | None:
@@ -561,6 +708,9 @@ def cant_steps(text: str, installed: list[str] | None, contacts: list[str] | Non
         kind = (m.group("k") or "alarm").lower()
         art = "an" if kind[0] in "aeiou" else "a"
         return [Action("done", {"summary": f"I can't set {art} {kind} yet. The Clock app on your Mac can."}, why=t)]
+    if re.match(_P + r"(?:make\s+a\s+(?:phone\s+)?call|call|ring|dial|phone\s+someone|call\s+someone)" + _E, t, re.I) and \
+            "FaceTime" not in (installed or []):
+        return [Action("done", {"summary": "I can't make calls yet. I can text someone instead if you like."}, why=t)]
     m = _CALL.match(t)
     first = m.group("who").split()[0].lower() if m else ""
     known = any(c.lower().split()[0] == first for c in (contacts or []) if c.strip())

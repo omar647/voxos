@@ -50,9 +50,9 @@ _BARE_PICK = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+|no|yes|yeah)[\s,]+
                         r"other|next)\s+one(?:\s+(?:please|pls|then))?\s*[.!?]*$", re.I)
 _BARE_ASKS = (
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:a\s+)?(?:message|text|imessage)(?:\s+to\s+someone)?{_POLITE_END}$|"
-                rf"^{_LEAD}(?:text|message)\s+someone{_POLITE_END}$", re.I), "Who should I text?", "text {x}"),
+                rf"^{_LEAD}(?:text|message)(?:\s+someone)?{_POLITE_END}$", re.I), "Who should I text?", "text {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:an\s+)?e-?mail(?:\s+to\s+someone)?{_POLITE_END}$|"
-                rf"^{_LEAD}e-?mail\s+someone{_POLITE_END}$", re.I), "Who should I email?", "email {x}"),
+                rf"^{_LEAD}e-?mail(?:\s+someone)?{_POLITE_END}$", re.I), "Who should I email?", "email {x}"),
     (re.compile(rf"^{_LEAD}remind\s+me{_POLITE_END}$|^{_LEAD}(?:set|make|create)\s+(?:a\s+)?reminder{_POLITE_END}$", re.I),
      "What should I remind you about, and when?", "remind me {x}"),
     (re.compile(rf"^{_LEAD}(?:put|add)\s+(?:that|it|this)\s+(?:on|to|in)\s+(?:my\s+|the\s+)?calendar{_POLITE_END}$", re.I),
@@ -93,7 +93,8 @@ def _vague_pattern(verbs: str) -> re.Pattern:
     split = [f"{a}\\s+{_REF}\\s+{b}" for v, (a, b) in _PARTICLE_AFTER.items() if re.fullmatch(verbs, v)]
     alts = [f"(?:{verbs})\\s+{_REF}"] + split
     bare = f"|(?:{verbs})" if re.fullmatch(verbs, "search") or re.fullmatch(verbs, "google") or \
-        re.fullmatch(verbs, "turn on") or re.fullmatch(verbs, "turn off") else ""
+        re.fullmatch(verbs, "turn on") or re.fullmatch(verbs, "turn off") or re.fullmatch(verbs, "open") or \
+        re.fullmatch(verbs, "launch") else ""
     # "send that to him": a person never named either
     # "send the file to sam": the person is said, the thing isn't
     return re.compile(rf"^{_LEAD}(?:{'|'.join(alts)}{bare})(?:\s+(?:to|for|with)\s+(?:him|her|them)|\s+to\s+(?!the\b|my\b)[a-z]+(?:\s+[a-z]+)?)?(?:\s+again)?"

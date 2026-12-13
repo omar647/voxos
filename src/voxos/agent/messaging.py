@@ -829,6 +829,9 @@ def _parse_message(text: str, contacts: list[str] | None = None,
     t = re.sub(r"^((?:text|txt|message|reply\s+to|write)\s+[\w'-]+)\s+back\b", r"\1", t, flags=re.I)   # "text sam back"
     t = re.sub(r"^(?:post|put|write|drop)\s+(?:a\s+message\s+|something\s+)?(?:in|to|on|into)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+"
                r"(?:group|chat))", "text ", t, flags=re.I)                    # "post in the roommates group that ..."
+    t = re.sub(r"^((?:text|txt|message|tell|ping|send\s+a\s+(?:text|message)\s+to)\s+)(?:everyone|everybody|all(?:\s+of\s+them)?)"
+               r"\s+(?:in|on|from)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+(?:group|chat|thread)\b)", r"\1", t,
+               flags=re.I)                              # "text everyone in the friends chat that ...": that chat
     other = _OTHER_TEXT_VERB.match(t)
     if other and other.group("v").lower() == "hit" and \
             not re.match(r"^[\w'-]+(?:\s+[\w'-]+)?\s+up\b", other.group("rest"), re.I):

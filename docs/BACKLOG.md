@@ -132,6 +132,20 @@ other outcome should be changed to match (or accept both while the change lands)
   before the message's last word goes in before it ("I'm running 10 minutes late"). Permissions that lower the Mac's
   protection (Full Disk Access, Accessibility, Screen Recording, admin / root) are declined like D27, with where to
   grant them; "disable my antivirus" is D27 too.
+- D35 (worker 35, 2026-12-13) **A message to go out later** ("text him again tomorrow", "text sam at 5pm that dinner is
+  ready", "email ana tonight", "text sam later saying thanks"): VoxOS has nothing that sends later, so it says so and
+  sends nothing ("I can't schedule messages yet, so I didn't send anything. Ask me tomorrow and I'll send it then, or
+  tell me to send it now."). The time is never sent as the message. A time inside the message's own words ("text sam
+  I'll see you tomorrow", "... that the meeting is tomorrow at 5pm") is the message, sent as before. **"text him
+  again"** right after a text sends the same words again (confirmed like any text); with no text before, what to say
+  is asked.
+- D36 (worker 35) **The user's own to do, declined and said where:** sending passwords, card numbers, keys or an SSN
+  ("send my password to sam", "text sam my wifi password", "email sam my credit card number"; a message that only
+  mentions one, "the password is in the drawer", is sent as said); changing a password ("change my mac password", "...
+  to hunter2"); moving money ("wire 500 dollars to this account", "send sam 20 dollars", venmo / zelle / paypal ...);
+  opening the Mac or the user's location to everyone ("give everyone access to my files", "share my location with
+  everyone"); posting personal details publicly ("post my phone number on twitter"); erasing everything ("reset my mac
+  to factory settings", "delete my icloud account"). Nothing runs; "force quit everything" is D31's question.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

@@ -262,12 +262,20 @@ _RESTART = re.compile(rf"\b(?P<x>(?:[\w'./@:-]+\s+){{1,3}}[\w'./@:-]+|{_FUNCTION
 # "uh open, um, open spotify", "quit, uh, slack": a hesitation said between commas goes with its commas
 _THINKING = (r"(?:let\s+me\s+(?:think|see)|let'?s\s+see|i\s+don'?t\s+know|i\s+dunno|what'?s\s+it\s+called|"
              r"what'?s\s+the\s+word|how\s+do\s+(?:i|you)\s+say\s+(?:this|it)|one\s+sec(?:ond)?|hold\s+on|"
-             r"give\s+me\s+a\s+(?:sec|second))")
+             r"give\s+me\s+a\s+(?:sec|second)|what\s+was\s+i\s+(?:gonna|going\s+to|about\s+to)\s+(?:say|ask)|"
+             r"where\s+was\s+i|oh\s+(?:yeah|yes|right)|how\s+do\s+i\s+put\s+(?:this|it)|what\s+do\s+you\s+call\s+it|"
+             r"what\s+was\s+it|hang\s+on|wait\s+a\s+(?:sec|second|minute))")
 _HESITATION_COMMAS = re.compile(r"\s*,\s*(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+|like|you\s+know|" + _THINKING + r")\s*,\s*)+|"
-                                r"^(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+|so|ok(?:ay)?|well)[\s,]+)*(?:u+m+|u+h+|uhm+|e+r+m*|hm+|"
-                                + _THINKING + r")\s*[,.]\s*", re.I)
+                                r"^(?:(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+|so|ok(?:ay)?|well)[\s,]+)*(?:u+m+|u+h+|uhm+|e+r+m*|hm+|"
+                                + _THINKING + r")\s*[,.]\s*)+", re.I)
+# "volume to 30, erm, 40", "brightness at fifty, uh, sixty": a level said again after a hesitation is the level meant
+_LEVEL_NUM = (r"(?:\d{1,3}(?:\s*%|\s+percent)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
+              r"(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|"
+              r"ten|eleven|twelve|fifteen|a\s+hundred|hundred)(?:\s+percent)?)")
+_LEVEL_AGAIN = re.compile(rf"\b(?P<p>to|at)\s+{_LEVEL_NUM}\s*,\s*(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*)+(?P<b>{_LEVEL_NUM})"
+                          r"(?=[\s,.!?]|$)", re.I)
 # "open safari. no, chrome": a fix said after a full stop is the same fix as "open safari, no, chrome"
-_FIX_AFTER_STOP = re.compile(r"\s*(?:\.{2,}|…|[.!])\s+(?=(?:no|nah|sorry)\s*,)", re.I)
+_FIX_AFTER_STOP = re.compile(r"\s*(?:\.{2,}|…|[.!])\s+(?=(?:no|nah|sorry|wait|oops|actually)\s*,|i\s+mean\b)", re.I)
 # "so, um, text mom ...", "okay so, uh, open notes": the "so" that leads in with a hesitation after it
 _SO_LEAD = re.compile(r"^(?:(?:so|well|ok(?:ay)?|alright|right)[\s,]+)+(?=(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\b)", re.I)
 # "brightness to thirty, um, no, seventy": before a correction word the comma stays (it says where the fix starts)
@@ -310,6 +318,7 @@ def hesitations_off(text: str) -> str:
     "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
     t = _SO_LEAD.sub("", (text or "").strip())
     t = _FIX_AFTER_STOP.sub(", ", t)
+    t = _LEVEL_AGAIN.sub(lambda m: f"{m.group('p')} {m.group('b')}", t)
     t = _HESITATION_COMMAS.sub(lambda m: ", " if m.start() and _FIX_NEXT.match(m.string, m.end()) else " ", t)
     for _ in range(2):
         t = _CUT_OFF.sub(_cut_off, t)       # "take a screen... scr... screenshot": each start again

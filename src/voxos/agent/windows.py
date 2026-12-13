@@ -53,6 +53,18 @@ _MENU = re.compile(_LEAD + r"(?:in\s+(?P<app1>[\w.]+(?:\s+[\w.]+)?)\s*,?\s+)?(?:
                    r"(?P<menu>[\w ]+?)\s+menu(?:\s+(?:in|of)\s+(?P<app2>[\w.]+(?:\s+[\w.]+)?))?(?:\s+please)?[.!]*$", re.I)
 
 
+_SIDE = r"(?:left|right|top|bottom)"
+_TILE = re.compile(_LEAD + r"(?:move|put|snap|tile|drag|send|push)\s+(?:(?:" + _THIS + r")|(?:the\s+)?(?P<app>[\w.]+(?:\s+[\w.]+)??)"
+                   r"(?:\s+window)?)\s+(?:to|on|over\s+to|onto)\s+the\s+(?:(?P<side>" + _SIDE + r")(?:\s+(?:half|side))?"
+                   r"(?:\s+of\s+the\s+screen)?|(?P<side2>" + _SIDE + r")\s+of\s+the\s+screen)(?:\s+please)?[.!]*$|" + _LEAD +
+                   r"(?:tile|snap)\s+(?:(?:" + _THIS + r")|(?:the\s+)?(?P<app_x>[\w.]+))\s+(?P<side_x>" + _SIDE + r")[.!]*$", re.I)
+_SIDE_BY_SIDE = re.compile(_LEAD + r"(?:put|place|show|arrange|tile|open)\s+(?:the\s+)?(?P<a>[\w.]+(?:\s+[\w.]+)?)\s+and\s+"
+                           r"(?:the\s+)?(?P<b>[\w.]+(?:\s+[\w.]+)?)\s+(?:side\s+by\s+side|next\s+to\s+each\s+other|"
+                           r"in\s+split\s+(?:screen|view))(?:\s+please)?[.!]*$", re.I)
+_COUNT = {"twice": 2, "two": 2, "2": 2, "three": 3, "3": 3, "thrice": 3, "four": 4, "4": 4, "five": 5, "5": 5}
+_TIMES = re.compile(_LEAD + r"(?:hit|press|tap|push)\s+(?:the\s+)?(?P<k>enter|return|tab|space(?:\s*bar)?|escape|esc|delete|"
+                    r"backspace|down(?:\s+arrow)?|up(?:\s+arrow)?|left(?:\s+arrow)?|right(?:\s+arrow)?)(?:\s+key)?\s+"
+                    r"(?P<n>twice|thrice|(?:two|three|four|five|[2-5])\s+times)(?:\s+please)?[.!]*$", re.I)
 _SPOTLIGHT = re.compile(_LEAD + r"(?:open|bring\s+up|pull\s+up|show|launch|start|use)\s+(?:the\s+)?spotlight(?:\s+search)?"
                         r"(?:\s*,?\s+(?:and\s+)?(?:then\s+)?(?:search\s+(?:for\s+)?|look\s+(?:for|up)\s+|type\s+(?:in\s+)?|find\s+)"
                         r"(?P<x>.+?))?[.!]*$", re.I)
@@ -136,9 +148,35 @@ def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iter
                     Action("press_keys", {"keys": keys}, why=why)]
         return [Action("press_keys", {"keys": keys}, why=why)]
 
+    if _EXIT_FULL.match(t):
+        return [Action("press_keys", {"keys": "ctrl+cmd+f"}, why=why)]     # (before _FULL: "exit" isn't an app)
     m = _FULL.match(t)
     if m:
         return in_app(m.group("app") or m.group("app2"), "ctrl+cmd+f", "open_app")
+    m = _TILE.match(t)
+    if m:
+        # "move this window to the left half", "put safari on the right": macOS's own tiling (Globe+Ctrl+arrow)
+        side = (m.group("side") or m.group("side2") or m.group("side_x") or "").lower()
+        keys = {"left": "fn+ctrl+left", "right": "fn+ctrl+right", "top": "fn+ctrl+up", "bottom": "fn+ctrl+down"}.get(
+            side, "fn+ctrl+f")
+        return in_app(m.group("app") or m.group("app_x"), keys, "open_app")
+    m = _SIDE_BY_SIDE.match(t)
+    if m and app_of(m.group("a")) and app_of(m.group("b")) and app_of(m.group("a")) != app_of(m.group("b")):
+        # "put safari and notes side by side": the first on the left half, the second on the right
+        out: list[Action] = []
+        for name, keys in ((m.group("a"), "fn+ctrl+left"), (m.group("b"), "fn+ctrl+right")):
+            out += [Action("open_app", {"name": app_of(name)}, why=why),
+                    Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                    Action("press_keys", {"keys": keys}, why=why)]
+        return out
+    m = _TIMES.match(t)
+    if m:
+        # "hit enter twice", "press tab three times": that key, that many times
+        from voxos.nlu.normalize import normalize_keys
+        n = _COUNT.get(m.group("n").split()[0].lower())
+        key = normalize_keys(re.sub(r"\s*bar$", "", m.group("k").strip(), flags=re.I))
+        if n and key:
+            return [Action("press_keys", {"keys": key}, why=why) for _ in range(n)]
     fv = _finder_steps(t, front, why)
     if fv is not None:
         return fv
@@ -194,6 +232,8 @@ def window_steps(text: str, app_of: Callable[[str], str | None], installed: Iter
         return None
     if _EXIT_FULL.match(t):
         return [Action("press_keys", {"keys": "ctrl+cmd+f"}, why=why)]
+    if re.match(_LEAD + r"minimi[sz]e\s+(?:everything|all\s+(?:of\s+)?(?:my\s+|the\s+)?(?:open\s+)?windows)(?:\s+please)?[.!]*$", t, re.I):
+        return [Action("press_keys", {"keys": "cmd+option+m"}, why=why)]   # every window of the app, not one
     m = _MINI.match(t)
     if m:
         return in_app(m.group("app"), "cmd+m")

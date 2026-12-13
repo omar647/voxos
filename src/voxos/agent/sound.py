@@ -161,7 +161,7 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
     return None
 
 
-def song_steps(text: str, installed=None) -> list[Action] | None:
+def song_steps(text: str, installed=None, last_app: str | None = None) -> list[Action] | None:
     """'play midnight city by m83', 'put on clair de lune (in the music app / on spotify)': open the music app and
     click the song by its name. Generic words ("play music", "play the next song", "play it") are None."""
     t = _clean(text)
@@ -171,6 +171,9 @@ def song_steps(text: str, installed=None) -> list[Action] | None:
     if not m:
         return None
     song = m.group("song").strip()
+    there = re.search(r"\s+(?:on|in|with)\s+(?:it|there|that|this|that\s+app|this\s+app)$", song, re.I)
+    if there:
+        song = song[:there.start()]     # "open spotify" / "play midnight city on it": in that app
     if re.search(r"\band\b|\bthen\b|,", song, re.I) or re.match(r"(?:the\s+|some\s+|my\s+)?(?:music|songs?|tunes)\b", song, re.I):
         return None                      # "play music and skip two songs": more than a song's name
     if re.fullmatch(r"(?:(?:the|some|my|a|any|that|this)\s+)?(?:music|tunes|songs?|track|something|anything|it|that|this|"
@@ -181,6 +184,8 @@ def song_steps(text: str, installed=None) -> list[Action] | None:
         return None
     app = (m.group("app") or "").lower()
     app = "Spotify" if app == "spotify" else "Music"
+    if there and last_app in ("Spotify", "Music"):
+        app = last_app
     if installed and app not in installed:
         return None
     why = (text or "").strip()
