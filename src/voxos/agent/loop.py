@@ -716,6 +716,11 @@ _RULES_FIRST = os.environ.get("VOXOS_RULES_FIRST", "0") == "1"
 # rules first for an unsure request only when their plan comes from a case they were taught (RulePlanner.sure; worker
 # 37). VOXOS_SURE_FIRST=0 turns it off for measuring
 _SURE_FIRST = os.environ.get("VOXOS_SURE_FIRST", "1") != "0"
+# the rest of an LLM plan runs after a command / search in its middle instead of a replan (worker 37; measured)
+_KEEP_GOING = os.environ.get("VOXOS_KEEP_GOING", "1") != "0"
+# words that ask to be told what a step found: the planner is asked again to say it (not kept going past it)
+_WANTS_TO_HEAR = re.compile(r"\b(?:read|tell|show|what|what'?s|how|summar\w*|list|print|check|which|who|where|when|"
+                            r"is\s+there|are\s+there|say|says|said|count|look|see|find\s+out|let\s+me\s+know)\b", re.I)
 # a request that changes something (a look alone doesn't finish it)
 _CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
                            r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
@@ -1909,6 +1914,23 @@ class Agent:
                         break
                     if action.tool == "run_shell" and rest and _acts_only(str((action.args or {}).get("command", ""))):
                         continue        # mkdir / git pull / a file written: the next steps don't need what it printed
+                    if _KEEP_GOING and action.tool == "run_shell" and not rest and \
+                            _acts_only(str((action.args or {}).get("command", ""))) and \
+                            isinstance(step.output, dict) and step.output.get("exit_code") == 0 and \
+                            not _WANTS_TO_HEAR.search(text or "") and \
+                            not self._looked_before_acting(action, text, steps, refused) and \
+                            not self._parts_left(router, steps):
+                        # the plan's last step made a folder / moved a file / pushed, and it worked: asking again
+                        # only returned "done"
+                        done_summary, finished = "", True
+                        break
+                    if _KEEP_GOING and action.tool in ("run_shell", "find_files", "list_apps") and \
+                            any(a.tool not in ("done", "say", "wait") for a in rest) and not _WANTS_TO_HEAR.search(text or ""):
+                        # a command or search in the middle of the plan, with more steps after it the planner already
+                        # chose: they run as planned (asking again mid-plan returned the same steps a third of the
+                        # time, a model call each). A step that then fails is planned again with the output known;
+                        # a plan that ends on a look still shows the planner what it saw
+                        continue
                     need_replan = True
                     break
             real = [a for a in plan.actions if a.tool != "done"]
@@ -3670,6 +3692,15 @@ class Agent:
         return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
+
+    @staticmethod
+    def _parts_left(router, steps: list) -> bool:
+        """Does a part of the request the router heard have no step done for it yet?"""
+        from voxos.agent.prompting import uncovered_clauses
+        try:
+            return bool(uncovered_clauses(router, [s.action for s in steps if s.ok and not s.skipped], 0.6))
+        except Exception:
+            return True
 
     @staticmethod
     def _looked_before_acting(action: Action, text: str, steps: list, refused: set) -> bool:

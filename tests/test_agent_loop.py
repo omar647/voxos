@@ -145,13 +145,23 @@ def test_router_exception_still_plans():
 
 # -- execution / replanning -----------------------------------------------------------------------------------------
 def test_observing_tool_triggers_replan_and_rest_of_plan_is_replanned():
-    llm = ScriptedPlanner("ollama", plans=[[A("run_shell", command="ls"), A("open_app", name="Notes")]],
+    llm = ScriptedPlanner("ollama", plans=[[A("read_ui", app="Finder"), A("open_app", name="Notes")]],
                           replans=[[A("open_app", name="Safari"), done()]])
     agent, reg = make(None, {"ollama": llm})
     agent.handle("look around")
-    assert [a.tool for a in reg.calls] == ["run_shell", "open_app"]
+    assert [a.tool for a in reg.calls] == ["read_ui", "open_app"]
     assert reg.calls[1].args == {"name": "Safari"}
-    assert llm.replan_calls[0][0].output == {"exit_code": 0, "stdout": "", "stderr": ""}
+    assert llm.replan_calls
+
+
+def test_command_in_the_middle_of_a_plan_runs_the_rest_without_a_replan():
+    """Worker 37: asked again after a mid-plan command, the 7B returned the same steps a third of the time."""
+    llm = ScriptedPlanner("ollama", plans=[[A("run_shell", command="ls"), A("open_app", name="Notes")]],
+                          replans=[[A("open_app", name="Safari"), done()]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("tidy up a bit")
+    assert [a.tool for a in reg.calls] == ["run_shell", "open_app"]
+    assert reg.calls[1].args == {"name": "Notes"} and llm.replan_calls == []
 
 
 def test_llm_plan_without_done_is_complete_when_nothing_was_observed():
@@ -666,3 +676,11 @@ def test_several_buttons_by_label_and_no_answer_clicks_nothing():
     agent, reg = make(None, {"ollama": llm}, registry=_TwoCards(FakeBackend()), ask=lambda q: "reply all")
     agent.handle("click reply")
     assert [a.args["path"] for a in reg.calls if a.tool == "click"] == ["reply", "Reply All"]
+
+
+def test_a_last_command_that_only_acts_ends_the_plan():
+    llm = ScriptedPlanner("ollama", plans=[[A("run_shell", command="mkdir -p /tmp/x")]],
+                          replans=[[A("open_app", name="Safari"), done()]])
+    agent, reg = make(None, {"ollama": llm})
+    agent.handle("make a scratch dir")
+    assert llm.replan_calls == []
