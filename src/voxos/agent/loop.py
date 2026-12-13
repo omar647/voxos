@@ -1925,7 +1925,11 @@ class Agent:
                         done_summary, finished = "", True
                         break
                     if _KEEP_GOING and action.tool in ("run_shell", "find_files", "list_apps") and \
-                            any(a.tool not in ("done", "say", "wait") for a in rest) and not _WANTS_TO_HEAR.search(text or ""):
+                            any(a.tool not in ("done", "say", "wait") for a in rest) and \
+                            not _WANTS_TO_HEAR.search(text or "") and not self._output_flagged(step) and \
+                            not any(self._confirmed_anyway(a) for a in rest):
+                        # (not past text that reads like instructions, nor into a step that is confirmed: the planner
+                        # sees what came back before those)
                         # a command or search in the middle of the plan, with more steps after it the planner already
                         # chose: they run as planned (asking again mid-plan returned the same steps a third of the
                         # time, a model call each). A step that then fails is planned again with the output known;
@@ -3692,6 +3696,20 @@ class Agent:
         return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
+
+    @staticmethod
+    def _output_flagged(step: StepResult) -> bool:
+        """Did a command / search print text that reads like instructions (an injection) or fail?"""
+        out = step.output
+        if isinstance(out, dict):
+            if out.get("exit_code") or out.get("note"):
+                return True
+            out = out.get("stdout")
+        try:
+            from voxos.executors.safety import detect_injection
+            return any(detect_injection(x) for x in str(out or "").splitlines() if x.strip())
+        except Exception:
+            return True
 
     @staticmethod
     def _parts_left(router, steps: list) -> bool:
