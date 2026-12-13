@@ -830,6 +830,9 @@ def _parse_message(text: str, contacts: list[str] | None = None,
     t = re.sub(r"^(?:post|put|write|drop)\s+(?:a\s+message\s+|something\s+)?(?:in|to|on|into)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+"
                r"(?:group|chat))", "text ", t, flags=re.I)                    # "post in the roommates group that ..."
     other = _OTHER_TEXT_VERB.match(t)
+    if other and other.group("v").lower() == "hit" and \
+            not re.match(r"^[\w'-]+(?:\s+[\w'-]+)?\s+up\b", other.group("rest"), re.I):
+        other = None            # "hit enter", "hit the brakes": a text only as "hit X up" / "hit up X"
     if other:
         # "ping sam that I'm late", "dm jordan see you at 8", "hit up alex and say the game is on": a text, said
         # another way; only to someone who is a contact ("ping google.com" is a command)

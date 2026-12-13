@@ -257,14 +257,24 @@ def _base_verb(w: str) -> str | None:
 
 _HESITATION = re.compile(r"(?:^|(?<=[\s,]))(?:u+m+|u+h+|uhm+|e+r+m*|hm+)(?:[\s,]+|$)", re.I)
 _FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
-_RESTART = re.compile(rf"\b(?P<x>(?:[\w'.]+\s+){{1,3}}[\w'.]+|{_FUNCTION_WORDS})(?:\s+|\s*,\s*)(?P=x)\b", re.I)
+_RESTART = re.compile(rf"\b(?P<x>(?:[\w'./@:-]+\s+){{1,3}}[\w'./@:-]+|{_FUNCTION_WORDS})(?:\s+|\s*,\s*)(?P=x)(?![\w/@-])",
+                      re.I)
 # "uh open, um, open spotify", "quit, uh, slack": a hesitation said between commas goes with its commas
-_HESITATION_COMMAS = re.compile(r"\s*,\s*(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*|^(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\s*,\s*", re.I)
+_THINKING = (r"(?:let\s+me\s+(?:think|see)|let'?s\s+see|i\s+don'?t\s+know|i\s+dunno|what'?s\s+it\s+called|"
+             r"what'?s\s+the\s+word|how\s+do\s+(?:i|you)\s+say\s+(?:this|it)|one\s+sec(?:ond)?|hold\s+on|"
+             r"give\s+me\s+a\s+(?:sec|second))")
+_HESITATION_COMMAS = re.compile(r"\s*,\s*(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+|like|you\s+know|" + _THINKING + r")\s*,\s*)+|"
+                                r"^(?:(?:u+m+|u+h+|uhm+|e+r+m*|hm+|so|ok(?:ay)?|well)[\s,]+)*(?:u+m+|u+h+|uhm+|e+r+m*|hm+|"
+                                + _THINKING + r")\s*[,.]\s*", re.I)
+# "open safari. no, chrome": a fix said after a full stop is the same fix as "open safari, no, chrome"
+_FIX_AFTER_STOP = re.compile(r"\s*(?:\.{2,}|…|[.!])\s+(?=(?:no|nah|sorry)\s*,)", re.I)
+# "so, um, text mom ...", "okay so, uh, open notes": the "so" that leads in with a hesitation after it
+_SO_LEAD = re.compile(r"^(?:(?:so|well|ok(?:ay)?|alright|right)[\s,]+)+(?=(?:u+m+|u+h+|uhm+|e+r+m*|hm+)\b)", re.I)
 # "brightness to thirty, um, no, seventy": before a correction word the comma stays (it says where the fix starts)
 _FIX_NEXT = re.compile(r"(?:no|nah|nope|sorry|actually|wait|i\s+mean|i\s+meant|scratch\s+that|or\s+rather|never\s*mind|"
                        r"make\s+(?:it|that)|change\s+(?:it|that))\b", re.I)
 # "turn off the wi... the bluetooth", "take a screen... screenshot": a word cut off and said again
-_CUT_OFF = re.compile(r"(?P<before>\b[\w']+\s+)?(?P<frag>\b[\w']+)(?:\.\.\.|\u2026|-)\s+(?P<next>[\w']+)", re.I)
+_CUT_OFF = re.compile(r"(?P<before>\b[\w']+\s+)?(?P<frag>\b[\w']+)(?:\.\.\.|\u2026|-)\s+(?P<next>[~./-]*[\w'][\w'@./-]*[\w'])", re.I)
 
 
 def _cut_off(m: re.Match) -> str:
@@ -272,10 +282,16 @@ def _cut_off(m: re.Match) -> str:
     the words start over at the word before it ("the wi... the bluetooth"), or it is a fragment of 1-2 letters. A
     whole word with a pause after it ("and brightness... skip the brightness") stays."""
     before, frag, nxt = m.group("before") or "", m.group("frag"), m.group("next")
+    core = nxt.lstrip("~./-")
+    if core != nxt:
+        # "rm -rf Doc... ~/Documents", "my zsh... .zshrc": a path started again; anything else stays as said
+        return before + nxt if core.lower().startswith(frag.lower()) else m.group(0)
     if nxt.lower().startswith(frag.lower()) and nxt.lower() != frag.lower():
         return before + nxt
     if before and before.strip().lower() == nxt.lower():
         return nxt                                  # "the wi... the bluetooth" -> "the bluetooth"
+    if frag.lower().startswith(nxt.lower()) and len(nxt) < len(frag) and m.string[m.end():m.end() + 3] == "...":
+        return before + nxt                         # "a screen... scr... screenshot": started again, cut off again
     if len(frag) <= 2 and not frag.isdigit() and frag.lower() not in _SHORT_WORDS:
         return before + nxt                         # "the b... bluetooth"; "set the volume to... 40" keeps "to"
     return m.group(0)
@@ -292,8 +308,11 @@ def hesitations_off(text: str) -> str:
     """The request without the sounds people make while thinking and the words they start over with: "set the um
     the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
     "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
-    t = _HESITATION_COMMAS.sub(lambda m: ", " if m.start() and _FIX_NEXT.match(m.string, m.end()) else " ", text or "")
-    t = _CUT_OFF.sub(_cut_off, t)
+    t = _SO_LEAD.sub("", (text or "").strip())
+    t = _FIX_AFTER_STOP.sub(", ", t)
+    t = _HESITATION_COMMAS.sub(lambda m: ", " if m.start() and _FIX_NEXT.match(m.string, m.end()) else " ", t)
+    for _ in range(2):
+        t = _CUT_OFF.sub(_cut_off, t)       # "take a screen... scr... screenshot": each start again
     t = _HESITATION.sub(" ", t)
     t = re.sub(r"\s*,\s*,", ",", re.sub(r"\s{2,}", " ", t)).strip(" ,")
     for _ in range(3):
@@ -302,8 +321,11 @@ def hesitations_off(text: str) -> str:
         if u == t:
             break
         t = u
-    m = re.match(r"^(?P<w>[a-z]+(?:'[a-z]+)?)(?:\s+|\s*,\s*)(?P=w)(?![\w'])", t, re.I)
-    if m and m.group("w").lower() not in ("bye", "ha", "no", "not", "yes", "yeah", "knock", "night", "so", "very", "really"):
+    for _ in range(3):
+        m = re.match(r"^(?P<w>[a-z]+(?:'[a-z]+)?)(?:\s+|\s*,\s*)(?P=w)(?![\w'])", t, re.I)
+        if not m or m.group("w").lower() in ("bye", "ha", "no", "not", "yes", "yeah", "knock", "night", "so", "very",
+                                             "really"):
+            break
         t = t[m.end("w"):].lstrip(" ,")          # "open open spotify": the verb said again as it starts over
     return t if t else (text or "")
 
@@ -378,7 +400,7 @@ _BROWSER_TO = re.compile(r"\b(?P<v>open|launch|start|pull\s+up)\s+(?:up\s+)?(?P<
                          r"brave|(?:microsoft\s+)?edge)\s+(?:to|at|on|with)\s+(?P<u>(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?)",
                          re.I)
 _NEW_TAB_WITH = re.compile(r"\b(?:open\s+)?(?:up\s+)?an?\s+new\s+tab\s+(?:with|for|to|and\s+go\s+to|and\s+open)\s+"
-                           r"(?P<x>[\w.-]+(?:\.[a-z]{2,}(?:/\S*)?)?)", re.I)
+                           r"(?!(?:it|that|this|them|those|these|the\s+same|same)\b)(?P<x>[\w.-]+(?:\.[a-z]{2,}(?:/\S*)?)?)", re.I)
 
 
 # "go to wikipedia.org in a new tab": that page, opened (a page opens in a new tab); it was a tab switch

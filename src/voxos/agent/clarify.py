@@ -39,7 +39,12 @@ def _clean(answer: str) -> str:
 # ------------------------------------------------------------------------------------------- nothing to refer to
 _REF = (r"(?:it|that|this|those|these|them|the\s+thing|that\s+thing|this\s+thing|the\s+stuff|that\s+stuff|"
         r"(?:the|that|this)\s+(?:link|website|site|web\s*page|page|file|document|doc|song|track|video|photo|picture|"
-        r"app|application|program|folder))")
+        r"app|application|program|folder)|"
+        # "open another one", "close the other one", "open a new one": one of something never named
+        r"(?:another|a\s+new|the\s+other|the\s+next|the\s+last|the\s+first|the\s+second|the\s+same)\s+one|one\s+more)")
+# "another one please", "one more": more of something never named
+_MORE_OF = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+)[\s,]+)*(?:another\s+one|one\s+more(?:\s+time)?|another)"
+                      r"(?:\s+(?:please|pls|thanks))?\s*[.!?]*$", re.I)
 # (verb as said, what the question asks, how the answer is put back): {x} is the answer
 _VAGUE = (
     (r"fix|repair", "What should I fix?", "fix {x}"),
@@ -110,6 +115,10 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
             return a if looks_like_request(a) else f"{verb} {a}"
         return Question(f"What should I {verb}?", gone, f"Okay, I didn't {verb} anything.",
                         why="'everything' with nothing said before it")
+    if _MORE_OF.match(t):
+        return Question("Another what?", lambda answer: _clean(answer) if looks_like_request(_clean(answer)) else None,
+                        "Okay, I didn't do anything, since I don't know what you meant.",
+                        why="'another one' with nothing said before it")
     m = _REST_AFTER.match(t)
     if m:
         verb, rest = m.group("v").lower(), m.group("rest").strip()

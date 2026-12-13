@@ -330,6 +330,52 @@ def search_there_steps(text: str, last: list[Action]) -> list[Action] | None:
     return [Action("open_url", {"url": url}, why=text.strip())] if url else None
 
 
+_BROWSER_SAID = r"(?:google\s+chrome|chrome|safari|firefox|arc|brave|(?:microsoft\s+)?edge)"
+_SS_LEAD = r"^(?:(?:ok(?:ay)?|now|and|so|then|please|um+|uh+|just)[\s,]+)*(?:(?:can|could)\s+you\s+)?(?:please\s+)?"
+_SS_END = r"(?:\s+(?:please|for\s+me|now))?\s*[?.!]*$"
+_SITE_SEARCH = re.compile(_SS_LEAD + r"(?:search|look\s+up|find)\s+(?P<a>[\w.]+(?:\s[\w.]+)?)\s+for\s+(?P<qa>.+?)"
+                          r"(?:\s+(?:in|on|using)\s+(?P<ba>" + _BROWSER_SAID + r"))?" + _SS_END + "|" +
+                          _SS_LEAD + r"(?:search\s+for|search|look\s+up|look\s+for|find)\s+(?P<qb>.+?)\s+(?:on|in)\s+"
+                          r"(?P<b>[\w.]+(?:\s[\w.]+)?)(?:\s+(?:in|on|using)\s+(?P<bb>" + _BROWSER_SAID + r"))?" + _SS_END, re.I)
+
+
+def site_search_steps(text: str, installed=None) -> list[Action] | None:
+    """'search youtube for cat videos (in chrome)', 'look up tacos on yelp': that site's own search, as said (only a
+    site with a known search page; the words between are the search)."""
+    from voxos.agent.rules import SITES, canonical_app, site_search_url
+    m = _SITE_SEARCH.match((text or "").strip())
+    if not m:
+        return None
+    site = (m.group("a") or m.group("b") or "").lower().strip()
+    q = (m.group("qa") or m.group("qb") or "").strip()
+    if site not in SITES or not q or re.match(r"^(?:it|that|this|them)$", q, re.I):
+        return None
+    url = site_search_url(SITES[site], q)
+    if not url:
+        return None
+    b = m.group("ba") or m.group("bb")
+    args = {"url": url, **({"browser": canonical_app(b, installed)} if b else {})}
+    return [Action("open_url", args, why=text.strip())]
+
+
+_SAME_SEARCH_ON = re.compile(r"^(?:(?:ok(?:ay)?|now|and|so|then)[\s,]+)*(?:(?:do|try|search)\s+(?:it|that|the\s+same(?:\s+search)?)\s+)?"
+                             r"(?:on|in|at)\s+(?P<site>[\w.]+(?:\s+[\w.]+)?)(?:\s+(?:too|instead|as\s+well))?(?:\s+please)?\s*[?.!]*$",
+                             re.I)
+
+
+def same_search_on_steps(text: str, last: list[Action]) -> list[Action] | None:
+    """'search for tacos' / 'now on youtube': the same words searched on that site (only a site with a known search)."""
+    from voxos.agent.rules import SITES, site_search_url
+    m = _SAME_SEARCH_ON.match((text or "").strip())
+    real = [a for a in last if a.tool not in ("wait", "done", "say")]
+    if not m or not real or real[-1].tool != "web_search":
+        return None
+    site = m.group("site").lower().strip()
+    base = SITES.get(site) or SITES.get(re.sub(r"\.com$", "", site))
+    url = site_search_url(base, str(real[-1].args.get("query") or "")) if base else None
+    return [Action("open_url", {"url": url}, why=text.strip())] if url else None
+
+
 _SEND_IT_TO = re.compile(r"^(?:(?:ok(?:ay)?|now|and|so|then|great)[\s,]+)*(?:(?:text|send|message|imessage)\s+(?:it|that|this)"
                          r"\s+to\s+(?P<a>" + _NAME + r")|(?:text|send|message)\s+(?P<b>" + _NAME + r")\s+(?:it|that|this))"
                          r"(?:\s+please)?\s*[?.!]*$", re.I)
@@ -378,8 +424,13 @@ _SHORTCUTS = (
                 + _E, re.I), "cmd+f3"),
     (re.compile(_P + r"(?:open|show|bring\s+up|pull\s+up)\s+(?:me\s+)?(?:the\s+)?emoji(?:s)?(?:\s+(?:picker|keyboard|panel|menu|viewer))?"
                 + _E, re.I), "ctrl+cmd+space"),
-    (re.compile(_P + r"(?:open|start)\s+(?:a\s+)?(?:new\s+)?(?:private|incognito)(?:\s+browsing)?\s+(?:window|tab)" + _E, re.I),
+    (re.compile(_P + r"(?:open|start)\s+(?:an?\s+)?(?:new\s+)?(?:private|incognito)(?:\s+browsing)?\s+(?:window|tab)"
+                r"(?:\s+(?:in|on)\s+(?P<b>safari|google\s+chrome|chrome|firefox|brave|arc|edge))?" + _E, re.I),
      "cmd+shift+n"),
+    (re.compile(_P + r"(?:open|show|bring\s+up|go\s+to)\s+(?:me\s+)?(?:the\s+)?(?:settings|preferences|prefs|options)\s+"
+                r"(?:for|of|in)\s+(?:this|the|that)\s+(?:app|program|application)" + _E, re.I), "cmd+,"),
+    (re.compile(_P + r"minimi[sz]e\s+(?:everything|all\s+(?:of\s+)?(?:my\s+|the\s+)?(?:open\s+)?windows)" + _E, re.I),
+     "cmd+option+m"),
     (re.compile(_P + r"(?:open|make|start)\s+(?:a|another)\s+new\s+window" + _E, re.I), "cmd+n"),
     (re.compile(_P + r"(?:switch|go|flip)\s+(?:back\s+)?to\s+the\s+(?:last|previous|other)\s+app" + _E, re.I), "cmd+tab"),
 )
@@ -391,8 +442,19 @@ def shortcut_steps(text: str, front: str | None) -> list[Action] | None:
     'switch to the last app': the shortcut macOS has for it, in the app in front."""
     t = (text or "").strip()
     for rx, keys in _SHORTCUTS:
-        if rx.match(t):
+        m = rx.match(t)
+        if m:
             why = t
+            b = m.groupdict().get("b")
+            if b:
+                # "open a private window in chrome": that browser (opened or brought forward), then its shortcut
+                from voxos.agent.rules import canonical_app
+                return [Action("open_app", {"name": canonical_app(b, None)}, why=why),
+                        Action("wait", {"seconds": 1.0}, why="let it come forward"),
+                        Action("press_keys", {"keys": keys}, why=why)]
+            if keys == "cmd+shift+n" and front not in ("Safari", "Google Chrome", "Firefox", "Brave Browser", "Arc",
+                                                        "Microsoft Edge"):
+                return None             # a private window is a browser's; in Finder cmd+shift+n makes a folder
             pre = [Action("focus_app", {"name": front}, why=why)] if front and keys not in (
                 "ctrl+up", "cmd+f3", "cmd+tab", "ctrl+cmd+space") else []
             return pre + [Action("press_keys", {"keys": keys}, why=why)]

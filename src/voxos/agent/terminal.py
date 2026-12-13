@@ -53,16 +53,16 @@ _NEW_TERM = re.compile(rf"^(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+
                        rf"\s+(?:in|at|inside|into|for)\s+{_FOLDER_AT}$", re.I)
 _CD_IN_TERM = re.compile(rf"^(?:cd|go|change\s+directory|switch)\s+(?:in)?to\s+{_FOLDER_AT}\s+(?:in|inside|from|using)\s+"
                          rf"(?P<which>(?:a|the|my|that|this)\s+)?(?:new\s+)?(?:terminal|shell)(?:\s+window)?$", re.I)
-# programs people name as a command without saying "run" ("a new terminal with htop", "new terminal running npm start")
+# programs people name as a command without saying "run" ("a new terminal with htop", "new terminal running npm start");
+# names that are everyday words (open, make, find, go, say, clear, date ...) count only after "run"
 KNOWN_PROGRAMS = {
     "git", "npm", "npx", "pnpm", "yarn", "node", "deno", "bun", "python", "python3", "pip", "pip3", "pytest", "ipython",
-    "jupyter", "make", "cmake", "cargo", "rustc", "go", "java", "javac", "mvn", "gradle", "ruby", "gem", "bundle",
+    "jupyter", "cmake", "cargo", "rustc", "java", "javac", "mvn", "gradle", "ruby", "gem", "bundle",
     "rails", "php", "composer", "brew", "docker", "kubectl", "terraform", "ssh", "scp", "rsync", "curl", "wget", "ping",
-    "top", "htop", "btop", "ls", "ll", "pwd", "cd", "cat", "less", "more", "head", "tail", "grep", "find", "echo",
+    "top", "htop", "btop", "ls", "ll", "pwd", "cd", "cat", "grep", "echo",
     "touch", "mkdir", "rm", "rmdir", "mv", "cp", "ln", "chmod", "chown", "kill", "killall", "ps", "df", "du", "whoami",
-    "date", "cal", "uptime", "clear", "history", "vim", "vi", "nvim", "nano", "emacs", "code", "open", "say",
-    "tmux", "screen", "zsh", "bash", "sh", "fish", "sudo", "man", "which", "env", "export", "source", "tree", "wc",
-    "sort", "uniq", "diff", "tar", "zip", "unzip", "gzip", "sed", "awk", "jq", "sqlite3", "psql", "mysql", "redis-cli",
+    "uptime", "vim", "vi", "nvim", "nano", "emacs", "tmux", "zsh", "bash", "sh", "fish", "sudo", "wc",
+    "uniq", "diff", "tar", "zip", "unzip", "gzip", "sed", "awk", "jq", "sqlite3", "psql", "mysql", "redis-cli",
     "ollama", "claude", "gh", "swift", "xcodebuild", "defaults", "caffeinate", "networksetup", "pmset", "diskutil",
     "ifconfig", "netstat", "lsof", "traceroute", "nslookup", "dig", "printf", "pbcopy", "pbpaste", "afplay",
     "softwareupdate", "uv", "poetry", "conda", "tsc", "eslint", "prettier", "flutter", "dart", "mongo", "neofetch",

@@ -11,6 +11,10 @@ rules that makes a disfluent request do something else shows up before any bench
     .venv/bin/python scripts/disfluency_diff.py 78e9b07                  # 78e9b07 vs the working tree
     .venv/bin/python scripts/disfluency_diff.py 78e9b07 HEAD --limit 800 # a sample, two commits
     .venv/bin/python scripts/disfluency_diff.py HEAD --kinds numfix,comma_uh --show 50
+    .venv/bin/python scripts/disfluency_diff.py --vs-original              # each variant vs its fluent original, now
+
+--vs-original runs only the working tree (or NEW) and lists the variants whose steps differ from the fluent
+utterance's (number fixes left out: their steps are meant to differ); where the original was escalated it's skipped.
 
 Exit status 0 always (it reports; reading the differences is the point). Rules only, no model, no Mac; the agent's
 "wait" steps don't sleep here. A commit is checked out in a temporary git worktree, removed afterwards.
@@ -155,10 +159,14 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--show", type=int, default=30, help="differences printed per kind")
     ap.add_argument("--json", help="write every difference here")
+    ap.add_argument("--vs-original", action="store_true", help="each variant against its fluent original (one commit)")
     ap.add_argument("--child", nargs=2, help=argparse.SUPPRESS)
     a = ap.parse_args()
     if a.child:
         _child(*a.child)
+        return
+    if a.vs_original:
+        _vs_original(a)
         return
     if not a.old:
         ap.error("give the commit to compare against")
@@ -204,6 +212,39 @@ def main() -> None:
     if a.json:
         json.dump([{"kind": it["kind"], "id": it["id"], "text": it["text"], "old": o, "new": n}
                    for kind in diffs for it, o, n in diffs[kind]], open(a.json, "w", encoding="utf-8"), indent=1)
+
+
+def _vs_original(a) -> None:
+    ref = a.old or WORKTREE
+    tasks = dev_tasks([p.strip() for p in a.files.split(",") if p.strip()])
+    kinds = {k.strip() for k in a.kinds.split(",") if k.strip()}
+    items, pairs = [], []
+    for t in tasks:
+        items.append({"key": "orig\t" + t["utterance"], "text": t["utterance"], "setup": t["setup"]})
+        for kind, text in variants(t["utterance"]).items():
+            if kind.startswith("numfix") or (kinds and kind not in kinds):
+                continue
+            items.append({"key": f"{kind}\t{text}", "text": text, "setup": t["setup"]})
+            pairs.append((kind, t, text))
+    print(f"{len(tasks)} utterances, {len(pairs)} variants vs their originals at {ref}", flush=True)
+    with tempfile.TemporaryDirectory(prefix="disfl-") as tmp:
+        src, wt = _src_for(ref, tmp)
+        try:
+            res = _run(src, items, tmp, "one")
+        finally:
+            if wt:
+                subprocess.run(["git", "-C", ROOT, "worktree", "remove", "--force", wt],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    diffs = defaultdict(list)
+    for kind, t, text in pairs:
+        o, n = res.get("orig\t" + t["utterance"], {}), res.get(f"{kind}\t{text}", {})
+        if o.get("steps") and n.get("steps") != o.get("steps"):
+            diffs[kind].append((t, text, o, n))
+    print("differ from the original: " + ", ".join(f"{k} {len(v)}" for k, v in sorted(diffs.items())))
+    for kind in sorted(diffs):
+        print(f"\n## {kind} ({len(diffs[kind])})")
+        for t, text, o, n in diffs[kind][:a.show]:
+            print(f"- [{t['id']}] {text}\n    original: {_short(o)}\n    variant:  {_short(n)}")
 
 
 if __name__ == "__main__":

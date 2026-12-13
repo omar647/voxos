@@ -142,6 +142,9 @@ def said_as_command(cmd: str, text: str) -> bool:
         return True
     if re.search(r"\b(?:for|in|inside|into|at|from|on|about|of)\s+(?:the\s+|my\s+|our\s+)?$", before, re.I):
         return False                    # "a terminal for recipes", "terminal in taxes": where / what for
+    if re.search(r"\b(?:terminal|shell|iterm)\b", text[len(before):], re.I) and \
+            not re.search(r"\b(?:terminal|shell|iterm)\b", before, re.I):
+        return False                    # "first open up the terminal": the request's own verb, before the terminal
     return first in _KNOWN_PROGRAMS or bool(re.match(r"^(?:\.{0,2}/|~|\$)", first)) or \
         bool(re.search(r"[|&;<>=]|\s-{1,2}\w", cmd))
 
@@ -538,11 +541,24 @@ class RulePlanner:
                                  Action("wait", {"seconds": 1.0}, why="let it come forward"),
                                  Action("press_keys", {"keys": "cmd+n"}, why="an empty note")],
                         source=self.name, utterance=utterance)
+        oo = _OFF_ON.match(utterance.strip())
+        if oo:
+            # "turn wifi off and on again": off, then on (the second half refers back to the first; it was dropped)
+            off, on = settings_steps(f"turn off {oo.group('x')}"), settings_steps(f"turn on {oo.group('x')}")
+            if off and on and any(a.tool == "set_toggle" for a in off) and any(a.tool == "set_toggle" for a in on):
+                return Plan(actions=off + [a for a in on if a.tool == "set_toggle"], source=self.name,
+                            utterance=utterance)
         cn = colon_note(utterance)
         if cn is not None:
             return Plan(actions=[Action("create_note", {"title": cn[0], "body": cn[1]}, why="the note said after the colon")],
                         source=self.name, utterance=utterance)
         for clause in clauses:
+            if clause.intent in ("cancel", "confirm") and len(clauses) > 1 and not _YES_NO.match(clause.text.strip()) \
+                    and not re.match(r"^\W*(?:and\s+|then\s+)*(?:no|nope|stop|cancel|never\s*mind|forget\s+it|wait)\b",
+                                     clause.text.strip(), re.I):
+                # "dark mode on and volume to 20": a part the router heard as a yes is a part, not a yes (it was
+                # dropped and only the volume was set)
+                clause = Clause(text=clause.text, intent="complex", confidence=clause.confidence, slots=clause.slots)
             if clause.intent in ("cancel", "confirm"):
                 if clause.intent == "confirm" and len(clauses) == 1 and not _YES_NO.match(clause.text.strip()):
                     raise Escalate("not a yes or no")   # "do dark mode": a request the router heard as a yes
@@ -703,6 +719,9 @@ class RulePlanner:
                 return [a for got in each for a in got if not (a.tool in ("open_app", "wait") and got is not each[0]
                                                                and a.args.get("name", "System Settings") == "System Settings")]
         cd = _CD_INTO.match(bare)
+        if cd and (ctx.frontmost == "Finder" or any(a.tool == "open_app" and a.args.get("name") == "Finder"
+                                                    for a in getattr(ctx, "last_actions", None) or [])):
+            raise Escalate("a folder to go to in Finder")   # "open finder and go to downloads": not a terminal
         if cd:
             said = self._folder_said(cd.group("f") + " folder")
             path = said[0] if said else match_folder(cd.group("f"), self.folders)
@@ -808,6 +827,9 @@ class RulePlanner:
                 # "email it to alice@example.com": an email address is someone to write to, not a page to open
                 raise Escalate("an email address isn't a web address")
             return [A("open_url", url=normalize_url(url), browser=_said_browser(c.text))]
+        if i == "web_search" and re.search(r"\b(?:in|inside|within)\s+(?:it|there|that|this|that\s+app|the\s+app)[.!?]*$",
+                                           c.text.strip(), re.I) and (ctx.frontmost or ctx.last_app) not in BROWSERS:
+            raise Escalate("a search inside the app just opened, not the web")   # "open notes then search ... in it"
         if i == "web_search":
             q = c.slot("query")
             if q and is_reference(q):
@@ -822,6 +844,16 @@ class RulePlanner:
             m = re.search(r"^(?:search|look up|find)\s+(?P<a>[\w.]+(?:\s[\w.]+)?)\s+for\b|"
                           r"\b(?:on|in)\s+(?P<b>[\w.]+(?:\s[\w.]+)?)$", c.text.strip(" .?!"), re.I)
             site = (m.group("a") or m.group("b")).lower() if m else ""
+            if site in SITES:
+                # the words of the search as said (the tagger caught "for headphones on" out of "search for
+                # headphones on amazon", and "amazon for headphones" out of "search amazon for headphones")
+                said_q = re.match(r"^\W*(?:(?:please|can\s+you|now|and|then|so)\s+)*(?:search(?:\s+for)?|look\s+up|look\s+for|"
+                                  rf"find)\s+(?P<q>.+?)\s+(?:on|in)\s+{re.escape(site)}$", c.text.strip(" .?!"), re.I) \
+                    if m.group("b") else re.search(r"\bfor\s+(?P<q>.+)$", c.text.strip(" .?!"), re.I)
+                if said_q and said_q.group("q").strip():
+                    q = said_q.group("q").strip()
+                    in_b = re.search(r"\s+(?:in|on|using|with)\s+(?:the\s+|my\s+)?(?P<b>google\s+chrome|chrome|firefox|safari|"
+                                     r"arc|brave|(?:microsoft\s+)?edge)(?:\s+browser)?$", q, re.I)
             if site in SITES and m.group("b"):
                 q = re.sub(rf"\s+(?:on|in)\s+{re.escape(site)}$", "", q.strip(), flags=re.I)
             if site in SITES and b_said in BROWSERS and m.group("a") and in_b:
@@ -869,6 +901,12 @@ class RulePlanner:
             if back and not re.search(r"\b(?:song|track|tune)\b", back.group(1), re.I):
                 # "go back to the other one": a place to go back to, not the previous track
                 return [A("open_app", name=self._app(back.group(1), ctx, required=True))]
+            if not re.search(r"\b(?:previous|prev|back|last|before|earlier|again|rewind|replay|restart|start\s+over|"
+                             r"over\s+again|from\s+the\s+(?:start|beginning|top))\b", c.text, re.I):
+                raise Escalate("a previous track nobody asked for")     # "another one please" read as media_previous
+            if re.search(r"\b(?:document|doc|file|email|mail|note|page|tab|site|website|app|folder|photo|picture|"
+                         r"message|text|window|project|presentation|spreadsheet|pdf)s?\b", c.text, re.I):
+                raise Escalate("the last thing of another kind")      # "open my last document": not a track
         if i.startswith("media_"):
             verb = i.split("_", 1)[1]
             if re.search(r"\b(?:click|tap|double[- ]click)\b", c.text, re.I) and ctx.frontmost not in MUSIC_APPS:
@@ -879,6 +917,8 @@ class RulePlanner:
             level = parse_level(at.group(1) or at.group(2)) if at else None
             # "play some music at volume 25": both were said
             return [A("media", action=verb)] + ([A("set_volume", level=level)] if level is not None else [])
+        if i == "new_tab" and re.search(r"\b(?:with|for|of|showing)\s+(?:it|that|this|them|the\s+same(?:\s+page)?)\b", c.text, re.I):
+            raise Escalate("a new tab with something said before")    # not an empty tab
         if i == "new_tab":
             front = ctx.frontmost or ctx.last_app
             n = _how_many(c.text, r"tabs")
@@ -914,6 +954,8 @@ class RulePlanner:
             text = c.slot("text")
             if not text:
                 raise Escalate("nothing to type")
+            if re.match(r"^\W*(?:(?:please|now|and|then|can\s+you)\s+)*(?:text|txt|message|imessage|dm)\s", c.text, re.I):
+                raise Escalate("a text to someone, not typing")      # "text the group" was typed where the cursor was
             if re.search(r"\b(?:into|to|in)\s+(?:a\s+file\s+(?:called\s+)?)?[\w-]+\.(?:py|txt|md|js|ts|sh|json|html|css|csv|yaml|yml)\b",
                          c.text, re.I):
                 raise Escalate("writing a file isn't typing")   # "write 'hello world' into hello.py in voxos"
@@ -946,12 +988,24 @@ class RulePlanner:
             f = known_folder(c.slot("command"), self.folders) or self._path_from_text(c, ctx, required=False)
             if f and re.search(r"\b(?:terminal|shell|iterm)\b", c.text, re.I):
                 return [A("new_terminal", cwd=f)]
+            word = re.search(rf"\b{re.escape(c.slot('command'))}\b", c.text, re.I)
+            term = re.search(r"\b(?:terminal|shell|iterm)\b", c.text, re.I)
+            if word and term and word.start() < term.start() and not re.search(
+                    r"\b(?:for|in|inside|into|at|with|running|and)\b", c.text[term.end():], re.I):
+                return [A("new_terminal", cwd=None)]   # "first open up the terminal": the verb was tagged, no command
             raise Escalate("a word that wasn't said as a command")
         if i == "run_command":
             cmd = c.slot("command")
             if not cmd:
                 raise Escalate("no command")
             cmd = _full_command(cmd, c.text)
+            there = re.search(r"\s+(?:in\s+)?(?:there|here|in\s+that\s+folder|in\s+the\s+same\s+folder)$", cmd, re.I)
+            if there and cmd[:there.start()].strip():
+                # "run git status there": in the folder just named, never a word of the command
+                where = ctx.resolve("the same folder")
+                if not where:
+                    raise Escalate("'there' with no folder before")
+                return [A("run_shell", command=cmd[:there.start()].strip(), cwd=where)]
             into = re.match(r"^echo\s+(?P<x>.+?)\s+(?:in)?to\s+(?:a\s+(?:new\s+)?file\s+(?:called|named)\s+|the\s+file\s+|file\s+)?"
                             r"(?P<f>[\w.-]+\.\w{1,5})$", cmd, re.I)
             if into:
@@ -978,6 +1032,9 @@ class RulePlanner:
             if re.search(r"\b(?:in|into|inside)\s+(?:a|an|the|another|my)?\s*(?:new\s+)?(?:terminal|shell)\b", c.text, re.I):
                 return [A("new_terminal", command=cmd, cwd=cwd)]
             return [A("run_shell", command=cmd, cwd=cwd)]
+        if i == "new_terminal" and not re.search(r"\b(?:terminals?|shells?|iterm|console|command\s+line|prompt|tty|zsh|bash)\b",
+                                                c.text, re.I):
+            raise Escalate("a terminal nobody named")      # "open a private window" read as a new terminal
         if i == "new_terminal":
             n = 1 if c.slot("command") else _how_many(c.text, r"(?:terminal\s+)?(?:windows|terminals|shells)")
             return [A("new_terminal", command=c.slot("command") or None,
@@ -1052,6 +1109,12 @@ class RulePlanner:
             q = c.slot("query")
             if not q:
                 raise Escalate("find without a query")
+            if not re.search(r"\b(?:find|look|search|locate|where|show|get|which|seek|hunt|dig)\w*\b|"
+                             r"\b(?:is|are)\s+there\b|\bdo\s+i\s+(?:have|still\s+have)\b|\bhave\s+i\s+got\b|\bany\s+files?\b",
+                             c.text, re.I):
+                raise Escalate("not a request to find a file")    # "change my wallpaper" was a file search
+            if re.search(r"\b(?:e-?mails?|mail|inbox|messages|texts|notes|calendar|contacts|tabs|history|bookmarks)\b", c.text, re.I):
+                raise Escalate("a search inside an app, not for a file")   # "search my email for invoices"
             return [A("find_files", query=q)]
         if i == "read_screen":
             said_app = c.slot("app")
@@ -1179,6 +1242,8 @@ class RulePlanner:
         return None
 
 
+_OFF_ON = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:turn|switch|toggle)\s+(?:the\s+|my\s+)?(?P<x>[\w -]+?)\s+"
+                     r"off\s+(?:and|then|and\s+then)\s+(?:back\s+)?on(?:\s+again)?(?:\s+please)?[.!]*$", re.I)
 # a level setting other than the volume, and the words that say the sound is meant
 _OTHER_LEVEL = re.compile(r"\b(?:brightness|bright|brighter|dim|dimmer|display|screen)\b", re.I)
 _SOUND_SAID = re.compile(r"\b(?:volume|sound|audio|loud\w*|quiet\w*|mute|unmute|speakers?|music|song|hear|turn\s+it\s+(?:up|down))\b",

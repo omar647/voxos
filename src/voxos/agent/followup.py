@@ -51,9 +51,9 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
                         + _BROWSER + r"(?:\s+(?:too|instead|as\s+well))?$", re.I)
 
 
-_DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in)\s+(?P<x>.+?)"
+_DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in|on|at)\s+(?P<x>.+?)"
                       r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
-                      r"(?P<p2>for|to|with|in)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
+                      r"(?P<p2>for|to|with|in|on|at)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
 _SAME_SEARCH = re.compile(r"^(?:(?:do|run|try)\s+)?(?:the\s+)?same\s+search(?:\s+again)?\s+(?:there|here|in\s+(?:it|there|this\s+tab|"
                           r"the\s+new\s+(?:tab|one)|a\s+new\s+tab|that\s+tab)|in\s+" + _BROWSER + r")(?:\s+(?:too|as\s+well))?$",
                           re.I)
@@ -331,6 +331,11 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         who = (m.group("x") or m.group("x2")).strip()
         prep = (m.group("p") or m.group("p2")).lower()
         g = last.args or {}
+        if last.tool == "web_search" and g.get("query") and prep in ("on", "in", "at"):
+            from voxos.agent.rules import SITES
+            site = re.sub(r"^(?:the|my)\s+", "", who, flags=re.I).lower()
+            if site in SITES:
+                return f"search for {g['query']} on {site}"    # "search for headphones" / "do the same on amazon"
         if last.tool == "send_message" and g.get("text") and prep != "in":
             return f"send the same to {who}"
         if last.tool in ("run_shell", "new_terminal") and g.get("command") and prep in ("in", "for"):

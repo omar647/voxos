@@ -294,7 +294,7 @@ def apply_correction(text: str) -> str:
         x = neg.group("x")
         if _ALL_OF.search(before) and len(x.split()) <= 4 and "," not in x and not _NOT_THIS.match(x):
             return f"{before} except {x}"
-        then = re.match(r"^[^,]+?\s*,\s*(?:but\s+|rather\s+|instead\s+)?(?P<y>\w.*)$", x)
+        then = re.match(r"^[^,.;]+?\s*[,.;]\s*(?:but\s+|rather\s+|instead\s+)?(?P<y>\w.*)$", x)
         if then and not _NOT_THIS.match(then.group("y")) and not _TAKE_BACK.match(then.group("y")):
             # "quit slack, no, not slack, spotify": the fix is what follows
             return apply_correction(f"{before} I mean {then.group('y')}")
@@ -834,7 +834,9 @@ def _pick_many(m: re.Match, items: list[str]) -> list[str]:
 
 # a message that is an indirect question about something read: "when my next meeting is", "what the error says",
 # "where the party is", "how much it costs" (subject before the verb, so not a question to them: D3)
-_EMBEDDED_Q = re.compile(r"^(?:when|what(?:\s+time)?|where|who|how\s+(?:much|many|long|far)|which\s+\w+)\s+(?:my|the|our|his|her|"
+# "check the weather and text sam if it's going to rain": what is sent depends on what the first part finds
+_EMBEDDED_Q = re.compile(r"^(?:if|whether)\s+(?:it(?:'s|\s+is|\s+will|'ll)?|there(?:'s|\s+is|\s+are)?)\s+(?:going\s+to|gonna|"
+                         r"rain|snow|be|any|a\b|cold|hot|sunny)\b.*$|^(?:when|what(?:\s+time)?|where|who|how\s+(?:much|many|long|far)|which\s+\w+)\s+(?:my|the|our|his|her|"
                          r"their|it|its|this|that)\b.*?\b(?:is|are|was|were|says?|said|starts?|ends?|costs?|will\s+be)[.!]*$",
                          re.I)
 
@@ -1147,6 +1149,9 @@ class Agent:
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)
+            # "open the voxos folder in terminal": a terminal in that folder, before anything reads "in terminal"
+            # as an app to click in
+            text = folder_in_terminal(text)
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
             m = _GO_ON.match(text.strip())
             if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
@@ -1464,7 +1469,10 @@ class Agent:
                 and min(c.confidence for c in router.clauses) >= 0.9):
             # "I'm sorry." / chatter: the router is sure it isn't a request. Sending it to the LLM made it chat back.
             return self._finish(tr, router, [], [], "", False, t0, timings)
-        if router is not None and len(router.clauses) == 1 and router.clauses[0].intent == "cancel":
+        if router is not None and len(router.clauses) == 1 and router.clauses[0].intent == "cancel" and \
+                not re.match(r"^\W*(?:please\s+)?(?:open|show|play|go|launch|start|make|send|text|email|search|find|turn|set|"
+                             r"put|add|create|type|click|take)\b", text or "", re.I):
+            # a cancel the router heard; "open it" is never one (it ended a turn with "Okay." and nothing done)
             return self._finish(tr, router, [], [], "Okay.", True, t0, timings)
         learned = self._learning(tr, text, router, t0, timings) if literal is None else None
         if learned is not None:
@@ -3453,6 +3461,7 @@ class Agent:
         """Everyday requests with one literal answer (agent/everyday.py)."""
         from voxos.agent import everyday as ev
         got = ev.calc_steps(text) or ev.lock_steps(text) or ev.power_steps(text) or ev.weather_steps(text) or \
+            ev.site_search_steps(text, self._installed()) or \
             ev.wont_steps(text, self._installed()) or ev.cant_steps(text, self._installed(), self._contacts())
         if got is not None:
             return got
@@ -3476,7 +3485,7 @@ class Agent:
                 running = []
             return ev.now_playing_steps(text, running, self._installed())
         last = list(getattr(self.context, "turn_actions", None) or [])
-        got = ev.search_there_steps(text, last)
+        got = ev.search_there_steps(text, last) or ev.same_search_on_steps(text, last)
         if got is not None:
             return got
         if ev._SEND_IT_TO.match(text.strip()):

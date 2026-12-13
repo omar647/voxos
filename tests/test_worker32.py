@@ -204,12 +204,19 @@ def test_questions_are_read_only(said):
 @pytest.mark.parametrize("said,keys", [
     ("save this", "cmd+s"), ("print this page", "cmd+p"), ("paste it", "cmd+v"), ("redo", "shift+cmd+z"),
     ("make it bold", "cmd+b"), ("show me all my windows", "ctrl+up"), ("show the desktop", "cmd+f3"),
-    ("open the emoji picker", "ctrl+cmd+space"), ("open a private window", "shift+cmd+n"),
+    ("open the emoji picker", "ctrl+cmd+space"),
     ("open a new window", "cmd+n"), ("switch to the last app", "cmd+tab"), ("undo my typing", "cmd+z"),
 ])
 def test_standard_shortcuts(said, keys):
     _, snap, _ = run(said, {"running": ["Finder", "Notes"], "frontmost": "Notes"})
     assert snap["keys"][-1]["combo"] == keys
+
+
+def test_private_window_in_the_browser_in_front():
+    # worker 33: a private window is a browser's (in Finder cmd+shift+n makes a folder); with Notes in front it is
+    # left to the planner
+    _, snap, _ = run("open a private window", {"running": ["Finder", "Safari"], "frontmost": "Safari"})
+    assert snap["keys"][-1]["combo"] == "shift+cmd+n"
 
 
 def test_search_this_page_for():
