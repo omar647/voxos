@@ -151,7 +151,8 @@ def test_an_indirect_question_message_isnt_sent_as_said():
     assert _EMBEDDED_Q.match("what the error says")
     assert not _EMBEDDED_Q.match("when are you coming")
     _, snap, _ = run("check my calendar and text sam when my next meeting is", {"contacts": {"Sam Patel": "+14155550102"}})
-    assert not snap["messages"]["sent"]
+    # never the words as said; since worker 34 (D33) the calendar's answer is the message
+    assert all(m["text"] != "when my next meeting is" for m in snap["messages"]["sent"])
 
 
 @pytest.mark.parametrize("turns,setup,check", [

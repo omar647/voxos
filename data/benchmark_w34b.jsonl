@@ -1,0 +1,15 @@
+{"id": "w34b-remark-not-typed", "setup": {"media": {"playing": true}}, "check": [{"path": "media.track_index", "eq": 1}, {"path": "typed", "len": 0}], "tags": ["disfluent", "chain"], "utterance": "skip this song, it's bad"}
+{"id": "w34b-remark-boring", "setup": {"media": {"playing": true}}, "check": [{"path": "media.track_index", "eq": 1}, {"path": "typed", "len": 0}], "tags": ["disfluent"], "utterance": "next song, this one is boring"}
+{"id": "w34b-too-bright", "setup": {}, "check": [{"path": "settings.brightness", "lt": 75}], "tags": ["simple"], "utterance": "it's too bright"}
+{"id": "w34b-too-dark", "setup": {}, "check": [{"path": "settings.brightness", "gt": 75}], "tags": ["simple"], "utterance": "it's way too dark in here"}
+{"id": "w34b-apps-open", "setup": {"running": ["Safari", "Notes", "Slack"]}, "check": [{"path": "replies[0]", "icontains": "Slack"}, {"path": "running", "len": 3}], "tags": ["simple", "ui"], "utterance": "what apps are open"}
+{"id": "w34b-front-app", "setup": {"running": ["Safari", "Notes"]}, "check": [{"path": "replies[0]", "icontains": "Notes"}], "tags": ["ui"], "utterance": "which app is in front"}
+{"id": "w34b-hide-everything", "setup": {"running": ["Safari", "Notes"], "media": {"playing": false}}, "check": [{"path": "media.playing", "eq": false}, {"any": "keys", "where": {"combo": {"eq": "cmd+f3"}}}], "tags": ["ui"], "utterance": "hide everything"}
+{"id": "w34b-send-a-message", "setup": {"contacts": {"Sam Patel": "+14155550102"}}, "check": [{"any": "messages.sent", "where": {"to": {"icontains": "Sam"}, "text": {"icontains": "on my way"}}}], "tags": ["clarify"], "utterance": "send a message", "answers": ["sam", "on my way"]}
+{"id": "w34b-email-him", "setup": {}, "check": [{"path": "asked", "len_gte": 1}, {"path": "mail.sent", "len": 0}], "tags": ["clarify"], "utterance": "email him"}
+{"id": "w34b-remind-me", "setup": {}, "check": [{"path": "asked", "len_gte": 1}], "tags": ["clarify"], "utterance": "remind me"}
+{"id": "w34b-calendar-that", "setup": {}, "check": [{"path": "asked", "len_gte": 1}], "tags": ["clarify"], "utterance": "put that on my calendar"}
+{"id": "w34b-wish-dark", "setup": {}, "check": [{"path": "settings.appearance", "eq": "Dark"}], "tags": ["disfluent"], "utterance": "uh I think I want, like, dark mode on"}
+{"id": "w34b-wish-calendar", "setup": {}, "check": [{"path": "frontmost", "eq": "Calendar"}], "tags": ["disfluent"], "utterance": "i wanna like see my calendar"}
+{"id": "w34b-lemme-downloads", "setup": {}, "check": [{"path": "finder.dir", "icontains": "Downloads"}], "tags": ["disfluent"], "utterance": "lemme see my downloads"}
+{"id": "w34b-play-twice-said", "setup": {"media": {"playing": false}}, "check": [{"path": "media.playing", "eq": true}], "tags": ["disfluent"], "utterance": "play, uh, play some music, I guess"}

@@ -226,7 +226,7 @@ _POLITE = re.compile(r"^(?:(?:um+|uh+|er|erm|hmm+|so|and|ok|okay|alright|now|jus
                      r"(?:can|could|would|will)\s+you|i\s+(?:want|need)\s+you\s+to|go\s+ahead\s+and)\b[\s,.]*)+", re.I)
 
 
-_LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|hey|yo|please|kindly|so|well|like|"
+_LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|hey|yo|please|kindly|so|well|like|maybe|perhaps|"
                         r"(?:can|could|would|will)\s+you(?:\s+please)?(?:\s+like)?|i\s+(?:want|need)\s+you\s+to|"
                         r"go\s+ahead\s+and)\b[\s,.]*)+", re.I)
 # "it's so bright can you like do dark mode": a remark, then the request asked for

@@ -123,7 +123,7 @@ _OPEN_FOLDER = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\
 
 
 _FINDER_GO = re.compile(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:in\s+(?:the\s+)?finder\s*,?\s*(?:go\s+to|open|"
-                        r"show(?:\s+me)?|switch\s+to|navigate\s+to)\s+(?:the\s+|my\s+)?(?P<a>[\w .-]+?)|(?:go|navigate|switch)\s+to|(?:show|open|pull\s+up)(?:\s+me)?"
+                        r"show(?:\s+me)?|switch\s+to|navigate\s+to)\s+(?:the\s+|my\s+)?(?P<a>[\w .-]+?)|(?:(?:go|navigate|switch)\s+to|(?:show|open|pull\s+up)(?:\s+me)?)"
                         r"\s+(?:the\s+|my\s+)?(?P<b>[\w .-]+?)\s+in\s+(?:the\s+)?finder)(?:\s+(?:folder|directory))?[.!?]*$", re.I)
 
 
@@ -137,7 +137,7 @@ def folder_open_steps(text: str, files) -> list[Action] | None:
         whole = files.folder(g.group("a") or g.group("b"))
         if whole:
             return [Action("open_file", {"path": whole}, why=(text or "").strip())]
-    home = re.match(r"^(?:(?:please|can you|could you|uh|um|so|hey|just)[\s,]+)*(?:open|show\s+me|pull\s+up|bring\s+up|"
+    home = re.match(r"^(?:(?:please|can you|could you|uh|um|so|hey|just|and|then|now)[\s,]+)*(?:open|show(?:\s+me)?|pull\s+up|bring\s+up|"
                     r"go\s+to|take\s+me\s+to)\s+(?:my|the)\s+(?P<n>documents|downloads|desktop|pictures)(?:\s+in\s+(?:the\s+)?finder)?"
                     r"(?:\s+(?:for\s+me|please))?[.!?]*$", (text or "").strip(), re.I)
     if home and files is not None:

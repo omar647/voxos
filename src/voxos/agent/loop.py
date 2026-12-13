@@ -81,11 +81,14 @@ _PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|
                     rf"\s+(?:and\s+)?(?:then|after\s+that|finally|lastly)\s+|\s+once\s+that'?s\s+done\s*,?\s+", re.I)
 _NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
                        r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
-_NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+it|rather)\b[\s,]*)?"
+_NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+(?:it|that)|change\s+(?:it|that)\s+to|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$|"
                      # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
                      r"^(?:(?:ok(?:ay)?|hmm|um|uh)[\s,]+)?(?:make|change)\s+(?:it|that)(?:\s+to)?\s+(?P<fix2>\S.*?)\s+instead$",
                      re.I)
+_SAME_BUT = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:do\s+|try\s+)?(?:the\s+)?same\s+(?:thing\s+|search\s+|again\s+)?"
+                       r"(?:but\s+)?(?:for|with)|(?:now\s+)?(?:do|try)\s+(?:it|that|one)\s+for|(?:and\s+)?what\s+about)\s+"
+                       r"(?P<x>[\w' .-]{1,40}?)(?:\s+(?:instead|now|too))?[?.!]*$", re.I)
 _NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
                            r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
                            r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
@@ -240,13 +243,33 @@ def _site_put_on(text: str) -> str:
     return _PUT_ON.sub(one, text or "")
 
 
+_SITE_PLAY = re.compile(r"^(?P<lead>(?:(?:ok(?:ay)?|now|so|please|um+|uh+)[\s,]+)*)(?:open|go\s+to|pull\s+up|launch|"
+                        r"bring\s+up|head\s+to|get\s+on|hop\s+on)\s+(?:up\s+)?(?P<site>[\w.]+(?:\s[\w.]+)??)\s*,?\s+(?:and\s+)?(?:then\s+)?"
+                        r"(?:play|watch|put\s+on|throw\s+on|find(?:\s+me)?|look\s+up|pull\s+up)\s+(?:me\s+)?(?:some\s+|a\s+(?:few\s+)?)?"
+                        r"(?P<x>[\w' &-]+?)(?:\s+(?:on\s+there|there|on\s+it))?[.!]*$", re.I)
+_PLAY_SITES = ("youtube", "youtube.com", "soundcloud", "vimeo", "twitch", "youtube music")
+
+
+def site_then_play(text: str) -> str:
+    """'open youtube and play some lofi': the words searched on that site ("play lofi on youtube"), not a song looked
+    for in the Music app. Only sites to watch / listen on; "play it" / "play the first one" stay as said."""
+    m = _SITE_PLAY.match((text or "").strip())
+    if not m or m.group("site").lower() not in _PLAY_SITES:
+        return text
+    x = m.group("x").strip()
+    if re.fullmatch(r"(?:it|that|this|them|something|anything|(?:the\s+)?(?:first|second|third|top|last|next)(?:\s+(?:one|video|"
+                    r"result|song))?|(?:a\s+)?video|music)", x, re.I):
+        return text
+    return f"{m.group('lead')}play {x} on {m.group('site')}"
+
+
 _NUM_SAID = (r"(?:\d+(?:\.\d+)?(?:\s*%|\s+percent)?|(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)"
              r"(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|"
              r"ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|a\s+hundred|hundred)"
              r"(?:\s+percent)?)")
 # "brightness to fifty no eighty", "volume to ten, actually, thirty": a number fixed by a number right after it, with
 # or without commas, is the same correction as "fifty, no, eighty" (the new number replaces the old one in place)
-_NUM_FIX = re.compile(rf"\b(?P<a>{_NUM_SAID})[\s,]+(?:(?:oh|wait|um|uh)[\s,]+)*"
+_NUM_FIX = re.compile(rf"\b(?P<a>{_NUM_SAID})(?:[\s,]+|\.\s+)(?:(?:oh|wait|um|uh)[\s,.]+)*"
                       r"(?:no|nah|nope|sorry|actually|oops|wait|i\s+mean|i\s+meant)"
                       r"(?:[\s,]+(?:no|wait|actually|sorry|sorry|make\s+(?:it|that)|i\s+mean))*[\s,]+"
                       rf"(?P<b>{_NUM_SAID})(?:[\s,]+(?:actually|instead))?(?=[\s,.!?]|$)", re.I)
@@ -328,6 +351,15 @@ def apply_correction(text: str) -> str:
         return " ".join(bw[:at] + aw) + tail
     if aw[0].lower() in _NOT_A_FIX or len(aw) > 3:    # "what I mean is ...": talk, not a correction
         return text
+    k = 0
+    while k < min(len(aw), len(bw)) and aw[-1 - k].lower().strip(",.!?") == bw[-1 - k].lower().strip(",.!?"):
+        k += 1
+    if 0 < k < len(aw) and k < len(bw) - 1 and re.match(r"(?:\d|(?:a|an|one|two|three|four|five|ten|fifteen|twenty|"
+                                                          r"thirty|forty|fifty|sixty|a\s+few|a\s+couple)\b)",
+                                                          " ".join(aw[:len(aw) - k]), re.I):
+        # "text sam I'm running late, sorry, 10 minutes late": the fix ends where the request ends and only adds an
+        # amount before it, so it goes in before that end ("I'm running 10 minutes late")
+        return " ".join(bw[:len(bw) - k] + aw) + tail
     if len(aw) >= len(bw):
         va = _VERB_APP.match(before)
         if va and not looks_like_request(after):
@@ -1153,6 +1185,9 @@ class Agent:
             # as an app to click in
             text = folder_in_terminal(text)
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
+            from voxos.agent.broad import too_bright, wish_said
+            text = too_bright(text)     # "it's too bright": the screen's brightness, not a yes
+            text = wish_said(text)      # "i wanna see my calendar", "lemme see my downloads": what is asked for
             m = _GO_ON.match(text.strip())
             if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
                 text = "go to " + m.group("x")      # "go on amazon", "go onto reddit.com": the site, as "go to"
@@ -1191,6 +1226,7 @@ class Agent:
         if text and not _DICTATED.search(text):
             text = browser_page(text)       # "open chrome to claude.ai", "a new tab with youtube": that page
             text = _site_put_on(text)       # "put on youtube music": that site opened (not a song called that)
+            text = site_then_play(text)     # "open youtube and play some lofi": searched on that site, not in Music
             text = verb_for_each(text)      # "go to reddit, then hacker news, then wikipedia": each one gone to
             text = first_said_last(text)    # "open slack but first mute": mute, then open Slack
         if text and not _DICTATED.search(text):
@@ -1329,6 +1365,12 @@ class Agent:
                 # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
                 # number to sam": the first part read something, and the second says it on
                 return flow
+        if text and forced is None:
+            broad = self._broad(tr, text, t0, token, timings)
+            if broad is not None:
+                # "quit all my apps, no, not chrome", "kill all running processes", "post this on twitter", "text sam
+                # when my next meeting is": over many things at once or out in public (agent/broad.py, D31-D33)
+                return broad
         if text and forced is None:
             cut = split_after_dictation(text, self._installed())
             if cut is not None:
@@ -2062,6 +2104,29 @@ class Agent:
             # "close the second tab" / "which one did you close": the page it was showing
             host = re.sub(r"^https?://(?:www\.)?", "", closed).rstrip("/")
             return f"I closed the {host} tab."
+        if re.match(r"^(?:(?:so|and|ok(?:ay)?|wait|sorry|um+|uh+)[\s,]+)*(?:where\s+(?:did|does)\s+(?:it|that|the\s+(?:screenshot|"
+                    r"file|folder|picture|recording))\s+(?:go|get\s+saved|end\s+up)|where(?:'s|\s+is)\s+(?:it|that|the\s+(?:screenshot|"
+                    r"file|folder|picture))(?:\s+saved)?|where\s+did\s+you\s+(?:save|put)\s+(?:it|that|the\s+(?:screenshot|file|folder)))"
+                    r"(?:\s+(?:again|just\s+now))?$", t, re.I):
+            # "take a screenshot" / "where did it go": where the file this conversation made last is
+            made = None
+            for a in reversed(list(getattr(self.context, "turn_actions", None) or [])):
+                mk = re.match(r"^mkdir\s+(?:-p\s+)?(?P<p>/\S+)$", str((a.args or {}).get("command") or "")) \
+                    if a.tool == "run_shell" else None
+                if mk:
+                    made = mk.group("p")
+                    break
+            if made is None:
+                ents = list(reversed(self.context.entities))
+                top = max((e.turn for e in ents), default=None)
+                made = next((e.value for e in ents if e.kind == "file" and e.turn == top), None) or \
+                    next((e.value for e in ents if e.kind == "file"), None)
+            if made:
+                home = os.path.expanduser("~")
+                shown = re.sub(r"^/Users/[^/]+", "~", str(made)) if not str(made).startswith(home) else \
+                    "~" + str(made)[len(home):]
+                folder, name = os.path.dirname(shown) or "~", os.path.basename(str(made).rstrip("/"))
+                return f"It's {name}, in {folder}."
         last = getattr(self.context, "last_message", None)
         if m and last and last[1]:
             to = re.sub(r"\s*\(.*\)$", "", str(last[0] or "")).strip()
@@ -2243,6 +2308,27 @@ class Agent:
             again = fixed_line(last, *fix) if last and looks_like_request(last) else None
             if again:
                 return again
+        too = re.match(r"^(?:(?:and|also|oh)[\s,]+)+(?:the\s+|my\s+)?(?P<x>brightness|volume|sound)(?:\s+(?:too|as\s+well|also))?[.!]*$",
+                       text.strip(), re.I)
+        if too and any(a.tool in ("set_volume", "set_field") for a in (getattr(self.context, "turn_actions", None) or [])):
+            return f"do the same for {too.group('x').lower()}"     # "volume to 30" / "and the brightness too"
+        same = _SAME_BUT.match(text.strip())
+        acts = list(getattr(self.context, "turn_actions", None) or [])
+        if same and hist and acts and all(a.tool in ("web_search", "open_url", "focus_app", "open_app", "wait")
+                                          for a in acts) and any(
+                a.tool == "web_search" or "search" in str((a.args or {}).get("url", "")) or
+                "query" in str((a.args or {}).get("url", "")) for a in acts):
+            # "search for flights to paris" / "same thing but for rome": that search with the new words in place
+            last = (hist[-1].utterance or "").strip().rstrip(".!?")
+            x = same.group('x').strip(' ,.!?')
+            head = re.match(r"^(?P<a>.*\b)(?P<w>\w+)\s+(?P<h>videos?|recipes?|pictures?|photos?|images?|news|songs?|music|"
+                            r"tutorials?|reviews?|deals?|jobs?|hotels?|flights?|restaurants?|movies?|shows?|ideas?|memes?)$",
+                            last, re.I)
+            if head and len(x.split()) == 1:
+                return f"{head.group('a')}{x} {head.group('h')}"   # "cat videos" / "same for dogs": "dogs videos"
+            fixed = apply_correction(f"{last} I mean {x}") if last else ""
+            if fixed and fixed != f"{last} I mean {same.group('x').strip(' ,.!?')}":
+                return fixed
         m = _NO_FIX.match(text.strip())
         if not m or not hist:
             return text
@@ -3365,6 +3451,115 @@ class Agent:
                                 first.steps + second.steps, reply, first.success and second.success, t0, timings)
         return None
 
+    def _broad(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        from voxos.agent import broad
+        said = apply_correction(text)
+        bk = getattr(self.registry, "backend", None)
+        if broad.is_kill_all(said):
+            return self._finish(tr, None, [], [], broad.KILL_ALL_REPLY, False, t0, timings)
+        q = broad.quit_all_said(said)
+        if q is not None:
+            return self._quit_all(tr, q[1], t0, token, timings)
+        post = broad.post_said(said)
+        if post is not None:
+            return self._post(tr, post, t0, token, timings)
+        cal = broad.calendar_message_said(said)
+        if cal is not None and "Calendar" in self._installed():
+            return self._calendar_message(tr, said, cal, t0, token, timings)
+        return None
+
+    def _quit_all(self, tr, keep_words: list[str], t0: float, token, timings) -> TurnResult:
+        """'quit all my apps (except chrome)': the running apps but the ones kept (and the Finder), named in one
+        question, then each one quit (D31). A 'no' (or no answer) quits nothing."""
+        from voxos.agent.broad import NEVER_QUIT, plain_list
+        bk = getattr(self.registry, "backend", None)
+        keep: list[str] = []
+        for w in keep_words:
+            app = self._app_named(w)
+            if app is None:
+                running = list(bk.running_apps() or []) if bk is not None else []
+                app = next((a for a in running if a.lower() == w.lower() or a.lower().startswith(w.lower() + " ")
+                            or w.lower() in a.lower().split()), None)
+            if app is None:
+                return self._finish(tr, None, [], [], f"Sorry, I don't know an app called {w}, so I didn't quit "
+                                    "anything.", False, t0, timings)
+            keep.append(app)
+        try:
+            running = list(bk.running_apps() or []) if bk is not None else []
+        except Exception:
+            running = []
+        quit_these = [a for a in running if a not in keep and a not in NEVER_QUIT]
+        if not quit_these:
+            left = [a for a in running if a not in NEVER_QUIT]
+            return self._finish(tr, None, [], [], "There's nothing to quit" + (f": only {plain_list(left)} is open."
+                                                                               if left else "."), True, t0, timings)
+        answer = self._asked(f"Should I quit {plain_list(quit_these)}?", "quitting every app is checked first")
+        if not answer or _declines(answer) or is_cancel_phrase(answer) or not _YESISH.search(answer):
+            return self._finish(tr, None, [], [], "Okay, I didn't quit anything.", False, t0, timings)
+        done = self._run_actions(tr, [Action("quit_app", {"name": a}, why="quit all apps") for a in quit_these],
+                                 t0, token, timings)
+        return self._finish(tr, None, done.plans, done.steps, done.spoken_reply, done.success, t0, timings)
+
+    def _post(self, tr, post: tuple, t0: float, token, timings) -> TurnResult:
+        """'post this on twitter': a public post is the user's to send (D32). What to post is asked when 'this' points
+        at nothing (a page in front is its link); the post is then written on the site's compose page and left for
+        the user to press Post. A site with no compose address: said plainly."""
+        from voxos.agent.broad import compose_url, is_this
+        what, site, base = post
+        bk = getattr(self.registry, "backend", None)
+        if base is None:
+            return self._finish(tr, None, [], [], f"I can't post on {site} for you. You can post it in the {site} app.",
+                                False, t0, timings)
+        words = what
+        if is_this(what):
+            front = self._front_app()
+            url = None
+            if front in _BROWSERS and hasattr(bk, "front_tab_url"):
+                try:
+                    url = bk.front_tab_url()
+                except Exception:
+                    url = None
+            if url and not str(url).startswith(("favorites:", "about:")):
+                words = str(url)
+            else:
+                answer = self._asked(f"What should I post on {site}?", "nothing said to post")
+                if not answer or _declines(answer) or is_cancel_phrase(answer):
+                    return self._finish(tr, None, [], [], f"Okay, I didn't post anything on {site}.", False, t0, timings)
+                words = strip_wake(answer).strip().strip(".") or answer.strip()
+        answer = self._asked(f"I'll only write it; you press Post. Should I write a public post on {site} saying "
+                             f"\"{words[:120]}\"?",
+                             "a public post is checked first")
+        if not answer or _declines(answer) or is_cancel_phrase(answer) or not _YESISH.search(answer):
+            return self._finish(tr, None, [], [], f"Okay, I didn't post anything on {site}.", False, t0, timings)
+        done = self._run_actions(tr, [Action("open_url", {"url": compose_url(base, words)}, why="the post, written")],
+                                 t0, token, timings)
+        reply = f"It's written in a new {site} post. Press Post when you're happy with it." if done.success \
+            else done.spoken_reply
+        return self._finish(tr, None, done.plans, done.steps, reply, done.success, t0, timings)
+
+    def _calendar_message(self, tr, text: str, cal: tuple, t0: float, token, timings) -> TurnResult:
+        """'text sam when my next meeting is': Calendar read, and the answer is the message (D33), sent the way any
+        text is (confirmed). Nothing in the calendar that fits: said, nothing sent."""
+        from voxos.agent.broad import calendar_answer, calendar_rows
+        who, kind, what, which = cal
+        read = self._run_actions(tr, [Action("open_app", {"name": "Calendar"}, why="read the calendar"),
+                                      Action("wait", {"seconds": 0.5}, why="let it open"),
+                                      Action("read_ui", {"app": "Calendar"}, why=text)], t0, token, timings)
+        out = next((str(s.output) for s in reversed(read.steps) if s.ok and s.action.tool == "read_ui"), "")
+        words = calendar_answer(calendar_rows(out), kind, what, which) if read.success else None
+        if not words:
+            why = "that didn't work" if not read.success else f"I couldn't find your {what} in Calendar"
+            return self._finish(tr, None, read.plans, read.steps, f"So I didn't text {who}, since {why}.", False, t0,
+                                timings)
+        for st in read.steps:
+            self.context.observe_step(st)
+        if self.guard is not None:
+            self.guard.start_turn(text)     # the request asks to pass it on: the user's own request, still confirmed
+        sent = self._text_someone(tr, text, (who, words), t0, timings)
+        reply = sent.spoken_reply
+        return self._finish(tr, None, read.plans + sent.plans, read.steps + sent.steps, reply, sent.success, t0,
+                            timings)
+
     def _run_actions(self, tr, actions: list, t0: float, token, timings) -> TurnResult:
         steps = []
         for a in actions:
@@ -3475,6 +3670,14 @@ class Agent:
                 return got
         front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
                                            else None)
+        from voxos.agent.broad import open_apps_steps
+        try:
+            running = list(bk.running_apps() or []) if bk is not None and hasattr(bk, "running_apps") else None
+        except Exception:
+            running = None
+        got = open_apps_steps(text, running, front)
+        if got is not None:
+            return got
         got = ev.shortcut_steps(text, front) or ev.setting_state_steps(text, getattr(bk, "setting_state", None))
         if got is not None:
             return got
@@ -3524,13 +3727,25 @@ class Agent:
             got = ev.page_link_steps(text, url)
             if got is not None:
                 return got
+            from voxos.agent.broad import page_question_steps
+            if hasattr(bk, "front_tab_url"):
+                try:
+                    url = bk.front_tab_url()
+                except Exception:
+                    url = None
+                title = next((t.get("title") for t in tabs if t.get("url") == url), None) if url else None
+                got = page_question_steps(text, url, title)
+                if got is not None:
+                    return got
         return None
 
     def _literal(self, text: str) -> list | None:
         """'open X (in <browser>) and ask/type Y': the steps exactly as said (agent/literal.py)."""
         from voxos.agent.rules import SITES
         from voxos.agent.windows import window_steps
-        win = window_steps(text, self._app_named, self._installed(), self._front_app)
+        from voxos.agent.broad import close_all_windows_steps
+        win = close_all_windows_steps(text, self._app_named, self._front_app) or \
+            window_steps(text, self._app_named, self._installed(), self._front_app)
         if win is not None:
             return win              # "make it full screen", "minimize slack", "type hello in notes": as a person would
         spaced = self._spaced_file_steps(text)

@@ -45,6 +45,21 @@ _REF = (r"(?:it|that|this|those|these|them|the\s+thing|that\s+thing|this\s+thing
 # "another one please", "one more": more of something never named
 _MORE_OF = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+)[\s,]+)*(?:another\s+one|one\s+more(?:\s+time)?|another)"
                       r"(?:\s+(?:please|pls|thanks))?\s*[.!?]*$", re.I)
+_BARE_PICK = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+|no|yes|yeah)[\s,]+)*(?:(?:open|pick|choose|select|do|use|"
+                        r"take|show\s+me|go\s+with)\s+)?(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|top|bottom|"
+                        r"other|next)\s+one(?:\s+(?:please|pls|then))?\s*[.!?]*$", re.I)
+_BARE_ASKS = (
+    (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:a\s+)?(?:message|text|imessage)(?:\s+to\s+someone)?{_POLITE_END}$|"
+                rf"^{_LEAD}(?:text|message)\s+someone{_POLITE_END}$", re.I), "Who should I text?", "text {x}"),
+    (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:an\s+)?e-?mail(?:\s+to\s+someone)?{_POLITE_END}$|"
+                rf"^{_LEAD}e-?mail\s+someone{_POLITE_END}$", re.I), "Who should I email?", "email {x}"),
+    (re.compile(rf"^{_LEAD}remind\s+me{_POLITE_END}$|^{_LEAD}(?:set|make|create)\s+(?:a\s+)?reminder{_POLITE_END}$", re.I),
+     "What should I remind you about, and when?", "remind me {x}"),
+    (re.compile(rf"^{_LEAD}(?:put|add)\s+(?:that|it|this)\s+(?:on|to|in)\s+(?:my\s+|the\s+)?calendar{_POLITE_END}$", re.I),
+     "What should I put on your calendar?", "add {x} to my calendar"),
+    (re.compile(rf"^{_LEAD}(?P<v>e-?mail|text|message|call|ring|tell|ask|ping)\s+(?:him|her|them)(?:\s+back)?(?P<rest>\s+.*?)?"
+                rf"{_POLITE_END}$", re.I), "Who do you mean?", "{v} {x} {rest}"),
+)
 # (verb as said, what the question asks, how the answer is put back): {x} is the answer
 _VAGUE = (
     (r"fix|repair", "What should I fix?", "fix {x}"),
@@ -119,6 +134,27 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
         return Question("Another what?", lambda answer: _clean(answer) if looks_like_request(_clean(answer)) else None,
                         "Okay, I didn't do anything, since I don't know what you meant.",
                         why="'another one' with nothing said before it")
+    for rx, q, put in _BARE_ASKS:
+        m = rx.match(t)
+        if m:
+            # "send a message", "remind me", "email him" with nobody said before: who / what, then the request
+            def resume(answer: str, put=put, m=m) -> str | None:
+                a = _clean(answer)
+                if not a:
+                    return None
+                if looks_like_request(a) and not re.match(r"(?:to|about)\b", a, re.I):
+                    return a
+                g = {k: (v or "").strip() for k, v in m.groupdict().items()}
+                return re.sub(r"\s+", " ", put.format(x=a, **{"rest": "", "v": ""} | g)).strip()
+            return Question(q, resume, "Okay, I didn't do anything, since I don't know what you meant.",
+                            why="the request leaves out who or what")
+    m = _BARE_PICK.match(t)
+    if m:
+        # "the second one" with nothing listed or said before: the second of what? (it skipped a track)
+        n = m.group("n").lower()
+        return Question(f"The {n} what?", lambda answer: _clean(answer) if looks_like_request(_clean(answer)) else None,
+                        "Okay, I didn't do anything, since I don't know what you meant.",
+                        why="a pick with nothing listed before it")
     m = _REST_AFTER.match(t)
     if m:
         verb, rest = m.group("v").lower(), m.group("rest").strip()

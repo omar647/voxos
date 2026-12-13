@@ -364,7 +364,7 @@ class Context:
         return self.last(k, rank)
 
     # -- prompts ------------------------------------------------------------------------------------------------
-    def summary(self, max_chars: int = 900) -> str:
+    def summary(self, max_chars: int = 1200) -> str:
         lines: list[str] = []
         if self.frontmost:
             lines.append(f"Frontmost app (last known): {self.frontmost}")
@@ -375,9 +375,14 @@ class Context:
                 lines.append(f"{label} (newest first): " + "; ".join(_clip(v, 80) for v in vals))
         if self.history:
             lines.append("Recent turns:")
-            for r in list(self.history)[-4:]:
+            recent = list(self.history)[-4:]
+            for k, r in enumerate(recent):
                 tools = ",".join(r.tools[:6]) or "-"
-                lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]")
+                said = f' VoxOS said: "{_clip(r.reply, 140)}"' if r.reply and k >= len(recent) - 2 else ""
+                lines.append(f"  \"{_clip(r.utterance, 90)}\" -> {'ok' if r.success else 'failed'} [{tools}]{said}")
+        if self.last_message and self.last_message[1]:
+            # "what did I tell her", "send him the same": who got which words last
+            lines.append(f'Last text sent: to {_clip(self.last_message[0], 40)}: "{_clip(self.last_message[1], 80)}"')
         refs = []
         for said, kind in (('"it" / "that app"', "app"), ('"the other app" / "the other one"', "app"),
                            ('"that folder" / "there"', "folder"), ('"that page"', "url")):

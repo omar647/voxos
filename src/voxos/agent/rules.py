@@ -39,6 +39,10 @@ class Escalate(Exception):
     """The rules cannot plan this; use an LLM planner."""
 
 
+class Remark(Escalate):
+    """A part that only remarks on the request ("..., it's bad"): left out of a chain, never typed."""
+
+
 DEFAULT_APPS = ("Terminal", "Safari", "Google Chrome", "Notes", "Finder", "Music", "Spotify", "Mail", "Messages",
                 "Visual Studio Code", "Slack", "Calendar", "System Settings", "Claude")
 MUSIC_APPS = ("Music", "Spotify")
@@ -138,6 +142,9 @@ def said_as_command(cmd: str, text: str) -> bool:
         return False
     first = cmd.split()[0].lower()
     before = text[:max(text.lower().find(cmd.lower()), 0)]
+    if first in ("this", "that", "these", "those", "the", "my", "a", "an", "some", "our", "your", "his", "her") and \
+            not re.search(r"[|&;<>=/]|\s-{1,2}\w", cmd):
+        return False                    # "run this script from the internet": words about a thing, not a command
     if re.search(rf"\b{_RUN_VERB}\s+(?:(?:the|a)\s+command\s+|the\s+)?$", before, re.I):
         return True
     if re.search(r"\b(?:for|in|inside|into|at|from|on|about|of)\s+(?:the\s+|my\s+|our\s+)?$", before, re.I):
@@ -569,8 +576,13 @@ class RulePlanner:
                 continue        # "for the dotfiles project:" on its own: where the rest happens (_one_folder)
             try:
                 acts = self.clause_actions(clause, ctx)
+            except Remark:
+                if len(clauses) > 1:
+                    continue
+                raise Escalate("only a remark")
             except Escalate:
-                if len(clauses) > 1 and not clause.slots and not looks_like_request(clause.text):
+                if len(clauses) > 1 and not clause.slots and not looks_like_request(
+                        re.sub(r"^\W*(?:(?:and|then|also|now|after\s+that)\b[\s,]*)+", "", clause.text, flags=re.I)):
                     continue        # "good morning, open mail and ...": a greeting in the chain, not a step
                 raise
             skipped_open = False
@@ -615,6 +627,11 @@ class RulePlanner:
                                          why=f"{prev.why}; {a.why}")
                     ctx.observe(actions[-1])
                     continue
+                if prev is not None and a.tool == prev.tool and a.args == prev.args and (
+                        a.tool in ("open_app", "focus_app", "set_toggle") or
+                        a.tool == "media" and a.args.get("action") in ("play", "pause") or
+                        a.tool == "set_volume" and "delta" not in a.args):
+                    continue        # "play, uh, play some music": one request said twice, done once
                 actions.append(a)
                 ctx.observe(a)
         if not actions and not notes:
@@ -687,6 +704,10 @@ class RulePlanner:
     # -- intent mapping -----------------------------------------------------------------------------------------
     def clause_actions(self, c: Clause, ctx: Context) -> list[Action]:
         i = c.intent
+        if i in ("open_app", "switch_app") and _how_many(c.text, r"(?:browser\s+)?tabs") > 1 and \
+                re.fullmatch(r"\W*(?:(?:and|then|now|also)\s+)*(?:open|make|create|add)\s+(?:up\s+)?\S+\s+(?:(?:more|new|extra|empty|blank)\s+)*"
+                             r"(?:browser\s+)?tabs(?:\s+(?:please|for\s+me))?[.!]*", c.text, re.I):
+            i = "new_tab"       # "open three tabs": three new tabs, not an app called Three
         why = c.text
         A = lambda tool, **args: Action(tool, {k: v for k, v in args.items() if v is not None}, why=why)  # noqa: E731
 
@@ -721,7 +742,11 @@ class RulePlanner:
         cd = _CD_INTO.match(bare)
         if cd and (ctx.frontmost == "Finder" or any(a.tool == "open_app" and a.args.get("name") == "Finder"
                                                     for a in getattr(ctx, "last_actions", None) or [])):
-            raise Escalate("a folder to go to in Finder")   # "open finder and go to downloads": not a terminal
+            said = self._folder_said(cd.group("f") + " folder")
+            path = said[0] if said else match_folder(cd.group("f"), self.folders)
+            if path:
+                return [A("open_file", path=path)]  # "open finder and go to downloads": that folder, in Finder
+            raise Escalate("a folder to go to in Finder")   # not a terminal
         if cd:
             said = self._folder_said(cd.group("f") + " folder")
             path = said[0] if said else match_folder(cd.group("f"), self.folders)
@@ -734,6 +759,16 @@ class RulePlanner:
             said = re.sub(r"\b([a-z])\s+(?=[a-z]\b)", r"\1", re.sub(r"^(?:the|my)\s+", "", named.group(1).lower()))
             if said in APP_ALIASES or any(said == a.lower() for a in DEFAULT_APPS):
                 return [A("open_app", name=canonical_app(said, self.installed))]
+        if i in ("media_previous", "switch_app") and not c.slot("app") and re.fullmatch(
+                r"\W*(?:(?:now|ok(?:ay)?|and|so)[\s,]+)*(?:go|switch|flip)\s+back(?:\s+(?:again|please))?[.!]*",
+                c.text, re.I) and ctx.frontmost and ctx.frontmost not in MUSIC_APPS and \
+                    ctx.frontmost not in BROWSERS and any(a.tool in ("open_app", "focus_app")
+                                                          for a in (getattr(ctx, "last_actions", None) or [])):
+                # "switch to notes" / "now go back": the app before it, not the previous track
+                other = ctx.last("app", 1)
+                if other and other != ctx.frontmost:
+                    return [A("open_app", name=other)]
+                raise Escalate("back to where?")
         if i in ("open_app", "switch_app", "quit_app") and \
                 re.search(r"\b(?:all|every|everything|apps|except|but)\b", c.slot("app") or "", re.I):
             raise Escalate("several apps, not one")    # "quit all my apps except slack" was quit_app "Apps Except Slack"
@@ -759,6 +794,15 @@ class RulePlanner:
             where = re.search(r"\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(safari|google chrome|chrome|firefox|browser)\b",
                               c.text, re.I)
             known = name in (self.installed or DEFAULT_APPS) or site in APP_ALIASES
+            shown = re.match(r"^\W*(?:(?:and|then|now)\s+)*(?:show|bring\s+up|pull\s+up|go\s+to|take\s+me\s+to)\s+(?:me\s+)?"
+                             r"(?:my\s+|the\s+|all\s+(?:my\s+|the\s+)?)?(?P<x>[\w' -]+?)(?:\s+(?:in|on)\s+(?:it|there))?[.!]*$",
+                             c.text, re.I)
+            if shown and not known and not where and ctx.last_app and ctx.last_app != name and \
+                    ctx.last_app in (self.installed or DEFAULT_APPS) and ctx.last_app not in BROWSERS and \
+                    ctx.last_app != "Terminal" and not looks_like_file(shown.group("x")):
+                # "open the photos app and show me my favorites": a place in the app just opened (its sidebar), not
+                # an app called Favorites
+                return [A("click_text", target=shown.group("x").strip().title(), app=ctx.last_app)]
             if where and not known and name not in BROWSERS:
                 # "pull up the anthropic docs in safari": not an app, something to look up in that browser
                 b = where.group(1).lower()
@@ -878,6 +922,12 @@ class RulePlanner:
                 if browser in BROWSERS and q.strip():
                     return [A("open_app", name=browser), A("web_search", query=q.strip())]
             return [A("web_search", query=q.strip())]
+        if i == "volume_set" and not _SOUND_SAID.search(c.text) and \
+                re.search(r"\b(?:my|the|your|our)\s+(?!level\b|it\b)[a-z]{3,}", c.text, re.I):
+            raise Escalate("a level for something else, not the volume")    # "change my password to 1234"
+        if i == "volume_set" and re.search(r"\d+\s*(?:minutes?|mins?|hours?|hrs?|seconds?|secs?|days?|weeks?|months?|years?|"
+                                           r"people|dollars?|bucks|euros?|pounds?|o'?clock|[ap]\.?m\b)", c.text, re.I):
+            raise Escalate("a number of something else, not a volume")      # "make that 10 minutes late"
         if i == "volume_set":
             level = parse_level(c.slot("level"))
             if level is None:
@@ -955,7 +1005,11 @@ class RulePlanner:
             if not text:
                 raise Escalate("nothing to type")
             if re.match(r"^\W*(?:(?:please|now|and|then|can\s+you)\s+)*(?:text|txt|message|imessage|dm)\s", c.text, re.I):
-                raise Escalate("a text to someone, not typing")      # "text the group" was typed where the cursor was
+                raise Escalate("a text to someone, not typing")
+            if not re.search(r"\b(?:type|typing|write|enter|input|put|fill|dictate|say|paste|insert|add)\b", c.text, re.I) and \
+                    re.match(r"^\W*(?:(?:and|but|cause|because|since)\s+)*(?:it'?s|its|it\s+is|that'?s|this\s+is|i'?m|i\s+am|"
+                             r"they'?re|so)\b", c.text, re.I):
+                raise Remark("a remark about the request, not words to type")   # "skip this song, it's bad"      # "text the group" was typed where the cursor was
             if re.search(r"\b(?:into|to|in)\s+(?:a\s+file\s+(?:called\s+)?)?[\w-]+\.(?:py|txt|md|js|ts|sh|json|html|css|csv|yaml|yml)\b",
                          c.text, re.I):
                 raise Escalate("writing a file isn't typing")   # "write 'hello world' into hello.py in voxos"

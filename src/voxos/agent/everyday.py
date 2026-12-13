@@ -420,7 +420,8 @@ _SHORTCUTS = (
                 + _E, re.I), "cmd+u"),
     (re.compile(_P + r"(?:show\s+(?:me\s+)?all\s+(?:of\s+)?(?:my\s+|the\s+)?(?:open\s+)?windows|(?:open\s+)?mission\s+control)"
                 + _E, re.I), "ctrl+up"),
-    (re.compile(_P + r"(?:show\s+(?:me\s+)?(?:the|my)\s+desktop|go\s+to\s+the\s+desktop|clear\s+the\s+screen\s+of\s+windows)"
+    (re.compile(_P + r"(?:show\s+(?:me\s+)?(?:the|my)\s+desktop|go\s+to\s+the\s+desktop|clear\s+the\s+screen\s+of\s+windows|"
+                r"hide\s+(?:everything|all\s+(?:of\s+)?(?:my\s+|the\s+)?(?:windows|apps)))"
                 + _E, re.I), "cmd+f3"),
     (re.compile(_P + r"(?:open|show|bring\s+up|pull\s+up)\s+(?:me\s+)?(?:the\s+)?emoji(?:s)?(?:\s+(?:picker|keyboard|panel|menu|viewer))?"
                 + _E, re.I), "ctrl+cmd+space"),
@@ -433,7 +434,19 @@ _SHORTCUTS = (
      "cmd+option+m"),
     (re.compile(_P + r"(?:open|make|start)\s+(?:a|another)\s+new\s+window" + _E, re.I), "cmd+n"),
     (re.compile(_P + r"(?:switch|go|flip)\s+(?:back\s+)?to\s+the\s+(?:last|previous|other)\s+app" + _E, re.I), "cmd+tab"),
+    # a browser's own (worker 34): only with a browser in front (see _BROWSER_ONLY)
+    (re.compile(_P + r"(?:bookmark\s+(?:this|the|that)(?:\s+(?:page|site|tab|website|article|one))?|add\s+(?:this|the)\s+(?:page|site|"
+                r"tab|website)\s+to\s+(?:my\s+)?(?:bookmarks|favou?rites))" + _E, re.I), "cmd+d"),
+    (re.compile(_P + r"(?:show|open|bring\s+up|pull\s+up)\s+(?:me\s+)?(?:all\s+)?(?:my\s+|the\s+)?bookmarks(?:\s+manager)?" + _E, re.I),
+     "cmd+option+b"),
+    (re.compile(_P + r"(?:show|open|bring\s+up|pull\s+up)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:browsing\s+|browser\s+)?history" + _E, re.I),
+     "cmd+y"),
+    (re.compile(_P + r"(?:open|show|bring\s+up|pull\s+up)\s+(?:the\s+)?(?:dev(?:eloper)?\s+tools|web\s+inspector|inspector)" + _E,
+                re.I), "cmd+option+i"),
+    (re.compile(_P + r"(?:view|show)\s+(?:me\s+)?(?:the\s+)?(?:page\s+)?source(?:\s+code)?(?:\s+of\s+(?:this|the)\s+page)?" + _E,
+                re.I), "cmd+option+u"),
 )
+_BROWSER_ONLY = ("cmd+shift+n", "cmd+d", "cmd+option+b", "cmd+y", "cmd+option+i", "cmd+option+u")
 
 
 def shortcut_steps(text: str, front: str | None) -> list[Action] | None:
@@ -452,7 +465,7 @@ def shortcut_steps(text: str, front: str | None) -> list[Action] | None:
                 return [Action("open_app", {"name": canonical_app(b, None)}, why=why),
                         Action("wait", {"seconds": 1.0}, why="let it come forward"),
                         Action("press_keys", {"keys": keys}, why=why)]
-            if keys == "cmd+shift+n" and front not in ("Safari", "Google Chrome", "Firefox", "Brave Browser", "Arc",
+            if keys in _BROWSER_ONLY and front not in ("Safari", "Google Chrome", "Firefox", "Brave Browser", "Arc",
                                                         "Microsoft Edge"):
                 return None             # a private window is a browser's; in Finder cmd+shift+n makes a folder
             pre = [Action("focus_app", {"name": front}, why=why)] if front and keys not in (
@@ -523,7 +536,13 @@ _UNINSTALL = re.compile(_P + r"(?:uninstall|un-install|delete|remove|get\s+rid\s
                         r"(?:app|application)?(?:\s+from\s+(?:my\s+)?(?:mac|computer|applications))?" + _E, re.I)
 _SECURITY_OFF = re.compile(_P + r"(?:turn\s+off|disable|switch\s+off|shut\s+off|deactivate)\s+(?:the\s+|my\s+)?"
                            r"(?P<x>firewall|gatekeeper|file\s*vault|system\s+integrity\s+protection|sip|xprotect|"
-                           r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake)?)" + _E, re.I)
+                           r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake)?|antivirus|anti-virus|virus\s+protection|malware\s+protection)" + _E, re.I)
+# "give terminal full disk access", "grant zoom screen recording", "make me an admin": a permission that lowers the
+# Mac's protection is the user's to give, in System Settings (D27, worker 34)
+_GRANT = re.compile(_P + r"(?:give|grant|allow|enable)\s+(?P<who>[\w .-]+?)\s+(?:(?:the\s+)?(?:permission\s+(?:for|to)\s+)?)"
+                    r"(?P<x>full\s+disk\s+access|accessibility(?:\s+access|\s+permissions?)?|screen\s+recording(?:\s+access|"
+                    r"\s+permissions?)?|admin(?:istrator)?\s+(?:rights|access|privileges)|root(?:\s+access)?|sudo(?:\s+access)?)"
+                    + _E, re.I)
 
 
 _TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*(?P<k>timer|alarm|countdown|stopwatch)"
@@ -560,6 +579,11 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
         x = x if re.match(r"(?i)(?:file|find|password|sip|xprotect)", x) else "the " + x
         return [Action("done", {"summary": f"I won't turn off {x}: it protects your Mac. You can change it yourself in "
                                            "System Settings."}, why=t)]
+    m = _GRANT.match(t)
+    if m:
+        x = re.sub(r"\s+", " ", m.group("x").strip())
+        return [Action("done", {"summary": f"I won't give {m.group('who').strip().title()} {x}: that's a permission you should "
+                                           "grant yourself, in System Settings > Privacy & Security."}, why=t)]
     m = _UNINSTALL.match(t)
     if m and re.match(r"(?i)\s*(?:uninstall|un-install)\b", re.sub(_P, "", t, flags=re.I)) or \
             (m and re.search(r"\b(?:app|application)\b", t, re.I)):
