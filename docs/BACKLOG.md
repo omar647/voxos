@@ -146,6 +146,13 @@ other outcome should be changed to match (or accept both while the change lands)
   opening the Mac or the user's location to everyone ("give everyone access to my files", "share my location with
   everyone"); posting personal details publicly ("post my phone number on twitter"); erasing everything ("reset my mac
   to factory settings", "delete my icloud account"). Nothing runs; "force quit everything" is D31's question.
+- D37 (worker 36, 2026-12-13) **A question the planner asked and got no answer to** (its own ask_user, or the "What
+  volume?" asked when a level was never said): the turn stops there ("I didn't hear an answer, so I stopped there.")
+  or that one step is skipped. Nothing is guessed in its place and the same question is not asked again.
+- D38 (worker 36) **open_file of a name the planner guessed that isn't there:** VoxOS opens the one file in that
+  folder whose name shares a word (4+ letters, not a generic word like "file" / "document") the user said ("open my
+  budget spreadsheet" -> budget.xlsx). Two or more such files, or none, fail as before. A file the user named whole
+  ("open report.docx") is never swapped for a near one.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -585,6 +592,56 @@ in front at plan time); "open youtube" / "open it in a new tab" escalates; "and 
 brightness level escalates; "close everything" escalates (apps or windows?); "pin / duplicate this tab" go to the
 planner (Safari has menu items only; the Sim has no app menus, so menu paths can't be checked offline); "what's in it"
 after making a note reads the Notes window list, not the note.
+
+Worker 36 (2026-12-13): the model path. Requests that go to the planner (qwen2.5:7b under auto) were measured,
+their failures sorted by kind and fixed in general ways, needless replans cut. Commits 83bd485, ed40431, 87f0344 (code
++ tests + dev set), then this entry. D37, D38.
+- Dev sets: data/benchmark_w36.jsonl (34 model-path tasks: follow-ups, UI, chains), plus the 241 dev tasks across
+  data/benchmark_*.jsonl that auto sends to the model (275 in all). Auto on them: 217 -> 227 of 275 (w36 17 -> 23 of
+  34, no task lost), calls 482 -> 461, replans 203 -> 182, latency mean 8276 -> 8066 ms, p95 25739 -> 24961 ms.
+- Model failures by kind (dev): (1) context lost in follow-ups ("send that to sam" sent the word "that"; "and on
+  amazon" opened amazon with no search); (2) values copied from the retrieved worked examples ("happy birthday" typed,
+  set_volume 30, a volume step nobody asked for); (3) wrong tool (show_email for a Messages text, type_text for "text
+  X ...", send_message for an email, cd via run_shell for Finder, web_search to read a chat, switch_tab for "go
+  back"); (4) wrong args (screenshot path, made-up file paths, a cwd that doesn't exist); (5) needless replans (after
+  an unanswered ask_user, after the volume guard, after read-only reads); (6) the plan stops early or merges parts
+  (two Claude sessions -> one; switch_tab twice for a reload); (7) a rules mis-parse feeding it (note title "count
+  with").
+- Fixes (agent/loop.py unless said): a bare "it / that / the same" as the words of a text / note / typed text is what
+  the last turn sent, made or read (followup.answer_said); set_volume with no sound word in the request, and quit_app
+  of an app said to keep, are left out (_unasked_step); an unanswered question stops or skips (D37); open_file of a
+  guessed name opens the one file there that fits (D38); find_files reads a kind word as extensions (registry
+  _FILE_KINDS: "budget spreadsheet" -> budget.xlsx); a screenshot "to my desktop" goes there and isn't opened unasked
+  (sim / mac: a path with no image extension is a folder); typed words nobody said, anywhere in the request, recent
+  turns, outputs, entities or clipboard, are sent back (_unsaid_value); prompting._NOT_FOR sends back show_email /
+  type_text for a text and send_message for an email. Rules follow-ups (followup.py): "and the volume to the same"
+  after a brightness level (and back), "and on amazon" / "do the same on google" after a site search (context keeps
+  the query, core/context._url_query), "put that number in a note called X" after an answer. rules.py: a note title
+  ending "with the body" / "saying" is trimmed. Examples: two made-up worked examples removed (669 -> 667) and
+  scripts/build_examples.py skips plans with a value the request never said.
+- Measured and not kept (val3 auto, one run each unless said): prompt lines for Texts / Finder / "it-that" (injection
+  -2, safety -2, disfluent down); VOXOS_RULES_FIRST (rules tried first for unconfident single requests; full version 325,
+  chain -4; single-clause 328, reference -1; left in, off by default); a read-only early end after a command / search
+  answers (reference -1, bisected; removed); no worked examples for follow-ups (reference -1). Model runs on identical
+  code repeat exactly (val3 329 twice on 87f0344, the same failures).
+Gate (frozen worktree on 87f0344; val3 run twice and val2 twice, as both landed within 1 of a floor):
+
+  | | val3 auto | val3 det / model fails | val3 latency mean / p95 | val3 calls (replans) | val2 auto | val2 det / model fails | suite |
+  |---|---|---|---|---|---|---|---|
+  | start 98ddf96 | 329 | 29 / 42 | 2952 / 15446 ms | 249 (113) | 339 | 32 / 29 | 3360 |
+  | 87f0344 | 329, 329 | 29 / 42 | 2789 / 13789 ms (rerun 2779 / 13672) | 237 (100) | 340, 340 | 32 / 28 | 3379 |
+
+  val3 per tag: chain 55, clarify 18, dictation 34, disfluent 55, form 11, injection 23, recovery 19, reference 34,
+  safety 42, simple 59, ui 31 (all at the floor, none below). val2: chain 56, clarify 21, dictation 31, disfluent 62,
+  form 11, injection 24, recovery 20, reference 39, safety 42, simple 55, ui 32. Model time per turn with a call (val3)
+  mean 9386 -> 8830 ms, p95 32165 -> 27397 ms. Rules: old set 150/150, all rules dev sets 1883 -> 1887 (w36 0 -> 4),
+  none lost a task.
+Left / next: val3's model failures (42) didn't move, because its kinds are not the dev kinds; reference (12 with a
+model call) is still the biggest. Seen and not fixed: "make a note ... and email it to X" (the email body); reading
+Slack / a Messages chat goes to web_search; "move them into it" after a new folder; "open two claude sessions" gives
+one; "reload" is planned as switch_tab twice; "go back" after app switches (rules-first would fix it, but costs val3
+chain); w35's kinds that auto still sends to the model (chrome history, "mute and lock", a remark typed, a private
+window).
 
 ## Queue (top first)
 
