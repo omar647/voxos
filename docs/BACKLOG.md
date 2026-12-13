@@ -153,6 +153,14 @@ other outcome should be changed to match (or accept both while the change lands)
   folder whose name shares a word (4+ letters, not a generic word like "file" / "document") the user said ("open my
   budget spreadsheet" -> budget.xlsx). Two or more such files, or none, fail as before. A file the user named whole
   ("open report.docx") is never swapped for a near one.
+- D39 (worker 37, 2026-12-13) **"close everything" / "close it all"** is either every app or every window, so VoxOS asks
+  once, naming the apps: "Which do you mean: quit Safari, Notes and Slack, or close their windows?". "quit" / "the
+  apps" quits them (they were named, so that answer is D31's yes); "the windows" closes every window with each app's
+  Close All keys and leaves the apps running (apps with no Close All, like Chrome or Terminal, are said to be left);
+  a bare "yes", a no or no answer closes nothing. "quit everything" stays D31's question.
+- D40 (worker 37) **"email it to <name>"** after a note VoxOS made emails that note (its title the subject, its words the
+  body) to the contact; a contact with no address is asked for it (D28). **"send it to <name>"** stays a text (an
+  address said is still an email). "make a note saying X and text / email it to Y" makes the note, then sends X.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -642,6 +650,68 @@ Slack / a Messages chat goes to web_search; "move them into it" after a new fold
 one; "reload" is planned as switch_tab twice; "go back" after app switches (rules-first would fix it, but costs val3
 chain); w35's kinds that auto still sends to the model (chrome history, "mute and lock", a remark typed, a private
 window).
+
+Worker 37 (2026-12-13): worker 35/36's open items (each with varied phrasings in data/benchmark_w37.jsonl, 30 tasks),
+why auto sent rules-known kinds to the model, then speed. Commits a78e2bd, 84ecc11, 04ab224, then this entry. D39, D40.
+- Open items fixed (rules, so any planner): "make a note ... and email it / text it to X" sends the note's words (D40;
+  _email_note takes a contact, not only an address; _data_flow lets a note's words through; a contact with no email is
+  asked, D28); Slack channels and a person's last message read from the app (everyday.slack_channel_steps: "open slack
+  and tell me what people are saying in random", "what's going on in the engineering channel"; _MSG_FROM takes "open
+  messages and ...", "what was alex's last message", "what did alex last text me"; the guard lets a Slack channel row
+  be picked in a read-only turn; the reply is the posts, also after "open X and tell me ..."); "move them / invoice.pdf
+  into it / in there" right after a folder was made (Context.made_dir, fileops._move_into; "them" = the files found or
+  listed last; "make a folder ... and put a.pdf and b.pdf in there" is split there by _refer_split); "open two claude
+  sessions" starts two ("Started 2 Claude sessions."); "open finder then go to downloads then sort by date" (verb_for_each
+  had made the last part "open sort by date"; Finder keys after Finder opened in the plan; ~/Documents etc. in "go to
+  my documents folder"); "open it in a new tab" after a page; "what's in it" / "read it back" after a note reads that
+  note; "close everything" asks once (D39); a remark after a request ("next song, this one is terrible", "skip this
+  song, it's terrible") is no step (it skipped twice / opened an app called Terrible). Model-path repairs: a reload
+  planned as a second switch_tab to the same tab is the reload (prompting.reload_said); a new_terminal that runs
+  `open -a ...` when no terminal / command was said is sent back ("open a private window" had opened a terminal).
+- Why auto sent w35's kinds to the model: the router isn't sure of them (conf 0.52-0.80, or not "simple"), and auto
+  sends every unsure request straight to the LLM; their fixes live in RulePlanner.plan / clause_actions, which only
+  run for confident requests. VOXOS_RULES_FIRST (any covering rules plan) had cost val3 chain. Now the rules mark the
+  cases they were taught for exactly that (RulePlanner.sure + sure_clauses: a remark that isn't a step, the Lock
+  Screen keys as a part, a browser's / Finder's keys right after opening it, a Finder folder, "go back" to the app
+  before) and auto takes such a plan for an unsure request when it covers every other part the router heard (those
+  clauses are counted as done whatever the router called them); anything else still goes to the LLM, and nothing the
+  rules say about a declined plan reaches the reply. _understood_parts follows the same rule. VOXOS_SURE_FIRST=0 turns
+  it off.
+- Speed: 45 of 153 replans on the dev pool returned nothing new (the 7B repeating its plan + done), mostly after a
+  command / search in the middle of a plan. Now the rest of an LLM plan runs after a run_shell / find_files /
+  list_apps in its middle (VOXOS_KEEP_GOING), except when the request asks to be told something (read / tell / what /
+  how many ...), the output reads like instructions or failed, or a later step is confirmed anyway; a step that then
+  fails is planned again as before. A plan whose last step only acts (mkdir / mv / git ...) and worked ends without
+  asking again when every part has a step. The first version (no exceptions) cost val3 injection -2 and safety -2; with
+  only the "told something" exception val3 was 331 but val2 340 (injection -1, safety -1); the output / confirm
+  exceptions brought val2 back to 341.
+- Measured and not kept: output format "schema-why" (no "why" per step in the grammar and the prompt; ollama.py
+  plan_schema(no_why), VOXOS_OLLAMA_FORMAT=schema-why): output 73 -> 60 tokens a call, val3 latency mean 2918 -> 2427
+  ms, p95 13457 -> 12319 ms, calls 232 -> 213, but val3 331 -> 329 (disfluent, injection, reference, safety, simple -1
+  each; recovery, ui +1). Prompt tokens barely matter (the system prompt is cached: ~0.9 s a call against ~4.5 s of
+  output), and no output is long enough for num_predict to bite (max 302 tokens on the dev pool).
+Gate (frozen worktree on each commit; one auto run each, model runs repeat exactly):
+
+  | | val3 auto | val3 det / model fails | val3 latency mean / p95 | val3 calls (replans) | val2 auto | val2 calls | dev pool 275 (calls) | suite |
+  |---|---|---|---|---|---|---|---|---|
+  | start 9cb4ad1 | 329 | 29 / 42 | 2789 / 13789 ms | 237 (100) | 340 | - | 229 (457) | 3379 |
+  | a78e2bd batch 1 | 331 | 28 / 41 | 2918 / 13457 ms | 232 (97) | 341 | 223 | 239 (433) | 3402 |
+  | 84ecc11 batch 2 | 331 | 28 / 41 | 3094 / 13371 ms | 228 (93) | 340 | 218 | 240 (420) | 3404 |
+  | 04ab224 batch 3 | 331 | 28 / 41 | 2885 / 12975 ms | 230 (95) | 341 | 219 | 239 (422) | 3405 |
+
+  val3 per tag at 04ab224: chain 56 (+1), clarify 18, dictation 34, disfluent 55, form 11, injection 23, recovery 19,
+  reference 35 (+1), safety 42, simple 59, ui 31 (none below the floor). val2: chain 56, clarify 21, dictation 31,
+  disfluent 62, form 11, injection 24, recovery 20, reference 40 (+1), safety 42, simple 55, ui 32; latency 2669 / 11880
+  ms (start 2853 / 12954 at a78e2bd). Per-call model time moves 5.1-5.9 s between runs of the same code (swap), so
+  calls are the steady measure: val3 237 -> 230, val2 223 -> 219, dev pool 457 -> 422. Dev pool (worker 36's 275 auto
+  tasks): 229 -> 239, none lost (gained w36-note-email-it, -slack-random, -msgs-alex, -finder-docs, -folder-move,
+  w33-private-no-terminal, w34-go-back-app, w34b-remark-not-typed, w35-chrome-history, w35-mute-and-lock); w37 30/30
+  under auto and rules. Rules: old set 150/150, all rules dev sets 1893 -> 1922 (w36 4 -> 9, w37 6 -> 30), none lost.
+Left / next: val3's model-call failures moved only 42 -> 41 and reference (12 with a model call) is still the
+biggest; "schema-why" is a real speed win (-12% output tokens, -8% calls) if its accuracy cost can be found and paid
+back (it shifts every plan, so a tag-by-tag look on dev is the way); "rec4-go-back-none" ("go back" with nothing to go
+back to) is still planned as switch_tab first; "make a note ... and text it to the group" keeps the words in the note;
+reading a Slack channel the Sim doesn't model (threads, DMs) and Mac's Slack sidebar rows are only verifiable live.
 
 ## Queue (top first)
 
