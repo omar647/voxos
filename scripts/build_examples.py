@@ -80,6 +80,29 @@ def plan_of(calls: list[dict]) -> tuple[list[dict], bool] | None:
     return (acts, True) if acts else None
 
 
+_LEVEL_SAID = re.compile(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|"
+                         r"fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|fou?rty|fifty|sixty|"
+                         r"seventy|eighty|ninety|hundred|max\w*|min\w*|full|half|all\s+the\s+way|mute\w*|up|down|"
+                         r"louder|quieter|bit|lot)\b", re.I)
+
+
+def _made_up(utterance: str, acts: list[dict]) -> bool:
+    """A plan that put in a value the request never said (worker 36: "set the volume" -> level 30, "text Sara" ->
+    "I'm running late"): a passed task, but a bad example (the 7B copies values from the examples)."""
+    said = set(re.findall(r"[a-z0-9]+", utterance.lower()))
+    for a in acts:
+        if a["tool"] in ("read_ui", "run_shell", "show_email", "look", "find_files"):
+            return False            # what follows may carry what was read (a time from an email): data, not made up
+        g = a.get("args") or {}
+        if a["tool"] == "set_volume" and "level" in g and not _LEVEL_SAID.search(utterance):
+            return True
+        if a["tool"] in ("send_message", "create_note", "add_to_note") and (g.get("text") or g.get("body")):
+            words = [w for w in re.findall(r"[a-z0-9]+", str(g.get("text") or g.get("body")).lower()) if len(w) >= 3]
+            if words and sum(w not in said for w in words) / len(words) > 0.5:
+                return True
+    return False
+
+
 def build(reports: list[Path], follow_ups: bool = False) -> list[dict]:
     tasks = dev_tasks()
     best: dict[str, tuple[int, dict]] = {}
@@ -96,6 +119,8 @@ def build(reports: list[Path], follow_ups: bool = False) -> list[dict]:
                     break
                 got = plan_of(turn.get("calls") or [])
                 if got is None or len(got[0]) > MAX_ACTIONS:
+                    continue
+                if _made_up(said[k], got[0]):
                     continue
                 ex = {"utterance": said[k], "actions": got[0], "done": got[1]}
                 if k:

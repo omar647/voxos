@@ -1877,15 +1877,6 @@ class Agent:
                         # not a summary written before it ran.
                         done_summary, finished = "", True
                         break
-                    if not rest or all(a.tool in ("done", "say") for a in rest):
-                        from voxos.learn.guard import _reads_only as _ro
-                        if getattr(self.guard, "read_only", False) and (
-                                action.tool == "find_files" or action.tool == "run_shell" and _ro(action)):
-                            # "how many files are in my downloads", "is there a file called budget on my desktop":
-                            # a request that only asks, answered by what the command printed / the search found
-                            # (the reply says it); asking the planner again only wrote "done"
-                            done_summary, finished = "", True
-                            break
                     if action.tool == "run_shell" and rest and _acts_only(str((action.args or {}).get("command", ""))):
                         continue        # mkdir / git pull / a file written: the next steps don't need what it printed
                     need_replan = True
@@ -2811,6 +2802,9 @@ class Agent:
             return None
         path = str((a.args or {}).get("path") or "").rstrip("/")
         folder, name = os.path.dirname(path), os.path.basename(path)
+        if re.search(r"\b[\w-]+\.[a-z0-9]{2,5}\b", text or "", re.I) and not re.search(r"\b[\w-]+\.(?:com|org|net|io)\b",
+                                                                              text or "", re.I):
+            return None                 # a file named whole ("open report.docx"): that one or none, not a near one
         said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
         want = {w for w in re.findall(r"[a-z0-9]+", os.path.splitext(name)[0].lower())
                 if len(w) >= 4 and w not in self._GENERIC_NAME_WORDS and w in said}

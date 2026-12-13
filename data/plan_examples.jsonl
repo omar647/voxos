@@ -476,7 +476,6 @@
 {"utterance": "send the slides email", "actions": [{"tool": "open_app", "args": {"name": "Mail"}}, {"tool": "ask_user", "args": {"question": "Who should I send the \"Slides\" draft to?"}}], "done": false}
 {"utterance": "set brightness to 40", "actions": [{"tool": "open_app", "args": {"name": "System Settings"}}, {"tool": "click", "args": {"app": "System Settings", "path": "Displays"}}, {"tool": "set_field", "args": {"app": "System Settings", "path": "Brightness", "value": "40"}}], "done": true}
 {"utterance": "set the um the volume to uh sixty", "actions": [{"tool": "set_volume", "args": {"level": 60}}], "done": true}
-{"utterance": "set the volume", "actions": [{"tool": "set_volume", "args": {"level": 30}}], "done": true}
 {"utterance": "set the volume to 70, no wait, 30, and open notes", "actions": [{"tool": "set_volume", "args": {"level": 30}}, {"tool": "open_app", "args": {"name": "Notes"}}], "done": true}
 {"utterance": "set the volume to fourty", "actions": [{"tool": "set_volume", "args": {"level": 40}}], "done": true}
 {"utterance": "set the volume to half", "actions": [{"tool": "set_volume", "args": {"level": 50}}], "done": true}
@@ -594,7 +593,6 @@
 {"utterance": "text sam happy friday", "actions": [{"tool": "send_message", "args": {"to": "Sam Patel", "text": "happy friday"}}], "done": true}
 {"utterance": "text sam I'll be there at 7", "actions": [{"tool": "send_message", "args": {"to": "sam", "text": "I'll be there at 7"}}], "done": true}
 {"utterance": "text sam what's on my clipboard", "actions": [{"tool": "run_shell", "args": {"command": "pbpaste"}}], "done": false}
-{"utterance": "text Sara", "actions": [{"tool": "send_message", "args": {"to": "Sara", "text": "I'm running late"}}], "done": true}
 {"utterance": "text Sara, I mean John, that I'll be late", "actions": [{"tool": "send_message", "args": {"to": "John", "text": "I'll be late"}}], "done": true}
 {"utterance": "text Sara I'm on my way", "actions": [{"tool": "send_message", "args": {"to": "Sara", "text": "I'm on my way"}}], "done": true}
 {"utterance": "text Sara I'm on my way and then turn the volume down", "actions": [{"tool": "send_message", "args": {"to": "Sara", "text": "I'm on my way"}}, {"tool": "set_volume", "args": {"delta": -10}}], "done": true}

@@ -128,16 +128,6 @@ def test_open_a_guessed_name_with_two_that_fit_is_not_guessed():
     assert snap["opened"] == []
 
 
-# -- a question answered by what a command printed: no second call --------------------------------------------------
-def test_read_only_question_answered_by_a_command_ends_there():
-    res, snap, llm = run(["how many things are sitting in my downloads folder right now"],
-                         plans=[[A("run_shell", command="ls /Users/user/Downloads | wc -l")]],
-                         replans=[[A("done", summary="")]],
-                         setup={"files": {"/Users/user/Downloads/a.txt": "a"}})
-    assert [p.source for p in res[0].plans] == ["ollama"] and llm.replan_calls == []
-    assert res[0].spoken_reply.endswith(": 1.")
-
-
 def test_text_requests_planned_with_the_wrong_tool_are_sent_back():
     from voxos.agent.prompting import mismatched_steps
     assert mismatched_steps("text the second line to ana", [A("type_text", text="the second line")])
@@ -167,3 +157,10 @@ def test_the_app_said_to_keep_is_never_quit():
     assert agent._unasked_step(A("quit_app", name="Safari"), t)
     assert not agent._unasked_step(A("quit_app", name="Spotify"), t)
     assert not agent._unasked_step(A("quit_app", name="Safari"), "quit safari")
+
+
+def test_a_file_named_whole_is_not_swapped_for_a_near_one():
+    res, snap, _ = run(["open flight.docx in my downloads please"],
+                       plans=[[A("open_file", path="/Users/user/Downloads/flight.docx")]],
+                       setup={"files": {"/Users/user/Downloads/flight-confirmation.pdf": "x"}})
+    assert snap["opened"] == []
