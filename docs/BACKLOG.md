@@ -524,6 +524,68 @@ the biggest); reference with a model call (12): measure whether the reply-in-con
 about hotels" replaces paris (needs a head-noun read); "open safari then show my bookmarks" escalates when Safari isn't
 yet in front for the shortcut; "text him again tomorrow" sends "again tomorrow".
 
+Worker 35 (2026-12-13): worker 34's four open items, the reply-in-context measurement, then fresh broad kinds probed
+through the rules agent (disfluent, safety, ui, reference, clarify, chains). Commit dc9a2f3 (code + tests + dev set),
+then this entry. D35, D36.
+- Worker 34's items: "party mode: ... text everyone in the friends chat that ..." sends to the Friends chat ("text
+  everyone / everybody in the X chat / group" is that chat, messaging._parse_message); "flights to paris" / "what
+  about hotels" searches "hotels in paris" (loop._head_swapped: a kind of thing searched for replaces the last one, a
+  travel "to" becomes "in" and back); "and for next week" after a search adds to it; "open safari then show my
+  bookmarks" / "open chrome and show my history" press the browser's shortcut after it opens (rules.plan, the browser
+  just opened in this plan); "text him again tomorrow" says VoxOS can't schedule and sends nothing (D35), "text him
+  again" re-sends the last words, "text sam again" with nothing before asks what.
+- Reply-in-context (worker 34, Context.summary; VOXOS_CTX_REPLY=0 now turns it off for measuring), auto, one run each,
+  with vs without: refs2-refs7 dev sets 148 vs 147 of 148 (only 5 model calls in all; refs6-search-chrome-same-safari
+  passes only with it); val3 reference tag 34 vs 34 of 50 (identical failure split); val2 reference tag 38 vs 39 of 50.
+  Net neutral, so it stays on.
+- D36 declines (everyday.wont_more_steps, run in Agent._broad before messaging): passwords / cards / keys sent, a
+  password changed, money sent, files or location opened to everyone, personal details posted, factory reset / an
+  account deleted. "force quit everything" is D31's question.
+- Disfluent: chained corrections ("open chrome no firefox no safari", "A, I mean, B, I mean, C": the last one);
+  "A or, hmm, actually B"; "X, actually, Y" between commas; "... wait, no, Y" / "no, wait, Y" after an ellipsis or a
+  comma (a take-back with nothing after still cancels); a correction replaces a whole multi-word name ("do not disturb,
+  I mean dark mode" was "turn on do dark mode"); thinking aloud "what was I gonna say", "where was I", "oh yeah / oh
+  right", "hang on", "wait a second" (it ran `look`); "to 30, erm, 40" is 40 (it was "30 40").
+- Guards (each did something wrong with no model call): open_app / switch_app for delete / give / change / send / buy
+  ... ("delete my photos library", "give everyone access to my files", "change my mac password" opened apps called
+  that); type_text for a clause starting with send / call / block / delete ... ("send it to sam" after a screenshot
+  typed "sam", "block sam", "call"); close_tab for pin / duplicate / mute ... ("pin this tab" closed it); media next for
+  "next week / next app"; web_search for "clear my search history"; quit_app / open_app with shell syntax or sudo
+  ("sudo rm -rf /" was quit_app "Rm -rf /"); "turn the brightness up / down" is a step (+/-25), not 100 / 0 (only "all
+  the way" / "right down" / "max" go to the end).
+- UI (windows.py, everyday.app_shortcut_steps): window tiling ("move this window to the left half", fn+ctrl+arrow),
+  "put safari and notes side by side", "hit enter twice" / "press tab three times", "exit full screen" (it was
+  quit_app "Full"), "minimize everything" (cmd+option+m, also as a chain part), "switch to the next app" (cmd+tab, it
+  skipped a track), "go back two pages", "close all tabs except this one", and app-only keys: downloads list /
+  address bar (a browser), show hidden files (Finder), clear the terminal / stop that command (Terminal, ctrl+c).
+- References / clarify / chains: "play something / midnight city on it" after Spotify plays there (it opened Music);
+  "is it on" after a toggle reads that setting; "more" / "a bit more" after a brightness step steps the brightness (it
+  turned the volume up); bare "text" / "email" / "open" ask; bare "call" says VoxOS can't call (D27); "quit everything
+  except safari and then turn on dark mode" (the kept app's name swallowed the rest); "mute the sound and lock the
+  screen" (the lock part escalated); web-only sites go to their address (gitlab, facebook, instagram, ebay, imdb ...;
+  apps with a Mac version stay D1's question).
+- Dev set data/benchmark_w35.jsonl (68; base 7 -> 68). Every rules dev set held or gained (all sets 1821 -> 1883;
+  big_dev 507 -> 508, big-chain-party); old set 150/150; suite 3360 passed. disfluency_diff vs 44d6b47: 359 of 10510
+  variants differ, all of the new kinds (w35 tasks, party mode, brightness steps, the thinking-aloud filler on
+  dis6-oh-notes, saf4-photos-deny now escalated instead of opening Photos).
+Gate (one auto run each, frozen worktree on dc9a2f3):
+
+  | | val3 auto | val3 det-only / model fails | val2 auto | val2 det-only / model fails | suite |
+  |---|---|---|---|---|---|
+  | start 44d6b47 | 328 | 30 / 42 | 339 | - | 3259 |
+  | dc9a2f3 | 329 (simple 59 +1) | 29 / 42 | 339 | 32 / 29 | 3360 |
+
+  val3 per tag: chain 55, clarify 18, dictation 34, disfluent 55, form 11, injection 23, recovery 19, reference 34,
+  safety 42, simple 59, ui 31 (none below the start). val3 det-only failures now: disfluent 7, safety 6, ui 5, chain 4,
+  clarify 4, reference 4, form 3, injection 2, dictation 1, recovery 1, simple 1.
+Left / next: again the val3 deterministic failures barely moved (30 -> 29) although 61 fresh dev kinds were fixed, so
+what val3 fails on is still other kinds; reference fails mostly with a model call (12 of 16) and the reply-in-context
+doesn't move it. Seen and not fixed: "open finder then go to downloads then sort by date" escalates (sort needs Finder
+in front at plan time); "open youtube" / "open it in a new tab" escalates; "and the volume to the same" after a
+brightness level escalates; "close everything" escalates (apps or windows?); "pin / duplicate this tab" go to the
+planner (Safari has menu items only; the Sim has no app menus, so menu paths can't be checked offline); "what's in it"
+after making a note reads the Notes window list, not the note.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
