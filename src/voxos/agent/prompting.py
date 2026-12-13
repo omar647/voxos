@@ -351,6 +351,25 @@ _TO_LEVEL = re.compile(r"\b(?:to|at)\s+(?:\d+|zero|ten|twenty|thirty|forty|fifty
 _BY_DELTA = re.compile(r"\b(?:up|down|louder|quieter|softer|lower|raise|increase|decrease|reduce|bump|boost|by)\b", re.I)
 
 
+def reload_said(utterance: str, actions: list[Action]) -> list[Action]:
+    """'switch to the second tab and reload it' planned as switch_tab twice (the 7B has no reload tool in mind): the
+    step after a switch_tab that switches to the same tab again, or to a tab called "reload", is the reload said."""
+    if not re.search(r"\b(?:reload|refresh|re-?load)\b", utterance or "", re.I) or \
+            any(a.tool == "browser_nav" and str((a.args or {}).get("action")) == "reload" for a in actions):
+        return actions
+    out = list(actions)
+    for i, a in enumerate(out):
+        if a.tool != "switch_tab":
+            continue
+        q = str((a.args or {}).get("query") or "").strip().lower()
+        prev = out[i - 1] if i else None
+        if re.fullmatch(r"(?:reload|refresh|it|this|this\s+tab|current|the\s+current\s+tab)", q) or (
+                prev is not None and prev.tool == "switch_tab" and str((prev.args or {}).get("query") or "").strip().lower() == q):
+            out[i] = Action("browser_nav", {"action": "reload"}, why=a.why, id=a.id)
+            break
+    return out
+
+
 def one_volume(utterance: str, actions: list[Action]) -> list[Action]:
     """set_volume with both a level and a delta fails ("give exactly one") and cost a model call to put right. Keep
     the one the words say: a delta of 0 is nothing; "to 30" / "30 percent" is the level; "up" / "down" / "by" the

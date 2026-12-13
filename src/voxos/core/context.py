@@ -140,6 +140,7 @@ class Context:
         self.emails_at: int | None = None      # len(history) when they were listed
         self.on_tabs = False                   # the latest step was on the browser's tabs (close / switch / back)
         self.last_closed: str | None = None    # the address of the tab closed last ("which one did you close")
+        self.made_dir: str | None = None       # the folder VoxOS made last ("move them into it" right after)
 
     @property
     def last_actions(self) -> list[Action]:
@@ -245,6 +246,10 @@ class Context:
         elif t == "run_shell":
             if a.get("cwd"):
                 self.push("folder", a.get("cwd"))
+            mk = re.match(r"\s*mkdir\s+(?:-p\s+)?(?P<p>'[^']+'|/\S+)\s*(?:&&|$)", str(a.get("command") or ""))
+            if mk and ok and not (isinstance(output, dict) and output.get("exit_code")):
+                self.made_dir = mk.group("p").strip("'")
+                self.push("folder", self.made_dir)      # "make a folder called receipts ... move them into it"
             made = re.fullmatch(r"(?:touch|mv|cp)\s+(?:'[^']+'|\S+\s+)*?(?P<p>'[^']+'|/\S+)", str(a.get("command") or "").strip())
             if made:
                 self.push("file", made.group("p").strip("'"))   # "make a.txt in downloads" / "rename it to b.txt"

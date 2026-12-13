@@ -59,6 +59,40 @@ def plain_list(names: list[str]) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
+# "close everything": every app quit, or every window closed? Asked once, naming the apps (D39)
+_CLOSE_EVERYTHING = re.compile(_P + r"close\s+(?:out\s+)?(?:everything|it\s+all|all\s+of\s+it|all\s+the\s+things|all\s+this(?:\s+stuff)?)"
+                               r"(?:\s+(?:that'?s\s+|i\s+have\s+)?(?:open|running|up|down))?" + _E, re.I)
+
+
+def close_everything_said(text: str) -> bool:
+    return bool(_CLOSE_EVERYTHING.match((text or "").strip()))
+
+
+def close_everything_answer(answer: str) -> str | None:
+    """The answer to "quit them or close their windows?": "quit", "windows", or None (no answer / no / unclear)."""
+    a = (answer or "").strip().lower()
+    win = re.search(r"\bwindows?\b|\bjust\s+(?:the\s+)?close\b|\bclose\s+(?:the\s+|their\s+)?windows?\b", a)
+    quit_ = re.search(r"\b(?:quit|apps?|applications?|programs?|all\s+of\s+them|everything|both)\b", a)
+    if win and not re.search(r"\bquit\b", a):
+        return "windows"
+    if quit_ and not re.search(r"\b(?:no|nope|don'?t|nothing|neither|never\s*mind|cancel)\b", a):
+        return "quit"
+    return None
+
+
+def close_windows_steps(apps: list[str], why: str) -> tuple[list[Action], list[str]]:
+    """Every window of each app closed with its Close All keys (the apps keep running); apps with no Close All."""
+    steps: list[Action] = []
+    left: list[str] = []
+    for app in apps:
+        if app in _NO_CLOSE_ALL:
+            left.append(app)
+            continue
+        steps += [Action("focus_app", {"name": app}, why=why), Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                  Action("press_keys", {"keys": _CLOSE_ALL_KEYS.get(app, "option+cmd+w")}, why=why)]
+    return steps, left
+
+
 # -- every window of one app ------------------------------------------------------------------------------------------
 _CLOSE_ALL_WIN = re.compile(_P + r"close\s+(?:all|every|each)\s+(?:of\s+)?(?:the\s+|my\s+)?(?:(?P<app>[\w.]+(?:\s+[\w.]+)?)\s+)?"
                             r"windows?(?:\s+(?:in|of|from|for)\s+(?:the\s+)?(?P<app2>[\w.]+(?:\s+[\w.]+)??)(?:\s+app)?)?" + _E, re.I)

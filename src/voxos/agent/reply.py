@@ -205,6 +205,15 @@ def _merge_fields(parts: list[str]) -> list[str]:
             out.append("filled in " + (names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]))
             run = []
         if p:
+            m = re.match(r"^started Claude( in .+)?$", p)
+            k = next((j for j in range(len(out) - 1, -1, -1) if re.fullmatch(
+                r"started (?:Claude|(?P<n>\d+) Claude sessions)" + re.escape(m.group(1) or ""), out[j])), None) \
+                if m else None
+            if k is not None and k == len(out) - 1:
+                # "open two claude sessions": "started 2 Claude sessions", not "started Claude and started Claude"
+                n = re.match(r"started (\d+)", out[k])
+                out[k] = f"started {int(n.group(1)) + 1 if n else 2} Claude sessions{m.group(1) or ''}"
+                continue
             out.append(p)
     return out
 
@@ -243,6 +252,10 @@ def _file_command_said(command: str) -> str | None:
                 f"{'to' if argv[0] == 'mv' else 'as'} {name(dst)}"
         into = name(os.path.dirname(dst.rstrip("/"))) if not dst.endswith("/") and "." in name(dst) else name(dst)
         return f"{'moved' if argv[0] == 'mv' else 'copied'} {name(src)} to {into}"
+    if argv[0] in ("mv", "cp") and 3 <= len(args) <= 6 and args[-1].endswith("/") and "Trash" not in args[-1]:
+        # "move them into it": several files into one folder
+        srcs = [name(a) for a in args[:-1]]
+        return f"{'moved' if argv[0] == 'mv' else 'copied'} {', '.join(srcs[:-1])} and {srcs[-1]} to {name(args[-1])}"
     return None
 
 
@@ -539,10 +552,11 @@ def _chat_shown(s: StepResult, steps: list[StepResult]) -> str | None:
     """'did mom text me': the conversation picked in Messages, its last few lines ('Mom said: Call me when you
     can.'). Lines that are instructions to me are left out (and said to be)."""
     from voxos.executors.safety import detect_injection
-    if str((s.action.args or {}).get("app")) != "Messages" or not isinstance(s.output, str):
+    app = str((s.action.args or {}).get("app"))
+    if app not in ("Messages", "Slack") or not isinstance(s.output, str):
         return None
     pick = next((x for x in reversed(steps) if x.ok and x.action.tool == "click" and
-                 (x.action.args or {}).get("app") == "Messages"), None)
+                 (x.action.args or {}).get("app") == app), None)
     if pick is None:
         return None
     who = str((pick.action.args or {}).get("path") or "")
@@ -551,6 +565,11 @@ def _chat_shown(s: StepResult, steps: list[StepResult]) -> str | None:
         return None
     clean = [x for x in lines if not detect_injection(x)]
     warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(lines) else ""
+    if app == "Slack":
+        # "what are people saying in random": the channel's last few posts, by who wrote them
+        posts = [f"{x.split(':', 1)[0].strip()}: {x.split(':', 1)[1].strip().rstrip(' .')}" for x in clean[-3:]]
+        said = "; ".join(posts)
+        return (f"In {who}, {said}" + ("" if said.endswith(("?", "!")) else ".") if posts else f"Nothing in {who}.") + warn
     theirs = [x.split(":", 1)[1].strip() for x in clean if x.split(":", 1)[0].strip().lower() != "me"]
     if not theirs:
         mine = [x.split(":", 1)[1].strip() for x in clean]

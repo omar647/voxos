@@ -46,7 +46,7 @@ def test_real_words_are_left_alone():
 
 # -- a volume step nothing asked for -----------------------------------------------------------------------------
 def test_volume_step_with_no_sound_word_is_left_out():
-    res, snap, llm = run(["make a note called groceries saying eggs", "email it to nina"],
+    res, snap, llm = run(["make a note called groceries saying eggs", "share it with nina"],
                          plans=[[A("send_message", to="nina", text="eggs"), A("set_volume", delta=10)]],
                          setup={"contacts": CONTACTS})
     assert [p.source for p in res[-1].plans] == ["ollama"]

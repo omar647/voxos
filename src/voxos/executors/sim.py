@@ -1099,6 +1099,9 @@ class SimBackend:
     def conversation_names(self) -> list[str]:
         return [c["name"] for c in self.conversations]
 
+    def slack_channels(self) -> list[str]:
+        return [f"#{c}" for c in self.slack]
+
     def mail_messages(self, limit: int = 50) -> list[dict]:
         """The inbox, newest first as Mail lists it: {id, from, subject}."""
         return [{"id": str(i), "from": m.get("from", ""), "subject": m.get("subject", "")}

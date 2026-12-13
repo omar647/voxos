@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from voxos.agent.prompting import (SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
+from voxos.agent.prompting import (reload_said, SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
                                    _uncovered, mismatched_steps, one_volume, repair_mismatched, repairable, router_hint,
                                    tool_schemas, uncovered_clauses, validate_action)
 from voxos.core.tools import TOOLS
@@ -64,7 +64,7 @@ Notes:
 
 
 def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int = 15,
-                why_required: bool = False) -> dict | str:
+                why_required: bool = False, no_why: bool = False) -> dict | str:
     """The JSON schema the answer is decoded under (Ollama's structured outputs: the grammar only lets the model
     write what parses). "tool" is one of the tools listed, so a made-up tool, a garbled tail or an answer cut off
     mid-object can't be written at all. mode "schema": args a free object (checked by validate_action as before);
@@ -89,17 +89,23 @@ def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int
                  "properties": {"tool": {"type": "string", "enum": names}, "args": {"type": "object"},
                                 "why": {"type": "string"}},
                  "required": need}     # "why" as before: written when the model wants to
+        if no_why:
+            del items["properties"]["why"]      # "schema-why": no reason written per step (fewer output tokens)
     return {"type": "object",
             "properties": {"actions": {"type": "array", "items": items, "maxItems": max_actions},
                            "done": {"type": "boolean"}},
             "required": ["actions", "done"]}
 
 
-def system_prompt(tools: list[dict] | None) -> str:
+def system_prompt(tools: list[dict] | None, no_why: bool = False) -> str:
+    fmt, ex = OUTPUT_FORMAT, EXAMPLE
+    if no_why:
+        fmt = fmt.replace(', "why": "<short reason>"', "")
+        ex = re.sub(r', "why": "[^"]*"', "", ex)
     return (
         "You are VoxOS, a voice assistant that operates a Mac by calling tools. The user spoke a request; "
         "speech-to-text may have mangled words, so interpret generously (\"saffari\" is Safari).\n\n"
-        f"Tools:\n{describe_tools(tools)}\n\n{SAFETY_RULES}\n\n{WORKING_RULES}\n\n{OUTPUT_FORMAT}\n\n{EXAMPLE}"
+        f"Tools:\n{describe_tools(tools)}\n\n{SAFETY_RULES}\n\n{WORKING_RULES}\n\n{fmt}\n\n{ex}"
     )
 
 
@@ -508,8 +514,9 @@ class OllamaPlanner:
     def _chat(self, messages: list[dict]) -> str:
         self._ensure_loaded()
         body = {"model": self.model, "messages": messages, "stream": False,
-                "format": plan_schema(self._tools, self.output_format.removesuffix("+why"), self.max_actions,
-                                      why_required=self.output_format.endswith("+why")),
+                "format": plan_schema(self._tools, self.output_format.removesuffix("+why").removesuffix("-why"),
+                                      self.max_actions, why_required=self.output_format.endswith("+why"),
+                                      no_why=self.output_format.endswith("-why")),
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "seed": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
             body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
@@ -560,7 +567,8 @@ class OllamaPlanner:
 
     def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
              history: list[StepResult] | None = None) -> Plan:
-        messages = [{"role": "system", "content": system_prompt(tools)}, {"role": "user", "content": user}]
+        messages = [{"role": "system", "content": system_prompt(tools, self.output_format.endswith("-why"))},
+                    {"role": "user", "content": user}]
         self._tools = tools
         self._why = "replan" if history else "plan"
         content = self._chat(messages)
@@ -591,7 +599,7 @@ class OllamaPlanner:
             except PlannerError:
                 if not parsed:
                     raise
-        actions = one_volume(utterance, fixup(actions))
+        actions = reload_said(utterance, one_volume(utterance, fixup(actions)))
         uncovered = self._missing(router, actions, history)
         missing = [m for m in uncovered if m not in self._asked_missing]
         if missing:

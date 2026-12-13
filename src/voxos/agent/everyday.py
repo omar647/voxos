@@ -131,8 +131,11 @@ def is_now_playing_question(text: str) -> bool:
 # -- messages from someone ----------------------------------------------------------------------------------------------
 def _who(k: int) -> str:
     return rf"(?P<who{k}>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
+# "open messages and read me alex's last message": the app opened first is the one read
+_OPEN_MSGS = r"(?:(?:open|launch|go\s+to|pull\s+up|check)\s+(?:up\s+)?(?:the\s+)?(?:messages|imessages?)(?:\s+app)?\s*,?\s*" \
+             r"(?:and\s+)?(?:then\s+)?)?"
 _MSG_FROM = re.compile(
-    _LEAD + r"(?:"
+    _LEAD + _OPEN_MSGS + r"(?:(?:can|could)\s+you\s+)?(?:"
     r"(?:did|has|have)\s+" + _who(1) + r"\s+(?:text(?:ed)?|messaged?|written|wr[io]te|replied|responded|answered|"
     r"gotten\s+back|got\s+back|sent|send)(?:\s+(?:to\s+)?me)?(?:\s+(?:back|anything|something|yet|today|again))*|"
     r"(?:any|are\s+there\s+any|do\s+i\s+have\s+any|did\s+i\s+get\s+any|have\s+i\s+got\s+any)\s+(?:new\s+)?"
@@ -140,8 +143,11 @@ _MSG_FROM = re.compile(
     r"what\s+did\s+" + _who(3) + r"\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?|message(?:\s+me)?|reply)|"
     r"what(?:'s|\s+is|s)\s+(?:the\s+)?(?:last|latest|newest)\s+(?:text|message)\s+from\s+" + _who(4) + r"|"
     r"(?:read|show)(?:\s+me)?\s+(?:my\s+|the\s+)?(?:latest\s+|last\s+|new\s+)?(?:texts?|messages?)\s+from\s+" + _who(5) + r"|"
-    r"(?:read|show)(?:\s+me)?\s+" + _who(6) + r"'s\s+(?:latest\s+|last\s+)?(?:texts?|messages?)"
-    r")\s*[?.!]*$", re.I)
+    r"(?:read|show|tell)(?:\s+me)?\s+" + _who(6) + r"'s\s+(?:latest\s+|last\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
+    r"what(?:'s|\s+is|s|\s+was)\s+" + _who(7) + r"'s\s+(?:latest\s+|last\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
+    r"what\s+was\s+the\s+last\s+thing\s+" + _who(8) + r"\s+(?:said|sent(?:\s+me)?|texted(?:\s+me)?|wrote)|"
+    r"what\s+did\s+" + _who(9) + r"\s+last\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?)"
+    r")(?:\s+(?:in\s+)?(?:on\s+)?(?:messages|imessages?))?\s*[?.!]*$", re.I)
 _NOT_PEOPLE = {"you", "i", "it", "that", "this", "anyone", "anybody", "someone", "somebody", "they", "he", "she",
                "we", "the", "my"}
 
@@ -174,6 +180,51 @@ def messages_from_steps(text: str, conversations, person: str | None = None) -> 
     return [Action("open_app", {"name": "Messages"}, why=why),
             Action("click", {"app": "Messages", "path": hits[0]}, why=why),
             Action("read_ui", {"app": "Messages"}, why=why)]
+
+
+# -- a slack channel read ------------------------------------------------------------------------------------------------
+_CHAN = r"(?:the\s+)?#?(?P<ch{k}>[a-z0-9][\w-]*)(?P<word{k}>\s+channel)?"
+_OPEN_SLACK = r"(?:(?:open|launch|go\s+to|pull\s+up|check)\s+(?:up\s+)?slack(?:\s+app)?\s*,?\s*(?:and\s+)?(?:then\s+)?)?"
+_IN_SLACK = r"(?P<slack>\s+(?:on|in)\s+slack)?"
+_SLACK_READ = re.compile(
+    _LEAD + _OPEN_SLACK + r"(?:(?:can|could)\s+you\s+)?(?:"
+    r"(?:tell\s+me\s+)?what(?:'s|\s+is|s|\s+are)?\s+(?:people|everyone|everybody|folks|they|the\s+team)\s+"
+    r"(?:are\s+|is\s+)?(?:saying|talking\s+about|posting|chatting\s+about)\s+(?:in|on)\s+" + _CHAN.format(k=1) + "|"
+    r"what(?:'s|\s+is|s)\s+(?:going\s+on|happening|new|up)\s+(?:in|on)\s+" + _CHAN.format(k=2) + "|"
+    r"(?:read|show|tell)(?:\s+me)?\s+(?:what(?:'s|\s+is)\s+(?:new\s+)?in\s+|(?:the\s+)?(?:latest|last|new|recent)\s+"
+    r"(?:messages?\s+|posts?\s+)?(?:in|from|on)\s+|(?:the\s+)?(?:messages?|posts?)\s+(?:in|from|on)\s+)?" + _CHAN.format(k=3) + "|"
+    r"(?:check|catch\s+me\s+up\s+on)\s+" + _CHAN.format(k=4) + "|"
+    r"what\s+did\s+(?:people|everyone|they)\s+(?:say|post)\s+(?:in|on)\s+" + _CHAN.format(k=5) +
+    r")" + _IN_SLACK + r"\s*[?.!]*$", re.I)
+_NOT_CHANNELS = {"it", "that", "this", "there", "here", "me", "my", "messages", "message", "slack", "the", "mail",
+                 "email", "texts", "text", "news", "page", "file", "screen", "chat"}
+
+
+def slack_channel_steps(text: str, channels) -> list[Action] | None:
+    """'open slack and tell me what people are saying in random', 'what's going on in #engineering', 'read the general
+    channel in slack': that channel picked in Slack and read. Slack must be said, or the word channel / a '#'
+    with a channel Slack has."""
+    t = (text or "").strip()
+    m = _SLACK_READ.match(t)
+    if not m:
+        return None
+    g = m.groupdict()
+    ch = next((v for k, v in g.items() if k.startswith("ch") and v), "").lower()
+    word = any(v for k, v in g.items() if k.startswith("word") and v)
+    if not ch or ch in _NOT_CHANNELS:
+        return None
+    if not (re.search(r"\bslack\b", t, re.I) or word or "#" in t):
+        return None
+    if callable(channels):
+        try:
+            channels = channels()
+        except Exception:
+            channels = None
+    known = [str(c).lstrip("#") for c in (channels or [])]
+    if known and ch not in [k.lower() for k in known]:
+        return None
+    return [Action("open_app", {"name": "Slack"}, why=t), Action("click", {"app": "Slack", "path": f"#{ch}"}, why=t),
+            Action("read_ui", {"app": "Slack"}, why=t)]
 
 
 # -- lock the screen ----------------------------------------------------------------------------------------------------

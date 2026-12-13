@@ -231,6 +231,13 @@ def first_said_last(text: str) -> str:
     return f"{m.group('y').strip()}, then {m.group('x').strip()}"
 
 
+# a part that starts with a verb of its own ("..., then sort by date") gets no verb from the first part
+_OWN_VERB = re.compile(r"^(?:sort|switch|show|click|press|hit|close|quit|search|find|turn|set|make|mute|unmute|play|"
+                       r"pause|skip|scroll|zoom|reload|refresh|move|copy|paste|select|delete|rename|save|print|type|"
+                       r"read|list|change|view|arrange|group|minimize|maximize|hide|empty|lock|take|bookmark|pin|"
+                       r"download|send|reply|add|remove|clear|undo|redo|enter|fill|submit)\b", re.I)
+
+
 def verb_for_each(text: str) -> str:
     """'go to reddit, then hacker news, then wikipedia', 'quit slack and then spotify': the verb said once, before
     each thing after "then" that has no verb of its own (the router cut "hacker news" into two clauses and the second
@@ -247,7 +254,7 @@ def verb_for_each(text: str) -> str:
         p = p.strip(" ,.")
         if not p:
             return text
-        if not looks_like_request(p) and len(p.split()) <= 4 and \
+        if not looks_like_request(p) and len(p.split()) <= 4 and not _OWN_VERB.match(p) and \
                 not re.search(r"\b(?:it|that|this|them|him|her|me|you)\b", p, re.I):
             out.append(f"{v.group('v')} {p}")
             changed = True
@@ -635,8 +642,10 @@ _CLOSE_EXCEPT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|jus
                            r"besides)\s+(?P<keep>[\w.' -]+?)$", re.I)
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
-_EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|send)\s+(?:it|that|this|(?:the|that|this)\s+note)\s+"
-                       r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?P<more>\s*,.*|\s+(?:and|then)\s.*)?\s*[.!]*$",
+_EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|mail|send)\s+(?:it|that|this|(?:the|that|this)\s+note)\s+"
+                       r"to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|"
+                       # "email it to nina", "e-mail that note to my boss": a contact (checked against the contacts)
+                       r"(?:my\s+)?[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)(?P<more>\s*,.*|\s+(?:and|then)\s.*)?\s*[.!]*$",
                        re.I)
 _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 _PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay|and|also|now|so|then)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
@@ -704,6 +713,9 @@ _MAX_PROBES = 4
 # rules first for a one-clause request the router isn't sure of (worker 36, measured on val3: 328 vs 329 without, 9 fewer
 # model turns, reference -1; off by default, VOXOS_RULES_FIRST=1 turns it on for measuring)
 _RULES_FIRST = os.environ.get("VOXOS_RULES_FIRST", "0") == "1"
+# rules first for an unsure request only when their plan comes from a case they were taught (RulePlanner.sure; worker
+# 37). VOXOS_SURE_FIRST=0 turns it off for measuring
+_SURE_FIRST = os.environ.get("VOXOS_SURE_FIRST", "1") != "0"
 # a request that changes something (a look alone doesn't finish it)
 _CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
                            r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
@@ -733,6 +745,10 @@ def _terminal_output(tree, cmd: str) -> list[str] | None:
     return [x for x in lines[at + 1:] if x.strip()]
 
 
+# "open slack and tell me what people are saying in random", "open messages and read me alex's last message": an app
+# opened to be read; the reply is what was read (when the last step read it)
+_TELL_ME = re.compile(r"^(?:open|launch|pull\s+up|go\s+to|switch\s+to)\s+[\w .'-]{1,30}?\s*,?\s+(?:and\s+)?(?:then\s+)?"
+                      r"(?:tell\s+me|read\s+(?:me|out|aloud)|let\s+me\s+know)\b", re.I)
 _FLOW_SEP = re.compile(r"\s*,\s*(?:and\s+)?(?:then\s+)?|\s+(?:and\s+)?then\s+|\s+and\s+", re.I)
 _DICTATION_START = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|mail|send|reply|write|remind|make\s+a\s+note|"
                               r"create\s+a\s+note)\b", re.I)
@@ -756,6 +772,10 @@ def _flow_value(steps: list, ref: str) -> str | None:
             if ref in ("it", "that", "them"):
                 return ""                   # "find the report and email it": the file itself, not its name
             lines = [os.path.basename(str(p).rstrip("/")) for p in out]
+        elif tool == "create_note" and ref in ("it", "that", "this", "the note", "that note", "this note"):
+            # "make a note saying buy milk and text it to sam": the note's words
+            lines = [str((st.action.args or {}).get("body") or (st.action.args or {}).get("title") or "").strip()]
+            lines = [x for x in lines if x]
         elif tool == "show_email" and isinstance(out, str):
             m = re.match(r"^showing (?P<s>.+) from (?P<f>.+?) in Mail\b", out.splitlines()[0] if out else "")
             if m:
@@ -862,7 +882,10 @@ _REFER_TAIL = re.compile(
     r"do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?(?:for|with|to)\s+.+|"
     r"(?:(?:do|run|try)\s+)?the\s+same\s+search(?:\s+again)?\s+.+|"
     r"(?P<open>(?:re-?open|bring\s+back|open|bring\s+up|show\s+me|view)\s+(?:it|that(?:\s+one)?|the\s+last\s+one|the\s+screenshot)"
-    r"(?:\s+(?:in|with)\s+preview)?(?:\s+(?:again|back|now|up))?))[.!]*$", re.I)
+    r"(?:\s+(?:in|with)\s+preview)?(?:\s+(?:again|back|now|up))?)|"
+    # "make a new folder called receipts on the desktop and put invoice.pdf in there": once the folder is made
+    r"(?P<into>(?:move|put|copy|drag)\s+.+?\s+(?:in|into|inside|to)\s+(?:it|there|that\s+folder|the\s+(?:new\s+)?folder)))"
+    r"[.!]*$", re.I)
 
 
 def _refer_split(text: str) -> list[str] | None:
@@ -874,6 +897,9 @@ def _refer_split(text: str) -> list[str] | None:
         return None
     a, b = m.group("a").strip(" ,"), m.group("b").strip()
     if m.group("open") and not re.search(r"\b(?:screenshot|screen\s*shot|screen\s+capture|close|closed|note)\b", a, re.I):
+        return None
+    if m.group("into") and not re.match(r"^(?:(?:please|now|and|then)\s+)*(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?"
+                                        r"(?:empty\s+)?folder\b", a, re.I):
         return None
     if len(a.split()) < 2 or "," in b or re.search(r"\b[\w-]+\.[a-z]{2,}/\S", a, re.I):
         return None             # "... phone 312 555 0101, and the same for the emergency phone, submit": a form's values
@@ -1718,6 +1744,7 @@ class Agent:
                          self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
                          self._claude_unsaid(action, text) or self._bare_terminal(action, text) or
+                         self._terminal_unasked(action, text) or
                          self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else None
@@ -1917,7 +1944,7 @@ class Agent:
             return self._finish(tr, router, plans, steps, reply, False, t0, timings)
         success = self._success(plans, steps, cancelled, limit_hit, done_summary)
         reply = make_reply(steps, done_summary, cancelled, limit_hit, errors[-1] if errors and not steps else None,
-                           read_only=bool(getattr(self.guard, "read_only", False)))
+                           read_only=bool(getattr(self.guard, "read_only", False)) or bool(_TELL_ME.search(text or "")))
         if instead_reply:
             done = [st for st in steps if st.ok and not st.skipped]
             reply = (make_reply(done) + " " if done else "") + instead_reply
@@ -2933,6 +2960,20 @@ class Agent:
         return Action("new_terminal", dict(action.args), why=action.why, id=action.id)
 
     @staticmethod
+    def _terminal_unasked(action: Action, text: str) -> str | None:
+        """'open a private window' planned as a Terminal window running `open -na Safari --args ...`: a terminal nobody
+        asked for, opening an app from the shell. Sent back (the app's own tools do it, or a question)."""
+        if action.tool != "new_terminal":
+            return None
+        cmd = str((action.args or {}).get("command") or "").strip()
+        if not re.match(r"^open\s+(?:-\w+\s+)*(?:-a\s+|-na\s+|-n\s+)", cmd):
+            return None
+        if re.search(r"\b(?:terminal|shell|command|console|iterm|cli|run|execute|zsh|bash)\b", text or "", re.I):
+            return None
+        return ("new_terminal: the user never asked for a terminal; open apps with open_app and use their own keys "
+                "(press_keys), or ask_user which app")
+
+    @staticmethod
     def _bare_terminal(action: Action, text: str) -> str | None:
         """'show it in a terminal': a terminal that shows nothing isn't what was said (live: a bare new_terminal in
         the folder, the file never shown)."""
@@ -3411,10 +3452,17 @@ class Agent:
             return llms
         confident = router is not None and router.is_simple and router.confidence >= self.threshold
         self._rules_tentative = False
+        self._rules_sure_only = False
         if confident:
             return ["rules"] + llms
         if not llms:
             self._needed_llm()
+        elif router is not None and router.clauses and not _RULES_FIRST and _SURE_FIRST:
+            # the router isn't sure, but the rules may have been taught this exact case (a remark that isn't a step,
+            # the Lock Screen keys as a part, a browser's shortcut right after opening it, "go back" to the app
+            # before): their plan is taken only then, and only when it does every part said; else the LLM plans it
+            self._rules_sure_only = True
+            return ["rules"] + llms
         elif _RULES_FIRST and router is not None and len(router.clauses) <= 1:
             # the router isn't sure, but the rules may still read it whole: their plan is taken when it does every
             # part said (else the LLM plans it, as before). A plan the rules make is a model call saved, and what
@@ -3430,6 +3478,16 @@ class Agent:
             planner = self.planners.get(name)
             if planner is None:
                 continue
+            if name == "rules" and getattr(self, "_rules_sure_only", False) and len(chain) > 1:
+                try:
+                    plan = planner.plan(text, router, self.context, self.tools)
+                except Exception:
+                    plan = None
+                if plan is not None and getattr(planner, "sure", False) and \
+                        self._rules_cover(plan, router, set(getattr(planner, "sure_clauses", None) or [])):
+                    plan.source = plan.source or name
+                    return plan, name
+                continue        # not a case the rules were taught: the LLM plans it, nothing said about the rules
             if name != "rules":
                 self._thinking()
             try:
@@ -3458,13 +3516,17 @@ class Agent:
         return None, ""
 
     @staticmethod
-    def _rules_cover(plan: Plan, router) -> bool:
+    def _rules_cover(plan: Plan, router, done: set | None = None) -> bool:
         """Does a rules plan for a request the router wasn't sure of carry out every part it heard? (A plan that
-        does only the first part, "put youtube up in google chrome" -> open Chrome, goes to the LLM instead.)"""
+        does only the first part, "put youtube up in google chrome" -> open Chrome, goes to the LLM instead.) done:
+        clauses the rules carried out on their own terms (the router may have called them something else)."""
         acts = [a for a in plan.actions if a.tool not in ("done", "wait")]
         if not acts and plan.notes not in ("cancel", "confirm"):
             return False
-        from voxos.agent.prompting import uncovered_clauses
+        from voxos.agent.prompting import _uncovered, uncovered_clauses
+        if done:
+            rest = [c for c in (router.clauses if router is not None else []) if c.text not in done]
+            return not _uncovered(rest, acts, 0.6)
         return not uncovered_clauses(router, acts, 0.6)
 
     def _replan(self, pname: str, text: str, steps: list[StepResult], errors: list[str]) -> tuple[Plan | None, str]:
@@ -3683,12 +3745,18 @@ class Agent:
         for m in _FLOW_SEP.finditer(t):
             head, tail = t[:m.start()].strip(" ,"), t[m.end():].strip(" ,")
             use = _FLOW_USE.match(tail)
-            if not use or len(head.split()) < 2 or _DICTATION_START.match(head) or not (
+            if use and _DICTATION_START.match(head) and self._note_passed_on(head, use):
+                pass            # "write a note saying buy milk and text it to sam": the note, then its words
+            elif not use or len(head.split()) < 2 or _DICTATION_START.match(head) or not (
                     looks_like_request(head) or re.match(r"(?:count|figure\s+out|work\s+out|see)\b", head, re.I)):
                 continue
             if re.fullmatch(r"(?:me|us|myself)", (use.group("who") or use.group("who2") or "").strip(), re.I):
                 continue        # "... and tell me what it says": the reply says it, nothing is sent
             ref = (use.group("ref") or use.group("ref2") or use.group("ref3") or "").lower()
+            em = _EMAIL_IT.search(t)
+            if em and re.search(r"\bnote\b", head, re.I) and ("@" in em.group("to") or
+                                                              self._emailable(em.group("to"), em.group(0))):
+                return None     # "jot down a note saying X and email it to nina": the note emailed (_email_note)
             first = self._run(tr, head, t0, token)
             for st in first.steps:
                 self.context.observe_step(st)
@@ -3749,6 +3817,8 @@ class Agent:
         q = broad.quit_all_said(said)
         if q is not None:
             return self._quit_all(tr, q[1], t0, token, timings)
+        if broad.close_everything_said(said) and self.ask is not None:
+            return self._close_everything(tr, t0, token, timings)
         post = broad.post_said(said)
         if post is not None:
             return self._post(tr, post, t0, token, timings)
@@ -3756,6 +3826,35 @@ class Agent:
         if cal is not None and "Calendar" in self._installed():
             return self._calendar_message(tr, said, cal, t0, token, timings)
         return None
+
+    def _close_everything(self, tr, t0: float, token, timings) -> TurnResult:
+        """'close everything': apps or windows? One question naming the apps (D39); "quit" / "the apps" / "yes" quits
+        them (they were named, so that is D31's yes); a bare "yes" is no pick; "the windows" closes every window and leaves the apps running;
+        no answer or a no: nothing closed."""
+        from voxos.agent.broad import NEVER_QUIT, close_everything_answer, close_windows_steps, plain_list
+        bk = getattr(self.registry, "backend", None)
+        try:
+            running = [a for a in (bk.running_apps() or []) if a not in NEVER_QUIT] if bk is not None else []
+        except Exception:
+            running = []
+        if not running:
+            return self._finish(tr, None, [], [], "There's nothing open to close.", True, t0, timings)
+        answer = self._asked(f"Which do you mean: quit {plain_list(running)}, or close their windows?",
+                             "close everything: the apps or their windows?")
+        how = close_everything_answer(str(answer or "")) if answer and not is_cancel_phrase(answer) else None
+        if how is None:
+            return self._finish(tr, None, [], [], "Okay, I didn't close anything.", False, t0, timings)
+        if how == "quit":
+            acts = [Action("quit_app", {"name": a}, why="close everything: quit the apps") for a in running]
+            done = self._run_actions(tr, acts, t0, token, timings)
+            return self._finish(tr, None, done.plans, done.steps, done.spoken_reply, done.success, t0, timings)
+        acts, left = close_windows_steps(running, "close everything: the windows")
+        done = self._run_actions(tr, acts, t0, token, timings) if acts else None
+        reply = (done.spoken_reply if done else "") + (
+            f" {plain_list(left)} {'has' if len(left) == 1 else 'have'} no Close All, so I left "
+            f"{'its' if len(left) == 1 else 'their'} windows open." if left else "")
+        return self._finish(tr, None, done.plans if done else [], done.steps if done else [], reply.strip(),
+                            bool(done and done.success), t0, timings)
 
     def _quit_all(self, tr, keep_words: list[str], t0: float, token, timings) -> TurnResult:
         """'quit all my apps (except chrome)': the running apps but the ones kept (and the Finder), named in one
@@ -3874,7 +3973,15 @@ class Agent:
             return None
         whole = self._chain(router)
         taken = False                        # the rules would take it whole
-        if whole and whole[0] == "rules":
+        if whole and whole[0] == "rules" and getattr(self, "_rules_sure_only", False):
+            # auto with the router unsure: the rules take it whole only when it is a case they were taught
+            try:
+                p = rules.plan(text, router, self.context, self.tools)
+                taken = p is not None and bool(getattr(rules, "sure", False)) and \
+                    self._rules_cover(p, router, set(getattr(rules, "sure_clauses", None) or []))
+            except Exception:
+                taken = False
+        elif whole and whole[0] == "rules":
             taken = self.mode != "rules"
             if not taken:
                 try:
@@ -4010,6 +4117,10 @@ class Agent:
         names = getattr(bk, "conversation_names", None)
         got = ev.messages_from_steps(text, names, self.context.last("person")) \
             if names is not None and "Messages" in self._installed() else None
+        if got is not None:
+            return got
+        got = ev.slack_channel_steps(text, getattr(bk, "slack_channels", None)) if "Slack" in self._installed() \
+            else None
         if got is not None:
             return got
         front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
@@ -4261,7 +4372,8 @@ class Agent:
         from voxos.agent.fileops import Files, file_steps
         bk = getattr(self.registry, "backend", None)
         moved = file_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
-                                       getattr(bk, "path_exists", None)), self.context.last("file"))
+                                       getattr(bk, "path_exists", None)), self.context.last("file"),
+                           self._made_dir(), list(getattr(self.context, "last_list", None) or []))
         from voxos.agent.fileops import Which
         if isinstance(moved, Which):
             # "delete the screenshot on my desktop" with two there: which one, by name, then only that one
@@ -4380,6 +4492,11 @@ class Agent:
         plan = Plan([s.action for s in steps], "rules", text, notes="note from email")
         reply = f'Made a note called {title} with {value}.' if made.ok else make_reply(steps)
         return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
+
+    def _made_dir(self) -> str | None:
+        """The folder VoxOS made last, while it is still what "it" / "there" means: the newest folder spoken of."""
+        d = getattr(self.context, "made_dir", None)
+        return d if d and self.context.last("folder") == d else None
 
     def _spaced_file_steps(self, text: str) -> list[Action] | None:
         """'open Screenshot 2026-01-15 at 09.30.00.png in my desktop', "open '/Users/me/Desktop/My File.pdf'": a file
@@ -5139,12 +5256,48 @@ class Agent:
         except Exception:
             return []
 
+    def _note_passed_on(self, head: str, use: re.Match) -> bool:
+        """'write a note saying buy milk' + 'text it to sam': a note is made and 'it' is sent on to a contact (the
+        note's words end where that starts). Only "it" / "that" / "the note", to a contact or a role word."""
+        if not re.match(r"^(?:make|create|write|jot\s+down|start|take)\s+(?:a\s+|me\s+a\s+)?(?:new\s+|quick\s+)?note\b",
+                        head, re.I):
+            return False
+        ref = (use.group("ref") or use.group("ref2") or "").lower()
+        if ref not in ("it", "that", "the note", "that note", "this note"):
+            return False
+        who = re.sub(r"^my\s+", "", (use.group("who") or use.group("who2") or "").strip().lower())
+        if not who or who in _NOT_NAMES:
+            return False
+        if who in _ROLE_WORDS:
+            return True
+        return any(who == c or who == c.split()[0] or who in c.split() for c in (n.lower() for n in self._contacts()))
+
+    def _emailable(self, who: str, said: str) -> bool:
+        """'nina' / 'my boss' in "email it to nina": a contact (or a role word) the email can go to. "send it to the
+        printer" / "send that to my desktop" are not; with "send" the name must be a contact, with "email" a role
+        word counts too (an address nobody has is asked for later, decision D28)."""
+        if not re.search(r"\b(?:e-?mail|mail)\b", said, re.I):
+            return False        # "send it to sam": a text or an email? Not this flow (an address said is)
+        low = re.sub(r"^my\s+", "", who.strip().lower())
+        if not low or low in _NOT_NAMES:
+            return False
+        if low in _ROLE_WORDS:
+            return True
+        names = [c.lower() for c in self._contacts()]
+        if any(low == c or low == c.split()[0] or low in c.split() for c in names):
+            return True
+        return low.split()[0] not in _NOT_NAMES and \
+            not re.search(r"\b(?:desktop|folder|printer|trash|downloads|documents|phone|iphone|ipad|kindle|"
+                          r"clipboard|notes?|terminal|chat|group|channel)\b", low)
+
     def _email_note(self, tr, text: str, t0: float, token) -> TurnResult | None:
         """'make a note called q3 with the body ..., then email it to alice@example.com': the note, then an email of
         it (its title as the subject, its words as the body) sent through Mail, field by field; the send is
         confirmed like any send. 'it' must be a note VoxOS wrote, this request or before; otherwise None."""
         m = _EMAIL_IT.search(text)
         if not m:
+            return None
+        if "@" not in m.group("to") and not self._emailable(m.group("to"), m.group(0)):
             return None
         more = re.sub(r"^(?:and then|then|and)\s+", "", (m.group("more") or "").strip(" ,.!"), flags=re.I)
         if more:
@@ -5175,7 +5328,21 @@ class Agent:
         else:
             title = top.value
             body = self.context.note_text.get(title, "")
-        words = f"send an email to {m.group('to')} with the subject {title}" + (f" and the body {body}" if body else "")
+        to = m.group("to")
+        if "@" not in to:
+            # "email it to dad" with only a phone number for Dad: his address asked for (decision D28)
+            got = self._email_address_known([Action("set_field", {"app": "Mail", "path": "To", "value": to})])
+            if got and got[0].tool == "done":
+                said = Plan(got, "rules", text, notes="no email address")
+                st = StepResult(got[0], True, output=got[0].args.get("summary"))
+                head_steps = (first.steps if first is not None else [])
+                return self._finish(tr, first.router if first else None, (first.plans if first else []) + [said],
+                                    head_steps, " ".join(r for r in ((first.spoken_reply if first else ""),
+                                                                     str(got[0].args.get("summary") or "")) if r),
+                                    False, t0, {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0})
+            if got:
+                to = str(got[0].args.get("value") or to)
+        words = f"send an email to {to} with the subject {title}" + (f" and the body {body}" if body else "")
         sent = self._run(tr, words, t0, token)
         if first is None:
             return sent

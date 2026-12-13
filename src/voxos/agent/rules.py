@@ -396,6 +396,17 @@ _COLON_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|right|alright)[\s,]+)*(?
                          r"(?P<title>[^:,]{1,40}?)\s*)?(?::|\s-)\s*(?P<x>\S.*)$", re.I)
 
 
+# a remark after a request about the thing it acts on ("..., it's terrible", "..., this one is so bad", "..., i hate
+# this song"): no request words in it
+_REMARK_AFTER = re.compile(r"^\W*(?:(?:and|but|cause|because|since|cuz|ugh|man|oh|honestly|seriously)[\s,]+)*"
+                           r"(?:it'?s|its|it\s+is|that'?s|this\s+is|this\s+(?:one|song|track|thing|app|page)\s+(?:is|sucks)|"
+                           r"(?:that|this)\s+(?:one\s+)?sucks|i\s+(?:hate|can'?t\s+stand|don'?t\s+like)\s+(?:it|this|that)"
+                           r"(?:\s+(?:one|song|track))?|they'?re|so\s+(?:bad|boring|annoying))"
+                           r"(?:\s+(?:so|really|way|too|kinda|pretty|super|just|getting|a\s+bit|kind\s+of))*"
+                           r"(?:\s+(?:bad|terrible|awful|boring|annoying|loud|old|horrible|trash|garbage|lame|cringe|"
+                           r"repetitive|depressing|sad|slow|ugly|broken|stupid|the\s+worst|not\s+good|no\s+good))?"
+                           r"(?:\s+(?:anyway|honestly|lol))*\s*[.!]*$", re.I)
+
 _COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "a couple of": 2, "a couple": 2, "2": 2, "3": 3, "4": 4,
                 "5": 5}
 
@@ -526,6 +537,8 @@ class RulePlanner:
         self._folders: list[str] | None = None
         self.default_browser = default_browser
         self.volume_step = volume_step
+        self.sure = False
+        self.sure_clauses: list[str] = []
         self.installed = list(installed) if installed else None
 
     @property
@@ -551,6 +564,11 @@ class RulePlanner:
         actions: list[Action] = []
         notes = ""
         clauses = list(router.clauses)
+        # set when a part of the plan comes from what the rules were taught for that exact case (a remark that is not
+        # a step, the Lock Screen keys as a part, a shortcut in the browser just opened, "go back" to the app before):
+        # under auto such a plan is taken even when the router isn't sure (Agent._chain), a model call saved
+        self.sure = False
+        self.sure_clauses: list[str] = []      # the clauses those cases carried out (whatever the router called them)
         whole = _ADD_TO_NOTE.match(utterance.strip())
         if whole and len(clauses) > 1 and not re.search(r",|;|\bthen\b", whole.group("x")) and \
                 not any(looks_like_request(p) for p in re.split(r"\band\b", whole.group("x"))[1:]):
@@ -589,11 +607,19 @@ class RulePlanner:
             if len(clauses) > 1 and _SCOPE.match(clause.text.strip() + ":") and \
                     _SCOPE.match(clause.text.strip() + ":").end() >= len(clause.text.strip()):
                 continue        # "for the dotfiles project:" on its own: where the rest happens (_one_folder)
+            if len(clauses) > 1 and clause is not clauses[0] and _REMARK_AFTER.match(clause.text.strip()):
+                # "next song, this one is terrible", "skip this song, it's terrible": a remark about what was just
+                # asked for, not a step (it skipped twice, or opened an app called Terrible)
+                self.sure = True
+                self.sure_clauses.append(clause.text)
+                continue
             if len(clauses) > 1:
                 from voxos.agent.everyday import lock_steps
                 got = lock_steps(re.sub(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)+", "", clause.text.strip(), flags=re.I))
                 if got:
                     actions.extend(got)     # "mute the sound and lock the screen": the Lock Screen keys, as a part
+                    self.sure = True
+                    self.sure_clauses.append(clause.text)
                     continue
             opened = next((a.args.get("name") for a in reversed(actions) if a.tool in ("open_app", "focus_app")), None)
             if opened in BROWSERS:
@@ -606,11 +632,31 @@ class RulePlanner:
                     for a in [Action("wait", {"seconds": 1.0}, why="let it come forward"), got[-1]]:
                         actions.append(a)
                         ctx.observe(a)
+                    self.sure = True
+                    self.sure_clauses.append(clause.text)
+                    continue
+            in_finder = opened == "Finder" or (actions and actions[-1].tool == "open_file" and not re.search(
+                r"\.[A-Za-z0-9]{1,5}$", str(actions[-1].args.get("path") or "")) and
+                any(a.tool == "open_app" and a.args.get("name") == "Finder" for a in actions))
+            if in_finder:
+                # "open finder then go to downloads then sort by date": Finder's own keys, in the Finder just opened
+                from voxos.agent.windows import _finder_steps
+                got = _finder_steps(re.sub(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)+", "", clause.text.strip(),
+                                           flags=re.I).rstrip(" .!"), lambda: "Finder", clause.text)
+                if got:
+                    keys = [a for a in got if a.tool == "press_keys"]
+                    for a in [Action("wait", {"seconds": 0.5}, why="let it come forward")] + keys:
+                        actions.append(a)
+                        ctx.observe(a)
+                    self.sure = True
+                    self.sure_clauses.append(clause.text)
                     continue
             try:
                 acts = self.clause_actions(clause, ctx)
             except Remark:
                 if len(clauses) > 1:
+                    self.sure = True    # "skip this song, it's bad": the remark is not a step (never typed)
+                    self.sure_clauses.append(clause.text)
                     continue
                 raise Escalate("only a remark")
             except Escalate:
@@ -777,7 +823,13 @@ class RulePlanner:
                                                     for a in getattr(ctx, "last_actions", None) or [])):
             said = self._folder_said(cd.group("f") + " folder")
             path = said[0] if said else match_folder(cd.group("f"), self.folders)
+            home = {"desktop": "~/Desktop", "documents": "~/Documents", "docs": "~/Documents", "downloads": "~/Downloads",
+                    "pictures": "~/Pictures", "photos": "~/Pictures", "music": "~/Music", "movies": "~/Movies",
+                    "applications": "/Applications", "apps": "/Applications", "home": "~", "home folder": "~"}
+            path = path or home.get(re.sub(r"\s+(?:folder|directory)$", "", cd.group("f").lower().strip()))
             if path:
+                self.sure = True
+                self.sure_clauses.append(c.text)
                 return [A("open_file", path=path)]  # "open finder and go to downloads": that folder, in Finder
             raise Escalate("a folder to go to in Finder")   # not a terminal
         if cd:
@@ -800,6 +852,7 @@ class RulePlanner:
                 # "switch to notes" / "now go back": the app before it, not the previous track
                 other = ctx.last("app", 1)
                 if other and other != ctx.frontmost:
+                    self.sure = True
                     return [A("open_app", name=other)]
                 raise Escalate("back to where?")
         if i in ("open_app", "switch_app", "quit_app") and \
@@ -1171,7 +1224,9 @@ class RulePlanner:
             if prompt and said_to and prompt.lower() in said_to.group("p").lower() and \
                     len(said_to.group("p")) > len(prompt) and not re.search(r"\b(?:in|inside)\s", said_to.group("p"), re.I):
                 prompt = said_to.group("p").strip(" .!")
-            return [A("start_claude", path=path, prompt=prompt)]
+            # "open two claude sessions", "start three claudes in voxos": that many sessions, each its own window
+            n = _how_many(c.text, r"(?:claude|cloud|clawed|clod)(?:\s+code)?(?:\s+(?:sessions?|windows?|instances?|terminals?)|s)")
+            return [A("start_claude", path=path, prompt=prompt) for _ in range(n)]
         if i == "create_note":
             if re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail|text|txt|message|tell|ask)\s+(?!(?:me|myself)\b)",
                         c.text.strip(), re.I) and not re.search(r"\bnotes?\b", c.text, re.I):

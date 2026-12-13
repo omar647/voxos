@@ -197,6 +197,12 @@ def _main(actions) -> object | None:
     return None
 
 
+_NOTE_READ_IT = re.compile(r"^(?:what(?:'s|\s+is|s)\s+(?:in|on)\s+(?:it|there|that(?:\s+note)?|the\s+note)(?:\s+now)?|"
+                           r"what\s+does\s+(?:it|that(?:\s+note)?|the\s+note)\s+say(?:\s+now)?|"
+                           r"(?:read|show)\s+(?:me\s+)?(?:it|that(?:\s+note)?|the\s+note)(?:\s+back)?(?:\s+(?:to\s+me|out(?:\s+loud)?|"
+                           r"aloud))?(?:\s+again)?)\s*[?.!]*$", re.I)
+
+
 def _recent_note(ctx) -> str | None:
     """The note the conversation is on: the one the last request made, added to or renamed."""
     a = _main(_acts(ctx))
@@ -256,6 +262,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if m:
             new = (m.group("new") or m.group("new2") or m.group("new3") or m.group("new4") or "").strip(" \"'")
             return f"rename the {note} note to {new}" if new else None
+        if _NOTE_READ_IT.match(t) and last is not None and last.tool in ("create_note", "add_to_note", "rename_note"):
+            # "what's in it" / "read it back to me" right after making a note: that note read, not Notes' list
+            return f"read me my {note} note"
         m = _SEND_TITLE.match(t)
         if m and (m.group("to1") or m.group("to2")):
             who = (m.group("to2") or m.group("to1")).strip()
@@ -424,7 +433,18 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         url = ctx.last("url") if hasattr(ctx, "last") else None
         if url:
             return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in {m.group('b')}"
+    m = _NEW_TAB_IT.match(t)
+    if m and last is not None and last.tool in ("open_url", "web_search", "switch_tab", "browser_nav"):
+        url = ctx.last("url") if hasattr(ctx, "last") else None
+        if url:
+            # "open youtube" / "open it in a new tab": that page again, in a tab of its own
+            return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in a new tab"
     return None
+
+
+_NEW_TAB_IT = re.compile(r"^(?:open|load|pull\s+up|put|show)\s+(?:it|that|this|(?:that|the|this)\s+(?:same\s+)?(?:page|site|"
+                         r"website|link|one))(?:\s+up)?(?:\s+again)?\s+in\s+(?:a\s+)?(?:new|another|second|separate|"
+                         r"different)\s+tab(?:\s+(?:too|as\s+well))?$", re.I)
 
 
 _DIR_REF = r"(?:it|that|this|the|that\s+new|the\s+new)(?:\s+folder)?(?:\s+(?:you|i)\s+just\s+(?:made|created))?"

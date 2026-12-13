@@ -359,8 +359,48 @@ def looks_like_dir_name_with_slash(name: str) -> bool:
     return "/" in name
 
 
-def file_steps(text: str, fs: Files, last_file: str | None = None) -> list[Action] | None:
+# "move them into it", "put invoice.pdf from downloads in there", "copy those files to the new folder": right after a
+# folder was made, into that folder; "them" / "those" are the files found or listed last
+_MOVE_INTO = re.compile(r"^(?P<verb>move|put|copy|drag|stick)\s+(?P<what>them|those|these|all\s+of\s+them|(?:all\s+)?"
+                        r"(?:those|these|the)\s+(?:files|ones|pdfs|photos|images|documents)|.+?)"
+                        r"(?:\s+(?:from|in|on|out\s+of)\s+(?P<src>(?:my\s+|the\s+)?[\w .~-]+?))?\s+(?:in|into|to|inside|"
+                        r"over\s+to)\s+(?:it|there|that|that\s+folder|the\s+(?:new\s+)?folder|this\s+folder|"
+                        r"the\s+one\s+(?:you|i)\s+just\s+made)$", re.I)
+
+
+def _move_into(t: str, fs: Files, new_dir: str, listed: list[str] | None, why: str) -> list[Action] | None:
+    m = _MOVE_INTO.match(t)
+    if not m:
+        return None
+    what = m.group("what").strip()
+    src_dir = fs.folder(m.group("src")) if m.group("src") else None
+    if m.group("src") and not src_dir:
+        return None
+    if re.fullmatch(r"them|those|these|all\s+of\s+them|(?:all\s+)?(?:those|these|the)\s+\w+", what, re.I):
+        srcs = [p for p in (listed or []) if p.rstrip("/") != new_dir.rstrip("/")]
+        if src_dir:
+            srcs = [p for p in srcs if posixpath.dirname(p) == src_dir.rstrip("/")]
+        if not srcs or len(srcs) > 50:
+            return None
+    else:
+        names = [n.strip() for n in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", what) if n.strip()]
+        if not names or not all(re.fullmatch(r"[\w./~-]*\.[a-z0-9]{1,5}|\.[\w.-]+", n, re.I) for n in names):
+            return None
+        srcs = [fs.one(n, src_dir) for n in names]
+        if any(x is None for x in srcs):
+            return None
+    verb = "cp" if m.group("verb").lower() == "copy" else "mv"
+    return [Action("run_shell", {"command": f"{verb} " + " ".join(_q(x) for x in srcs) + f" {_q(new_dir.rstrip('/'))}/",
+                                 "cwd": new_dir}, why=why)]
+
+
+def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str | None = None,
+               listed: list[str] | None = None) -> list[Action] | None:
     t = _clean(text)
+    if new_dir:
+        steps = _move_into(t, fs, new_dir, listed, (text or "").strip())
+        if steps is not None:
+            return steps
     if last_file:
         # "rename it to b.txt", "move it to documents": the file the conversation touched last
         t = re.sub(r"^(rename|move|copy|delete|remove|trash|show|reveal|duplicate)\s+(?:it|that(?:\s+file)?|the\s+file)\b",
