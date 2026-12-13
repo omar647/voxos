@@ -274,6 +274,20 @@ _NOT_FOR = (
      re.compile(r"\b(?:page|site|history)\b", re.I),
      "the request is about a tab: switch_tab with the tab's query (\"first\", \"other\", the site's name), not "
      "browser_nav (that goes back a page inside the tab)"),
+    # worker 36: a text planned as an email, a text typed into whatever is in front, an email sent as a text
+    (re.compile(r"^\W*(?:(?:ok(?:ay)?|now|and|so|then)\s+)*(?:text|txt|imessage|message)\b|\bin\s+(?:the\s+)?messages\b|"
+                r"\btext\s+(?:back|message)\b", re.I), "show_email",
+     re.compile(r"\b(?:e-?mails?|mail|inbox|gmail)\b", re.I),
+     "the request is about a text message, not an email: a text or a reply to one is send_message with the person "
+     "as \"to\"; show_email is only for Mail"),
+    (re.compile(r"^\W*(?:(?:ok(?:ay)?|now|and|so|then)\s+)*(?:text|txt|imessage)\s+(?!(?:field|box)\b)\w", re.I), "type_text",
+     re.compile(r"\b(?:type|typing|field|box|enter|paste)\b", re.I),
+     "the request is a text message to someone: send_message with \"to\" (the person) and \"text\" (the words), "
+     "not type_text"),
+    (re.compile(r"^\W*(?:(?:ok(?:ay)?|now|and|so|then)\s+)*e-?mail\s+\w", re.I), "send_message",
+     re.compile(r"\b(?:text|txt|texts|message|imessage|sms)\b", re.I),
+     "the request is an email, not a text: open_app Mail, click path \"New Message\", then set_field \"To\", "
+     "\"Subject\" and \"Message Body\", and click \"Send\" (send_message sends a text)"),
 )
 
 

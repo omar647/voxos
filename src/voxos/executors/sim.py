@@ -1495,12 +1495,15 @@ class SimBackend:
             m["track_index"] = (m["track_index"] - 1) % len(TRACKS)
 
     def screenshot(self, path: str | None = None) -> str:
-        if path:
+        folder = f"{self.home}/Desktop"
+        if path and re.search(r"\.(?:png|jpe?g|tiff?|heic|gif|pdf)$", str(path), re.I):
             p = self._abs(path)
         else:
+            if path:
+                folder = self._abs(path).rstrip("/")   # a folder said ("save it to my documents"): a file in it
             n = len(self.screenshots)
             suffix = f" ({n + 1})" if n else ""
-            p = f"{self.home}/Desktop/Screenshot 2026-01-15 at 09.30.00{suffix}.png"
+            p = f"{folder}/Screenshot 2026-01-15 at 09.30.00{suffix}.png"
         if not self._is_dir(posixpath.dirname(p)):
             raise BackendError(f"folder does not exist: {posixpath.dirname(p)}")
         self.screenshots.append(p)

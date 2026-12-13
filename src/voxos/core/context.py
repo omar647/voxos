@@ -223,6 +223,9 @@ class Context:
                 self._mail_step(t, str(a.get("path") or ""), str(a.get("value") or ""))
         elif t == "open_url":
             self.push("url", a.get("url"))
+            q = _url_query(str(a.get("url") or ""))
+            if q:
+                self.push("query", q)               # a site's own search ("search youtube for X"): X was searched
         elif t == "switch_tab":
             m = re.match(r"(?:switched to\s+)?(?P<u>\S+)", str(output or ""))
             if m and "." in m.group("u"):
@@ -437,6 +440,24 @@ class Context:
     def to_dict(self) -> dict:
         return {"entities": [(e.kind, e.value) for e in self.entities], "frontmost": self.frontmost,
                 "history": [r.__dict__ for r in self.history], "last_utterance": self.last_utterance}
+
+
+def _url_query(url: str) -> str | None:
+    """The words searched for in a search page's address (youtube.com/results?search_query=lofi+beats -> "lofi
+    beats"), else None."""
+    from urllib.parse import parse_qs, urlparse
+    try:
+        u = urlparse(url)
+    except ValueError:
+        return None
+    if not u.query:
+        return None
+    qs = parse_qs(u.query)
+    for k in ("search_query", "q", "query", "k", "_nkw", "search", "p", "text"):
+        v = qs.get(k)
+        if v and v[0].strip():
+            return v[0].strip()
+    return None
 
 
 def _clip(s: str, n: int) -> str:

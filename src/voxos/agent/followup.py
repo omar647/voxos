@@ -51,6 +51,11 @@ _SAME_PAGE = re.compile(r"^(?:open|show|pull\s+up|load|bring\s+up|view)\s+(?:it|
                         + _BROWSER + r"(?:\s+(?:too|instead|as\s+well))?$", re.I)
 
 
+_LEVEL_SAME = re.compile(r"^(?:set\s+|make\s+|put\s+|turn\s+)?(?:the\s+)?(?P<x>volume|sound|brightness|screen(?:\s+brightness)?)"
+                         r"\s+(?:to\s+|at\s+|up\s+to\s+|down\s+to\s+)?(?:the\s+same(?:\s+(?:level|thing|value|number|amount))?|"
+                         r"that(?:\s+level)?|the\s+same\s+as\s+(?:that|well))(?:\s+(?:too|as\s+well))?$", re.I)
+_ON_SITE = re.compile(r"^(?:(?:now|also|and)\s+)?(?:(?:do|try|search)\s+(?:it|that|the\s+same(?:\s+thing)?)\s+)?(?:on|at)\s+"
+                      r"(?P<site>[a-z]+(?:\.com)?)(?:\s+(?:too|as\s+well|instead))?$", re.I)
 _DO_SAME = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+thing)?(?:\s*,?\s*but)?\s+(?:again\s+)?(?P<p>for|to|with|in|on|at)\s+(?P<x>.+?)"
                       r"(?:\s+(?:too|as\s+well))?$|^do\s+(?:the\s+same|that|it)(?:\s+thing)?\s+(?:again\s+)?"
                       r"(?P<p2>for|to|with|in|on|at)\s+(?P<x2>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
@@ -331,11 +336,14 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         who = (m.group("x") or m.group("x2")).strip()
         prep = (m.group("p") or m.group("p2")).lower()
         g = last.args or {}
-        if last.tool == "web_search" and g.get("query") and prep in ("on", "in", "at"):
+        from voxos.core.context import _url_query
+        query = g.get("query") if last.tool == "web_search" else \
+            (_url_query(str(g.get("url") or "")) if last.tool == "open_url" else None)
+        if query and prep in ("on", "in", "at"):
             from voxos.agent.rules import SITES
             site = re.sub(r"^(?:the|my)\s+", "", who, flags=re.I).lower()
             if site in SITES:
-                return f"search for {g['query']} on {site}"    # "search for headphones" / "do the same on amazon"
+                return f"search for {query} on {site}"    # "search for headphones" / "do the same on amazon"
         if last.tool == "send_message" and g.get("text") and prep != "in":
             return f"send the same to {who}"
         if last.tool in ("run_shell", "new_terminal") and g.get("command") and prep in ("in", "for"):
@@ -366,6 +374,24 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if last.tool == "open_url" and prep == "for" and _URL_IN.fullmatch(who.strip()):
             tab = " in a new tab" if str(g.get("tab") or "").lower() != "current" else ""
             return f"open {who.strip()}{tab}"
+    m = _LEVEL_SAME.match(t)
+    if m and last is not None and _level_set(last) is not None:
+        # "set the brightness to 60", "and the volume to the same": that level, for the other one
+        what = m.group("x").lower()
+        level = _level_set(last)
+        if what in ("volume", "sound") and last.tool != "set_volume":
+            return f"set the volume to {level}"
+        if what not in ("volume", "sound") and last.tool == "set_volume":
+            return f"set the brightness to {level}"
+    m = _ON_SITE.match(t)
+    if m and last is not None and last.tool in ("web_search", "open_url"):
+        from voxos.agent.rules import SITES
+        from voxos.core.context import _url_query
+        g = last.args or {}
+        query = g.get("query") if last.tool == "web_search" else _url_query(str(g.get("url") or ""))
+        site = re.sub(r"\.com$", "", m.group("site").lower())
+        if query and site in SITES:
+            return f"search for {query} on {site}"      # "search youtube for usb hubs", "and on amazon"
     m = _OPEN_LINK.match(t)
     if m and last is not None:
         # "text jordan the link github.com/voxos and open it for me too": the address that request carried

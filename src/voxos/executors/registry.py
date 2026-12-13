@@ -121,6 +121,16 @@ PRESSABLE_ROLES = {"button", "link", "menu_item", "menu_bar_item", "tab", "check
                    "cell", "row", "disclosure", "combo_box", "layout_item"}
 
 
+
+_FILE_KINDS = {
+    "spreadsheet": ("xlsx", "xls", "numbers", "csv"), "spreadsheets": ("xlsx", "xls", "numbers", "csv"),
+    "sheet": ("xlsx", "xls", "numbers", "csv"), "excel": ("xlsx", "xls"),
+    "document": ("docx", "doc", "pages", "pdf", "txt", "md", "rtf"), "doc": ("docx", "doc", "pages"),
+    "pdf": ("pdf",), "pdfs": ("pdf",), "photo": ("jpg", "jpeg", "png", "heic"), "picture": ("jpg", "jpeg", "png", "heic"),
+    "image": ("jpg", "jpeg", "png", "heic", "gif"), "presentation": ("key", "pptx", "ppt"), "slides": ("key", "pptx", "ppt"),
+    "deck": ("key", "pptx", "ppt"), "video": ("mp4", "mov", "m4v"), "zip": ("zip",),
+}
+
 class ArgError(ValueError):
     pass
 
@@ -928,14 +938,23 @@ class ToolRegistry:
         path has every word of it (plural or not), found through the longest word."""
         words = [w.lower() for w in re.findall(r"[A-Za-z0-9]+", query)
                  if len(w) >= 3 or len(w) == 2 and re.search(r"\d", w)]     # 'q4 report' keeps q4
+        # a kind of file said in words ('my budget spreadsheet', 'the lease pdf'): its extensions, not a name part
+        exts: set[str] = set()
+        named = [w for w in words if w not in ("the", "my", "file", "files")]
+        if len(named) >= 2:
+            kinds = [w for w in named if w in _FILE_KINDS]
+            if kinds and len(kinds) < len(named):
+                exts = {e for k in kinds for e in _FILE_KINDS[k]}
+                words = [w for w in named if w not in _FILE_KINDS]
         stems = [w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words]
-        if len(stems) < 2 and stems == words:
+        if len(stems) < 2 and stems == words and not exts:
             return []           # one word, not a plural ('invoices' looks for invoice_2026-01.pdf too)
         try:
             pool = list(self._need("find_files")(max(stems, key=len)))
         except BackendError:
             return []
-        return [p for p in pool if all(s in p.lower() for s in stems)][:50]
+        return [p for p in pool if all(s in p.lower() for s in stems) and
+                (not exts or p.lower().rsplit(".", 1)[-1] in exts)][:50]
 
     def _t_notify(self, title: str, body: str | None = None) -> str:
         self.backend.notify(title, body or "")

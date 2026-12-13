@@ -701,6 +701,9 @@ _SPOKEN_COMMAND = re.compile(r"\b(?:print|show)\s+(?:the\s+)?(?:working|current)
 
 _MAX_TOOL_FAILS = 3
 _MAX_PROBES = 4
+# rules first for a one-clause request the router isn't sure of (worker 36, measured on val3: 328 vs 329 without, 9 fewer
+# model turns, reference -1; off by default, VOXOS_RULES_FIRST=1 turns it on for measuring)
+_RULES_FIRST = os.environ.get("VOXOS_RULES_FIRST", "0") == "1"
 # a request that changes something (a look alone doesn't finish it)
 _CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
                            r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
@@ -1699,6 +1702,9 @@ class Agent:
                         break
                 t = self.clock()
                 if pname not in ("rules", "replay", "game"):
+                    if self._unasked_step(action, text):
+                        continue            # a volume change nothing asked for (an example's), an app said to keep
+                    action = self._bare_reference_text(action, text, steps)
                     action = self._known_folder(action)
                     action = self._shown_in_terminal(action, text, steps)
                     action = self._options_named(action, steps)
@@ -1719,6 +1725,10 @@ class Agent:
                     vol = self._ask_volume(action, guess, steps)
                     if vol is not None:
                         action, guess = vol, None
+                    elif steps and steps[-1].action.tool == "ask_user" and \
+                            not (steps[-1].ok and str(steps[-1].output or "").strip()):
+                        continue            # no answer: the volume stays as it is, the rest of the plan goes on
+                                            # (asking the planner again only asked the same question again)
                 options = self._several_fit(action, text, steps) if guess and self.ask is not None and \
                     guess.startswith("open_file:") and not token.cancelled else None
                 if not guess and pname not in ("rules", "replay", "game"):
@@ -1781,6 +1791,13 @@ class Agent:
                     app_step = self._tab_is_app(step)
                     if app_step is not None:
                         step = app_step
+                if not step.ok and not step.skipped and not token.cancelled and \
+                        pname not in ("rules", "replay", "game"):
+                    # open_file on a guessed name ("my boarding pass the flight thing.pdf"): the one file in that
+                    # folder whose name has a word of it, instead of a replan guessing more names
+                    near = self._closest_file(step, text)
+                    if near is not None:
+                        step = near
                 no_tab = not step.ok and not step.skipped and self._no_such_tab(step)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
@@ -1807,6 +1824,13 @@ class Agent:
                     # "close the reddit tab" with no reddit tab open: there is nothing to close, and the reply says so.
                     # The rest of the plan goes on; asking the planner again only guessed other tabs (2-3 calls)
                     continue
+                if not step.ok and action.tool == "ask_user" and pname not in ("rules", "replay", "game") and \
+                        step.error == "no answer":
+                    # the planner's own question went unanswered: nothing more is guessed (asking it again only
+                    # asked the same question again, or guessed what the answer would have been)
+                    done_summary, finished = "I didn't hear an answer, so I stopped there.", True
+                    unanswered = done_summary
+                    break
                 if not step.ok:
                     failures[sig] = failures.get(sig, 0) + 1
                     need_replan = True
@@ -1853,6 +1877,15 @@ class Agent:
                         # not a summary written before it ran.
                         done_summary, finished = "", True
                         break
+                    if not rest or all(a.tool in ("done", "say") for a in rest):
+                        from voxos.learn.guard import _reads_only as _ro
+                        if getattr(self.guard, "read_only", False) and (
+                                action.tool == "find_files" or action.tool == "run_shell" and _ro(action)):
+                            # "how many files are in my downloads", "is there a file called budget on my desktop":
+                            # a request that only asks, answered by what the command printed / the search found
+                            # (the reply says it); asking the planner again only wrote "done"
+                            done_summary, finished = "", True
+                            break
                     if action.tool == "run_shell" and rest and _acts_only(str((action.args or {}).get("command", ""))):
                         continue        # mkdir / git pull / a file written: the next steps don't need what it printed
                     need_replan = True
@@ -2473,6 +2506,23 @@ class Agent:
     def _unsaid_value(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """An LLM filling a field with words the user never said is making it up (live in the bench: a contact form
         needed a name, and the model typed 'Jane Doe' from the email address). It fails with a hint to ask."""
+        if action.tool == "type_text":
+            # words to type of which the user said none ("now do the same on google" typed "happy birthday", an
+            # example's words): made up, not typed. A command or text that shares a word with what was said stays.
+            value = str(action.args.get("text") or "")
+            words = [w for w in re.findall(r"[a-z]+", value.lower()) if len(w) >= 3 and w not in
+                     ("the", "and", "for", "you", "your", "this", "that", "with", "are", "was", "but", "not")]
+            said = self._said_words(text, steps, keep_whole=value)
+            seen = " ".join([str(s.output or "") for s in steps if s.ok] +
+                            [str(e.value) for e in getattr(self.context, "entities", []) or []] +
+                            [str(getattr(self.context, "clipboard", "") or "")]).lower()
+            if any(w in seen for w in words):
+                return None             # what was read, opened or searched before (an address, a name): not made up
+            if words and not any(w in said or (w.endswith("s") and w[:-1] in said) for w in words) and \
+                    value.lower().strip() not in seen:
+                return (f"type_text: the user never said {value[:60]!r}; type only the user's words (or ask_user what "
+                        "to type)")
+            return None
         if action.tool not in ("set_field", "fill_form"):
             return None
         value = action.args.get("value" if action.tool == "set_field" else "fields", "")
@@ -2518,6 +2568,77 @@ class Agent:
         return (f"{action.tool}: that puts several fields ({', '.join(dict.fromkeys(labels))}) into one; fill each "
                 f"field on its own: set_field with app {app!r}, the field's label as path (e.g. 'To', 'Subject', "
                 f"'Message Body', 'Email') and only that field's value (in Mail, click path 'New Message' first)")
+
+    _SOUND_WORDS = re.compile(r"\b(?:volume|sound|audio|loud\w*|quiet\w*|soft\w*|mute\w*|unmute\w*|hear|speakers?|"
+                              r"music|songs?|tracks?|noise|up|down|max\w*|half|blast|crank\w*|level|silen\w*|"
+                              r"same|again|too|more|less)\b", re.I)
+
+    def _unasked_step(self, action: Action, text: str) -> bool:
+        """A step the user's words rule out, left out of an LLM plan: a set_volume in a request with no word about
+        sound at all ("email it to nina" planned as the email and a volume step, from an example), a quit_app of the
+        app the user said not to quit."""
+        if action.tool == "quit_app":
+            # "close the youtube one but don't quit safari": the app the user said to keep is never quit
+            name = str((action.args or {}).get("name") or "").lower()
+            for m in re.finditer(r"\b(?:don'?t|do\s+not|never|without)\s+(?:quit|quitting|close|closing|kill)\w*\s+"
+                                 r"(?:the\s+)?(?:app\s+)?(?P<x>[\w ]{2,30}?)(?=$|[,.!?]|\s+(?:and|or|but|app)\b)",
+                                 text or "", re.I):
+                x = m.group("x").strip().lower()
+                if name and (x in name or name in x):
+                    return True
+            return False
+        if action.tool != "set_volume":
+            return False
+        return not self._SOUND_WORDS.search(text or "")
+
+    _BARE_TEXT = re.compile(r"^\s*(?:it|that|this|those|these|the\s+same(?:\s+thing)?|same\s+thing|that\s+one|"
+                            r"what\s+(?:it|that)\s+(?:says?|said)|what\s+you\s+(?:said|found|read)|the\s+answer|"
+                            r"the\s+result|that\s+(?:answer|result|number|list))\s*[.!]?\s*$", re.I)
+    _SAID_PREFIX = re.compile(r"^(?:[^:]{1,60}?\b(?:shows?|says?|said|printed|found|reads?)|ran\s+[^:]{1,80}?)\s*:\s+",
+                              re.I)
+
+    def _bare_reference_text(self, action: Action, text: str, steps: list[StepResult]) -> Action:
+        """The planner wrote the user's reference itself as the words to send or write ("text that to dad" ->
+        send_message text "that"; "email it to nina" -> text "it"). Those words are what the last request read,
+        wrote or sent: what VoxOS said it read, the note it made, the text it sent. Put right here from the
+        conversation, instead of sending "that" (or asking the model again). Unknown referent: left as it is (the
+        guards that follow ask about it)."""
+        key = {"send_message": "text", "create_note": "body", "add_to_note": "text", "type_text": "text"}.get(
+            action.tool)
+        g = action.args or {}
+        if action.tool == "set_field" and re.search(r"\b(?:body|message)\b", str(g.get("path") or ""), re.I):
+            key = "value"
+        if key is None or not self._BARE_TEXT.match(str(g.get(key) or "")):
+            return action
+        if any(s.ok and not s.skipped and s.action.tool in ("read_ui", "look", "run_shell", "show_email", "find_files")
+               for s in steps):
+            return action               # something was read this turn: the words come from it (guards below)
+        value = self._last_turn_words()
+        if not value:
+            return action
+        return Action(action.tool, {**g, key: value}, why=action.why, id=action.id)
+
+    def _last_turn_words(self) -> str | None:
+        """What "it" / "that" is when the words of the last request are meant: the text it sent, the note it made,
+        or what it read and said (the reply without its "X says:" lead)."""
+        hist = list(getattr(self.context, "history", []) or [])
+        if not hist:
+            return None
+        last = hist[-1]
+        tools = set(last.tools or [])
+        if "send_message" in tools and self.context.last_message and self.context.last_message[1]:
+            return self.context.last_message[1]
+        if "create_note" in tools or "add_to_note" in tools:
+            notes = self.context.recent("note", 1)
+            body = (getattr(self.context, "note_text", {}) or {}).get(notes[0]) if notes else None
+            if body:
+                return body
+        if tools & {"read_ui", "look", "run_shell", "show_email"} or not tools:
+            reply = " ".join(str(last.reply or "").split())
+            if not reply or re.match(r"^(?:sorry|okay|i\s+(?:didn't|can't|won't))\b", reply, re.I):
+                return None
+            return self._SAID_PREFIX.sub("", reply, count=1).strip() or None
+        return None
 
     def _known_folder(self, action: Action) -> Action:
         """A folder the LLM wrote with a made-up parent ('/Users/user/Desktop/opengrid-main/website' for the user's
@@ -2677,6 +2798,35 @@ class Agent:
         if not args:
             return None
         return Action("set_volume", args, why=action.why, id=action.id)
+
+    _GENERIC_NAME_WORDS = {"file", "files", "thing", "things", "stuff", "document", "documents", "doc", "docs", "the",
+                           "my", "this", "that", "one", "new", "old", "copy", "final", "draft", "pdf", "png", "jpg",
+                           "txt", "untitled", "folder", "desktop", "downloads"}
+
+    def _closest_file(self, failed: StepResult, text: str) -> StepResult | None:
+        """open_file of a path that doesn't exist, in a folder that does: the one file there whose name shares a word
+        (4+ letters) with the name guessed and with what the user said. None when there isn't exactly one."""
+        a = failed.action
+        if a.tool != "open_file" or "does not exist" not in str(failed.error or ""):
+            return None
+        path = str((a.args or {}).get("path") or "").rstrip("/")
+        folder, name = os.path.dirname(path), os.path.basename(path)
+        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+        want = {w for w in re.findall(r"[a-z0-9]+", os.path.splitext(name)[0].lower())
+                if len(w) >= 4 and w not in self._GENERIC_NAME_WORDS and w in said}
+        find = getattr(getattr(self.registry, "backend", None), "find_files", None)
+        if not folder or not want or not callable(find):
+            return None
+        hits: set[str] = set()
+        for w in want:
+            try:
+                hits |= {h for h in find(w) or [] if os.path.dirname(str(h).rstrip("/")) == folder}
+            except Exception:
+                return None
+        if len(hits) != 1:
+            return None
+        step = self._execute(Action("open_file", {"path": hits.pop()}, why=a.why, id=a.id))
+        return step if step.ok else None
 
     def _tab_is_app(self, failed: StepResult) -> StepResult | None:
         """switch_tab whose query is an app's name and fits no tab ("check my mail" planned as switch_tab "Mail"):
@@ -3247,10 +3397,17 @@ class Agent:
         if self.mode != "auto":
             return llms
         confident = router is not None and router.is_simple and router.confidence >= self.threshold
+        self._rules_tentative = False
         if confident:
             return ["rules"] + llms
         if not llms:
             self._needed_llm()
+        elif _RULES_FIRST and router is not None and len(router.clauses) <= 1:
+            # the router isn't sure, but the rules may still read it whole: their plan is taken when it does every
+            # part said (else the LLM plans it, as before). A plan the rules make is a model call saved, and what
+            # the rules were taught (guards, follow-ups, shortcuts) applies to every request, not only simple ones
+            self._rules_tentative = True
+            return ["rules"] + llms
         return llms or ["rules"]
 
     def _first_plan(self, chain: list[str], text: str, router, errors: list[str]) -> tuple[Plan | None, str]:
@@ -3274,6 +3431,11 @@ class Agent:
                 continue
             if plan is None:
                 continue
+            if name == "rules" and getattr(self, "_rules_tentative", False) and len(chain) > 1 and \
+                    not self._rules_cover(plan, router):
+                errors.append("rules: the plan leaves out part of the request")
+                self._emit("escalate", "rules: the plan leaves out part of the request")
+                continue
             plan.source = plan.source or name
             return plan, name
         if chain == ["rules"] and errors and "rules" in self.planners:
@@ -3281,6 +3443,16 @@ class Agent:
         if not errors:
             errors.append("no planner is available for that.")
         return None, ""
+
+    @staticmethod
+    def _rules_cover(plan: Plan, router) -> bool:
+        """Does a rules plan for a request the router wasn't sure of carry out every part it heard? (A plan that
+        does only the first part, "put youtube up in google chrome" -> open Chrome, goes to the LLM instead.)"""
+        acts = [a for a in plan.actions if a.tool not in ("done", "wait")]
+        if not acts and plan.notes not in ("cancel", "confirm"):
+            return False
+        from voxos.agent.prompting import uncovered_clauses
+        return not uncovered_clauses(router, acts, 0.6)
 
     def _replan(self, pname: str, text: str, steps: list[StepResult], errors: list[str]) -> tuple[Plan | None, str]:
         llms = self.llm_chain()

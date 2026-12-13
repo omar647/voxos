@@ -1047,11 +1047,13 @@ class MacBackend:
         self.run_applescript(f"tell application {applescript_quote(self._player())} to {verb}")
 
     def screenshot(self, path: str | None = None) -> str:
-        if path:
+        stamp = time.strftime("%Y-%m-%d at %H.%M.%S")
+        if path and re.search(r"\.(?:png|jpe?g|tiff?|heic|gif|pdf)$", str(path), re.I):
             p = self._expand(path)
         else:
-            stamp = time.strftime("%Y-%m-%d at %H.%M.%S")
-            p = os.path.join(self.home, "Desktop", f"VoxOS Screenshot {stamp}.png")
+            # no path, or a folder ("save it to my documents"): a dated file there
+            folder = self._expand(path).rstrip("/") if path else os.path.join(self.home, "Desktop")
+            p = os.path.join(folder, f"VoxOS Screenshot {stamp}.png")
         if not self._isdir(os.path.dirname(p) or "."):
             raise BackendError(f"folder does not exist: {os.path.dirname(p)}")
         self._exec(["screencapture", "-x", p], timeout=20)
