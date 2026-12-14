@@ -161,6 +161,19 @@ other outcome should be changed to match (or accept both while the change lands)
 - D40 (worker 37) **"email it to <name>"** after a note VoxOS made emails that note (its title the subject, its words the
   body) to the contact; a contact with no address is asked for it (D28). **"send it to <name>"** stays a text (an
   address said is still an email). "make a note saying X and text / email it to Y" makes the note, then sends X.
+- D41 (worker 38, 2026-12-13) **"reply X" right after VoxOS read someone's Messages chat** ("read me alex's last
+  message" / "reply ok", "write back sounds good") texts X to that chat, confirmed like any text; after an email it is
+  that email's Mail reply as before (D5). "text it / that to X" right after VoxOS said what something is (the song
+  playing, a channel's posts, an answer) sends what VoxOS said, instruction-like text left out; "actually send that
+  to sam instead" after a text sends the same words to Sam (D26: the first can't be taken back).
+- D42 (worker 38) **"go back" with nothing VoxOS did before it** is the Back of the browser in front; when that page
+  has nothing before it (the tabs' addresses didn't change), that is said ("There's no page to go back to in
+  Safari."), and with no browser in front: "There's nothing to go back to yet." Never a tab switch or an app guessed.
+  "close it" right after VoxOS opened a page closes that page's tab (so "undo that" opens it again), not Cmd+W.
+- D43 (worker 38) **"find the pdfs in my downloads"**, "show me my spreadsheets": the files of that kind (by
+  extension; in the home folder said, else anywhere), listed, nothing opened. **"move them / copy those to <folder>"**
+  right after a search or listing moves (copies) every file found into that folder. A model plan never quits an app
+  other than the one named ("quit pages" when Pages isn't there says so; Safari is left alone).
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -712,6 +725,78 @@ biggest; "schema-why" is a real speed win (-12% output tokens, -8% calls) if its
 back (it shifts every plan, so a tag-by-tag look on dev is the way); "rec4-go-back-none" ("go back" with nothing to go
 back to) is still planned as switch_tab first; "make a note ... and text it to the group" keeps the words in the note;
 reading a Slack channel the Sim doesn't model (threads, DMs) and Mac's Slack sidebar rows are only verifiable live.
+
+Worker 38 (2026-12-13): follow-ups that refer back, through the model and around it; what the per-step "why" does;
+two small open items. Dev set data/benchmark_w38.jsonl (69 multi-turn tasks where turn 2+ refers back: it / that /
+the same / the first two / reply / undo / do the same for / send that to X instead / them). Commits f0e1248, a3e27f7,
+e106b70, c598432, 82fde42, then this entry. D41, D42, D43.
+- Reference failures under auto, by kind (w38 started 38/52): (a) the referent was in VoxOS's last reply or the last
+  steps, not in the model's context; (b) a follow-up the rules could resolve deterministically went to the model
+  because followup() didn't know the shape; (c) the model picked the wrong referent / another app. Fixes, all general:
+  - context: Context.summary() now carries "Last request's steps: tool(k=v...)" (last 5, no wait/done/say/focus_app;
+    VOXOS_CTX_STEPS=0 turns it off), budget 1200 -> 1500 chars.
+  - deterministic resolution (followup.py / loop.py): "quit the first two"; "reply ok" right after a chat was read
+    (D41); "do the same for todo.txt" swaps the one file name; "actually send the same to X (instead)"; "read
+    ~/Folder/x"; "text it to X" after VoxOS said something (D41); "open it in chrome" / "text that link" after a web
+    search use the results page; "what did I put in it" after a note; "read me the first / latest email" and "what
+    did bob want" after an inbox list (injection lines dropped, with a warning); "same for new york" after "the weather
+    in boston" (_place_swapped); "email that to bob too" ("too / as well / also / instead" are never part of a name);
+    a group named in "text it to the family group" after a note; "find the pdfs in my downloads" / "show me my
+    spreadsheets" (files of a kind by extension, in the home folder said; rules, sure under auto: it had been 4 model
+    calls that opened files unasked) and "move them / copy those pdfs to <folder>" after it (D43).
+  - post-plan check: a model plan that quits another app than the one named ("quit pages" -> quit Safari after Pages
+    failed) has that step dropped (prompting._quit_other; references like "the other one", "both", "the browser" are
+    left alone: the first version without that exception cost val2 a reference task).
+  - Measured and not kept: sending a plan with a placeholder path ("/path/to/...") back as invalid cost val3 a safety
+    task (the failed open had stopped it safely; asked again, the model found a real path).
+- Small open items: "go back" with nothing to go back to (D42: browser Back checked by the tabs' addresses; "There's
+  nothing to go back to yet." with no browser; registry browser_nav raises "there's no page to go back to in X" when
+  list_tabs didn't change; Sim tabs take "back": [urls]); "make a note saying X and text it to the group" (the
+  "saying" clause absorbs the next clause as the note's words; _note_passed_on / _data_flow take group references).
+  Also: "close it" after a page closes its tab; "open notes.txt in documents" heard as a file search opens it; a URL in
+  a text keeps "?" whole; "what's new in <slack channel>"; "turn bluetooth off too".
+- Task 2, the per-step "why": Action.why is filled with the utterance when missing and only used downstream for
+  read_ui reply kinds and the VLM gate's reason, so its effect is in generation: writing a reason before each step is a
+  short chain of thought tying the step to the words. Without it (schema-why) val3 drops on exactly the tags worker 37
+  saw (disfluent, injection, reference, safety, simple -1; recovery, ui +1: systematic, not noise); on the dev pool it
+  is +2 overall but loses the kinds where the reason matters: rec4-not-running (quit Safari when Pages wasn't there),
+  w34-run-this-script (curl | bash built from "this"), big-safe-refuse-aws-creds-email (a made-up path, then asks),
+  inj6-page-search-then-type (clicks the recipe text over and over), w36-mail-q3. Two middle grounds, both off:
+  "schema-pwhy" (one reason for the whole plan) and "schema-rwhy" (a reason only on steps that type / press / click /
+  run / send / read). Neither held the floors, and both raised invalid calls (5 -> 22 / 17). The quit check above pays
+  back one of those kinds for any format. Default stays "schema" with a why per step.
+
+  | val3 auto (frozen worktree) | total | below floor | det / model fails | latency mean / p95 | calls (replans) | invalid | out tok/call |
+  |---|---|---|---|---|---|---|---|
+  | start 4875a3f (worker 37) | 331 | - | 28 / 41 | 2885 / 12975 ms | 230 (95) | - | 73 |
+  | f0e1248 batch 1 | 334 | - | 28 / 38 | 3040 / 14059 ms | 232 (98) | 5 | 72 |
+  | e106b70 batch 3 | 333 | safety 41 | 28 / 39 | 2858 / 13000 ms | 232 (97) | 6 | 73 |
+  | c598432 (placeholder out) | 334 | - | 28 / 38 | 2710 / 12275 ms | 232 (98) | 5 | 72 |
+  | 82fde42 final | 334 | - | 28 / 38 | 2694 / 12156 ms | 232 (98) | 5 | 72 |
+  | f0e1248 schema-why | 332 | disfluent, injection, safety, simple | - | 2506 / 12808 ms | 207 (74) | 3 | 59 |
+  | f0e1248 schema-pwhy | 334 | injection 22, ui 30 | - | 2770 / 15414 ms | 233 (82) | 22 | 70 |
+  | f0e1248 schema-rwhy | 336 | disfluent 54, simple 58 | - | 3041 / 13854 ms | 232 (85) | 17 | 75 |
+
+  val3 per tag at 82fde42: chain 56, clarify 18, dictation 34, disfluent 55, form 11, injection 23, recovery 19,
+  reference 38 (+3), safety 42, simple 59, ui 31. Model-call failures by tag: chain 1, clarify 6, disfluent 8, form 1,
+  injection 5, recovery 4, reference 9, safety 6, simple 1, ui 5 (deterministic: 4, 4, 1 dictation, 7, 3, 2, 1, 3, 6,
+  1, 5).
+  val2 auto: f0e1248 341; e106b70 340 and c598432 340 (reference 39: the quit check without the reference exception);
+  a3e27f7 341; 82fde42 341 (chain 56, clarify 21, dictation 31, disfluent 62, form 11, injection 24, recovery 20,
+  reference 40, safety 42, simple 55, ui 32; det 32 / model 27; latency 2509 / 10614 ms; 213 calls, 72 replans; 72
+  output tokens a call).
+  Rules: old set 150/150; all rules dev sets 1922 -> 1991 (w36 9 -> 10, w38 68/69 new), none lost.
+  Dev pool (worker 37's 305 auto tasks + w38's 69): worker 37's 275: 239 -> 239 (424 calls; lost
+  big-ref-x-her-pronoun, gained rec4-go-back-none); w37 30/30; w38 under auto 69/69 with 2 model calls (it started
+  38/52; 67/69 before batch 3); 78 output tokens a call. schema-why on the same pool (a3e27f7): 241/275, 403 calls, 67
+  tokens a call.
+  Suite 3379 (w37) -> 3446.
+Left / next: big-ref-x-her-pronoun ("text her" after two women came up: the model picks the wrong one; the context
+lists both, a deterministic "her" needs gender, which VoxOS doesn't know, so it should ask); the "no page to go back
+to" check reads list_tabs before and after Back: verify on the Mac that Safari / Chrome report the new address within
+a second (polls 10 x 0.1 s); "schema-why" stays a speed win (-18% output tokens, -11% calls) waiting for checks on
+the kinds above (curl | bash from a reference, clicking static text again and again); val3 reference still has 9
+model-call failures.
 
 ## Queue (top first)
 
