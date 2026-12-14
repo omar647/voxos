@@ -44,7 +44,8 @@ _ORDINAL = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "
             "other": -2}
 _APP_PICK = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?|switch\s+(?:back\s+)?to|go\s+(?:back\s+)?to|focus(?:\s+on)?|"
                        r"bring\s+up|open)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|previous|other)"
-                       r"(?:\s+(?:one|app|application|program))?(?:\s+(?:i|we)\s+opened)?$", re.I)
+                       r"(?:\s+(?:one|app|application|program))?(?:\s+of\s+(?:those|them|the\s+two|these))?"
+                       r"(?:\s+(?:i|we|you)\s+opened)?$", re.I)
 # "quit the first two", "close the last three apps" right after opening several
 _APP_PICK_MANY = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?)\s+the\s+(?P<n>first|1st|last)\s+(?P<k>two|2|three|3)"
                             r"(?:\s+(?:ones|apps|applications|programs|of\s+them))?(?:\s+(?:i|we)\s+opened)?$", re.I)
@@ -73,13 +74,22 @@ _FORM_SAME = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)\s+)*(?:(?:do|fill\s+in|
                         r"(?P<u>(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?)(?:\s+(?:too|as\s+well))?$", re.I)
 _OPEN_LINK = re.compile(r"^(?:open|pull\s+up|load|show)\s+(?:it|that|the\s+link|that\s+link|the\s+page|that\s+page)"
                         r"(?:\s+(?:for\s+me|here|on\s+my\s+(?:mac|computer)))?(?:\s+(?:too|as\s+well|also))?$", re.I)
-_READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|that|that\s+file|the\s+file|what\s+it\s+says)"
-                      r"(?:\s+(?:to|for)\s+me)?(?:\s+out(?:\s+loud)?)?$|^what\s+does\s+(?:it|that|the\s+file)\s+say$", re.I)
+_READ_IT = re.compile(r"^(?:read|show|print|cat|tell\s+me)\s+(?:me\s+)?(?:it|that|that\s+file|the\s+file|what\s+it\s+says|"
+                      r"what(?:'s|\s+is|s)\s+(?:in|inside)\s+(?:it|that(?:\s+file)?|the\s+file)|what(?:'s|\s+is|s)\s+inside|"
+                      r"what\s+(?:it|that\s+file|the\s+file)\s+(?:says|contains|has\s+in\s+it))"
+                      r"(?:\s+back)?(?:\s+(?:to|for)\s+me)?(?:\s+out(?:\s+loud)?)?$|"
+                      r"^what\s+does\s+(?:it|that(?:\s+file)?|the\s+file)\s+(?:say|contain|have\s+in\s+it)(?:\s+inside)?$|"
+                      r"^what(?:'s|\s+is|s)\s+(?:in|inside)\s+(?:that|the)\s+file$|"
+                      r"^what(?:'s|\s+is|s)\s+(?:written\s+)?(?:in|inside)\s+(?:it|there)$|^what(?:'s|\s+is|s)\s+inside$", re.I)
 _RUN_THERE = re.compile(r"^run\s+(?P<cmd>.+?)\s+(?:in\s+)?(?:there|in\s+that\s+(?:folder|directory|project|repo)|in\s+"
                         r"the\s+same\s+(?:folder|directory|place))$", re.I)
 # "turn it back on", "switch that off again": the switch the last request flipped
 _BACK_ON = re.compile(r"^(?:turn|switch|flip|put|leave|keep)\s+(?:it|that|them)\s+(?:back\s+)?(?P<s>on|off)(?:\s+again)?$|"
                       r"^(?:turn|switch|flip|put)\s+(?:it|that|them)\s+(?P<s2>on|off)\s+again$", re.I)
+# "put it back", "switch it back", "change that back the way it was", "bring it back": a switch flipped back
+_SWITCH_BACK = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:put|switch|change|set|flip|turn|bring)\s+(?:it|that|them)"
+                          r"\s+back(?:\s+(?:the\s+way\s+it\s+was|how\s+it\s+was|to\s+(?:normal|how\s+it\s+was|what\s+it\s+was)|"
+                          r"again))?(?:\s+please)?$", re.I)
 # "and bluetooth too" after "turn off wifi": the same switch the same way, for the one named
 _SWITCH_TOO = re.compile(r"^(?:the\s+)?(?P<x>wi-?\s?fi|bluetooth|airdrop|hotspot|personal\s+hotspot|airplane\s+mode|"
                          r"night\s+shift|do\s+not\s+disturb)\s+(?:too|as\s+well|also)$", re.I)
@@ -238,6 +248,10 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     if not raw or ctx is None:
         return None
     t = voxos_refs(strip_lead(raw))
+    parts = re.split(r"\s*[,;.]\s*", t)
+    if len(parts) > 1 and (_SWITCH_BACK.match(parts[-1]) or _BACK_ON.match(parts[-1])) and \
+            not any(looks_like_request(p) for p in parts[:-1]):
+        t = parts[-1]       # "hmm i still need internet, put it back": the remark before it is talk
     if not t:
         return None
     note = _recent_note(ctx)
@@ -247,6 +261,14 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     if m and len(switched) == 1 and (switched[0].args or {}).get("label"):
         # "turn off wifi" / "ok turn it back on": the same switch, the other way
         on = (m.group("s") or m.group("s2")).lower() == "on"
+        label = str(switched[0].args["label"])
+        if label.lower() in ("dark", "light"):
+            return f"switch to {'dark' if (label.lower() == 'dark') == on else 'light'} mode"
+        return f"turn {'on' if on else 'off'} {label}"
+    if len(switched) == 1 and (switched[0].args or {}).get("label") and \
+            (switched[0].args or {}).get("on") is not None and _SWITCH_BACK.match(t):
+        # "kill the wifi" / "put it back", "switch it back": the same switch, the way it was before
+        on = not bool(switched[0].args["on"])
         label = str(switched[0].args["label"])
         if label.lower() in ("dark", "light"):
             return f"switch to {'dark' if (label.lower() == 'dark') == on else 'light'} mode"
@@ -296,7 +318,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                      t, re.I)
         if m:
             return f"send the same to {m.group('to')}"
-    if _READ_IT.match(t) and last is not None and last.tool in ("find_files", "screenshot", "open_file"):
+    if _READ_IT.match(t) and last is not None and (last.tool in ("find_files", "screenshot", "open_file") or (
+            last.tool == "run_shell" and re.match(r"\s*(?:cp|mv|touch|ditto)\b|\s*(?:printf|echo)\b.*>\s*\S+\s*$",
+                                                  str((last.args or {}).get("command") or "")))):
         # "look for list.md and read it to me": the file just found, printed
         f = ctx.last("file") if hasattr(ctx, "last") else None
         if f and re.search(r"\.[a-z0-9]{1,5}$", f, re.I):
@@ -459,7 +483,7 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     if m and _opened_apps_last(ctx):
         apps = _apps_opened(ctx)
         n = _ORDINAL[m.group("n").lower()]
-        if len(apps) >= 2:
+        if len(apps) >= 2 or (apps and n == -1):    # "the last one" right after opening one app: that app
             pick = apps[-2] if n == -2 else apps[n] if -len(apps) <= n < len(apps) else None
             if pick:
                 verb = m.group("v").lower()

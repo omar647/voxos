@@ -211,12 +211,14 @@ _DELETE_ABS = re.compile(r"^(?:delete|remove|trash|get\s+rid\s+of)\s+the\s+folde
 # last lines of server.log": the file printed (cat / head / tail), and the reply says what it says. "what files are on
 # my desktop", "what's in my downloads": the folder listed. Reading only: what the file says is never done.
 _READ = re.compile(
-    r"^(?:(?:read(?:\s+me|\s+out)?(?:\s+what(?:'s|\s+is|s)\s+in)?|tell\s+me\s+what(?:'s|\s+is|s)\s+in|"
+    r"^(?:(?:read(?!\s+me\s+the\s+(?:last|first|top|bottom|end)\b)(?:\s+me|\s+out)?(?:\s+what(?:'s|\s+is|s)\s+in)?|"
+    r"tell\s+me\s+what(?:'s|\s+is|s)\s+in|"
+    r"tell\s+me\s+what(?=\s+(?:the\s+|my\s+)?[\w.-]+\.[a-z0-9]{1,5}\b.*\b(?:says?|said)\s*[?.!]*$)|"
     r"what(?:'s|\s+is)\s+in(?:side)?|whats\s+in(?:side)?|what\s+does|what\s+do|"
     r"show\s+me\s+(?:the\s+)?(?:contents?\s+of|what(?:'s|\s+is|s)\s+in)|(?=show\s+me\s+(?:the\s+|my\s+)?(?:readme|"
     r"[\w.-]+\.(?:txt|md|log|json|csv|ya?ml|toml|ini|cfg|conf)\b))show\s+me)|"
     r"(?:(?:show|read|tell|give)\s+me|what(?:'s|\s+is|\s+are))\s+the\s+(?P<end>last|first|top|bottom|end)"
-    r"(?:\s+(?:few|ten|\d+))?(?:\s+lines?)?\s+(?:of|in))\s+"
+    r"(?:\s+(?P<k>few|\d+|one|two|three|four|five|six|seven|eight|nine|ten|twenty))?(?:\s+lines?)?\s+(?:of|in))\s+"
     r"(?P<what>.+?)(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?"
     r"(?:\s+(?:say|says|said))?(?:\s+(?:to|for)\s+me|\s+out(?:\s+loud)?|\s+aloud)?\s*[?.!]*$", re.I)
 # "if there's a file called list.md in my documents, read it to me", "if notes.txt exists on my desktop, show it to
@@ -228,8 +230,9 @@ _IF_FILE = re.compile(
     r"(?:read|show|print|open\s+and\s+read|tell\s+me\s+what)\s+(?:me\s+)?(?:it|that(?:\s+file)?|the\s+file)"
     r"(?:\s+says)?(?:\s+(?:to|for)\s+me|\s+out(?:\s+loud)?|\s+aloud)?\s*[?.!]*$", re.I)
 _LIST_DIR = re.compile(
-    r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me)\s+(?:all\s+)?"
-    r"(?:the\s+|my\s+)?files\s+|what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
+    r"^(?:(?:what|which)\s+files\s+(?:are|do\s+i\s+have|have\s+i\s+got)\s+|(?:list|show\s+me|name|tell\s+me)\s+(?:all\s+)?"
+    r"(?:the\s+|my\s+)?files\s+(?:(?:i'?ve\s+got|i\s+have|i\s+got|that\s+are|there\s+are|sitting)\s+)?|"
+    r"what(?:'s|\s+is)\s+|whats\s+)(?:in|on|inside)\s+"
     r"(?P<where>/[\w ./~-]+?|(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s*[?.!]*$", re.I)
 # "check what's in my downloads folder", "list my downloads", "see what's on my desktop": the folder listed too
 # "... and then list what's left there", "show me what's still in my downloads": the folder listed after a change
@@ -344,10 +347,18 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
         if where and not folder:
             return None
         path = _file_by_words(what, folder, fs)
+        if path is None and folder:
+            # "read the packing list in my documents" when it is on the desktop: the one file of those words
+            # anywhere is read (its name and what it says are in the reply), not a guess made somewhere else
+            path = _file_by_words(what, None, fs)
     if not path:
         return None
     end = (m.group("end") or "").lower()
-    cmd = "tail -n 10" if end in ("last", "bottom", "end") else "head -n 10" if end in ("first", "top") else "cat"
+    k = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+         "twenty": 20, "few": 5}.get((m.group("k") or "").lower()) or (int(m.group("k")) if (m.group("k") or "").isdigit()
+                                                                        else 10)
+    # "show me the first two lines of names.csv": that many
+    cmd = f"tail -n {k}" if end in ("last", "bottom", "end") else f"head -n {k}" if end in ("first", "top") else "cat"
     return [Action("run_shell", {"command": f"{cmd} {_q(path)}"}, why=why)]
 
 
@@ -555,3 +566,36 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
         return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && mv " + " ".join(_q(s) for s in srcs) + f" {_q(d)}/",
                                      "cwd": where}, why=why)]
     return None
+
+
+# "write the words hello world into greet.txt on the desktop", "put buy milk in todo.txt in my documents", "create
+# notes.txt on the desktop with call mom in it": those words written to that file (a file that is there already is
+# overwritten only after a yes: D8, the policy asks)
+_WRITE_INTO = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:write|put|type|save|store)\s+(?:the\s+(?:words?|text|line|phrase)\s+)?"
+    r"(?P<x>['\"“‘]?\S.*?['\"”’]?)\s+(?:in|into|to|inside)\s+(?:a\s+(?:new\s+)?(?:text\s+)?file\s+(?:called|named)\s+)?"
+    r"(?P<f>[\w.-]+\.(?:txt|md|csv|log|json|ya?ml|toml|ini|cfg|conf|html|py|js|sh))"
+    r"(?:\s+(?:in|on|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?\s*[.!]*$|"
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:create|make)\s+(?:a\s+(?:new\s+)?(?:text\s+)?file\s+(?:called|named)\s+)?"
+    r"(?P<f2>[\w.-]+\.(?:txt|md|csv|log|json|ya?ml|toml|ini|cfg|conf|html|py|js|sh))"
+    r"(?:\s+(?:in|on|inside)\s+(?P<where2>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?\s+(?:with|containing|that\s+says|saying)\s+"
+    r"(?:the\s+(?:words?|text|line)\s+)?(?P<x2>['\"“‘]?\S.*?['\"”’]?)(?:\s+in\s+it)?\s*[.!]*$", re.I)
+
+
+def write_steps(text: str, fs: Files) -> list[Action] | None:
+    m = _WRITE_INTO.match((text or "").strip())
+    if not m:
+        return None
+    x = (m.group("x") or m.group("x2") or "").strip().strip("'\"“”‘’").strip()
+    name = m.group("f") or m.group("f2")
+    where = m.group("where") or m.group("where2")
+    if not x or re.search(r"\b(?:and\s+then|then)\b|[;]", x, re.I) or re.fullmatch(
+            r"(?:it|that|this|them|the\s+(?:list|result|output|answer|summary)|what\s+.+)", x, re.I):
+        return None             # a chain, or words that refer to something read: the planners
+    folder = fs.folder(where) if where else (fs.here or None)
+    if where and not folder:
+        return None
+    if not folder:
+        return None
+    path = posixpath.join(folder, name)
+    return [Action("run_shell", {"command": f"printf '%s\\n' {_q(x)} > {_q(path)}"}, why=(text or "").strip())]

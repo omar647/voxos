@@ -257,13 +257,20 @@ def clipboard_flow(text: str) -> str | None:
 
 # "what does this page say", "read this page to me", "summarize the page i'm on": the page in front read, and the
 # reply says what it shows (lines that look like instructions left out)
-_PAGE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:what\s+does\s+(?:this|the)\s+(?:page|site|article|tab)(?:\s+(?:i'?m\s+on|"
-                        r"in\s+front))?\s+say|(?:read|summari[sz]e|describe)(?:\s+me)?\s+(?:this|the)\s+(?:page|article|"
-                        r"site|tab)(?:\s+(?:i'?m\s+on|in\s+front|that'?s\s+open))?(?:\s+(?:to|for)\s+me)?|what(?:'s|\s+is)\s+"
-                        r"on\s+(?:this|the)\s+page)\s*[?.!]*$", re.I)
+_PG = r"(?:this|the)\s+(?:web\s*page|webpage|page|website|site|web\s*site|article|tab)(?:\s+(?:i'?m\s+on|in\s+front|that'?s\s+open))?"
+_ALOUD = r"(?:\s+(?:out\s+loud|aloud|out))?"
+_PAGE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+|please\s+)?(?:what\s+does\s+" + _PG + r"\s+(?:say|tell\s+me|show|have\s+on\s+it)|"
+                        r"(?:read|summari[sz]e|describe)" + _ALOUD + r"(?:\s+me)?\s+" + _PG + _ALOUD + r"(?:\s+(?:to|for)\s+me)?" +
+                        _ALOUD + r"|(?:read" + _ALOUD + r"(?:\s+(?:to\s+)?me)?|tell\s+me|say)" + _ALOUD + r"\s+what\s+" + _PG +
+                        r"\s+(?:says|tells\s+me|is\s+saying|shows|has\s+on\s+it)" + _ALOUD + r"|what(?:'s|\s+is)\s+on\s+" + _PG +
+                        r")(?:\s+please)?\s*[?.!]*$", re.I)
 # "what tabs do i have open", "which tabs are open": the tabs, by their titles
-_TABS_Q = re.compile(r"^(?:what|which)\s+tabs\s+(?:do\s+i\s+have|are|have\s+i\s+got)\s*(?:open)?(?:\s+(?:right\s+)?now)?\s*[?.!]*$|"
-                     r"^(?:list|show\s+me)\s+(?:my\s+|the\s+)?(?:open\s+)?tabs\s*[?.!]*$", re.I)
+_IN_BROWSER = r"(?:\s+(?:in|on)\s+(?:my\s+|the\s+)?(?:browser|web\s+browser|safari|chrome|google\s+chrome|firefox))?"
+_TABS_Q = re.compile(r"^(?:(?:remind|tell)\s+me\s+|can\s+you\s+tell\s+me\s+)?(?:what|which)\s+(?:tabs|pages|web\s*pages|sites|websites)"
+                     r"\s+(?:do\s+i\s+have|are|i\s+have|have\s+i\s+got|i'?ve\s+got)\s*(?:open)?" + _IN_BROWSER +
+                     r"(?:\s+(?:right\s+)?now)?\s*[?.!]*$|"
+                     r"^(?:list|show\s+me|name|read\s+me)\s+(?:all\s+)?(?:my\s+|the\s+)?(?:open\s+)?(?:tabs|pages)(?:\s+(?:i\s+have\s+)?open)?"
+                     + _IN_BROWSER + r"\s*[?.!]*$", re.I)
 
 
 # "read my newest email", "what does my latest email say": the newest message in the inbox, opened and read

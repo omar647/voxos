@@ -339,11 +339,21 @@ def hesitations_off(text: str) -> str:
     return t if t else (text or "")
 
 
+_IF_NO_TROUBLE = re.compile(r"^(?:(?:so|ok(?:ay)?|hey|um+|uh+)[\s,]+)*(?:if\s+(?:it'?s|it\s+is)\s+not\s+too\s+much\s+(?:trouble|bother|work)|"
+                            r"if\s+you\s+(?:don'?t|do\s+not|wouldn'?t)\s+mind|if\s+you\s+(?:can|could|get\s+a\s+(?:chance|sec(?:ond)?|"
+                            r"minute))|when(?:ever)?\s+you\s+(?:get\s+a\s+(?:chance|sec(?:ond)?|minute)|have\s+a\s+(?:sec(?:ond)?|"
+                            r"minute|moment)|can)|if\s+possible|no\s+rush(?:\s+but)?)\s*,\s*(?P<rest>\S.*)$", re.I)
+
+
 def polite_off(text: str) -> str:
     """The request without the talk that leads into it: "uh can you text sam ..." -> "text sam ...", "yo text maya
     ..." -> "text maya ...", "would you mind closing spotify for me" -> "close spotify". Only when what is left starts
     like a request; otherwise the words stay as said."""
     t = _LIKE_FILLER.sub(lambda m: m.group("p") + " ", (text or "").strip())
+    lead = _IF_NO_TROUBLE.match(t)
+    if lead and (looks_like_request(lead.group("rest")) or
+                 re.match(r"(?:(?:can|could|would|will)\s+you|please|let\s+(?!me\b|us\b)\w+\s+know)\b", lead.group("rest"), re.I)):
+        t = lead.group("rest")      # "if it's not too much trouble, could you let fatima know ...": the request
     r = _REMARK_THEN_ASK.match(t)
     if r and not looks_like_request(r.group("remark")) and (
             looks_like_request(r.group("rest")) or re.match(r"(?:do|make|put)\s+\w", r.group("rest"), re.I)) and \

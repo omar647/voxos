@@ -69,8 +69,12 @@ _KIND_WORDS = {
     "query": ("search", "query"),
 }
 _PLACE_WORDS = {"there": ("folder", 0), "here": ("folder", 0), "over there": ("folder", 0)}
-_AGAIN = re.compile(r"^(?:(?:please\s+)?(?:do|try|run)\s+(?:that|it|this)\s+again|again|one more time|"
-                    r"(?:do\s+)?the same(?: thing)?(?: again)?|repeat(?: that| it)?|once more)(?:\s+please)?$")
+# "run it again", "do that one more time", "run it a second time same command", "same command again"
+_AGAIN = re.compile(r"^(?:(?:please\s+)?(?:do|try|run|redo)\s+(?:that|it|this)(?:\s+(?:one|command))?\s+(?:again|one more time|"
+                    r"a second time|once more|another time)|again|one more time|a second time|"
+                    r"(?:do|run)\s+(?:the\s+)?same(?:\s+(?:thing|command))?(?:\s+(?:again|one more time|a second time))?|"
+                    r"the same(?: thing| command)?(?: again)?|same command(?: again)?|repeat(?: that| it| the command)?|"
+                    r"once more)(?:\s+(?:same command|the same command|please))?(?:\s+please)?$")
 
 
 def _norm(phrase: str) -> str:
@@ -258,6 +262,9 @@ class Context:
             made = re.fullmatch(r"(?:touch|mv|cp)\s+(?:'[^']+'|\S+\s+)*?(?P<p>'[^']+'|/\S+)", str(a.get("command") or "").strip())
             if made:
                 self.push("file", made.group("p").strip("'"))   # "make a.txt in downloads" / "rename it to b.txt"
+            wrote = re.search(r">\s*(?P<p>'[^']+'|/\S+)\s*$", str(a.get("command") or ""))
+            if wrote and re.match(r"\s*(?:printf|echo)\b", str(a.get("command") or "")):
+                self.push("file", wrote.group("p").strip("'"))  # "write hello into greet.txt" / "read it back"
             listed = _ls_paths(str(a.get("command") or ""), a.get("cwd"), output)
             if listed:
                 self.last_list = listed

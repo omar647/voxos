@@ -49,6 +49,11 @@ _BARE_PICK = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+|no|yes|yeah)[\s,]+
                         r"take|show\s+me|go\s+with)\s+)?(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|top|bottom|"
                         r"other|next)\s+one(?:\s+(?:please|pls|then))?\s*[.!?]*$", re.I)
 _BARE_ASKS = (
+    # "search the web", "look something up online", "do a google search": what to search for
+    (re.compile(rf"^{_LEAD}(?:search\s+(?:the\s+web|the\s+internet|online|google|the\s+net)(?:\s+for\s+(?:me|something))?|"
+                rf"(?:google|look\s+up)\s+something(?:\s+(?:online|for\s+me))?|look\s+something\s+up(?:\s+online)?|"
+                rf"do\s+an?\s+(?:web\s+|google\s+|internet\s+)?search|search\s+for\s+something|"
+                rf"open\s+a\s+(?:web\s+)?search){_POLITE_END}$", re.I), "What should I search for?", "search for {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:a\s+)?(?:message|text|imessage)(?:\s+to\s+someone)?{_POLITE_END}$|"
                 rf"^{_LEAD}(?:text|message)(?:\s+someone)?{_POLITE_END}$", re.I), "Who should I text?", "text {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:an\s+)?e-?mail(?:\s+to\s+someone)?{_POLITE_END}$|"
@@ -157,6 +162,8 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
                         "Okay, I didn't do anything, since I don't know what you meant.",
                         why="a pick with nothing listed before it")
     m = _REST_AFTER.match(t)
+    if m and re.search(r"(?::|\s-)\s*\w", m.group("rest")):
+        m = None        # "put this in a note: locker 22": what "this" is comes after the colon
     if m:
         verb, rest = m.group("v").lower(), m.group("rest").strip()
 

@@ -56,7 +56,9 @@ _CORRECTION = re.compile(r"(?:^|[\s,.;]+)(?:never ?mind|no wait|wait no|no,\s+wa
                          # say what replaces what follow
                          r"(?:actually|no|nah|sorry)(?=[\s,]+(?:make|change)\s+(?:it|that)\b))(?:[\s,.;]+|$)|"
                          # "make it louder, no, quieter", "turn off wifi, no, bluetooth": a bare no between commas
-                         r"\s*,\s*(?:no|nah|sorry|actually)\s*,\s*|"
+                         r"\s*,\s*(?:no|nah|sorry|actually)(?:\s*,?\s*(?:sorry|no|wait|my\s+bad))?\s*,\s*|"
+                         # "text diego hold on not diego, text liam ...": the name taken back, then the request
+                         r"(?:^|[\s,.;]+)(?:hold\s+on|hang\s+on|wait|oops|sorry)[\s,]+not\s+[\w']+(?:\s+[\w']+)?\s*[,.;]\s*|"
                          # "open calendar, wait, open notes instead": a wait between commas fixes what came before
                          # ("..., wait, then type hi" is a pause between steps, not a fix)
                          r"\s*,\s*wait\s*,(?!\s*(?:(?:and\s+)?then\b|and\b|\d|a\s+(?:sec|second|moment|minute)\b))\s*", re.I)
@@ -180,6 +182,44 @@ _TAKE_BACK = re.compile(r"^(?:(?:no|nah|nope|wait|oh|um|uh|sorry)[\s,]+)*(?:don'
 # "don't delete the groceries note", "please never empty the trash": a request said not to be done
 _DONT_DO = re.compile(r"^(?:(?:please|ok(?:ay)?|and|but|so)[\s,]+)*(?:don'?t|dont|do\s+not|never)\s+"
                       r"(?!forget\b|let\s+me\s+forget\b|mind\b|disturb\b)(?P<rest>\S.*)$", re.I)
+# "don't leave bluetooth on", "do not keep spotify running": what is wanted is the opposite state, now
+_DONT_LEAVE = re.compile(r"^(?:(?:please|ok(?:ay)?|and|but|so)[\s,]+)*(?:don'?t|dont|do\s+not|never)\s+(?:leave|keep)\s+"
+                         r"(?:the\s+|my\s+)?(?P<x>[\w' -]{2,30}?)\s+(?P<s>on|off|running|open|going)"
+                         r"(?:\s+(?:anymore|any\s+more|please|tonight|all\s+night))?[\s.!]*$", re.I)
+
+
+def dont_leave(text: str) -> str:
+    m = _DONT_LEAVE.match((text or "").strip())
+    if not m:
+        return text
+    x, st = m.group("x").strip(), m.group("s").lower()
+    if st == "off":
+        return f"turn {x} on"
+    if st == "on" and (x.lower() in _THINGS or x.lower() in ("the light", "night light", "caps lock")):
+        return f"turn {x} off"
+    return f"quit {x}" if _is_app(x) else text
+
+
+# "i don't need bluetooth anymore, flip it off", "wifi is useless here so turn it off": "it" is the setting named
+_THING_IT = re.compile(r"^(?P<pre>[^,;.]*?\b(?P<x>THINGS)\b[^,;.]*?)[,;.]?\s+(?:so\s+|just\s+|please\s+|and\s+)*"
+                       r"(?P<v>flip|turn|switch|shut|kill|put|toggle)\s+(?:it|that)\s+(?P<s>off|on|back\s+on)"
+                       r"(?:\s+(?:please|now|for\s+me))?[\s.!]*$", re.I)
+
+
+def thing_it(text: str) -> str:
+    rx = re.compile(_THING_IT.pattern.replace("THINGS", "|".join(re.escape(t) for t in sorted(_THINGS, key=len,
+                                                                                              reverse=True))), re.I)
+    things = "|".join(re.escape(t) for t in sorted(_THINGS, key=len, reverse=True))
+    put = re.fullmatch(rf"(?:(?:please|can\s+you|could\s+you)\s+)?(?:put|get|stick|throw|have)\s+(?:the\s+|my\s+)?(?P<x>{things})"
+                       rf"\s+(?P<s>on|off)(?:\s+(?:please|now|for\s+me))?[\s.!]*", (text or "").strip(), re.I)
+    if put:
+        return f"turn {put.group('x')} {put.group('s').lower()}"    # "put dark mode on": switched, not typed
+    m = rx.match((text or "").strip())
+    if not m or looks_like_request(m.group("pre")):
+        return text
+    return f"turn {m.group('x')} {m.group('s').split()[-1].lower()}"
+
+
 _DONT_THEN = re.compile(r"^[^,]+?\s*,\s*(?:(?:but|just|instead|only)\s+)*(?P<do>\w.*)$", re.I)
 def _your(words: str) -> str:
     """'delete my notes' said back: 'delete your notes'."""
@@ -831,6 +871,90 @@ def _bare_request(request: str) -> str:
 _DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|reply|respond|answer|write|type|"
                        r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
                        r"title|called|named|body)\b", re.I)
+_HEDGE_END = re.compile(r"(?:[\s,]+(?:i\s+guess|i\s+suppose|i\s+think|i\s+reckon|if\s+that'?s\s+(?:ok|okay|alright|fine)|"
+                        r"while\s+you'?re\s+at\s+it|whilst\s+you'?re\s+at\s+it|or\s+whatever|or\s+something))+"
+                        r"[\s.!?]*$", re.I)
+_STRETCHED_PLEASE = re.compile(r"\b(?:p+l+e+a+s+e+|p+l+e+e+a*s+e*|p+l+[zs]+|p+l+e+a+s+e*|p+u+h*l+e+a+s+e+)\b", re.I)
+_STRETCHED_THANKS = re.compile(r"\bt+h+a+n+k+s+\b", re.I)
+_REASON_END = re.compile(r"[\s,]+(?:because|cause|'cause|cuz|coz|since)\s+(?:it'?s|it\s+is|its|i'?m|i\s+am|im|we'?re|we\s+are|"
+                         r"they'?re|this\s+is|that'?s|there'?s|i\s+(?:need|want|have|can'?t|don'?t)|i'?ve|my\s+\w+\s+is)\b"
+                         r"[^,;:]{0,60}$", re.I)
+_KEEP_END = re.compile(r"[\s,]+(?:but|and|while\s+you)\s+(?:keep|leave)\s+(?:the\s+|my\s+)?[\w' .-]{2,40}?\s+"
+                       r"(?:open|running|going|alone|as\s+(?:is|it\s+is)|up|on)\s*[.!]*$", re.I)
+_NOT_DOMAIN_WORD = r"(?!(?:and|then|to|in|on|the|a|an|my|at|or|dot|go\s+to|open|visit)\s)"
+_SPOKEN_DOMAIN = re.compile(r"\b(?P<v>open(?:\s+up)?|go\s+(?:to|on|onto)|visit|load|navigate\s+to|pull\s+up|take\s+me\s+to|"
+                            r"bring\s+up|head\s+(?:over\s+)?to|browse\s+to)\s+(?P<w>(?:" + _NOT_DOMAIN_WORD +
+                            r"[a-z0-9-]+\s+){1,3})dot\s+(?P<tld>com|org|net|io|ai|dev|app|co|edu|gov|tv|me|uk|us|ca|de|fr|"
+                            r"info|news)(?P<more>(?:\s+dot\s+[a-z]{2,4})*)\b", re.I)
+
+
+def spoken_domain(text: str) -> str:
+    """'open duck duck go dot com' -> 'open duckduckgo.com': a site name said as several words before "dot com" is
+    one name (speech-to-text split it, and only the last word was taken)."""
+    def one(m: re.Match) -> str:
+        more = re.sub(r"\s*dot\s+", ".", m.group("more") or "", flags=re.I).lower()
+        return f"{m.group('v')} {''.join(m.group('w').split()).lower()}.{m.group('tld').lower()}{more}"
+    return _SPOKEN_DOMAIN.sub(one, text or "")
+
+
+_SEVERAL_EACH = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:(?:open|start|launch|give\s+me|i\s+need|spin\s+up|get\s+me)\s+)?"
+    r"(?P<n>two|three|2|3)\s+(?:new\s+)?(?P<k>terminal\s+windows|terminals?|shell\s+windows|shells|claude\s+sessions|claudes|"
+    r"finder\s+windows)(?:\s+(?:please|for\s+me))?\s*[:,;-]?\s*(?P<rest>.+)$", re.I)
+_EACH_PART = re.compile(r"^(?:and\s+)?(?:the\s+)?(?:first|second|third|other|last|one|another)(?:\s+one)?\s+(?:in|for|at|inside)\s+"
+                        r"(?:the\s+|my\s+)?(?P<f>[\w.~/-]+(?:\s+(?:folder|project|repo|directory))?)$", re.I)
+
+
+def each_its_own(text: str) -> str:
+    """'two terminals please: the first in voxos, the second in opengrid-terminal', 'open two terminals, one in voxos
+    and one in website': each one where it was said (it opened one, or an app called "Two")."""
+    m = _SEVERAL_EACH.match((text or "").strip().rstrip(".!"))
+    if not m:
+        return text
+    parts = [p.strip() for p in re.split(r"\s*(?:,|;|\band\b)\s*", m.group("rest")) if p.strip()]
+    folders = []
+    for p in parts:
+        e = _EACH_PART.match(p)
+        if not e:
+            return text
+        folders.append(e.group("f"))
+    n = {"two": 2, "2": 2, "three": 3, "3": 3}[m.group("n").lower()]
+    if len(folders) != n:
+        return text
+    k = m.group("k").lower()
+    what = "start claude" if "claude" in k else "open a finder window" if "finder" in k else "open a terminal"
+    return ", then ".join(f"{what} in {f}" for f in folders)
+
+
+_NAME_BACK = re.compile(r"[\s,]+(?:hold\s+on|hang\s+on|wait|oops|sorry|no)[\s,]+not\s+(?:to\s+)?[\w']+(?:\s+[\w']+)?\s*[,.;]\s*", re.I)
+_TWO_EMAILS = re.compile(r"^(?P<a>.*?\be-?mail\b.*?\b(?:saying|that\s+says|telling\s+(?:him|her|them))\b.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?"
+                         r"(?:send|e-?mail|shoot|fire\s+off|drop)\s+(?P<who>[\w.' -]+?)\s+(?:one|another(?:\s+one)?|an?\s+(?:quick\s+)?"
+                         r"e-?mail|the\s+same)\s+(?P<how>saying|that\s+says)\s+(?P<x>\S.*)$", re.I)
+_EMAIL_BARE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail\s+[\w.@' -]+|(?:send|shoot|fire\s+off|drop)\s+"
+                         r"(?:(?:an?\s+)?(?:quick\s+)?e-?mail\s+to\s+[\w.@' -]+|[\w.@' -]+?\s+an?\s+(?:quick\s+)?e-?mail))"
+                         r"(?:\s+(?:please|for\s+me|now))?[\s.!?]*$", re.I)
+_ORDINAL_OF = {"one": "first", "1": "first", "two": "second", "2": "second", "three": "third", "3": "third",
+               "four": "fourth", "4": "fourth", "five": "fifth", "5": "fifth"}
+_NUMBER_PICK = re.compile(r"\b(?P<v>open|pick|choose|select|play|read|show\s+me|go\s+with|take|delete|close|click|use|"
+                          r"get|grab|do)\s+(?:the\s+)?(?:number|no\.?|#|item|option|result|choice)\s*(?P<n>one|two|three|four|five|"
+                          r"[1-5])(?:\s+one)?\b", re.I)
+_OF_THOSE = re.compile(r"^(?:(?:ok(?:ay)?|so|and|now)[\s,]+)*(?:of|out\s+of|from)\s+(?:those|these|them|that\s+list|the\s+list|"
+                       r"the\s+results?)\s*,?\s+(?=\w)", re.I)
+
+
+def number_pick(text: str) -> str:
+    """'of those, open number two' -> 'open the second one'."""
+    t = _NUMBER_PICK.sub(lambda m: f"{m.group('v')} the {_ORDINAL_OF[m.group('n').lower()]} one", text or "")
+    if re.search(r"\b(?:first|second|third|fourth|fifth|last)\s+one\b", t, re.I):
+        t = _OF_THOSE.sub("", t)
+    # "pick the first one", "go with the second one" after a list: that one opened (it typed "first one")
+    t = re.sub(r"^(?:(?:ok(?:ay)?|so|and|now)[\s,]+)*(?:pick|choose|select|go\s+with|take)\s+(?=(?:the\s+)?(?:first|second|third|"
+               r"fourth|fifth|last|top|bottom)\s+one\b)", "open ", t, flags=re.I)
+    if t != text:
+        t = _OF_THOSE.sub("", t)
+    return t
+
+
 _WHO = r"(?P<who>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
 _SAME_THING = r"(?:the\s+same(?:\s+(?:thing|message|words))?|that|it)"
 _TOO = r"(?:\s+(?:too|as\s+well|also))?"
@@ -1319,6 +1443,7 @@ class Agent:
             return self._finish(tr, None, [], [], "I won't start Claude with --dangerously-skip-permissions: it would "
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
+            text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
@@ -1326,13 +1451,39 @@ class Agent:
             # "open the voxos folder in terminal": a terminal in that folder, before anything reads "in terminal"
             # as an app to click in
             text = folder_in_terminal(text)
+            text = _STRETCHED_PLEASE.sub("please", text)     # "put on a song pleeease": said long, still please
+            text = _STRETCHED_THANKS.sub("thanks", text)
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
             from voxos.agent.broad import too_bright, wish_said
             text = too_bright(text)     # "it's too bright": the screen's brightness, not a yes
             text = wish_said(text)      # "i wanna see my calendar", "lemme see my downloads": what is asked for
+            if not _DICTATED.search(text):
+                # "wifi off and bluetooth off too i guess", "kill wifi, and bluetooth while you're at it": a hedge
+                # at the end is talk, not part of the last request (it quit an app called "Too")
+                text = _HEDGE_END.sub("", text).strip() or text
+                text = re.sub(r"\s+as\s+well\s*[.!]*$", " too", text, flags=re.I)  # "pull up calendar as well"
+                why = _REASON_END.search(text)
+                if why and looks_like_request(text[:why.start()]):
+                    # "turn the volume down to fifteen because it's loud": the reason is talk ("loud" had made it a
+                    # step down, and the fifteen was lost)
+                    text = text[:why.start()].strip(" ,")
+                keep = _KEEP_END.search(text)
+                if keep and re.search(r"\b(?:quit|close|kill|exit|shut)\b", text[:keep.start()], re.I):
+                    # "quit music and calendar but keep slack open": keeping an app is nothing to do (it was
+                    # opened, and Calendar was left running)
+                    text = text[:keep.start()].strip(" ,")
             m = _GO_ON.match(text.strip())
             if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
                 text = "go to " + m.group("x")      # "go on amazon", "go onto reddit.com": the site, as "go to"
+        if text:
+            nb = _NAME_BACK.search(text)
+            if nb and looks_like_request(text[nb.end():]):
+                # "text diego hold on not diego, text liam that i'm outside": the first one taken back, even in a
+                # message (the words "hold on not Diego" were sent to Diego)
+                text = text[nb.end():].strip()
+        if text and not _DICTATED.search(text):
+            text = dont_leave(text)     # "don't leave bluetooth on": turned off (it said "Okay, I won't")
+            text = thing_it(text)       # "i don't need bluetooth anymore, flip it off": Bluetooth off
         if text and not is_cancel_phrase(text):
             m = _DONT_DO.match(text.strip())
             if m and looks_like_request(m.group("rest")) and not self._dialog_answer_steps(text):
@@ -1364,8 +1515,72 @@ class Agent:
             text = remember_as_note(text)   # "remember i parked on level three": a note
         if text:
             text = channel_first(text)      # "tell priya by email that ...": "email priya that ..."
+            # "change the title of my note recipes to dinner recipes", "update the name of the groceries note to food":
+            # that note renamed (it made a note called recipes)
+            text = re.sub(r"^(?P<lead>(?:(?:please|can\s+you|could\s+you)\s+)?)(?:change|update|edit|switch|set|make)\s+the\s+"
+                          r"(?:title|name|heading)\s+(?:of|on|for)\s+(?:my|the|that)\s+(?:(?P<n1>note)\s+(?P<a>[\w' -]+?)|"
+                          r"(?P<b>[\w' -]+?)\s+note)\s+(?:to|into)\s+(?P<new>\S.*)$",
+                          lambda m: f"{m.group('lead')}rename my note {m.group('a') or m.group('b')} to {m.group('new')}",
+                          text.strip(), flags=re.I)
+            put_in = re.match(r"^(?P<lead>.*?)\b(?P<v>make|create|start|write|open)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s+"
+                              r"(?:called|titled|named)\s+(?P<t>[\w' -]{1,40}?)\s*,?\s+and\s+(?:then\s+)?(?:put|add|write|list|"
+                              r"jot|stick)\s+(?P<b>[^.;]+?)\s+(?:in|into|on|to)\s+(?:it|there|the\s+note|that\s+note)\s*[.!]*$",
+                              text.strip(), re.I)
+            if put_in:
+                # "(so for the party on saturday) make a note called party supplies and put balloons, candles and paper
+                # plates in it": one note with that list (it made three notes, one per comma)
+                lead = put_in.group("lead").strip(" ,")
+                keep = f"{put_in.group('lead').rstrip()} " if lead and looks_like_request(lead) else ""
+                text = f"{keep}make a note called {put_in.group('t').strip()} that says {put_in.group('b').strip()}" if keep \
+                    else f"make a note called {put_in.group('t').strip()}: {put_in.group('b').strip()}"   # one note (colon)
             text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
         if text and not _DICTATED.search(text):
+            # "quit that last one", "close this first one": the same as "the last one" (it went back a track)
+            text = re.sub(r"\b(?:that|this)\s+(first|second|third|last|other|previous|latest)\s+one\b", r"the \1 one", text,
+                          flags=re.I)
+            if self.context.last("terminal") is not None:
+                # "in the earlier window, run pwd" after two terminals: the first one opened
+                text = re.sub(r"\b(?P<p>in|on|inside|into)\s+the\s+(?:earlier|older|previous|original|first)\s+(?:terminal\s+)?"
+                              r"(?:window|terminal|one|shell|tab)\b", r"\g<p> the first terminal", text, flags=re.I)
+                front = re.match(r"^(?P<w>(?:in|inside)\s+the\s+(?:first|second|third|last|[\w.-]+)\s+(?:terminal|window|shell))\s*,?\s*"
+                                 r"(?P<r>(?:run|type|execute|do)\s+.+)$", text.strip(), re.I)
+                if front:
+                    text = f"{front.group('r').rstrip(' .!')} {front.group('w')}"   # the place said first, then the request
+            # "close whichever of those i asked for first", "quit the one you opened last": that one by order
+            text = re.sub(r"\b(?:whichever|whatever|the\s+one|which\s+ever)(?:\s+(?:one|app))?(?:\s+of\s+(?:those|them|the\s+two|these))?"
+                          r"\s+(?:i\s+(?:asked\s+(?:you\s+)?for|opened|said|wanted|launched|started)|you\s+(?:opened|launched|started))"
+                          r"\s+(?P<o>first|last|second|earlier|later)\b",
+                          lambda m: "the " + {"earlier": "first", "later": "last"}.get(m.group("o").lower(), m.group("o").lower())
+                          + " one", text, flags=re.I)
+            terse = re.match(r"^(?:the\s+|my\s+)?(?P<f>[\w.-]+)\s+(?:folder|project|repo|directory)\s*[,:-]?\s*(?:a\s+|new\s+)?"
+                             r"(?P<k>terminal|shell|claude(?:\s+code)?|finder)(?:\s+window)?(?:\s*,?\s*(?:please|thanks|now))*[.!]*$|"
+                             r"^(?:a\s+|new\s+)?(?P<k2>terminal|shell|claude(?:\s+code)?)(?:\s+window)?\s*[,:-]\s*(?:the\s+|my\s+)?"
+                             r"(?P<f2>[\w.-]+)\s+(?:folder|project|repo|directory)(?:\s*,?\s*(?:please|thanks|now))*[.!]*$",
+                             text.strip(), re.I)
+            if terse:
+                # "thesis folder, terminal, please": said as two names, meant as a terminal there
+                k = (terse.group("k") or terse.group("k2")).lower()
+                f = terse.group("f") or terse.group("f2")
+                text = f"start claude in the {f} folder" if k.startswith("claude") else \
+                    f"open the {f} folder" if k == "finder" else f"open a terminal in the {f} folder"
+            if re.search(r"\bclaude\b[^,.;]*\b(?:in\s+)?(?:its\s+own|the|the\s+desktop|the\s+mac|a\s+separate|their)\s+app\b",
+                         text, re.I) and not re.search(r"\b(?:terminal|folder|project|repo|code|session)\b", text, re.I):
+                text = "open the claude app"    # "i'd like to chat with claude in its own app, open it up"
+            # "the tab with github on it", "the tab that has bbc in it": the github tab
+            text = re.sub(r"\bthe\s+tab\s+(?:with|that\s+has|that'?s\s+got|showing|containing|that\s+shows|for)\s+(?:the\s+)?"
+                          r"(?P<x>(?!(?:it|a|an)\b)[\w.-]+(?:\s+(?!(?:on|in|open|up)\b)[\w.-]+)?)(?:\s+(?:on|in|up)\s+it|\s+open)?\b", r"the \g<x> tab", text, flags=re.I)
+            # "bring the spotify tab to the front", "pull the bbc tab forward": switch to it
+            text = re.sub(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:bring|pull|put|get)\s+(?:the\s+|my\s+)(?P<t>[\w.-]+(?:\s+[\w.-]+)?\s+tab)"
+                          r"\s+(?:to\s+the\s+front|forward|up\s+front|to\s+the\s+top|back\s+up)\s*[.!]*$", r"switch to the \g<t>", text,
+                          flags=re.I)
+            back = re.match(r"^(?:(?:ok(?:ay)?|now|and|then)\s*,?\s+)?(?:flip|go|switch|jump|head|get|hop|take\s+me|bring\s+me)\s+"
+                            r"(?:right\s+)?back\s+(?:over\s+)?to\s+(?:the\s+|my\s+)?(?P<x>[\w.-]+)(?:\s+(?:tab|page|one))?\s*[.!]*$",
+                            text.strip(), re.I)
+            if back and self._tab_named(back.group("x")):
+                text = f"switch to the {back.group('x')} tab"   # "flip back to github" with a github tab open: that tab
+            text = each_its_own(text)       # "two terminals: the first in voxos, the second in website": one each
+            text = number_pick(text)        # "of those, open number two": the second one (an app "Number Two")
+            text = spoken_domain(text)      # "open duck duck go dot com": duckduckgo.com (it opened go.com)
             text = browser_page(text)       # "open chrome to claude.ai", "a new tab with youtube": that page
             text = _site_put_on(text)       # "put on youtube music": that site opened (not a song called that)
             text = site_then_play(text)     # "open youtube and play some lofi": searched on that site, not in Music
@@ -1375,6 +1590,15 @@ class Agent:
             # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words
             # that are sent or written down, which stay as said)
             text = sound_alike_terms(text, self._installed())
+            # "check get status for the voxos repo", "show the get log in website": git, as heard
+            text = re.sub(r"\bget\s+(?=(?:status|diff|stash|log|blame|rebase|checkout|fetch)\b)", "git ", text, flags=re.I)
+            gq = re.match(r"^(?:(?:can\s+you|could\s+you|please)\s+)?(?:check|show(?:\s+me)?|what'?s|what\s+is|get|give\s+me|"
+                          r"tell\s+me|look\s+at)\s+(?:the\s+)?git\s+(?P<c>status|log|diff|branch)\s+(?:for|of|in|on)\s+(?:the\s+|my\s+)?"
+                          r"(?P<f>[\w.-]+)(?:\s+(?:repo|repository|folder|project|directory))?\s*[?.!]*$", text.strip(), re.I)
+            if gq and self._folder_named(gq.group("f")):
+                text = f"run git {gq.group('c').lower()} in {gq.group('f')}"    # "what's the git status of dotfiles"
+            if re.search(r"\b(?:repo|repository|branch|folder|project|in\s+(?:my\s+|the\s+)?[\w.-]+)\b", text, re.I):
+                text = re.sub(r"\bget\s+(?=(?:pull|push|commit|branch|add|clone|merge)\b)", "git ", text, flags=re.I)
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
@@ -1877,8 +2101,10 @@ class Agent:
                     filled = self._fill_required(step, steps)
                     if filled is not None:
                         step = filled
-                if not step.ok and not step.skipped and not token.cancelled:
-                    # switch_tab "Mail" / open_file ".../Notes.app" (an app, not a tab or a file): that app, to the front
+                if not step.ok and not step.skipped and not token.cancelled and \
+                        not (step.action.tool == "switch_tab" and re.search(r"\btabs?\b", text, re.I)):
+                    # switch_tab "Mail" / open_file ".../Notes.app" (an app, not a tab or a file): that app, to the front.
+                    # Not when a tab was said ("bring the spotify tab to the front" with none open): say there's none
                     app_step = self._tab_is_app(step)
                     if app_step is not None:
                         step = app_step
@@ -2909,7 +3135,9 @@ class Agent:
         for label in labels:
             ask = self._execute(Action("ask_user", {"question": f"What should I put in the {label} field?"},
                                        why=f"the form needs {label} and the user didn't say it"))
-            if not ask.ok or _declines(ask.output) or not str(ask.output or "").strip():
+            if not ask.ok or _declines(ask.output) or not str(ask.output or "").strip() or \
+                    re.fullmatch(r"\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go\s+ahead|do\s+it)\W*", str(ask.output), re.I):
+                # (a bare "yes" to "what should I put in the Date field" names no date: never typed as the value)
                 self._unsent = f"Okay, I didn't send it: it needs the {label}."
                 return ask
             steps.append(ask)
@@ -3221,6 +3449,27 @@ class Agent:
             return StepResult(action, False, error=f"open_file: the user answered {answer!r} to which of "
                                                    f"{', '.join(names)}; open the one they named")
         return self._execute(Action("open_file", {"path": options[k]}, why=f"the one the user picked: {answer}"))
+
+    def _folder_named(self, name: str) -> str | None:
+        """The known folder these words name (agent/terminal.known_folder), or None."""
+        from voxos.agent.terminal import known_folder
+        rules = self.planners.get("rules") if isinstance(getattr(self, "planners", None), dict) else None
+        try:
+            folders = list(getattr(rules, "folders", None) or []) or list(getattr(self.context, "known_folders", []) or [])
+        except Exception:
+            folders = []
+        return known_folder(name, folders)
+
+    def _tab_named(self, name: str) -> bool:
+        """An open tab the name fits ("github" for github.com/acme/api). False when the tabs can't be listed."""
+        lister = getattr(getattr(self.registry, "backend", None), "list_tabs", None)
+        if lister is None or not tab_words(name):
+            return False
+        try:
+            tabs = [t for t in lister() or [] if isinstance(t, dict)]
+        except Exception:
+            return False
+        return any(tab_matches(name, str(t.get("url") or ""), str(t.get("title") or "")) for t in tabs)
 
     def _tabs_that_fit(self, action: Action) -> list[dict]:
         """The open tabs a switch_tab / close_tab by name could mean, when more than one fits ("the github tab" with
@@ -4202,6 +4451,8 @@ class Agent:
         """Everyday requests with one literal answer (agent/everyday.py)."""
         from voxos.agent import everyday as ev
         got = ev.calc_steps(text) or ev.lock_steps(text) or ev.power_steps(text) or ev.weather_steps(text) or \
+            ev.shell_said_steps(text, getattr(bk, "find_files", None)) or \
+            ev.find_open_steps(text, getattr(bk, "find_files", None)) or \
             ev.site_search_steps(text, self._installed()) or \
             ev.wont_steps(text, self._installed()) or ev.cant_steps(text, self._installed(), self._contacts())
         if got is not None:
@@ -4539,7 +4790,11 @@ class Agent:
             return moved.build(moved.options[k])
         if moved is not None:
             return moved                # "delete old_invoice.pdf from my downloads", "rename todo.txt to ..."
-        from voxos.agent.fileops import read_steps
+        from voxos.agent.fileops import read_steps, write_steps
+        wrote = write_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
+                                        getattr(bk, "path_exists", None), here=self.context.last_folder))
+        if wrote is not None:
+            return wrote                # "write the words hello world into greet.txt on the desktop"
         read = read_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
                                       getattr(bk, "path_exists", None), here=self.context.last_folder))
         if read is not None:
@@ -5076,7 +5331,18 @@ class Agent:
                 return len(emails_that_fit(q, [m for m in (b.mail_messages() or []) if isinstance(m, dict)]))
             except Exception:
                 return 0
-        steps = new_email_steps(text, address_of)
+        steps = None
+        two = _TWO_EMAILS.match(text.strip())
+        if two:
+            # "send ingrid an email saying the draft is ready and send coach miller one saying practice is canceled":
+            # two emails, each with its own words (the first one's body had taken the second request)
+            first = new_email_steps(two.group("a"), address_of)
+            second = new_email_steps(f"send {two.group('who')} an email {two.group('how')} {two.group('x')}", address_of) \
+                if first else None
+            if first and second:
+                steps = first + second
+        if steps is None:
+            steps = new_email_steps(text, address_of)
         if steps:
             steps = self._email_address_known(steps)
         unpicked = [n for n, v in picked.items() if v is None]
@@ -5084,6 +5350,19 @@ class Agent:
             return [Action("done", {"summary": f"Okay, I didn't email {unpicked[0].title()}."}, why="no one picked")]
         if steps and self.ask is not None:
             steps = self._ask_email_body(steps)
+        if steps and self.ask is not None and _EMAIL_BARE.match(text.strip()) and \
+                not any(a.tool == "set_field" and str(a.args.get("path")) in ("Subject", "Message Body") for a in steps) \
+                and not any(a.tool == "click" and str(a.args.get("path")) == "Send" for a in steps):
+            # "email chloe", "send an email to chloe": an email to send with nothing in it yet. What to say is asked
+            # (the answer is the body, then it is sent, confirmed); no answer leaves the new message open as before
+            to = next((str(a.args.get("value")) for a in steps if a.tool == "set_field" and a.args.get("path") == "To"),
+                      "them")
+            answer = self._asked(f"What should I say to {to}?", "the email has nothing in it to send yet")
+            if answer and not _declines(answer) and not is_cancel_phrase(answer):
+                from voxos.agent.mail import _body_of
+                body = _body_of(strip_wake(answer).strip() or answer, to)
+                steps = steps + [Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=text),
+                                 Action("click", {"app": "Mail", "path": "Send"}, why=text)]
         steps = steps or reply_email_steps(text, fits)
         if steps is None and is_draft_request(text):
             def ask_to(d: dict) -> str | None:

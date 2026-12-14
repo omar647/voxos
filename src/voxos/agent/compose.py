@@ -86,6 +86,8 @@ def compose_steps(text: str) -> list[Action] | None:
     elif tail.strip(" ,.!?"):
         return None
     subject, body = _clean(subject), _clean(body)
+    if not subject and not body and (m.group("verb").lower() == "send" or send_it):
+        return None     # "send an email to chloe": nothing to send yet (the mail path asks what to say; never empty)
     why = text.strip()
     steps = [Action("open_app", {"name": "Mail"}, why=why),
              Action("wait", {"seconds": 1.0}, why="let Mail come forward"),
@@ -181,11 +183,12 @@ _FORM_VERB = re.compile(r"\b(?:sign\s+(?:me\s+|us\s+)?up|register|rsvp|book(?:\s
                         r"fill\s+(?:it\s+|this\s+|the\s+form\s+)?(?:in|out)|(?:contact|signup|sign-up|order)\s+form|"
                         r"(?:support\s+)?ticket|put\s+in\s+my|check\s*out|place\s+the\s+order)\b", re.I)
 _FORM_PATH = re.compile(r"/(?:[\w-]*?)(?:contact|sign-?up|register|rsvp|book|ticket|checkout|subscribe|newsletter|apply|"
-                        r"form|join|order|feedback|support)", re.I)
+                        r"form|join|order|feedback|support|trial|claim|redeem|waitlist|demo|quote)", re.I)
 _FORM_SUBMIT = re.compile(r"\b(?:submit|send|sign\s+(?:me\s+|us\s+)?up|register|rsvp|book|reserve|enroll|subscribe|join|"
-                          r"place\s+the\s+order|order\s+it|check\s*out|open\s+a\s+(?:support\s+)?ticket)\b", re.I)
+                          r"place\s+the\s+order|order\s+it|check\s*out|open\s+a\s+(?:support\s+)?ticket|claim|redeem|apply|"
+                          r"(?:start|get|activate)\s+(?:the|my|a|our)\s+(?:free\s+)?trial)\b", re.I)
 _FORM_HOLD = re.compile(r"[\s,]*(?:\bbut\s+|\band\s+|\bjust\s+)*(?:"
-                        r"(?:don't|do\s+not|dont)\s+(?:submit|send|hit\s+(?:send|submit)|sign\s+me\s+up|press\s+\w+)(?:\s+(?:it|that|the\s+form))?(?:\s+yet)?|"
+                        r"(?:don't|do\s+not|dont)\s+(?:submit|send|hit\s+\w+|click\s+\w+|apply|claim|redeem|sign\s+me\s+up|press\s+\w+)(?:\s+(?:it|that|the\s+form))?(?:\s+yet)?|"
                         r"hold\s+off(?:\s+on\s+(?:sending|submitting)(?:\s+(?:it|that))?)?|"
                         r"(?:not|without)\s+(?:submitting|sending)(?:\s+(?:it|that))?(?:\s+yet)?|"
                         r"i'?ll\s+(?:review|check|look\s+over|send|submit)\b[^,.;]*|leave\s+it\s+(?:unsent|there|for\s+me)|"

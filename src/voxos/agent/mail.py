@@ -101,6 +101,7 @@ def new_email_steps(text: str, address_of: Callable[[str], str | None] | None = 
     to = m.group("to").strip()
     rest = m.group("rest") or ""
     if "@" not in to:
+        to = re.sub(r"\s+(?:one|another(?:\s+one)?)$", "", to, flags=re.I) or to   # "email ingrid one saying ...", after one
         words = to.split()
         if words and words[-1].lower() in ("saying", "that", "about", "titled", "asking", "with", "and", "to"):
             rest = " " + words[-1] + rest
@@ -175,6 +176,15 @@ def reply_email_steps(text: str, fits: Callable[[str], int]) -> list[Action] | N
     send_it = _SEND_IT.search(t)
     if send_it:
         t = t[:send_it.start()].strip(" ,")
+    said_send = re.match(r"^(?:send|shoot|fire\s+off)\s+(?:a\s+|an\s+)?(?:quick\s+|short\s+)?(?:reply|response)\s+(?:back\s+)?"
+                         r"(?:to\s+)?(?P<rest>\S.+)$", t, re.I) or \
+        re.match(r"^(?:send|shoot)\s+(?P<who>[\w.' -]+?)\s+(?:a\s+|an\s+)?(?:quick\s+|short\s+)?(?:reply|response)\s+"
+                 r"(?P<sep>saying|that\s+says|with|:)\s*(?P<b>\S.+)$", t, re.I)
+    if said_send and not hold:
+        # "send a reply to hannah's venue email that says ...": "send" was said, so it is sent (confirmed, D5)
+        t = f"reply to {said_send.group('rest')}" if "rest" in said_send.groupdict() and said_send.group("rest") \
+            else f"reply to {said_send.group('who')} {said_send.group('sep')} {said_send.group('b')}"
+        send_it = said_send
     m = _REPLY.match(t)
     which = body = None
     if m:

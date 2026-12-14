@@ -126,14 +126,18 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         if n is not None:
             down = (m.group("d") or "").lower() == "down" or (m.group("v") or "").lower() in ("lower", "decrease", "drop")
             return [_vol(why, delta=-n if down else n)]
-    if re.search(r"\b(?:way|much|far|so|really)\s+too\s+loud\b|\bis\s+(?:deafening|blasting)\b|\bmy\s+ears\b", low):
-        return [_vol(why, delta=-2 * STEP)]
-    if re.search(r"\btoo\s+loud\b|\b(?:it'?s|its|that'?s|this\s+is)\s+(?:really\s+|so\s+)?loud\b", low):
-        return [_vol(why, delta=-STEP)]
-    if re.search(r"\b(?:can\s+barely|can\s+hardly|can't|cannot|cant)\s+hear\b|\b(?:way|much|far)\s+too\s+(?:quiet|soft)\b", low):
-        return [_vol(why, delta=2 * STEP)]
-    if re.search(r"\btoo\s+(?:quiet|soft)\b|\b(?:it'?s|its)\s+(?:really\s+|so\s+)?quiet\b", low):
-        return [_vol(why, delta=STEP)]
+    # "too loud, put it back to what it was": the level before, not a step down (see the last change below)
+    back_said = re.search(r"\b(?:put|set|turn|bring|change|move|return|revert|restore|reset|take)\s+(?:it|the\s+(?:volume|sound))"
+                          r"\s+back\b|\b(?:what|where|how)\s+it\s+was\b", low)
+    if not back_said:
+        if re.search(r"\b(?:way|much|far|so|really)\s+too\s+loud\b|\bis\s+(?:deafening|blasting)\b|\bmy\s+ears\b", low):
+            return [_vol(why, delta=-2 * STEP)]
+        if re.search(r"\btoo\s+loud\b|\b(?:it'?s|its|that'?s|this\s+is)\s+(?:really\s+|so\s+)?loud\b", low):
+            return [_vol(why, delta=-STEP)]
+        if re.search(r"\b(?:can\s+barely|can\s+hardly|can't|cannot|cant)\s+hear\b|\b(?:way|much|far)\s+too\s+(?:quiet|soft)\b", low):
+            return [_vol(why, delta=2 * STEP)]
+        if re.search(r"\btoo\s+(?:quiet|soft)\b|\b(?:it'?s|its)\s+(?:really\s+|so\s+)?quiet\b", low):
+            return [_vol(why, delta=STEP)]
 
     # -- from the last change: "more", "half that", "put it back to what it was"
     last = _last_change(ctx)
@@ -153,8 +157,17 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         if m and after is not None:
             level = after // 2 if m.group("f") == "half" else min(100, after * 2)
             return [_vol(why, level=level)]
-        if before is not None and re.search(r"\b(?:put|set|turn|bring|change|move)\s+(?:it|the\s+(?:volume|sound))\s+back\b(?:\s+(?:to\s+)?(?:what|where|how)"
-                                            r"\s+it\s+was)?|\bback\s+to\s+(?:what|where|how)\s+it\s+was\b|\bundo\s+that\b",
+        hist = list(getattr(ctx, "history", None) or [])
+        if after is not None and hist and "set_volume" in (hist[-1].tools or []) and re.fullmatch(
+                r"(?:so\s+)?(?:what(?:'s|\s+is|s)\s+(?:it|the\s+volume)\s+(?:at|set\s+to|on)|how\s+loud\s+is\s+it|where(?:'s|\s+is)\s+it|"
+                r"what\s+(?:level|volume)\s+is\s+it(?:\s+(?:at|on))?)(?:\s+(?:now|right\s+now))?\s*\??", low):
+            # "volume at thirty-three" / "what's it at now?": the level it was just set to
+            return [Action("done", {"summary": f"The volume is at {after}."}, why=why)]
+        if before is not None and re.search(r"\b(?:put|set|turn|bring|change|move|return|revert|restore|reset|take)\s+"
+                                            r"(?:it|the\s+(?:volume|sound))\s+back\b(?:\s+(?:to\s+)?(?:what|where|how)"
+                                            r"\s+it\s+was(?:\s+before)?)?|\bback\s+to\s+(?:what|where|how)\s+it\s+was\b|\bundo\s+that\b|"
+                                            r"\b(?:return|revert|restore|reset)\s+(?:it|the\s+(?:volume|sound))\s+to\s+(?:what|where|how)\s+"
+                                            r"it\s+was\b|\b(?:where|what)\s+it\s+was\s+before\b",
                                             low) and not re.search(r"\b(?:tab|page|note|file|app|mode|wi-?fi|bluetooth)\b",
                                                                    low):
             return [_vol(why, level=before)]
@@ -169,7 +182,17 @@ def song_steps(text: str, installed=None, last_app: str | None = None) -> list[A
                      r"(?:\s+by\s+(?P<artist>[\w' .&-]+?))?(?:\s+(?:in|on|using|with)\s+(?:the\s+)?(?P<app>music|apple\s+music|"
                      r"spotify|itunes)(?:\s+app)?)?", t, re.I)
     if not m:
-        return None
+        # "put midnight city on": the song's name between "put" and "on" (not a setting or a thing switched on)
+        m = re.fullmatch(r"(?:put|throw|stick)\s+(?P<song>[a-z0-9'][\w' .&-]*?)(?:\s+by\s+(?P<artist>[\w' .&-]+?))?\s+on"
+                         r"(?:\s+(?:in|on|using|with)\s+(?:the\s+)?(?P<app>music|apple\s+music|spotify|itunes)(?:\s+app)?)?(?P<there>)",
+                         t, re.I)
+        if not m or re.search(r"\b(?:it|that|this|them|those|wi-?fi|bluetooth|dark|light|lights|mode|night|shift|focus|disturb|"
+                              r"airplane|caps|hold|speaker|speakers|mute|silent|repeat|shuffle|timer|alarm|reminder|kettle|tv|"
+                              r"fan|heat|heating|ac|coffee|list|notes?|calendar|hotspot|screen|captions|subtitles|volume|sound|"
+                              r"record|recording|headphones|airpods|sunscreen|coat|jacket|shoes|clothes|glasses|hat|"
+                              r"mask|kettle|oven|stove|water|pot|status|away|busy|vpn|location|notifications?|"
+                              r"a|an|my|your|the|some|me|him|her|us)\b", m.group("song"), re.I):
+            return None
     song = m.group("song").strip()
     there = re.search(r"\s+(?:on|in|with)\s+(?:it|there|that|this|that\s+app|this\s+app)$", song, re.I)
     if there:

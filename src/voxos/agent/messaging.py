@@ -672,6 +672,13 @@ def fixed_in_message(body: str) -> str:
             typed = _typed_fix(bw, fw)
             if typed:
                 return typed
+            low = [w.lower().strip(",.") for w in bw]
+            if 2 <= len(fw) <= 8 and fw[0].lower() in low:
+                # "meet you at gate 12, sorry, gate 14", "room 4 sorry room 5": the fix repeats the word before the
+                # number it replaces
+                at = len(low) - 1 - low[::-1].index(fw[0].lower())
+                if at + 1 < len(bw) and _kind_of(bw[at + 1]) and _kind_of(bw[at + 1]) == _kind_of(fw[1]):
+                    return " ".join(bw[:at] + fw + (bw[at + 2:] if len(fw) == 2 else []))
         return body
     before, fix = body[:m.start()].rstrip(" ,"), m.group("fix").strip()
     bw, fw = before.split(), fix.split()
@@ -877,6 +884,10 @@ def _parse_message(text: str, contacts: list[str] | None = None,
             continue
         rest = m.group("rest")
         words = rest.split()
+        whole_name = re.sub(r"^(?:to\s+)?(?:my\s+)?", "", rest.strip(" .!?,"), flags=re.I).lower()
+        if mode == "text" and len(words) > 1 and contacts and any(
+                whole_name == str(c).strip().lower() for c in contacts):
+            return rest.strip(" .!?,"), ""      # "text uncle ray": a contact's whole name, no message yet (asked)
         if mode == "text" and len(words) == 1:
             if contacts:
                 glued = _unglue(words[0], contacts)

@@ -424,6 +424,15 @@ def _cut(out: dict, vspans: dict, lab2: str, s: int, e: int, t: str) -> bool:
         out[lab2] = head
         vspans[lab2] = (a, a + len(head))
         return True
+    if s > a and e < b and re.search(r"(?:,|;|\bon\b|\bfor\b|\bat\b|\bby\b)\s*$", t[a:s], re.I):
+        # "party of 4, on friday at 7pm" taken whole by Party size: the value ends before the date said after it
+        # (what follows the date is claimed by its own kind, a time here)
+        head = re.sub(r"(?:\s*(?:,|;|\band\b|\bfor\b|\bon\b|\bat\b|\bby\b|\bthe\b|\bnext\b|\bthis\b))+\s*$", "",
+                      t[a:s], flags=re.I).strip(" ,;")
+        if head:
+            out[lab2] = head
+            vspans[lab2] = (a, a + len(head))
+            return True
     if s <= a + 1 and e < b:
         tail = _clean(t[e:b])
         if not tail:
@@ -449,8 +458,12 @@ def _by_kind(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans
             if any(s < b and a < e for a, b in spans if (a, b) not in vals):
                 continue                       # part of a label said, or a value already given before its label
             inside = [k for k, (a, b) in vspans.items() if s < b and a < e]
+            old = vspans[inside[0]] if inside else None
             if inside and (_kind(inside[0]) == kind or not _cut(out, vspans, inside[0], s, e, t)):
                 continue                       # "my name Sam Lee and sam@x.co": the address is Email's, not Name's
+            if old is not None and old in spans and vspans.get(inside[0]) != old:
+                spans.remove(old)              # the value was cut: what it no longer holds is free for other kinds
+                spans.append(vspans[inside[0]])
             picked.append((s, e, v))
             spans.append((s, e))
         for lab, (s, e, v) in zip(labs, picked):
@@ -727,7 +740,7 @@ def _split_address(t: str, labels: list[str], out: dict[str, str]) -> None:
     if not m:
         return
     tail = re.match(r"\s*,?\s*(?P<rest>[A-Za-z][A-Za-z .,'-]*?)\s*,?\s*(?P<zip>\d{5}(?:-\d{4})?)(?![\w-])", t[m.end():]) or \
-        re.match(r"\s*,\s*(?P<rest>[A-Za-z][A-Za-z .'-]*?(?:,\s*[A-Za-z][A-Za-z .'-]*?)?)(?P<zip>)(?=\s*(?:[;.]|\band\b|"
+        re.match(r"\s*,\s*(?P<rest>[A-Za-z][A-Za-z .'-]*?(?:,\s*[A-Za-z][A-Za-z .'-]*?)?)(?P<zip>)(?=\s*(?:[;.]|,\s*$|\band\b|"
                  r"\bthen\b|$))", t[m.end():])
     if not tail or not tail.group("rest").strip():
         return
@@ -748,7 +761,9 @@ def _split_address(t: str, labels: list[str], out: dict[str, str]) -> None:
         else:
             c = parts[0]
     if street and (street not in out or out[street].startswith(m.group(0).strip(" ,")) and
-                   len(out[street]) > len(m.group(0).strip(" ,"))):
+                   len(out[street]) > len(m.group(0).strip(" ,")) or
+                   (not re.search(r"\d", out[street]) and (c or s) and out[street].split(",")[0].strip() == (c or s))):
+        # ("12 Elm Street, Chicago, IL": "Street" said inside the address had taken "Chicago, IL" as its value)
         out[street] = m.group(0).strip(" ,")
     for lab, v in ((city, c), (state, s)):
         if lab and v and lab not in out:

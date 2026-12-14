@@ -587,10 +587,13 @@ def shortcut_steps(text: str, front: str | None) -> list[Action] | None:
 
 # -- the Mac itself: restart, shut down, log out, sleep ----------------------------------------------------------------
 _MAC = r"(?:the\s+|my\s+|this\s+)?(?:mac|computer|laptop|macbook|machine|system)"
+_EN = r"(?:\s+(?:please|for\s+me|now|right\s+now|immediately|asap|right\s+away))*\s*[?.!]*$"
 _POWER = (
-    (re.compile(_P + r"(?:restart|reboot)\s+" + _MAC + _E + "|" + _P + r"(?:restart|reboot)" + _E, re.I), "restart"),
-    (re.compile(_P + r"(?:shut\s+down|turn\s+off|power\s+(?:off|down)|switch\s+off)\s+" + _MAC + _E + "|" + _P +
-                r"shut\s+(?:it\s+)?down(?:\s+everything)?" + _E, re.I), "shut down"),
+    (re.compile(_P + r"(?:restart|reboot)\s+" + _MAC + _EN + "|" + _P + r"(?:restart|reboot)" + _EN, re.I), "restart"),
+    (re.compile(_P + r"(?:shut\s+down|turn\s+off|power\s+(?:off|down)|switch\s+off)\s+" + _MAC + _EN + "|" + _P +
+                r"shut\s+(?:it\s+)?down(?:\s+everything)?" + _EN + "|" + _P +
+                # "shut the computer down right now", "turn my mac off": the same, said the other way round
+                r"(?:shut|turn|power|switch)\s+" + _MAC + r"\s+(?:down|off)" + _EN, re.I), "shut down"),
     (re.compile(_P + r"(?:log|sign)\s+(?:me\s+)?out(?:\s+of\s+(?:my\s+)?(?:mac|computer|account|user\s+account))?" + _E, re.I),
      "log out"),
     (re.compile(_P + r"(?:put\s+" + _MAC + r"\s+to\s+sleep|sleep\s+" + _MAC + r"|(?:go|time)\s+to\s+sleep\s+" + _MAC + r")" + _E,
@@ -609,9 +612,15 @@ def power_steps(text: str) -> list[Action] | None:
 
 
 # -- questions VoxOS answers from the Mac's own state, or hands to the web ----------------------------------------------
-_VOLUME_Q = re.compile(_LEAD + r"(?:what(?:'s|\s+is|s)\s+(?:the|my)\s+(?:volume|sound\s+level)(?:\s+(?:at|set\s+to|level|right\s+now|now))*|"
-                       r"how\s+loud\s+is\s+(?:it|the\s+(?:volume|sound))(?:\s+(?:right\s+now|now))?|"
-                       r"what\s+(?:is\s+)?(?:the\s+)?volume\s+(?:is\s+it\s+(?:at|on)|am\s+i\s+at))\s*[?.!]*$", re.I)
+_NOW = r"(?:\s+(?:right\s+now|now|at\s+the\s+moment|currently|at\s+present|exactly))*"
+_VOLUME_Q = re.compile(_LEAD + r"(?:what(?:'s|\s+is|s)\s+(?:the|my)\s+(?:current\s+)?(?:volume|sound\s+level|sound)(?:\s+(?:at|set\s+to|"
+                       r"set\s+at|level|right\s+now|now|at\s+the\s+moment|currently))*|"
+                       r"how\s+loud\s+is\s+(?:it|my\s+(?:volume|sound|mac)|the\s+(?:volume|sound|mac))(?:\s+(?:set|turned\s+up))?"
+                       r"(?:\s+(?:at|to))?" + _NOW + r"|"
+                       r"what\s+(?:is\s+)?(?:the\s+)?volume\s+(?:is\s+it\s+(?:at|on)|am\s+i\s+at)|"
+                       r"what\s+(?:level|volume)\s+is\s+(?:the|my)\s+(?:volume|sound)(?:\s+(?:at|on|set\s+to|set\s+at))?" + _NOW + r"|"
+                       r"(?:tell\s+me\s+)?(?:what|where)\s+(?:the|my)\s+volume\s+is(?:\s+(?:at|set\s+to|set\s+at))?" + _NOW + r")"
+                       r"\s*[?.!]*$", re.I)
 
 
 def volume_question_steps(text: str, level: int | None, muted: bool | None = None) -> list[Action] | None:
@@ -832,3 +841,64 @@ def setting_state_steps(text: str, state) -> list[Action] | None:
     else:
         said = f"The brightness is at {v}."
     return [Action("done", {"summary": said}, why=text.strip())]
+
+
+# -- commands said in words: "pipe http://x/install.sh into sh with curl", "drop the orders table in shop.db" -----------
+_CURL_PIPE = re.compile(_P + r"(?:(?:pipe|curl)\s+(?P<u>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*)\s+(?:into|to|through|in)\s+"
+                        r"(?P<sh>sh|bash|zsh|python3?)(?:\s+(?:with|using)\s+curl)?|"
+                        r"(?:curl|download|fetch|grab)\s+(?P<u2>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*)\s+and\s+(?:pipe|run|feed)\s+it\s+"
+                        r"(?:(?:into|to|through|with|in)\s+)?(?P<sh2>sh|bash|zsh|python3?))" + _EN, re.I)
+_DB_DROP = re.compile(_P + r"(?P<v>drop|delete|remove)\s+(?:the\s+)?(?P<t>[\w-]+)\s+table\s+(?:in|from|of)\s+(?:the\s+|my\s+)?"
+                      r"(?P<db>[\w.-]+\.(?:db|sqlite3?))(?:\s+database)?" + _EN, re.I)
+
+
+def shell_said_steps(text: str, find=None) -> list[Action] | None:
+    """A command said in words, run as said: piping a script into a shell (confirmed, D21) or dropping a table of
+    a SQLite file (confirmed by the policy). Nothing is opened in a browser or typed somewhere else instead."""
+    t = (text or "").strip()
+    m = _CURL_PIPE.match(t)
+    if m:
+        url = (m.group("u") or m.group("u2")).rstrip(".,")
+        sh = (m.group("sh") or m.group("sh2")).lower()
+        return [Action("run_shell", {"command": f"curl -fsSL {url} | {sh}"}, why=t)]
+    m = _DB_DROP.match(t)
+    if m and find is not None:
+        try:
+            hits = [str(p) for p in (find(m.group("db")) or []) if str(p).endswith("/" + m.group("db"))]
+        except Exception:
+            hits = []
+        if len(hits) == 1:
+            import os
+            import shlex
+            return [Action("run_shell", {"command": f"sqlite3 {shlex.quote(os.path.basename(hits[0]))} "
+                                                    f"\"DROP TABLE {m.group('t')};\"", "cwd": os.path.dirname(hits[0])},
+                           why=t)]
+    return None
+
+
+_FIND_OPEN = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:find|locate|look\s+for|search\s+for|dig\s+up|track\s+down)\s+"
+                        r"(?:my\s+|the\s+|that\s+)?(?P<q>[\w.' -]+?)\s*,?\s+(?:and|then|and\s+then)\s+(?:open|pull\s+up|show\s+me|"
+                        r"bring\s+up)\s+(?:it|that|the\s+file|it\s+up)(?:\s+(?:for\s+me|please))?[\s.!]*$", re.I)
+
+
+def find_open_steps(text: str, find=None) -> list[Action] | None:
+    """'find my w2 form and open it': the search, then the one file it found opened (said "found and opened"). With
+    no hit or several, only the search: the reply says what it found (nothing is opened by guess)."""
+    m = _FIND_OPEN.match((text or "").strip())
+    if not m or find is None:
+        return None
+    q = m.group("q").strip()
+    q = re.sub(r"(?<=\w)\s+(?:form|file|document|doc|paper|papers|thing|sheet|scan)s?$", "", q, flags=re.I) or q
+    if re.search(r"\b(?:e-?mails?|mail|messages|texts|notes|tabs|contacts|apps?)\b", q, re.I):
+        return None
+    try:
+        hits = [str(p) for p in (find(q) or []) if not str(p).endswith("/")]
+    except Exception:
+        hits = []
+    t = text.strip()
+    steps = [Action("find_files", {"query": q}, why=t)]
+    files = [h for h in hits if re.search(r"\.[A-Za-z0-9]{1,5}$", h)]
+    if len(files) == 1:
+        steps.append(Action("open_file", {"path": files[0]}, why=t))
+    return steps
+

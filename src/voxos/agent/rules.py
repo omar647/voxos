@@ -95,6 +95,12 @@ SITES = {
     "https://translate.google.com", "google sheets": "https://sheets.google.com", "google photos":
     "https://photos.google.com", "youtube studio": "https://studio.youtube.com",
 }
+# "the anthropic website", "the nasa homepage", "the stripe docs", "the react documentation site"
+_NAMED_SITE = re.compile(r"^(?:open|pull\s+up|bring\s+up|show\s+me|go\s+to|take\s+me\s+to|load|visit|launch|get)\s+(?:up\s+)?"
+                         r"(?:the\s+|my\s+)?(?P<x>[a-z0-9][\w.'-]*(?:\s+[a-z0-9][\w.'-]*){0,2}?)(?:'s)?\s+"
+                         r"(?P<k>(?:official\s+)?(?:web\s*site|site|homepage|home\s+page|web\s+page)|(?:documentation|docs|"
+                         r"developer\s+docs|api\s+docs|api\s+reference|reference\s+docs)(?:\s+(?:site|page|website))?)"
+                         r"(?:\s+(?:please|for\s+me|in\s+(?:a\s+new\s+tab|the\s+browser)))?[\s.!]*$", re.I)
 # a site's own search, for "open youtube and search for X" / "search amazon for X" (said literally: on that site)
 SITE_SEARCH = {
     "youtube.com": "https://www.youtube.com/results?search_query={q}", "amazon.com": "https://www.amazon.com/s?k={q}",
@@ -391,8 +397,11 @@ _ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write|throw|stick|p
                           r"(?:[\s,]+(?:please|pls|thanks|thx|ty|thank you))*[.!]*$", re.I)
 # "new note: app idea, a dog walking app for cats", "oh quick note - call the bank": what follows the colon is the
 # note, said whole (the router cut it at the comma and kept the colon in the title)
-_COLON_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|right|alright)[\s,]+)*(?:(?:make|create|start|take|write|add|open)\s+"
-                         r"(?:me\s+)?(?:an?\s+)?)?(?:(?:new|quick|fresh)\s+)?note\s*(?:(?:called|titled|named)\s+"
+_COLON_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|right|alright)[\s,]+)*(?:(?:please\s+)?(?:jot|write|put|save|stick|"
+                         r"add|pop|throw|keep)\s+(?:this|that|it|the\s+following)?\s*(?:down\s+)?(?:in|into|to|as|on)\s+"
+                         r"(?:an?\s+|my\s+|the\s+)?(?:(?:new|quick|fresh)\s+)?notes?(?:\s+app)?\s*(?=:|\s-)|"
+                         r"(?:(?:make|create|start|take|write|add|open)\s+"
+                         r"(?:me\s+)?(?:an?\s+)?)?(?:(?:new|quick|fresh)\s+)?note)\s*(?:(?:called|titled|named)\s+"
                          r"(?P<title>[^:,]{1,40}?)\s*)?(?::|\s-)\s*(?P<x>\S.*)$", re.I)
 
 
@@ -406,6 +415,32 @@ _REMARK_AFTER = re.compile(r"^\W*(?:(?:and|but|cause|because|since|cuz|ugh|man|o
                            r"(?:\s+(?:bad|terrible|awful|boring|annoying|loud|old|horrible|trash|garbage|lame|cringe|"
                            r"repetitive|depressing|sad|slow|ugly|broken|stupid|the\s+worst|not\s+good|no\s+good))?"
                            r"(?:\s+(?:anyway|honestly|lol))*\s*[.!]*$", re.I)
+
+# "pop up a notification that says stretch break", "notify me with 'bluetooth is off'", "send me a desktop alert:
+# build done", "remind me in a notification to stretch": a macOS notification with those words (it was a note)
+_NOTIFY = re.compile(r"^\W*(?:(?:and|then|also|now|after\s+that)\b[\s,]*)*(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?"
+                     r"(?:(?:pop\s+up|show|send|give|display|post|put\s+up|throw\s+up|flash|make|create|fire\s+off)\s+"
+                     r"(?:me\s+)?(?:an?\s+)?(?:(?:desktop|quick|little|mac|system)\s+)?(?:notification|alert|banner)"
+                     r"(?:\s+on\s+(?:my|the)\s+(?:screen|desktop|mac))?|notify\s+me|ping\s+me\s+with\s+a\s+notification|"
+                     r"(?:remind|tell)\s+me\s+(?:in|with|via)\s+a\s+notification)"
+                     r"\s*(?:(?:that|which)\s+(?:says|reads)|saying|reading|with(?:\s+the\s+(?:text|words|message))?|"
+                     r"of|to|:|,|-)?\s+(?P<x>\S.*)$", re.I)
+
+
+_SHOTS = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:take|grab|snap|capture|make|get)\s+(?:me\s+)?"
+                    r"(?:two|three|four|five|a\s+couple(?:\s+of)?|[2-5])\s+(?:more\s+|quick\s+)?(?:screen\s*shots|screen\s*caps|"
+                    r"screen\s+captures|screen\s+grabs)(?:\s+(?:please|for\s+me))?[\s.!]*$", re.I)
+
+
+def notify_said(text: str) -> str | None:
+    """The words of a notification asked for in `text`, or None."""
+    m = _NOTIFY.match((text or "").strip())
+    if not m:
+        return None
+    x = m.group("x").strip().rstrip(".!")
+    x = re.sub(r"^(['\"“‘])(.*?)['\"”’]?$", r"\2", x).strip()
+    return x or None
+
 
 _COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "a couple of": 2, "a couple": 2, "2": 2, "3": 3, "4": 4,
                 "5": 5}
@@ -602,6 +637,22 @@ class RulePlanner:
             self.sure_clauses.append(utterance.strip())
             return Plan(actions=[Action("find_files", {"query": q}, why=utterance.strip())], source=self.name,
                         utterance=utterance)
+        said_note = notify_said(utterance)
+        if said_note and not re.search(r"\b(?:and\s+then|then)\b", said_note, re.I):
+            # "show a desktop alert: meeting in five" (the router cut it at the colon): one notification, as said
+            self.sure = True
+            self.sure_clauses.extend(c.text for c in clauses)
+            return Plan(actions=[Action("notify", {"title": said_note}, why=utterance.strip())], source=self.name,
+                        utterance=utterance)
+        shots = _SHOTS.match(utterance.strip())
+        if shots:
+            # "take a couple of screenshots", "grab three screen captures": that many
+            n = _how_many(utterance, r"(?:screen\s*shots?|screen\s*caps?|screen\s+captures?|screen\s+grabs?|captures?|"
+                                     r"snapshots?|shots?)")
+            self.sure = True
+            self.sure_clauses.extend(c.text for c in clauses)
+            return Plan(actions=[Action("screenshot", {}, why=utterance.strip()) for _ in range(n)], source=self.name,
+                        utterance=utterance)
         cn = colon_note(utterance)
         if cn is not None:
             return Plan(actions=[Action("create_note", {"title": cn[0], "body": cn[1]}, why="the note said after the colon")],
@@ -635,6 +686,14 @@ class RulePlanner:
                     self.sure = True
                     self.sure_clauses.append(clause.text)
                     continue
+            said_note = notify_said(clause.text)
+            if said_note:
+                # a notification with those words, as a part or the whole request (it was made a note)
+                a = Action("notify", {"title": said_note}, why=clause.text.strip())
+                actions.append(a)
+                self.sure = True
+                self.sure_clauses.append(clause.text)
+                continue
             opened = next((a.args.get("name") for a in reversed(actions) if a.tool in ("open_app", "focus_app")), None)
             if opened in BROWSERS:
                 # "open safari then show my bookmarks" / "open chrome and show my history": the browser just opened
@@ -891,6 +950,15 @@ class RulePlanner:
                 return [A("open_url", url=SITES[site])]
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):
                 return [A("open_app", name=self.default_browser)]
+            web = _NAMED_SITE.search(re.sub(r"^\W*(?:(?:and|then|also|now|please)\s+)+", "", c.text.strip(), flags=re.I))
+            if web and not is_reference(web.group("x")) and web.group("x").lower() not in (
+                    "browser", "web", "a", "the", "this", "that", "my", "his", "her", "their", "our", "your"):
+                x = web.group("x").strip()
+                if re.match(r"doc|dev|api|ref", web.group("k"), re.I):
+                    # "open the anthropic documentation site": looked up as said, no address made up
+                    return [A("web_search", query=f"{x} documentation")]
+                # "open the anthropic website": a site, never an app called Anthropic
+                return [A("open_url", url=normalize_url(x))]
             if re.fullmatch(r"(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?", site) and \
                     not looks_like_file(site) and not any(site == a.lower() for a in (self.installed or DEFAULT_APPS)):
                 return [A("open_url", url=normalize_url(site))]     # "open news.example/signup": an address
@@ -950,7 +1018,27 @@ class RulePlanner:
                 from urllib.parse import urlparse
                 host = urlparse(SITES[said]).netloc.removeprefix("www.")
                 return [A("close_tab", query=host)]
-            return [A("quit_app", name=self._app(c.slot("app"), ctx, required=True, default_last=True))]
+            apps = [sp for sp in c.slots if sp.label == "app"]
+            gaps = [c.text[a.end:b.start] for a, b in zip(apps, apps[1:])] if all(
+                getattr(sp, "end", None) is not None for sp in apps) else []
+            if len(apps) >= 2 and gaps and all(re.fullmatch(r"\s*(?:,\s*)?(?:(?:and|&)\s+)?(?:then\s+)?(?:(?:quit|close|kill|"
+                                                            r"exit)\s+)?(?:the\s+)?", g, re.I) for g in gaps) and \
+                    all(_is_app_name(sp.value, self.installed) for sp in apps):
+                # "kill calendar and music": each one, in the order said
+                names = list(dict.fromkeys(canonical_app(sp.value, self.installed) for sp in apps))
+                return [A("quit_app", name=n) for n in names]
+            other = None if c.slot("app") else re.search(r"\b(?:the\s+)?other\s+(?:one|app)\b", c.text, re.I)
+            name = (ctx.resolve("the other one", kind="app") if other else None) or \
+                self._app(c.slot("app"), ctx, required=True, default_last=True)
+            # ("open slack", "open music", "quit music", "quit the other one": Slack, not the last app again)
+            end = _slot_end(c, "app")
+            more = re.match(r"^\s*(?:,\s*|\s+)(?:and|&)\s+(?:then\s+)?(?:(?:quit|close|kill|exit)\s+)?(?:the\s+)?"
+                            r"(?P<b>[a-z][\w .-]*?)(?:\s+(?:too|as\s+well|apps?))?[\s.!]*$", c.text[end:] if end else "", re.I)
+            if more and _is_app_name(more.group("b"), self.installed) and \
+                    canonical_app(more.group("b"), self.installed) != name:
+                # "kill calendar and music": the router heard one app; the second was said too
+                return [A("quit_app", name=name), A("quit_app", name=canonical_app(more.group("b"), self.installed))]
+            return [A("quit_app", name=name)]
         if i == "open_url":
             urls = [sp.value for sp in c.slots if sp.label == "url"]
             if len(urls) >= 2 and not any(is_reference(u) for u in urls) and \
@@ -1040,6 +1128,12 @@ class RulePlanner:
             raise Escalate("a number of something else, not a volume")      # "make that 10 minutes late"
         if i == "volume_set":
             level = parse_level(c.slot("level"))
+            if level is None and _SOUND_SAID.search(c.text) and not re.search(r"\d|\b(?:to|at)\s+\w", c.text, re.I):
+                t = c.text.lower()
+                if re.search(r"\b(?:quiet|quieter|low|lower|soft|softer|down|less\s+loud)\b", t):
+                    return [A("set_volume", delta=-self.volume_step)]   # "make the music more quiet"
+                if re.search(r"\b(?:loud|louder|up|higher)\b", t):
+                    return [A("set_volume", delta=self.volume_step)]
             if level is None:
                 raise Escalate("volume level not understood")
             return [A("set_volume", level=level)]
@@ -1050,6 +1144,13 @@ class RulePlanner:
                 step = (self.volume_step * 2 if re.search(r"\b(a lot|way|much|lots)\b", t)
                         else self.volume_step // 2 if re.search(r"\b(a (little )?bit|slightly|a little|tad)\b", t)
                         else self.volume_step)
+            t = c.text.lower()
+            down_said = re.search(r"\b(?:low|lower|quiet|quieter|soft|softer|down|less\s+loud)\b", t)
+            up_said = re.search(r"\b(?:loud|louder|up|higher|high|more\s+volume)\b", re.sub(r"\bless\s+loud", "", t))
+            if i == "volume_up" and down_said and not up_said:
+                i = "volume_down"       # "make the sound more low": the word says which way, not "more"
+            elif i == "volume_down" and up_said and not down_said and not re.search(r"\bless\b", t):
+                i = "volume_up"
             return [A("set_volume", delta=step if i == "volume_up" else -step)]
         if i == "mute":
             # what was said: mute is the mute switch (the volume stays where it was), unmute turns it off again
@@ -1123,7 +1224,10 @@ class RulePlanner:
                              r"image\s+of\s+(?:the\s+|my\s+)?screen", c.text, re.I):
                 # "and open it" after "take a screenshot": the clause names no screenshot of its own
                 raise Escalate("a screenshot step that does not say screenshot")
-            return [A("screenshot")]
+            # "take two screenshots", "grab a couple of screen captures": that many
+            n = _how_many(c.text, r"(?:screen\s*shots?|screen\s*caps?|screen\s+captures?|screen\s+grabs?|"
+                                  r"captures?|snapshots?|shots?)")
+            return [A("screenshot") for _ in range(n)]
         if i == "type_text":
             text = c.slot("text")
             if not text:
@@ -1273,6 +1377,18 @@ class RulePlanner:
                 gap = c.text[said.end():at] if at > said.end() else ""
                 if gap and len(gap.split()) <= 3 and not re.search(r"\b(?:saying|says|with|and|that)\b", gap, re.I):
                     title = c.text[said.end():at + len(title)]
+            if said:
+                # "a note called books to read", "a note called parking that says level 3": the name is every word
+                # from "called" to where the note's words start (the title span had stopped at "books" / taken "3")
+                span = re.split(r"\s+(?:that\s+(?:says|reads|has)|saying|which\s+says|with(?:\s+the\s+(?:body|text|"
+                                r"content))?|containing|and\s+(?:then\s+)?(?:put|add|write|text|email|send|share|"
+                                r"open|make|create|start)|then)\b|\s*[,:;]|\.\s+", c.text[said.end():], maxsplit=1,
+                                flags=re.I)[0].strip(" .!?")
+                if span and len(span.split()) <= 6 and not is_reference(span) and \
+                        span.lower() not in _PLACEHOLDERS:
+                    if body and body.strip().lower() in span.lower():
+                        body = None     # the words span had taken part of the name
+                    title = span
             if title and body:
                 # "a note called count with the body 2": the title span ran into the words that start the body
                 title = re.sub(r"\s+(?:with(?:\s+the\s+(?:body|text|content))?|saying|that\s+says|which\s+says)\s*:?$",
@@ -1320,6 +1436,8 @@ class RulePlanner:
                 raise Escalate("not a request to find a file")    # "change my wallpaper" was a file search
             if re.search(r"\b(?:e-?mails?|mail|inbox|messages|texts|notes|calendar|contacts|tabs|history|bookmarks)\b", c.text, re.I):
                 raise Escalate("a search inside an app, not for a file")   # "search my email for invoices"
+            # "find my w2 form": the file's own words (w2_2025.pdf has no "form" in its name)
+            q = re.sub(r"(?<=\w)\s+(?:form|file|document|doc|paper|papers|thing|sheet|scan)s?$", "", q.strip(), flags=re.I) or q
             return [A("find_files", query=q)]
         if i == "read_screen":
             said_app = c.slot("app")

@@ -41,14 +41,34 @@ def known_folder(phrase: str, folders: Iterable[str]) -> str | None:
     want = _tok(p)
     if not want:
         return None
+    folders = list(folders)
     hits = [f for f in folders if _tok(os.path.basename(f.rstrip("/"))) == want]
+    if not hits and len(want) >= 5 and " " not in p:
+        # "webiste", "dotfiels": one slip of a known folder's name (a swap, a missing, extra or wrong letter), when
+        # only one folder's name is that close
+        names = {_tok(os.path.basename(f.rstrip("/"))) for f in folders}
+        near = {n for n in names if n and len(n) >= 5 and _one_slip(want, n)}
+        if len(near) == 1:
+            hits = [f for f in folders if _tok(os.path.basename(f.rstrip("/"))) in near]
     if not hits:
         return None
     return min(hits, key=lambda f: f.count("/"))
 
 
+def _one_slip(a: str, b: str) -> bool:
+    """a and b differ by one edit: two neighbouring letters swapped, or one letter missing, extra or wrong."""
+    if a == b or abs(len(a) - len(b)) > 1:
+        return False
+    if len(a) == len(b):
+        d = [i for i in range(len(a)) if a[i] != b[i]]
+        return len(d) == 1 or (len(d) == 2 and d[1] == d[0] + 1 and a[d[0]] == b[d[1]] and a[d[1]] == b[d[0]])
+    s, t = (a, b) if len(a) < len(b) else (b, a)
+    return any(t[:i] + t[i + 1:] == s for i in range(len(t)))
+
+
 _FOLDER_AT = r"(?P<f>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+[\w.~-]+){0,2}?(?:\s+(?:folder|directory|project|repo))?)"
-_NEW_TERM = re.compile(rf"^(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+up|get\s+me|give\s+me|i\s+need)\s+)?"
+_NEW_TERM = re.compile(rf"^(?:(?:open|launch|start|pop\s+open|bring\s+up|pull\s+up|get\s+me|give\s+me|i\s+need|spin\s+up|"
+                       rf"fire\s+up|start\s+up|open\s+up|make|create)\s+)?"
                        rf"(?:(?:a|the|another|one\s+more)\s+)?(?:new\s+)?(?:terminal|shell|terminal\s+window|iterm)(?:\s+window)?"
                        rf"\s+(?:in|at|inside|into|for)\s+{_FOLDER_AT}$", re.I)
 _CD_IN_TERM = re.compile(rf"^(?:cd|go|change\s+directory|switch)\s+(?:in)?to\s+{_FOLDER_AT}\s+(?:in|inside|from|using)\s+"

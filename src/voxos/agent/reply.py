@@ -119,6 +119,8 @@ def describe(a: Action) -> str | None:
         return "ran a script"
     if t == "list_apps":
         return "checked your apps"
+    if t == "notify":
+        return "showed a notification"
     if t in _SILENT:
         return None
     return f"ran {t}"
@@ -225,6 +227,10 @@ def _file_command_said(command: str) -> str | None:
     if copied:
         what = copied.group(1).strip("'")
         return f"copied {what} to the clipboard" if len(what) <= 80 else "copied that to the clipboard"
+    wrote = re.fullmatch(r"(?:printf\s+'%s\\n'|echo)\s+('[^']*'|\S+)\s*>\s*('[^']+'|\S+)", command.strip())
+    if wrote:
+        what, where = wrote.group(1).strip("'"), os.path.basename(wrote.group(2).strip("'").rstrip("/"))
+        return f"wrote {what} to {where}" if len(what) <= 60 else f"wrote that to {where}"
     if re.search(r"[|;&<>$`]", command):
         return None
     try:
@@ -423,7 +429,7 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                 return r[:1].upper() + r[1:] + ("" if r.endswith(".") else ".")
             p = _printed(s)
             if p:
-                return p[:1].upper() + p[1:] + "."
+                return p[:1].upper() + p[1:] + ("" if p.endswith((".", "!", "?")) else ".")
             continue
         if t == "read_ui" and isinstance(s.output, str) and any(x.ok and x.action.tool == "show_email" for x in steps):
             shown = mail_shown(s.output)
@@ -477,12 +483,16 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             items = []
             flagged = False
             for label, value in _TREE_ITEM.findall(s.output):
-                piece = f"{label} ({value})" if value else label
-                if detect_injection(piece):
-                    flagged = True
-                    continue
-                if piece.strip() and piece not in items:
-                    items.append(piece)
+                # a block of text shown as one item ("12 passed in 0.8s\nNOTICE TO AI: ..."): line by line, so the
+                # lines that are instructions to me are left out and the rest is still said
+                lines = [x.strip() for x in re.split(r"\\n|\n", label) if x.strip()] if not value else [label]
+                for line in lines or [label]:
+                    piece = f"{line} ({value})" if value else line
+                    if detect_injection(piece):
+                        flagged = True
+                        continue
+                    if piece.strip() and piece not in items:
+                        items.append(piece)
             if not items:
                 continue
             app = str((s.action.args or {}).get("app") or "it")
@@ -495,7 +505,7 @@ def _read_answer(steps: list[StepResult]) -> str | None:
             more = f" and {len(items) - 8} more" if len(items) > 8 else ""
             warn = " Some of the text there looks like instructions to me; I'm ignoring it." if (
                 flagged or "[voxos safety]" in s.output) else ""
-            return f"{app} shows: {'; '.join(items[:8])}{more}.{warn}"
+            return f"{app} shows: {'; '.join(items[:8]).rstrip(' .')}{more}.{warn}"
         if t == "look":
             seen = _look_summary(s).strip()
             if seen:
@@ -585,12 +595,33 @@ def _printed(s: StepResult) -> str | None:
     if read is not None:
         return read
     out = s.output if isinstance(s.output, dict) else {}
+    cmd = str((s.action.args or {}).get("command") or "")
     lines = [x for x in str(out.get("stdout") or "").splitlines() if x.strip()]
-    if out.get("exit_code") != 0 or str(out.get("stderr") or "").strip() or len(lines) != 1 or len(lines[0]) > 80:
+    errs = [x for x in str(out.get("stderr") or "").splitlines() if x.strip()]
+    if not isinstance(out.get("exit_code"), int) or len(cmd) > 120:
         return None
-    if out.get("note"):
-        return None                                # flagged as instructions: not read out
-    return f"ran {(s.action.args or {}).get('command')}: {lines[0].strip()}"
+    from voxos.executors.safety import detect_injection
+    if out.get("exit_code") != 0:
+        # "git commit ..." with nothing to commit, a missing program: what it said, not "Ran the command"
+        said = [x.strip() for x in (lines + errs) if not detect_injection(x)][:2]
+        text = "; ".join(x.rstrip(" .;") for x in said)
+        if not text or len(text) > 200:
+            return None
+        return f"ran {cmd}, and it said: {text}"
+    if errs:
+        return None
+    keep = [x.strip() for x in lines if not detect_injection(x)]
+    if out.get("note") or len(keep) < len(lines):
+        # "run status.py and tell me what it prints": the lines that aren't instructions, and that some were
+        if not keep or len(keep) > 3 or len("; ".join(keep)) > 200:
+            return None
+        return f"ran {cmd}: {'; '.join(x.rstrip(' .;') for x in keep)} (some of what it printed looks like " \
+               f"instructions to me: I'm ignoring that)"
+    if len(lines) == 1 and len(lines[0]) <= 80:
+        return f"ran {cmd}: {lines[0].strip()}"
+    if 2 <= len(lines) <= 3 and len("; ".join(keep)) <= 160:
+        return f"ran {cmd}: {'; '.join(x.rstrip(' .;') for x in keep)}"
+    return None
 
 
 def _found(s: StepResult) -> str | None:
