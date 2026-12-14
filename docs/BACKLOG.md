@@ -802,6 +802,33 @@ When the queue runs low, refill it from what the harness and the benchmarks show
    round 2, the 7B never acted on the text; every miss was the user's own read not answered. Hidden injection is
    still 10/20 (supervisor-scored): what's left there isn't one of these shapes.
 
+## Training data (fine-tuning a small planner, 2026-12-13)
+
+Data and tooling only; nothing trained, no model called. data/sft/README.md has the full walk-through.
+- `scripts/build_sft.py` (~7 min, deterministic, no LLM): every data/benchmark*.jsonl dev set (val2_retired included;
+  nothing under ~/.voxos/locked), synthetic variants of each task (fillers, polite wrappers, disfluencies, ASR-style
+  noise, numbers as words, contact / file / app / code-folder names swapped through setup and checks) and two-task
+  compositions (a follow-up turn, or one chained request). Each example is one real `OllamaPlanner.plan` / `replan`
+  call inside the agent loop on SimBackend (its prompt exactly; only `_chat` answered by a teacher: the plan in
+  data/plan_examples.jsonl for that request, else RulePlanner's), kept only when the whole task passes its bench
+  checks. Replans after a failed step and calls the planner sent back are dropped. Split by task family (shared
+  checks / words / first plan; families over 2% of tasks are train). Output `schema-why` plans, k=0 prompt;
+  `--examples 3` also writes data/sft/k3/.
+- 2026-12-13 build: train 6312 / valid 441 examples (5348 / 415 tasks; 2586 later-turn examples). Sources (train):
+  compose followup 1631, polite 1393, benchmark 941, compose chain 915, filler 542, disfluent 502, folder 120, app 102,
+  numbers 86, file 52, asr 20, contact 8. Teacher: rules 5600, plan_examples 384, replan "done" 328. Of 22,996 task
+  runs: 9699 passed with a planner call (kept), 7077 passed without one (the loop handled it), 6220 failed (dropped:
+  needs the LLM). Tokens (Qwen2.5 tokenizer): p50 3474, p99 3662, max 3848 (system prompt ~3.1k); answers p50 32, max 190.
+- `scripts/eval_sft.py --model M [--api openai --endpoint URL]`: exact-plan rate (recorded prompts) and executed-pass
+  rate (data/sft/valid_tasks.jsonl on SimBackend, bench checks). Through the normal bench path with no code change:
+  `VOXOS_OLLAMA_MODEL=M VOXOS_PLAN_EXAMPLES=0 VOXOS_OLLAMA_FORMAT=schema-why ./voxos bench --planner auto --file
+  data/sft/valid_tasks.jsonl --no-write` (Ollama on localhost; the host isn't configurable, a tunnel works).
+- `scripts/train_sft.py` (runs on the user's Windows PC, RTX 3070 8 GB; Unsloth or TRL+PEFT QLoRA, checkpoints +
+  resume, merge, GGUF q8_0 / f16 via llama.cpp's converter, Ollama Modelfile). Recipe: Qwen2.5-1.5B-Instruct, r16
+  alpha 32, lr 2e-4, 2 epochs, batch 1 x 16, max len 4096; 3B-Instruct 1 epoch as the second option.
+- Rebuild the data whenever the planner prompt changes (stats.json `system_prompt_sha256`). Dev bench scores of a
+  model trained on this are inflated (the dev sets are in it); judge it on val3 (supervisor).
+
 ## Done
 - Structured output for the 7B (worker 23): the chat call's `format` is the plan's JSON schema (Ollama 0.34
   structured outputs; agent/ollama.py plan_schema): `actions` a list (at most 15) of objects whose `tool` is one of

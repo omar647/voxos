@@ -1,0 +1,6 @@
+# Built by scripts/build_sft.py (a few minutes, deterministic); too big for git (~100 MB each split set)
+train.jsonl
+valid.jsonl
+train_meta.jsonl
+valid_meta.jsonl
+k*/
