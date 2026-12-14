@@ -230,3 +230,5 @@ def test_quitting_another_app_than_the_one_named_is_dropped_from_a_model_plan():
                        ("close chrome", "Google Chrome"), ("quit everything", "Safari")):
         assert not mismatched_steps(said, [Action("quit_app", {"name": name})])
 
+    for said in ("quit the other one", "close both", "quit the first two", "quit my browser"):
+        assert not mismatched_steps(said, [Action("quit_app", {"name": "Safari"})])

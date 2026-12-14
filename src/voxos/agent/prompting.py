@@ -297,10 +297,19 @@ _QUIT_NAMED = re.compile(r"^\W*(?:(?:please|ok(?:ay)?|now|can\s+you|could\s+you)
                          r"the\s+(?:window|tab|other\s+one|first|last))\b)[a-z][\w .'-]*?)(?:\s+app)?(?:\s+please)?[.!?]*$", re.I)
 
 
+_QUIT_REFERS = {"one", "ones", "other", "others", "first", "second", "third", "last", "both", "them", "it", "that", "this",
+                "those", "these", "previous", "same", "all", "everything", "else", "rest", "current", "front", "app",
+                "apps", "window", "windows", "tab", "tabs", "two", "three", "every", "each", "any", "rest", "newest",
+                "oldest", "latest", "top", "bottom", "frontmost", "running", "open", "opened", "just", "my", "browser",
+                "browsers", "player", "editor", "game", "video", "music", "chat", "program", "programs"}
+
+
 def _quit_other(utterance: str, a: Action) -> bool:
     m = _QUIT_NAMED.match(utterance or "")
     if not m or a.tool != "quit_app":
         return False
+    if set(re.findall(r"[a-z]+", m.group("n").lower())) & _QUIT_REFERS:
+        return False                    # "quit the other one", "close both", "quit the first two": what it refers to
     import difflib
     from voxos.agent.rules import canonical_app
     real, name = canonical_app(m.group("n")) or "", str((a.args or {}).get("name") or "")
