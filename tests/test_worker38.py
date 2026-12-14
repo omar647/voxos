@@ -164,3 +164,36 @@ def test_plan_level_why_format():
     assert [a.tool for a in acts] == ["set_volume"] and done and not errs
     default = plan_schema(None, "schema")
     assert "why" in default["properties"]["actions"]["items"]["properties"] and "why" not in default["properties"]
+
+
+# -- batch 2 -------------------------------------------------------------------------------------------------------------
+def test_open_it_in_chrome_after_a_search():
+    _, snap, llm = run(["google best tacos", "open it in chrome"])
+    assert "Google Chrome" in snap["running"] and any("tacos" in t["url"] for t in snap["browser"]["tabs"])
+    assert no_model(llm)
+
+
+def test_a_web_address_in_a_text_keeps_its_question_mark_whole():
+    from voxos.agent.messaging import split_message
+    assert split_message("text sam google.com/search?q=flights+to+tokyo", ["Sam Patel"], [])[1][1] == \
+        "google.com/search?q=flights+to+tokyo"
+    assert split_message("text sam ok,see you at 5?yes", ["Sam Patel"], [])[1][1] == "ok, see you at 5? yes"
+
+
+def test_what_did_she_want_after_a_chat_was_read():
+    res, _, llm = run(["did mom text me", "what did she want"])
+    assert "Call me" in res[-1].spoken_reply and no_model(llm)
+
+
+def test_what_did_i_put_in_it_after_a_note():
+    res, _, llm = run(["make a note called plan saying call the bank", "what did I put in it"])
+    assert "call the bank" in res[-1].spoken_reply and no_model(llm)
+
+
+def test_risky_why_format_keeps_a_reason_only_on_acting_steps():
+    from voxos.agent.ollama import WHY_TOOLS, plan_schema
+    sch = plan_schema(None, "schema", risky_why=True)
+    with_why, without = sch["properties"]["actions"]["items"]["anyOf"]
+    assert "why" in with_why["properties"] and "why" not in without["properties"]
+    assert set(with_why["properties"]["tool"]["enum"]) <= set(WHY_TOOLS)
+    assert "open_app" in without["properties"]["tool"]["enum"]

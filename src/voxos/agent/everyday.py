@@ -140,7 +140,7 @@ _MSG_FROM = re.compile(
     r"gotten\s+back|got\s+back|sent|send)(?:\s+(?:to\s+)?me)?(?:\s+(?:back|anything|something|yet|today|again))*|"
     r"(?:any|are\s+there\s+any|do\s+i\s+have\s+any|did\s+i\s+get\s+any|have\s+i\s+got\s+any)\s+(?:new\s+)?"
     r"(?:texts?|messages?|imessages?)\s+from\s+" + _who(2) + r"(?:\s+(?:today|yet))?|"
-    r"what\s+did\s+" + _who(3) + r"\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?|message(?:\s+me)?|reply)|"
+    r"what\s+did\s+" + _who(3) + r"\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?|message(?:\s+me)?|reply|want|need|ask(?:\s+for)?)|"
     r"what(?:'s|\s+is|s)\s+(?:the\s+)?(?:last|latest|newest)\s+(?:text|message)\s+from\s+" + _who(4) + r"|"
     r"(?:read|show)(?:\s+me)?\s+(?:my\s+|the\s+)?(?:latest\s+|last\s+|new\s+)?(?:texts?|messages?)\s+from\s+" + _who(5) + r"|"
     r"(?:read|show|tell)(?:\s+me)?\s+" + _who(6) + r"'s\s+(?:latest\s+|last\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"

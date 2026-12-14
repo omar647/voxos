@@ -313,7 +313,10 @@ def spoken_punctuation(body: str) -> str:
     out = re.sub(r"(\w)\s+hyphen\s+(\w)", r"\1-\2", out, flags=re.I)
     out = _NEWLINE.sub(lambda m: "\x00" if m.group("k").lower() == "line" else "\x01", out)
     out = re.sub(r"[ \t]+([,?!.:;])", r"\1", out)
-    out = re.sub(r"([,?!:;])(?=[^\s\d\x00\x01\"/])", r"\1 ", out)
+    # a space after a mark run into the next word ("ok,see you"), but never inside a web address said or pasted
+    # ("google.com/search?q=tacos" stays whole)
+    out = "".join(p if re.match(r"(?:https?://|[\w-]+(?:\.[\w-]+)+/)", p) else
+                  re.sub(r"([,?!:;])(?=[^\s\d\x00\x01\"/])", r"\1 ", p) for p in re.split(r"(\s+)", out))
     out = re.sub(r"[ \t]{2,}", " ", re.sub(r",\s*$", "", out)).strip()
     out = re.sub(r"\s*\x00\s*", "\n", out)
     out = re.sub(r"\s*\x01\s*", "\n\n", out)

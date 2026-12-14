@@ -63,8 +63,14 @@ Notes:
 - If an app isn't installed and you use its website instead, still do the rest of the request (e.g. media play)."""
 
 
+# the tools whose steps keep a "why" under "schema-rwhy": they type, press, click, run, send or read for an answer
+WHY_TOOLS = ("run_shell", "send_message", "type_text", "press_keys", "click", "click_text", "set_field", "fill_form",
+             "read_ui", "look", "ask_user", "run_applescript", "delete_note")
+
+
 def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int = 15,
-                why_required: bool = False, no_why: bool = False, plan_why: bool = False) -> dict | str:
+                why_required: bool = False, no_why: bool = False, plan_why: bool = False,
+                risky_why: bool = False) -> dict | str:
     """The JSON schema the answer is decoded under (Ollama's structured outputs: the grammar only lets the model
     write what parses). "tool" is one of the tools listed, so a made-up tool, a garbled tail or an answer cut off
     mid-object can't be written at all. mode "schema": args a free object (checked by validate_action as before);
@@ -91,6 +97,17 @@ def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int
                  "required": need}     # "why" as before: written when the model wants to
         if no_why:
             del items["properties"]["why"]      # "schema-why": no reason written per step (fewer output tokens)
+    if risky_why:
+        # "schema-rwhy": a reason only on the steps that act on text or read for an answer (where the 7B's own
+        # reason keeps it on what the user asked); the plain app / page / setting steps are written without one
+        rk = [n for n in names if n in WHY_TOOLS]
+        rest = [n for n in names if n not in WHY_TOOLS]
+        items = {"anyOf": [{"type": "object", "properties": {"tool": {"type": "string", "enum": rk},
+                                                              "args": {"type": "object"}, "why": {"type": "string"}},
+                            "required": ["tool", "args"]},
+                           {"type": "object", "properties": {"tool": {"type": "string", "enum": rest},
+                                                              "args": {"type": "object"}},
+                            "required": ["tool", "args"]}]}
     if plan_why:
         # "schema-pwhy": one short reason for the whole plan, written first (before any step), none per step
         items["properties"].pop("why", None)
@@ -105,8 +122,13 @@ def plan_schema(tools: list[dict] | None, mode: str = "schema", max_actions: int
             "required": ["actions", "done"]}
 
 
-def system_prompt(tools: list[dict] | None, no_why: bool = False, plan_why: bool = False) -> str:
+def system_prompt(tools: list[dict] | None, no_why: bool = False, plan_why: bool = False,
+                  risky_why: bool = False) -> str:
     fmt, ex = OUTPUT_FORMAT, EXAMPLE
+    if risky_why:
+        fmt = fmt.replace('\n- "actions" are run in order.', '\n- Write "why" only on steps that type, press, click, run, '
+                          'send or read; leave it out on the others.\n- "actions" are run in order.', 1)
+        ex = re.sub(r', "why": "[^"]*"', "", ex)
     if no_why or plan_why:
         fmt = fmt.replace(', "why": "<short reason>"', "")
         ex = re.sub(r', "why": "[^"]*"', "", ex)
@@ -526,10 +548,11 @@ class OllamaPlanner:
         self._ensure_loaded()
         body = {"model": self.model, "messages": messages, "stream": False,
                 "format": plan_schema(self._tools, self.output_format.removesuffix("+why").removesuffix("-why")
-                                      .removesuffix("-pwhy"),
+                                      .removesuffix("-pwhy").removesuffix("-rwhy"),
                                       self.max_actions, why_required=self.output_format.endswith("+why"),
                                       no_why=self.output_format.endswith("-why"),
-                                      plan_why=self.output_format.endswith("-pwhy")),
+                                      plan_why=self.output_format.endswith("-pwhy"),
+                                      risky_why=self.output_format.endswith("-rwhy")),
                 "keep_alive": self.keep_alive, "options": {"temperature": 0, "seed": 0, "num_ctx": self.num_ctx}}
         if any(k in self.model for k in ("qwen3", "deepseek-r1", "gpt-oss")):
             body["think"] = False       # reasoning models: skip the long hidden reasoning; planning has to be fast
@@ -580,7 +603,8 @@ class OllamaPlanner:
 
     def _run(self, utterance: str, tools: list[dict] | None, user: str, router: RouterResult | None = None,
              history: list[StepResult] | None = None) -> Plan:
-        messages = [{"role": "system", "content": system_prompt(tools, self.output_format.endswith("-why"), self.output_format.endswith("-pwhy"))},
+        messages = [{"role": "system", "content": system_prompt(tools, self.output_format.endswith("-why"), self.output_format.endswith("-pwhy"),
+                                                       self.output_format.endswith("-rwhy"))},
                     {"role": "user", "content": user}]
         self._tools = tools
         self._why = "replan" if history else "plan"

@@ -207,6 +207,8 @@ def _main(actions) -> object | None:
 
 _NOTE_READ_IT = re.compile(r"^(?:what(?:'s|\s+is|s)\s+(?:in|on)\s+(?:it|there|that(?:\s+note)?|the\s+note)(?:\s+now)?|"
                            r"what\s+does\s+(?:it|that(?:\s+note)?|the\s+note)\s+say(?:\s+now)?|"
+                           r"what\s+did\s+(?:i|you|we)\s+(?:put|write|add|save)\s+(?:in|on|into)\s+(?:it|there|that(?:\s+note)?|"
+                           r"the\s+note)|"
                            r"(?:read|show)\s+(?:me\s+)?(?:it|that(?:\s+note)?|the\s+note)(?:\s+back)?(?:\s+(?:to\s+me|out(?:\s+loud)?|"
                            r"aloud))?(?:\s+again)?)\s*[?.!]*$", re.I)
 
@@ -465,7 +467,7 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 return f"{verb} {pick}"
     m = _SAME_PAGE.match(t)
     if m:
-        url = ctx.last("url") if hasattr(ctx, "last") else None
+        url = _page_or_search(ctx, last)
         if url:
             return f"open {re.sub(r'^https?://(?:www[.])?', '', url).rstrip('/')} in {m.group('b')}"
     m = _NEW_TAB_IT.match(t)
@@ -579,15 +581,12 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     if m and len(switched) == 1:
         on = bool(switched[0].args.get("on"))
         return f"turn {'on' if on else 'off'} {m.group('x')}"
-    url = ctx.last("url") if hasattr(ctx, "last") else None
+    url = _page_or_search(ctx, last)
     paged = last is not None and last.tool in ("open_url", "web_search", "switch_tab", "browser_nav")
     m = _SAME_BROWSER.match(t)
     if m and url and paged:
         return f"open {_bare(url)} in {m.group('b') or m.group('b2')}"
     m = _SEND_PAGE.match(t)
-    if m and not url and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
-        from urllib.parse import quote_plus      # "look up flights to tokyo" / "text that link to sam": the results page
-        url = "https://www.google.com/search?q=" + quote_plus(str(last.args["query"]))
     if m and url and paged and (m.group("to1") or m.group("to2")):
         return f"text {(m.group('to2') or m.group('to1')).strip()} {_bare(url)}"
     m = _NOTE_OF.match(t)
@@ -670,6 +669,16 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         v = "quit" if v in ("kill", "exit") else v
         return f"{v} {', '.join(opened[:-1])} and {opened[-1]}"
     return None
+
+
+def _page_or_search(ctx, last) -> str | None:
+    """The page the conversation is on: the last address, or the results page of a search just made ("look up
+    flights to tokyo" / "text that link to sam", "open it in chrome")."""
+    url = ctx.last("url") if hasattr(ctx, "last") else None
+    if not url and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
+        from urllib.parse import quote_plus
+        url = "https://www.google.com/search?q=" + quote_plus(str(last.args["query"]))
+    return url
 
 
 def _level_step(a) -> str | None:
