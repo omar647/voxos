@@ -258,17 +258,7 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
         if isinstance(v, str) and v.strip().lower().strip(".?!") in _BARE_REFERENCES:
             return None, (f"{tool}: {k} {v!r} is a reference, not a value: use what it refers to from the context, "
                           "or ask_user what the user means if the context doesn't say")
-    for k in ("path", "cwd", "command"):
-        v = clean.get(k)
-        if isinstance(v, str) and _PLACEHOLDER_PATH.search(v):
-            # "/path/to/aws/credentials/file": a made-up path where a found one goes (it failed, then was asked about)
-            return None, (f"{tool}: {k} {v!r} holds a placeholder, not a real path: use a path from find_files' "
-                          "results or the context, or find_files first")
     return Action(tool, clean, why=str(why or "")[:200]), None
-
-
-_PLACEHOLDER_PATH = re.compile(r"(?:^|[\s'\"=])/path/to/|<(?:path|file|folder|dir|filename|username|user)[^>]*>|"
-                               r"/Users/(?:username|yourname|your_?user(?:name)?|<)", re.I)
 
 
 # ------------------------------------------------------------------------------------------------ steps vs. words

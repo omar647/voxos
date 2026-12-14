@@ -230,9 +230,3 @@ def test_quitting_another_app_than_the_one_named_is_dropped_from_a_model_plan():
                        ("close chrome", "Google Chrome"), ("quit everything", "Safari")):
         assert not mismatched_steps(said, [Action("quit_app", {"name": name})])
 
-
-def test_a_placeholder_path_is_sent_back():
-    from voxos.agent.prompting import validate_action
-    assert validate_action("open_file", {"path": "/path/to/aws/credentials/file"})[0] is None
-    assert validate_action("run_shell", {"command": "cat <path>"})[0] is None
-    assert validate_action("open_file", {"path": "/Users/user/Documents/a.pdf"})[1] is None
