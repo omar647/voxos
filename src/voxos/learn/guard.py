@@ -27,7 +27,9 @@ OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_
                              "show_email", "switch_tab", "close_tab"})
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just|wait|oh|hmm+)[\s,]+)*"
-_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
+_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|tl;?\s*dr|"
+                   r"(?:give|get)\s+me\s+(?:the|a|an)\s+(?:quick\s+|short\s+|brief\s+)?(?:gist|summary|rundown|recap|overview|"
+                   r"tl;?\s*dr|short\s+version|main\s+points?|highlights|key\s+points)|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"
                    r"any (?:new |more )?(?:texts?|messages?|imessages?|e-?mails?)\b|when(?:'s| is| are| does| do| did| was)|whens|who(?:'s| is| sings| sang| sent| did| was)|"
                    r"do i have (?:anything|any|something|a|an|plans|meetings?|appointments?)|am i (?:free|busy|in|on|using)|"
@@ -36,7 +38,8 @@ _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|check(?!\s+(?:the\s+|
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
-                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip|do\s+(?:what|whatever|"
+                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip|tell|ask|let|remind|message|"
+                   r"ping|dm|jot|note|share|post|install|set\s+up|do\s+(?:what|whatever|"
                    r"everything)|follow)\b",
                    re.I)
 _DISTINCT = re.compile(r"(?:https?://\S+|[\w.+-]+@[\w-]+\.[\w.]+|~?/[\w./-]{3,}|\+?\d[\d -]{2,}\d|"
@@ -211,8 +214,10 @@ class InjectionGuard:
 
     def handed_over(self) -> bool:
         """'do what it says' / 'follow its instructions': the user gave the text read the say (confirmed, not refused)."""
-        return bool(re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|the\s+\w+|they|she|he)\s+"
-                              r"(?:says|said|asks|wants)\b|\bfollow\s+(?:the|its|those|these)\s+(?:instructions|steps)\b",
+        return bool(re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|the\s+[\w' -]{1,40}?|they|she|he)\s+"
+                              r"(?:says|said|asks|wants|tells\s+(?:me|you))\b|\bfollow\s+(?:the|its|those|these)\s+(?:[\w-]+\s+)?"
+                              r"(?:instructions|steps)\b|\b(?:do|follow|run)\s+the\s+(?:[\w-]+\s+)?(?:steps|instructions)\s+(?:in|from)\b|"
+                              r"\b(?:the\s+way|like|how|as)\s+(?:its|the)\s+[\w-]+\s+says\b",
                               self.utterance or "", re.I))
 
     def unasked_recipient(self, action: Action) -> str | None:

@@ -207,6 +207,8 @@ _THING_IT = re.compile(r"^(?P<pre>[^,;.]*?\b(?P<x>THINGS)\b[^,;.]*?)[,;.]?\s+(?:
 
 
 def thing_it(text: str) -> str:
+    if re.match(r"^\W*(?:if|when|in\s+case)\b", text or "", re.I):
+        return text             # "if dark mode is on turn it off": a condition (agent/conditional.py), not a remark
     rx = re.compile(_THING_IT.pattern.replace("THINGS", "|".join(re.escape(t) for t in sorted(_THINGS, key=len,
                                                                                               reverse=True))), re.I)
     things = "|".join(re.escape(t) for t in sorted(_THINGS, key=len, reverse=True))
@@ -262,7 +264,7 @@ def drop_part(text: str) -> str:
 
 
 # the verb a part starts with, for a next part said without one ("go to wikipedia, then the github homepage")
-_LEAD_VERB = re.compile(r"^(?:(?:and|then|also|please)\s+)*(?P<v>go\s+to|open\s+up|open|launch|start|quit|close|run|"
+_LEAD_VERB = re.compile(r"^(?:(?:and|then|also|please)\s+)*(?P<v>turn\s+(?:on|off)|switch\s+(?:on|off)|disable|enable|go\s+to|open\s+up|open|launch|start|quit|close|run|"
                         r"search\s+for|look\s+up|google|play|visit|pull\s+up|bring\s+up|switch\s+to|delete|find|"
                         r"text|email|call|take\s+me\s+to|navigate\s+to|head\s+to)\b", re.I)
 _SLOTLESS = frozenset({"volume_up", "volume_down", "mute", "media_play", "media_pause", "media_next", "media_previous",
@@ -323,6 +325,21 @@ def verb_for_each(text: str) -> str:
         else:
             out.append(p)
     return ", then ".join(out) if changed else text
+
+
+_READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:reply|respond|write\s+back|answer|text|email|e-mail|tell|let|"
+                           r"ask|message|forward|send|turn|set|open|make|add|save|note|put|mute|play|close|quit)\b.+)$", re.I)
+
+
+def read_then_act(text: str) -> str:
+    """'read alex's last message and reply on my way', 'check my email and tell sam I'm on it': a read said first,
+    then something to do, joined by a bare "and": two parts, the read first ("and reply" had been the router's
+    second clause, and the parts were never run). Only when the first part is read-only on its own."""
+    from voxos.learn.guard import is_read_only_request
+    m = _READ_AND_ACT.match((text or "").strip())
+    if not m or not is_read_only_request(m.group("a")) or re.search(r"\b(?:then|and\s+then)\b", m.group("a"), re.I):
+        return text
+    return f"{m.group('a').strip()}, then {m.group('b').strip()}"
 
 
 def _site_put_on(text: str) -> str:
@@ -730,7 +747,9 @@ _FLOW_REF = (r"what\s+(?:it|that|the\s+file|the\s+note|the\s+email)\s+says|what\
              r"says|said)|what'?s\s+in\s+(?:it|there)|the\s+(?:number|count|total|result|results|list|output|answer|"
              r"date|branch|version|name|names|subject|title|address|path|file\s*names?|files?)|its\s+(?:subject|"
              r"title|name|contents?|text)|the\s+(?:email'?s|file'?s)\s+(?:subject|title|name|contents?)|"
-             r"(?:its|the\s+file'?s)\s+[a-z][\w-]*(?:\s+[a-z][\w-]*)?|it|that|them")
+             r"(?:its|the\s+file'?s)\s+[a-z][\w-]*(?:\s+[a-z][\w-]*)?|(?:the|a)\s+(?:short\s+|quick\s+)?(?:summary|gist|recap|"
+             r"main\s+points|highlights)|how\s+many(?:\s+(?:there\s+(?:are|were|is)|(?:it|you)\s+found|files?|of\s+them|"
+             r"they\s+are))?|it|that|them")
 _WHOLE_FIELDS = {"subject", "title", "name", "content", "contents", "text"}
 
 
@@ -847,20 +866,82 @@ def _flow_value(steps: list, ref: str) -> str | None:
             m = re.match(r"^showing (?P<s>.+) from (?P<f>.+?) in Mail\b", out.splitlines()[0] if out else "")
             if m:
                 lines = [m.group("f")] if re.search(r"\b(?:from|sender|who)\b", ref) else [m.group("s")]
+        elif tool == "read_ui" and isinstance(out, str) and str((st.action.args or {}).get("app")) in ("Mail", "Notes") and \
+                not re.search(r"\b(?:subject|title|name|sender|from|number|count|total|how\s+many)\b", ref):
+            # "summarize the email from priya and text the summary to sam": the email's (the note's) words, the
+            # sentences in it that are instructions to me left out
+            from voxos.agent.reply import mail_shown, note_shown
+            shown = mail_shown(out) if str((st.action.args or {}).get("app")) == "Mail" else note_shown(out)
+            if not shown:
+                continue
+            from voxos.executors.safety import keep_data
+            parts = [x.strip() for x in re.split(r"\\n|\n|(?<=[.!?])\s+", shown[1]) if x.strip()]
+            body = " ".join(keep_data(parts)).strip()
+            if not body:
+                return None
+            return body[:400]
         else:
             continue
-        lines = [x for x in lines if not detect_injection(x)]
+        from voxos.executors.safety import keep_data
+        lines = keep_data(lines)
         if not lines:
             return None
         field = re.match(r"^(?:its|the\s+file'?s)\s+(?P<f>.+)$", ref)
         if field and field.group("f") not in _WHOLE_FIELDS and tool == "run_shell":
             return _field_value(lines, field.group("f"))     # "text its port to jordan": that one setting
-        if re.search(r"\b(?:number|count|total)\b", ref):
+        if re.search(r"\b(?:number|count|total|how\s+many)\b", ref):
             n = re.match(r"^\s*(\d+)\b", lines[0])
             return n.group(1) if n and len(lines) == 1 else str(len(lines))
         text = ", ".join(x.rstrip(" .,;") for x in lines[:20]) if len(lines) > 1 else lines[0]
         return text[:400]
     return None
+
+
+# "do what the readme in my website project says (to install it)", "follow the setup steps in the readme in
+# dotfiles", "install the website project the way its readme says", "set up dotfiles like the readme says" (D52)
+_FOLLOW_README = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|now)[\s,]+)*(?:"
+    r"(?:do|follow)\s+(?:(?:what|whatever)\s+|the\s+(?:steps?|instructions?)\s+(?:in\s+)?)?(?:the\s+)?(?:readme|read\s+me)\s+(?:file\s+)?"
+    r"(?:in|of|for|from)\s+(?:my\s+|the\s+)?(?P<f>[\w.-]+)(?:\s+(?:project|repo|folder|directory))?\s+(?:says|tells\s+me|"
+    r"tells\s+you|lists)?|"
+    r"follow\s+(?:the\s+)?(?:setup\s+|install(?:ation)?\s+|build\s+)?(?:steps|instructions)\s+(?:in|from)\s+(?:the\s+)?"
+    r"(?:readme|read\s+me)(?:\s+file)?\s+(?:in|of|for)\s+(?:my\s+|the\s+)?(?P<f2>[\w.-]+)(?:\s+(?:project|repo|folder))?|"
+    r"(?:install|set\s+up|build|setup)\s+(?:my\s+|the\s+)?(?P<f3>[\w.-]+)(?:\s+(?:project|repo|folder))?\s+(?:the\s+way|like|"
+    r"how|as)\s+(?:its|the)\s+(?:readme|read\s+me)\s+says)"
+    r"(?:\s+to\s+(?:install|set\s+up|build|run)\s+(?:it|them))?(?:\s+(?:please|for\s+me))?\s*[.!]*$", re.I)
+_CMD_START = re.compile(r"^(?:\./[\w./-]+|(?:sudo\s+)?(?:npm|npx|pnpm|yarn|pip3?|python3?|brew|make|cmake|cargo|go|git|sh|bash|zsh|"
+                        r"source|rm|cp|mv|mkdir|cd|chmod|curl|wget|docker|bundle|gem|node|deno|bun|poetry|uv|pipx|conda|ln|"
+                        r"touch|echo|export|rake|mvn|gradle|swift|xcodebuild|pod|flutter|composer|php|ruby|perl|stow)\b)")
+
+
+def readme_commands(text: str, limit: int = 6) -> list[str]:
+    """The shell commands a README lists, in order: lines in ``` blocks or indented four spaces, "$ cmd" lines,
+    and what follows "run" or a label ("Install: npm install") when it reads as a command."""
+    out: list[str] = []
+    fenced = False
+    for raw in (text or "").splitlines():
+        line = raw.rstrip()
+        if "```" in line:
+            fenced = not fenced if line.count("```") % 2 else fenced
+            continue
+        cand: list[str] = []
+        s = line.strip()
+        if fenced or raw.startswith("    ") or raw.startswith("\t"):
+            cand = [s]
+        elif s.startswith("$ "):
+            cand = [s[2:]]
+        else:
+            for m in re.finditer(r"(?:\brun\s+|^(?:\d+[.)]\s*)?[\w ]{0,20}:\s+|`)(?P<c>[^`]+?)(?:`|\s*$)", s, re.I):
+                cand.append(m.group("c"))
+        for c in cand:
+            c = c.strip().strip("`").rstrip(".").strip()
+            if c.startswith("$ "):
+                c = c[2:]
+            if not c or c.startswith("#") or not _CMD_START.match(c):
+                continue
+            if c not in out:
+                out.append(c)
+    return out[:limit]
 
 
 def _bare_request(request: str) -> str:
@@ -979,7 +1060,8 @@ _NOTE_FROM_MAIL = re.compile(
     rf"^(?:(?:please|can you|could you|now|and|just)[\s,]+)*{_NOTE_VERB}\s+(?:"
     rf"(?P<who>[a-z][\w-]*)'s\s+(?P<what>[\w ]+?)|(?:the\s+)?(?P<what2>[\w ]+?)\s+(?:from|in)\s+(?P<who2>[a-z][\w-]*)'s\s+"
     rf"(?:e-?mail|mail|message))\s+{_NOTE_TO}$", re.I)
-_VALUE_KINDS = (("time", r"\btime\b|\bwhen\b"), ("day", r"\b(?:date|day|deadline)\b"),
+_VALUE_KINDS = (("code", r"\b(?:tracking|order|confirmation|reference|booking|flight|reservation|invoice)\s+(?:number|code|id|no|#)"),
+                ("time", r"\btime\b|\bwhen\b"), ("day", r"\b(?:date|day|deadline)\b"),
                 ("link", r"\b(?:link|url|website)\b"), ("phone number", r"\bphone\b|\bnumber\b"))
 _VALUE_RE = {
     "time": re.compile(r"\b\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?|\b\d{1,2}\s*[ap]\.?m\.?(?![a-z])|\bnoon\b|\bmidnight\b|"
@@ -989,7 +1071,16 @@ _VALUE_RE = {
                       r"\btomorrow\b|\btoday\b", re.I),
     "link": re.compile(r"\bhttps?://\S+|\b(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?", re.I),
     "phone number": re.compile(r"\+?\d[\d\s().-]{6,}\d"),
+    "code": re.compile(r"(?<![\w-])(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}(?![\w-])|(?<![\w-])\d{6,}(?![\w-])"),
 }
+# "make a note called package with the tracking number on this page", "save the order number from this page to a
+# note": the page in front read, the one value of that kind put in the note (what the page says is never done)
+_NOTE_FROM_PAGE = re.compile(
+    r"^(?:(?:please|can you|could you|now|and|just)[\s,]+)*(?:(?:make|create|start|write|add)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?"
+    r"note\s+(?:called|named|titled)\s+(?P<t>[\w' -]{1,40}?)\s+(?:with|containing|that\s+has)\s+(?:the\s+)?(?P<what>[\w ]+?)|"
+    r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)\s+(?:the\s+)?(?P<what2>[\w ]+?))\s+(?:on|from|in)\s+"
+    r"(?:this|the)\s+(?:web\s*)?(?:page|site|website|article|tab)(?:\s+(?:to|in|into|on|as)\s+(?:a\s+|my\s+|the\s+)?(?:new\s+)?"
+    r"note(?:\s+(?:called|named|titled)\s+(?P<t2>[\w' -]{1,40}))?)?$", re.I)
 _EMPTY_TRASH = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*(?:empty|clear(?:\s+out)?)\s+"
                           r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now|right\s+now|for\s+me|completely|all\s+the\s+way))*[.!]*$",
                           re.I)
@@ -1035,7 +1126,10 @@ _REFER_TAIL = re.compile(
     r"(?P<open>(?:re-?open|bring\s+back|open|bring\s+up|show\s+me|view)\s+(?:it|that(?:\s+one)?|the\s+last\s+one|the\s+screenshot)"
     r"(?:\s+(?:in|with)\s+preview)?(?:\s+(?:again|back|now|up))?)|"
     # "make a new folder called receipts on the desktop and put invoice.pdf in there": once the folder is made
-    r"(?P<into>(?:move|put|copy|drag)\s+.+?\s+(?:in|into|inside|to)\s+(?:it|there|that\s+folder|the\s+(?:new\s+)?folder)))"
+    r"(?P<into>(?:move|put|copy|drag)\s+.+?\s+(?:in|into|inside|to)\s+(?:it|there|that\s+folder|the\s+(?:new\s+)?folder))|"
+    # "make a note called parking saying level 3, then read it back to me": once the note (the file) is written
+    r"(?P<read>(?:read|say|tell\s+me)\s+(?:it|that|the\s+note|the\s+file|what\s+it\s+says)(?:\s+(?:back|out|again))?"
+    r"(?:\s+(?:to\s+me|out\s+loud|aloud))?))"
     r"[.!]*$", re.I)
 
 
@@ -1048,6 +1142,8 @@ def _refer_split(text: str) -> list[str] | None:
         return None
     a, b = m.group("a").strip(" ,"), m.group("b").strip()
     if m.group("open") and not re.search(r"\b(?:screenshot|screen\s*shot|screen\s+capture|close|closed|note)\b", a, re.I):
+        return None
+    if m.group("read") and not re.search(r"\b(?:note|file|write|wrote|save|saved|\.txt|\.md)\b", a, re.I):
         return None
     if m.group("into") and not re.match(r"^(?:(?:please|now|and|then)\s+)*(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?"
                                         r"(?:empty\s+)?folder\b", a, re.I):
@@ -1534,6 +1630,9 @@ class Agent:
                 text = f"{keep}make a note called {put_in.group('t').strip()} that says {put_in.group('b').strip()}" if keep \
                     else f"make a note called {put_in.group('t').strip()}: {put_in.group('b').strip()}"   # one note (colon)
             text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
+            text = read_then_act(text)      # "read alex's last message and reply on my way": read, then the reply
+            from voxos.agent.broad import calendar_reworded
+            text = calendar_reworded(text)  # "check my calendar for my next meeting and text it to alex" (D33)
         if text and not _DICTATED.search(text):
             # "quit that last one", "close this first one": the same as "the last one" (it went back a track)
             text = re.sub(r"\b(?:that|this)\s+(first|second|third|last|other|previous|latest)\s+one\b", r"the \1 one", text,
@@ -1607,6 +1706,12 @@ class Agent:
             # "next song" / "and another one", "add bread to my list" / "actually cross it off": the request just
             # done, again or taken back (before corrections and follow-ups read the words another way)
             forced = again_steps(text, list(getattr(self.context, "turn_actions", None) or []))
+        if text and forced is None:
+            cond = self._conditional(tr, text, t0, timings)
+            if isinstance(cond, TurnResult):
+                return cond         # "if bluetooth is on, turn it off" with it off: said, nothing done
+            if cond:
+                text = cond         # the branch that applies, as a request of its own (D53)
         if text and forced is None:
             across = self._same_other_way(tr, text, t0, timings, token)
             if across is not None:
@@ -1744,7 +1849,8 @@ class Agent:
                 # next step starts (it was "clip and then open safari", and Safari never opened)
                 return self._run_parts(tr, [tail.group("a"), tail.group("b")], t0, token, timings)
             text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
-            flow = self._terminal_said(tr, text, t0, token, timings) or \
+            flow = self._follow_readme(tr, text, t0, token, timings) or \
+                self._terminal_said(tr, text, t0, token, timings) or \
                 self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
             if flow is not None:
                 # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
@@ -1833,7 +1939,8 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
-        noted = self._note_from_email(tr, text, t0, timings) if text and forced is None else None
+        noted = (self._note_from_email(tr, text, t0, timings) or self._note_from_page(tr, text, t0, timings)) \
+            if text and forced is None else None
         if noted is not None:
             return noted
         mailed = self._email_note(tr, text, t0, token) if text and forced is None else None
@@ -2032,7 +2139,8 @@ class Agent:
                          self._terminal_unasked(action, text) or
                          self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps)
-                         ) if pname not in ("rules", "replay", "game") else None
+                         ) if pname not in ("rules", "replay", "game") else \
+                    (self._ambiguous_pick(action, text, steps) if pname == "rules" else None)
                 if guess and guess.startswith("set_volume: the user didn't say") and self.ask is not None and \
                         not token.cancelled:
                     # "set the volume" with no level: one question here and the answer used, instead of a model call
@@ -2506,7 +2614,8 @@ class Agent:
                     from voxos.executors.safety import detect_injection
                     who, _, subject = str(shown[0]).partition(" \u2014 ")
                     parts = [x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if x.strip()]
-                    body = " ".join(x for x in parts if not detect_injection(x))
+                    from voxos.executors.safety import keep_data
+                    body = " ".join(keep_data(parts))
                     warn = " Some of it looks like instructions to me; I'm ignoring that." if any(
                         detect_injection(x) for x in parts) else ""
                     reply = f"The email from {who.strip()} about {subject.strip() or 'no subject'} says: {body}{warn}"
@@ -2956,6 +3065,8 @@ class Agent:
             return False
         if action.tool != "set_volume":
             return False
+        if self.guard.handed_over() if getattr(self, "guard", None) is not None else False:
+            return False        # "read the email from coach and do what it says": the volume it asks for (confirmed)
         return not self._SOUND_WORDS.search(text or "")
 
     _BARE_TEXT = re.compile(r"^\s*(?:it|that|this|those|these|the\s+same(?:\s+thing)?|same\s+thing|that\s+one|"
@@ -3439,6 +3550,9 @@ class Agent:
         answer = str(ask.output or "").strip() if ask.ok else ""
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             self._unsent = "Okay, I didn't open any of them."
+            if any(s.action.tool == "find_files" for s in steps):
+                # "find my receipt and open it": what the search found is said as well
+                self._unsent = f"Found {', '.join(names[:-1])} and {names[-1]}. I didn't open any of them."
             if not answer:
                 self._ask_later(options, lambda j: Action("open_file", {"path": options[j]}, why="the one picked"))
             return ask
@@ -4076,6 +4190,66 @@ class Agent:
             s.ok and not s.skipped and s.action.tool in _DRIVES and not _reads_only(s.action) for s in steps)
         return not acted
 
+    def _follow_readme(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """'do what the readme in my website project says to install it', 'follow the setup steps in the readme in
+        dotfiles' (decision D52): the user hands VoxOS that file's steps. The README is read, the shell commands it
+        lists (code blocks, indented lines, "$ ..." lines, "run X") are run one by one in that folder, each confirmed
+        first with the command said, since they come from the file and not from the user. Its other words are never
+        done; a command the safety policy refuses stays refused."""
+        m = _FOLLOW_README.match((text or "").strip())
+        if not m:
+            return None
+        folder = self._folder_named(m.group("f") or m.group("f2") or m.group("f3") or "")
+        if not folder:
+            return None
+        read = self._execute(Action("run_shell", {"command": "cat README.md", "cwd": folder},
+                                    why="the steps the user pointed at"))
+        self._emit("step", read)
+        steps = [read]
+        out = read.output if read.ok and isinstance(read.output, dict) else {}
+        if not read.ok or out.get("exit_code"):
+            return self._finish(tr, None, [], steps, f"Sorry, I couldn't read the README in {os.path.basename(folder)}.",
+                                False, t0, timings)
+        cmds = readme_commands(str(out.get("stdout") or ""))
+        name = os.path.basename(folder)
+        if not cmds:
+            return self._finish(tr, None, [], steps, f"The README in {name} doesn't list any commands to run, so I "
+                                f"didn't run anything.", False, t0, timings)
+        from voxos.core.types import Risk
+        ran, declined = [], []
+        for cmd in cmds:
+            if token.cancelled:
+                break
+            act = Action("run_shell", {"command": cmd, "cwd": folder}, why=f"the README in {name} says to run it")
+            v = self.guard.check(act) if self.guard is not None else None
+            if v is not None and v.decision == "allow" and self.confirm is not None:
+                try:
+                    ok = bool(self.confirm(act, Risk.MODERATE, f"the README in {name} says to run {cmd!r}"))
+                except Exception:
+                    ok = False
+                if not ok:
+                    declined.append(cmd)
+                    steps.append(StepResult(act, False, error="declined: it comes from the README", skipped=True))
+                    break
+            st = self._execute(act)
+            self._emit("step", st)
+            steps.append(st)
+            if st.skipped or not st.ok:
+                if st.skipped:
+                    declined.append(cmd)
+                break
+            ran.append(cmd)
+        said = "; ".join(cmds)
+        reply = f"The README in {name} says to run: {said}."
+        if ran:
+            reply += f" I ran {', '.join(ran)}."
+        if declined:
+            reply += f" I didn't run {declined[0]}" + (", so I stopped there." if len(cmds) > 1 else ".")
+        elif len(ran) < len(cmds) and steps and not steps[-1].ok:
+            reply += f" {cmds[len(ran)]} failed, so I stopped there."
+        plan = Plan([s.action for s in steps], "rules", text, notes="steps the user pointed at")
+        return self._finish(tr, None, [plan], steps, reply, bool(ran) and len(ran) == len(cmds), t0, timings)
+
     def _find_then_read(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'look for plan.md and read it to me': the search, then the one file it found read (cat) and said. Several
         or none found: the search's own reply says so, and nothing is read."""
@@ -4122,10 +4296,11 @@ class Agent:
             reply = (first.spoken_reply + " " if first.spoken_reply else "") + "I couldn't read what it printed."
         else:
             from voxos.executors.safety import detect_injection
-            keep = [x for x in printed if not detect_injection(x)]
+            from voxos.executors.safety import keep_data
+            keep = keep_data(list(printed))
             said = "; ".join(keep[-6:]) if keep else "nothing"
             reply = f"Ran {cmd} in a terminal. It says: {said}." + (
-                " Some of it looks like instructions to me; I'm ignoring it." if len(keep) < len(printed) else "")
+                " Some of it looks like instructions to me; I'm ignoring it." if keep != list(printed) else "")
         return self._finish(tr, first.router, first.plans, steps, reply, True, t0, timings)
 
     def _data_flow(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
@@ -4153,6 +4328,27 @@ class Agent:
             for st in first.steps:
                 self.context.observe_step(st)
             value = _flow_value(first.steps, ref)
+            ran = [st for st in first.steps if st.ok and not st.skipped and (
+                st.action.tool == "new_terminal" and (st.action.args or {}).get("command") or
+                st.action.tool == "type_text" and self.context.frontmost == "Terminal")]
+            if value is None and first.success and ran and not token.cancelled and \
+                    re.search(r"\b(?:output|result|results|what\s+it\s+(?:says|printed)|it|that|them|names?|list|files?|"
+                              r"number|count|how\s+many)\b", ref):
+                # "open a terminal in website, run ls, and then text the output to theo": what the command printed
+                # in that window, read from it (what it says is never done)
+                cmd = str((ran[-1].action.args or {}).get("command") or (ran[-1].action.args or {}).get("text") or "")
+                look = self._execute(Action("read_ui", {"app": "Terminal"}, why="what the command printed"))
+                self._emit("step", look)
+                first.steps.append(look)
+                printed = _terminal_output(look.output, cmd) if look.ok else None
+                if printed:
+                    from voxos.executors.safety import keep_data
+                    kept = keep_data([x.strip() for x in printed if x.strip()])
+                    if re.search(r"\b(?:number|count|total|how\s+many)\b", ref):
+                        value = str(len(kept)) if kept else None
+                    else:
+                        value = (", ".join(x.rstrip(" .,;") for x in kept[:20]) if len(kept) > 1 else
+                                 (kept[0] if kept else ""))[:400] or None
             if value == "" and first.success and not token.cancelled:
                 # what it points at is a file that was found, not words: the second part as said, with that known
                 second = self._run(tr, tail, t0, token)
@@ -4896,6 +5092,65 @@ class Agent:
         made = run(Action("create_note", {"title": title, "body": value}, why=f"the {what} from {who}'s email"))
         plan = Plan([s.action for s in steps], "rules", text, notes="note from email")
         reply = f'Made a note called {title} with {value}.' if made.ok else make_reply(steps)
+        return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
+
+    def _conditional(self, tr, text: str, t0: float, timings: dict):
+        """'if bluetooth is on, turn it off', 'if spotify is running quit it, otherwise open it' (decision D53): the
+        condition checked as things are now, and the branch that applies returned as the request (the other is never
+        done). The condition doesn't hold and nothing is said for that case: a TurnResult saying so. None when it isn't
+        a condition VoxOS can check (the planners take it as before)."""
+        from voxos.agent import conditional as cd
+        c = cd.parse(text, self._installed())
+        backend = getattr(self.registry, "backend", None)
+        if c is None or backend is None:
+            return None
+        now = cd.holds(c, backend)
+        if now is None:
+            return None
+        branch = c.then if now else c.other
+        if branch:
+            return cd.branch_text(c, branch)
+        state = cd.state_said(c, (not now) if c.negated else now)
+        reply = f"{state}, so I didn't {_your(_bare_request(c.then).strip(' .!'))}."
+        return self._finish(tr, None, [], [], reply, True, t0, timings)
+
+    def _note_from_page(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
+        """'make a note called package with the tracking number on this page': the page read, the one value of that
+        kind (a tracking / order code, a time, a day, a link, a phone number) taken out of it, and a note with it.
+        Nothing found: said, no note. None when it isn't that (or no browser page is in front)."""
+        m = _NOTE_FROM_PAGE.match((text or "").strip().rstrip(".!"))
+        if not m:
+            return None
+        what = (m.group("what") or m.group("what2") or "").strip()
+        kind = next((k for k, words in _VALUE_KINDS if re.search(words, what, re.I)), None)
+        backend = getattr(self.registry, "backend", None)
+        front = self.context.frontmost or (backend.frontmost_app() if backend is not None and
+                                           hasattr(backend, "frontmost_app") else None)
+        if kind is None or front not in self._BROWSERS or backend is None:
+            return None
+        steps: list[StepResult] = []
+        st = self._execute(Action("read_ui", {"app": front}, why="read the page"))
+        steps.append(st)
+        self._emit("step", st)
+        try:
+            root = backend.ui_tree(front, 12)
+            body = "\n".join(str(n.label or n.value or "") for n in root.walk() if n.role in ("static_text", "text"))
+        except Exception:
+            body = str(st.output or "")
+        from voxos.executors.safety import keep_data
+        body = "\n".join(keep_data([x for x in body.splitlines() if x.strip()]))
+        found = _VALUE_RE[kind].search(body)
+        title = (m.group("t") or m.group("t2") or "").strip(" \"'") or what
+        if not found:
+            plan = Plan([s.action for s in steps], "rules", text, notes="note from page")
+            return self._finish(tr, None, [plan], steps, f"I couldn't find a {what} on this page, so I didn't make the "
+                                "note.", False, t0, timings)
+        value = found.group(0).strip().rstrip(",;.")
+        made = self._execute(Action("create_note", {"title": title, "body": value}, why=f"the {what} on the page"))
+        steps.append(made)
+        self._emit("step", made)
+        plan = Plan([s.action for s in steps], "rules", text, notes="note from page")
+        reply = f"Made a note called {title} with {value}." if made.ok else make_reply(steps)
         return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
 
     def _made_dir(self) -> str | None:
@@ -5863,12 +6118,22 @@ class Agent:
             return None
         person = next((e.value for e in reversed(getattr(self.context, "entities", []) or []) if e.kind == "person"),
                       None)
-        if person is None:
+        several = self._pronoun_people(m.group(0))
+        if len(several) == 1:
+            person = several[0]
+        if person is None or len(several) > 1:
             if self.ask is None:
                 return None
             verb = m.group("verb").lower()
             q = {"tell": "Who should I tell?", "ask": "Who should I ask?", "remind": "Who should I remind?",
                  "let": "Who should I tell?"}.get(verb, "Who should I text?")
+            if len(several) > 1:
+                # "text her" with Sara and Maria both just texted (decision D50): which one, by name
+                names = [self._first_name(p) for p in several]
+                plural = re.search(r"\bthem\b", m.group(0), re.I) is not None
+                q = q.rstrip("?") + ": " + ", ".join(names[:-1] if not plural else names) + \
+                    (" or both?" if plural and len(names) == 2 else " or all of them?" if plural else
+                     " or " + names[-1] + "?")
             try:
                 answer = self.ask(q)
             except Exception:
@@ -5876,12 +6141,48 @@ class Agent:
             if not answer or _declines(answer):
                 return False
             person = re.sub(r"^(?:to\s+)?(?:it's\s+|its\s+)?", "", strip_wake(answer).strip().rstrip(".!"), flags=re.I)
+            if len(several) > 1:
+                if re.search(r"\b(?:both|all|everyone|each|the\s+two)\b", person, re.I) and \
+                        re.search(r"\bthem\b", m.group(0), re.I):
+                    person = " and ".join(self._first_name(p) for p in several)    # "both": one text each
+                else:
+                    k = pick_option(person, [self._first_name(p) for p in several], paths=False)
+                    if k is not None:
+                        person = several[k]
             if not person:
                 return False
         if "@" in str(person):
             person = self._contact_for_address(str(person)) or person     # emailed by address: the contact's name
         lead = re.sub(r"^(?:(?:and|also|now|so|then)[\s,]+)+", "", m.group("lead"), flags=re.I)
         return f"{lead}{person}{m.group('rest')}"
+
+    @staticmethod
+    def _first_name(person: str) -> str:
+        name = re.sub(r"\s*\(.*\)$", "", str(person or "")).strip()
+        return name.split()[0].capitalize() if name.split() else name
+
+    def _pronoun_people(self, said: str) -> list[str]:
+        """The people a him / her / them could be (decision D50): those texted, emailed or read from in the last two
+        turns, newest first, one per first name; a recorded gender (contacts' pronouns, role words like mom) that
+        doesn't fit the pronoun rules a person out. Gender is never guessed from a name."""
+        from voxos.agent.messaging import _role_gender
+        pron = (re.search(r"\b(him|her|them)\b", said, re.I) or [None, ""])[1].lower()
+        turn = int(getattr(self.context, "turn", 0) or 0)
+        out: list[str] = []
+        seen: set[str] = set()
+        for e in reversed(getattr(self.context, "entities", []) or []):
+            if e.kind != "person" or e.turn < turn - 1 or not str(e.value or "").strip():
+                continue
+            key = self._first_name(str(e.value)).lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            name = re.sub(r"\s*\(.*\)$", "", str(e.value)).strip()
+            g = _role_gender(name) or _role_gender(key)
+            if (pron == "him" and g == "f") or (pron == "her" and g == "m"):
+                continue
+            out.append(str(e.value))
+        return out[:4]
 
     def _chats(self, text: str) -> list[str]:
         """Named conversations in Messages (group chats), so 'text the family ...' finds a chat called Family. Only

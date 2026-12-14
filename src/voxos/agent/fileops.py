@@ -254,6 +254,11 @@ _BRANCH = re.compile(
     r"(?P<p>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s+(?:is\s+)?(?:on|in|at|using)\s*[?.!]*$|"
     r"^(?:(?:check|find\s+out|tell\s+me|see|show\s+me|get)\s+)?(?:the\s+)?(?:current\s+)?(?:git\s+)?branch\s+(?:of|in|for)\s+"
     r"(?P<p2>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s*[?.!]*$", re.I)
+# "count the files in my downloads", "how many files are on my desktop": the folder's entries counted
+_COUNT_DIR = re.compile(
+    r"^(?:(?:count|tell\s+me|find\s+out|check)\s+)?(?:how\s+many\s+|the\s+number\s+of\s+|up\s+)?(?:the\s+)?"
+    r"(?:files|items|things)\s+(?:are\s+there\s+|there\s+are\s+|i\s+have\s+|are\s+)?(?:in|on|inside)\s+"
+    r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)(?:\s+folder)?\s*[?.!]*$", re.I)
 _READ_FILLER = {"my", "the", "a", "an", "file", "list", "document", "doc", "text", "txt", "contents", "content", "of",
                 "that", "this", "me"}
 
@@ -292,6 +297,11 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
         folder = fs.folder(re.sub(r"\s+(?:project|repo)$", "", (m.group("p") or m.group("p2")).strip(), flags=re.I))
         if folder:
             return [Action("run_shell", {"command": "git rev-parse --abbrev-ref HEAD", "cwd": folder}, why=why)]
+    m = _COUNT_DIR.match(t)
+    if m and re.match(r"^(?:count|how\s+many|tell\s+me\s+how|find\s+out\s+how|check\s+how|the\s+number)", t, re.I):
+        folder = fs.folder(m.group("where"))
+        if folder:
+            return [Action("run_shell", {"command": f"ls {_q(folder)} | wc -l"}, why=why)]
     m = _COUNT.match(t)
     if m and re.match(r"^(?:count|how\s+many|tell\s+me\s+how|find\s+out\s+how|check\s+how|the\s+number)", t, re.I):
         where = m.group("where")

@@ -883,7 +883,8 @@ _FIND_OPEN = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:find|locat
 
 def find_open_steps(text: str, find=None) -> list[Action] | None:
     """'find my w2 form and open it': the search, then the one file it found opened (said "found and opened"). With
-    no hit or several, only the search: the reply says what it found (nothing is opened by guess)."""
+    several (up to 6), which one is asked and the pick opened (D51); with none or more, only the search: the reply
+    says what it found (nothing is opened by guess)."""
     m = _FIND_OPEN.match((text or "").strip())
     if not m or find is None:
         return None
@@ -898,7 +899,9 @@ def find_open_steps(text: str, find=None) -> list[Action] | None:
     t = text.strip()
     steps = [Action("find_files", {"query": q}, why=t)]
     files = [h for h in hits if re.search(r"\.[A-Za-z0-9]{1,5}$", h)]
-    if len(files) == 1:
+    if len(files) == 1 or 2 <= len(files) <= 6:
+        # several: the open is held back by the several-files guard, which asks which one and opens the pick
+        # (decision D51); no answer opens nothing
         steps.append(Action("open_file", {"path": files[0]}, why=t))
     return steps
 

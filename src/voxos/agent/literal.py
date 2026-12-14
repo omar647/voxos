@@ -263,7 +263,12 @@ _PAGE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+|please\s+)?(?:what\s+does\s
                         r"(?:read|summari[sz]e|describe)" + _ALOUD + r"(?:\s+me)?\s+" + _PG + _ALOUD + r"(?:\s+(?:to|for)\s+me)?" +
                         _ALOUD + r"|(?:read" + _ALOUD + r"(?:\s+(?:to\s+)?me)?|tell\s+me|say)" + _ALOUD + r"\s+what\s+" + _PG +
                         r"\s+(?:says|tells\s+me|is\s+saying|shows|has\s+on\s+it)" + _ALOUD + r"|what(?:'s|\s+is)\s+on\s+" + _PG +
-                        r")(?:\s+please)?\s*[?.!]*$", re.I)
+                        r"|(?:give\s+me|tell\s+me|what(?:'s|\s+is))\s+(?:the\s+)?(?:gist|short\s+version|main\s+points?|tl;?\s*dr|"
+                        r"summary|rundown|highlights|key\s+points)\s+(?:of\s+)?" + _PG + r"(?:\s+(?:says|is\s+saying))?|"
+                        r"(?:give\s+me|can\s+i\s+get)\s+an?\s+(?:quick\s+|short\s+|brief\s+)?(?:summary|rundown|recap|overview)\s+of\s+" + _PG +
+                        r"|(?:sum\s+up|recap|skim|go\s+over|break\s+down)\s+" + _PG + r"(?:\s+(?:for|to)\s+me)?|"
+                        r"what(?:'s|\s+is|s)\s+" + _PG + r"\s+(?:about|saying)|tl;?\s*dr\s+(?:of\s+)?" + _PG +
+                        r")(?:\s+(?:please|for\s+me))?\s*[?.!]*$", re.I)
 # "what tabs do i have open", "which tabs are open": the tabs, by their titles
 _IN_BROWSER = r"(?:\s+(?:in|on)\s+(?:my\s+|the\s+)?(?:browser|web\s+browser|safari|chrome|google\s+chrome|firefox))?"
 _TABS_Q = re.compile(r"^(?:(?:remind|tell)\s+me\s+|can\s+you\s+tell\s+me\s+)?(?:what|which)\s+(?:tabs|pages|web\s*pages|sites|websites)"
@@ -282,7 +287,8 @@ _NEWEST_MAIL = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show)(?:\s+me
 
 # "read me bob's email", "what did bob email me about", "what was the github email about", "read the email from alice":
 # that one email (one fits the words said), opened and read
-_MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read)(?:\s+me)?\s+(?:(?P<a>[\w.' -]+?)'s"
+_MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read|summari[sz]e|sum\s+up|recap|"
+                      r"(?:give|get)\s+me\s+the\s+gist\s+of|tell\s+me\s+about)(?:\s+me)?\s+(?:(?P<a>[\w.' -]+?)'s"
                       r"\s+(?:latest\s+|last\s+|new\s+)?e-?mail|the\s+(?:latest\s+|last\s+|new\s+)?e-?mail\s+(?:from|"
                       r"about)\s+(?P<b>[\w.' -]+?)|the\s+(?!(?:latest|last|new|newest|first|next|other|same)\b)"
                       r"(?P<g>[\w.'-]+(?:\s+[\w.'-]+)?)\s+e-?mail)|what\s+did\s+(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:e-?mail|send|write)"
@@ -290,14 +296,19 @@ _MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s
                       r"(?P<d>[\w.' -]+?\s+)?e-?mail\s+(?:about|say(?:ing)?)|what\s+does\s+(?P<f>[\w.'-]+)'s\s+e-?mail"
                       r"\s+say|(?P<op>open|pull\s+up|bring\s+up|go\s+to)\s+(?:the|that|my)\s+(?:(?!(?:latest|last|new|newest|"
                       r"first|next|other|same)\b)(?P<h>[\w.'-]+(?:\s+[\w.'-]+){0,2})\s+e-?mail|e-?mail\s+(?:from|about)\s+"
-                      r"(?P<i>[\w.' -]+?)))(?:\s+(?:to\s+me|out\s+loud|in\s+mail|please))?\s*[?.!]*$", re.I)
+                      r"(?P<i>[\w.' -]+?))|(?:what\s+does|tell\s+me\s+what)\s+(?:the|my)\s+e-?mail\s+(?:from|about)\s+"
+                      r"(?P<j>[\w.' -]+?)\s+(?:say|says|want|wants|ask(?:s)?(?:\s+for)?|need|needs|mean|means)|"
+                      r"(?:what\s+does|tell\s+me\s+what)\s+(?:the|my|this|that)\s+(?!(?:latest|last|new|newest|first|next|other|same)\b)"
+                      r"(?P<k>[\w.'-]+(?:\s+[\w.'-]+){0,2})\s+e-?mail\s+(?:say|says|want|wants|ask(?:s)?(?:\s+for)?|need|needs|"
+                      r"mean|means)|what\s+does\s+(?P<l>[\w.'-]+)'s\s+e-?mail\s+(?:want|ask(?:\s+for)?|need|mean))"
+                      r"(?:\s+(?:to\s+me|out\s+loud|in\s+mail|please))?\s*[?.!]*$", re.I)
 
 
 def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | None:
     m = _MAIL_OF.match((text or "").strip())
     if not m or not messages:
         return None
-    who = next((m.group(k) for k in "abcefdghi" if m.group(k)), "") or ""
+    who = next((m.group(k) for k in "abcefdghijkl" if m.group(k)), "") or ""
     who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
     if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
         return None

@@ -102,6 +102,14 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         return [Action("media", {"action": "next"}, why=why), Action("media", {"action": "play"}, why=why)]
 
     # -- the volume
+    m = re.fullmatch(r"(?:turn|crank|pump|make|get)\s+(?:it|this|that|the\s+(?:music|volume|sound|song|audio))\s+(?:up\s+|down\s+)?"
+                     r"(?P<i>(?:(?:really|super|very|so|extra|mega|duper|crazy|insanely|ultra)[\s,]+)+)"
+                     r"(?P<w>loud|louder|quiet|quieter|soft|softer|low)", t, re.I)
+    if m:
+        # "turn the music up really really loud", "make it super duper loud": a bigger step for each word (D54)
+        n = len(re.findall(r"\w+", m.group("i")))
+        up = m.group("w").lower().startswith("loud")
+        return [_vol(why, delta=STEP * (3 if n >= 2 else 2) * (1 if up else -1))]
     m = re.fullmatch(r"(?:turn|put|bring|crank|pump|set)\s+(?:the\s+)?(?:sound|audio|volume)\s+back\s+on(?:\s+(?:at|to)\s+"
                      rf"(?P<n>{_N})(?:\s*(?:percent|%))?)?|unmute(?:\s+(?:it|the\s+sound))?(?:\s+(?:and\s+)?(?:set\s+it\s+)?"
                      rf"(?:at|to)\s+(?P<k>{_N})(?:\s*(?:percent|%))?)", t, re.I)

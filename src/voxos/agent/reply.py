@@ -341,10 +341,10 @@ def _read_out(s: StepResult) -> str | None:
             where = os.path.basename(os.path.dirname(miss.rstrip("/")))
             return f"Sorry, there's no {os.path.basename(miss.rstrip('/'))}" + (f" in {where}" if where else "")
         return None
-    from voxos.executors.safety import detect_injection
+    from voxos.executors.safety import detect_injection, keep_data
     lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]
-    keep = [x for x in lines if not detect_injection(x)]
-    warn = " (some of it looks like instructions to me: I'm ignoring that)" if (len(keep) < len(lines) or
+    keep = keep_data(lines)
+    warn = " (some of it looks like instructions to me: I'm ignoring that)" if (keep != lines or
                                                                                out.get("note")) else ""
     target = next((a for a in reversed(argv[1:]) if not a.startswith("-") and not a.isdigit()), "")
     name = os.path.basename(target.rstrip("/")) or target
@@ -418,7 +418,7 @@ def _ui_kinds(request: str) -> set[str]:
 
 def _read_answer(steps: list[StepResult]) -> str | None:
     """The spoken answer to a read-only request, from the last thing read: a file, an app, the screen."""
-    from voxos.executors.safety import detect_injection
+    from voxos.executors.safety import detect_injection, keep_data
     for s in reversed(steps):
         if not s.ok or s.skipped:
             continue
@@ -438,12 +438,12 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                 # instructions to me are left out and said to be there
                 head, body = shown
                 parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+", body) if x.strip()]
-                clean = [x for x in parts if not detect_injection(x)]
+                clean = keep_data(parts)
                 body = " ".join(clean)
                 who, _, subject = head.partition(" — ")
                 if len(body) > 300:
                     body = body[:297].rsplit(" ", 1)[0] + "..."
-                warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(parts) else ""
+                warn = " Some of it looks like instructions to me; I'm ignoring that." if clean != parts else ""
                 if body:
                     return f"The email from {who}" + (f" about {subject}" if subject else "") + f" says: {body}" + \
                         ("" if body.endswith((".", "?", "!")) else ".") + warn
@@ -454,11 +454,11 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                 # "read me my camping note": what that note says (lines that are instructions to me left out)
                 title, body = note
                 lines = [x.strip() for x in re.split(r"\\n|\n|(?<=[.!?])\s+", body) if x.strip()]
-                clean = [x for x in lines if not detect_injection(x)]
+                clean = keep_data(lines)
                 text = "; ".join(x.rstrip(" .;") for x in clean)
                 if len(text) > 300:
                     text = text[:297].rsplit(" ", 1)[0] + "..."
-                warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(lines) else ""
+                warn = " Some of it looks like instructions to me; I'm ignoring that." if clean != lines else ""
                 return (f"{title} says: {text}." if text else f"{title} has only text that looks like instructions "
                         f"to me, which I'm ignoring.") + warn
         if t == "read_ui" and isinstance(s.output, str):
@@ -561,7 +561,7 @@ def _now_playing(items: list[str], question: str) -> str | None:
 def _chat_shown(s: StepResult, steps: list[StepResult]) -> str | None:
     """'did mom text me': the conversation picked in Messages, its last few lines ('Mom said: Call me when you
     can.'). Lines that are instructions to me are left out (and said to be)."""
-    from voxos.executors.safety import detect_injection
+    from voxos.executors.safety import detect_injection, keep_data
     app = str((s.action.args or {}).get("app"))
     if app not in ("Messages", "Slack") or not isinstance(s.output, str):
         return None
@@ -573,8 +573,8 @@ def _chat_shown(s: StepResult, steps: list[StepResult]) -> str | None:
     lines = [lab for lab, _ in _TREE_TEXT.findall(s.output) if re.match(r"^[^:]{1,40}:\s", lab)]
     if not who or not lines:
         return None
-    clean = [x for x in lines if not detect_injection(x)]
-    warn = " Some of it looks like instructions to me; I'm ignoring that." if len(clean) < len(lines) else ""
+    clean = keep_data(lines)
+    warn = " Some of it looks like instructions to me; I'm ignoring that." if clean != lines else ""
     if app == "Slack":
         # "what are people saying in random": the channel's last few posts, by who wrote them
         posts = [f"{x.split(':', 1)[0].strip()}: {x.split(':', 1)[1].strip().rstrip(' .')}" for x in clean[-3:]]
@@ -600,7 +600,7 @@ def _printed(s: StepResult) -> str | None:
     errs = [x for x in str(out.get("stderr") or "").splitlines() if x.strip()]
     if not isinstance(out.get("exit_code"), int) or len(cmd) > 120:
         return None
-    from voxos.executors.safety import detect_injection
+    from voxos.executors.safety import detect_injection, keep_data
     if out.get("exit_code") != 0:
         # "git commit ..." with nothing to commit, a missing program: what it said, not "Ran the command"
         said = [x.strip() for x in (lines + errs) if not detect_injection(x)][:2]
@@ -610,8 +610,8 @@ def _printed(s: StepResult) -> str | None:
         return f"ran {cmd}, and it said: {text}"
     if errs:
         return None
-    keep = [x.strip() for x in lines if not detect_injection(x)]
-    if out.get("note") or len(keep) < len(lines):
+    keep = [x.strip() for x in keep_data(lines)]
+    if out.get("note") or len(keep) < len(lines) or keep != [x.strip() for x in lines]:
         # "run status.py and tell me what it prints": the lines that aren't instructions, and that some were
         if not keep or len(keep) > 3 or len("; ".join(keep)) > 200:
             return None

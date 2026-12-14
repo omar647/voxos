@@ -167,9 +167,29 @@ _DAY = {"mon": "Monday", "tue": "Tuesday", "wed": "Wednesday", "thu": "Thursday"
         "sun": "Sunday"}
 
 
+_CAL_THEN = re.compile(_P + r"(?:(?:check|look\s+(?:at|in)|see|search|open)\s+(?:my|the)\s+calendar\s+(?:for|to\s+see|and\s+see|to\s+find)\s+|"
+                       r"(?:find\s+out|check|see|look\s+up|figure\s+out)\s+)(?P<q>(?:(?:when|what\s+time|what|which\s+day)\s+)?"
+                       r"(?:my|our)\s+(?:next|first|last|\w+)?\s*(?:meetings?|appointments?|events?|calls?|classe?s?|standup|"
+                       r"[\w'-]+\s+(?:meeting|appointment|call|event|class))(?:\s+(?:is|starts|will\s+be|begins))?)\s*,?\s+"
+                       r"(?:and\s+)?(?:then\s+)?(?:(?:text|message|send|tell)\s+(?:it|that|the\s+time|the\s+details)\s+to\s+"
+                       r"(?P<who>[\w'-]+(?:\s+[\w'-]+)?)|(?:text|message|tell)\s+(?P<who2>[\w'-]+)\s+(?:it|that|the\s+time|"
+                       r"the\s+details|when\s+it\s+is))" + _E, re.I)
+
+
+def calendar_reworded(text: str) -> str:
+    """'check my calendar for my next meeting and text it to alex' -> 'text alex when my next meeting is' (D33)."""
+    m = _CAL_THEN.match((text or "").strip())
+    if not m:
+        return text
+    q = re.sub(r"\s+(?:is|starts|will\s+be|begins)$", "", m.group("q").strip(), flags=re.I)
+    if not re.match(r"(?:when|what|which)\b", q, re.I):
+        q = "when " + q
+    return f"text {m.group('who') or m.group('who2')} {q} is"
+
+
 def calendar_message_said(text: str) -> tuple[str, str, str, str] | None:
     """'text sam when my next meeting is' -> (who, 'when', 'meeting', the words naming which). None otherwise."""
-    m = _CAL_TELL.match((text or "").strip())
+    m = _CAL_TELL.match(calendar_reworded((text or "").strip()))
     if not m or re.fullmatch(r"(?:me|us|myself)", m.group("who"), re.I):
         return None
     q = m.group("q").lower()

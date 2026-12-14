@@ -89,6 +89,10 @@ def test_find_and_open_the_one_file():
     assert [a.tool for a in steps] == ["find_files", "open_file"] and steps[1].args["path"] == files[0]
     two = ["/a/receipt_a.pdf", "/b/receipt_b.pdf"]
     steps = ev.find_open_steps("look for the receipt and open it", lambda q: [f for f in two if q in f])
+    # several: the open is planned and held back by the several-files guard, which asks which one (D51)
+    assert [a.tool for a in steps] == ["find_files", "open_file"]
+    seven = [f"/a/receipt_{i}.pdf" for i in range(7)]
+    steps = ev.find_open_steps("look for the receipt and open it", lambda q: [f for f in seven if q in f])
     assert [a.tool for a in steps] == ["find_files"]
 
 

@@ -621,9 +621,9 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         body = _bare(url) if page else (ctx.last("query") if hasattr(ctx, "last") else None)
         if m.group("read"):
             # "make a note called plan with what you just read": the words read out last (not instructions in them)
-            from voxos.executors.safety import detect_injection
+            from voxos.executors.safety import detect_injection, keep_data
             read = getattr(ctx, "last_read", None) or ""
-            lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
+            lines = keep_data([x.strip() for x in read.splitlines() if x.strip()])
             body = "; ".join(lines) if lines and len(" ".join(lines)) <= 300 else None
         if title and body:
             return f"create a note called {title} with the body {body}"
@@ -635,8 +635,8 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     read = getattr(ctx, "last_read", None)
     if m and read and (m.group("to1") or m.group("to2")) and last is not None and \
             (last.tool == "run_shell" and not m.group("who") or last.tool == "show_email"):
-        from voxos.executors.safety import detect_injection
-        lines = [x.strip() for x in read.splitlines() if x.strip() and not detect_injection(x)]
+        from voxos.executors.safety import detect_injection, keep_data
+        lines = keep_data([x.strip() for x in read.splitlines() if x.strip()])
         if lines and len(" ".join(lines)) <= 300:
             return f"text {(m.group('to2') or m.group('to1')).strip()} {'; '.join(lines)}"
     if note and last is not None and last.tool in ("create_note", "add_to_note", "rename_note") and \
@@ -774,15 +774,15 @@ def _it_again(t: str, ctx, last) -> str | None:
     acts = _acts(ctx)
     if m and getattr(ctx, "last_read", None) and any(a.tool in ("read_ui", "run_shell", "show_email") for a in acts) \
             and not any(a.tool == "send_message" for a in acts):
-        from voxos.executors.safety import detect_injection
-        lines = [x.strip() for x in str(ctx.last_read).splitlines() if x.strip() and not detect_injection(x)]
+        from voxos.executors.safety import detect_injection, keep_data
+        lines = keep_data([x.strip() for x in str(ctx.last_read).splitlines() if x.strip()])
         if lines and len(" ".join(lines)) <= 300:
             # what was just read (context.last_read), its instruction-like lines left out
             return f"text {m.group('who').strip()} saying {'; '.join(lines)}"
     if m and m.group("v").lower() != "forward" and not getattr(ctx, "last_read", None) and \
             any(a.tool in ("read_ui", "look") for a in acts) and not any(a.tool == "send_message" for a in acts):
         said = answer_said(ctx)
-        from voxos.executors.safety import detect_injection
+        from voxos.executors.safety import detect_injection, keep_data
         if said and len(said) <= 200 and not detect_injection(said):
             # "what's playing" / "text it to sam": what VoxOS said it is ("That's Blinding Lights by The Weeknd")
             return f"text {m.group('who').strip()} saying {said}"

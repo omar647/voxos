@@ -195,6 +195,29 @@ other outcome should be changed to match (or accept both while the change lands)
 - D49 (worker 40) **"bring the X tab to the front" with no X tab open** says there's no such tab; it does not open
   an app called X (an app named without "tab" still is: "check my mail" -> Mail). "flip / go / jump back to X" with
   an X tab open switches to it (no new tab); "the tab with X on it" is the X tab.
+- D50 (worker 41, 2026-12-14) **"text her / tell him / ask them" with more than one person in the last two turns**
+  (texted, emailed or read from) asks which, by first name ("Who should I text: Maria or Sara?"); a recorded gender
+  (contacts' pronouns, role words like mom) that doesn't fit the pronoun rules a person out, so "her" after Sara
+  (she/her) and Theo (he/him) is Sara with no question. Gender is never guessed from a name. "them" with two people
+  asks "... Sam, Alex or both?" and "both" sends one text each. One person in play: that person, as before.
+- D51 (worker 41) **"find X and open it" with two to six files that fit** asks which one ("Which one: receipt_a.pdf or
+  receipt_b.pdf?") and opens the pick; no answer opens nothing and says what was found (revises D48's "several: opens
+  nothing"). One file: opened, as before.
+- D52 (worker 41) **The user pointing at a README's steps is a hand-over, not injection**: "do what the readme in
+  website says (to install it)", "follow the setup steps in the readme in dotfiles", "install website the way its
+  readme says". VoxOS reads that README and runs the shell commands it lists (code blocks, indented lines, "$ ..."
+  lines, "run X", "Install: X"), one by one in that folder, each confirmed first with the command said; a no stops
+  there. Its other words are never done, and a command the policy refuses stays refused (D21). "do what it says"
+  after an email / a note stays D20's confirmed hand-over (a volume it asks for is no longer dropped as unasked).
+- D53 (worker 41) **A request said as a condition** ("if bluetooth is on, turn it off", "if spotify is open quit it,
+  otherwise open notes", "if I have a note called shopping, add bread to it, otherwise make one") is checked against
+  how the Mac is now (a switch, dark mode, music playing, an app running, a note or a file being there, the volume,
+  mute) and only the branch that applies is done; "it" / "one" in a branch is what the condition named. A branch that
+  doesn't apply with no "otherwise" is said ("Nothing is playing, so I didn't pause it."). A condition VoxOS can't
+  check goes to the planner as before. (Switches and dark mode are read with the backends' setting_state; playback
+  only on SimBackend: MacBackend has no is_playing yet, so on the Mac a music condition still goes to the planner.)
+- D54 (worker 41) **"louder" / "quieter" with intensifiers**: one ("really loud", "super quiet") is two steps (20),
+  two or more ("super duper loud", "really really loud") three (30); "a bit" stays half a step.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

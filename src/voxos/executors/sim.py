@@ -1098,6 +1098,9 @@ class SimBackend:
     def note_titles(self) -> list[str]:
         return [n["title"] for n in self.notes]
 
+    def is_playing(self) -> bool:
+        return bool(self._media["playing"])
+
     def conversation_names(self) -> list[str]:
         return [c["name"] for c in self.conversations]
 

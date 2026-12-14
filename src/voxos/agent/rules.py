@@ -442,6 +442,17 @@ def notify_said(text: str) -> str | None:
     return x or None
 
 
+_INTENSIFIER = re.compile(r"\b(?:really|super|very|so|extra|mega|duper|crazy|insanely|totally|ultra)\b", re.I)
+
+
+def _intensified(text: str, step: int) -> int:
+    """How far 'louder' / 'quieter' goes (decision D54): a step, two steps with one intensifier before the word
+    ("really loud", "super quiet"), three with two or more ("super duper loud", "really really loud")."""
+    n = max([len(_INTENSIFIER.findall(m.group(1))) for m in re.finditer(
+        r"((?:\b\w+\s+){0,3})(?:loud|louder|quiet|quieter|soft|softer|up|down|low|lower)\b", text or "", re.I)] or [0])
+    return step * (3 if n >= 2 else 2 if n == 1 else 1)
+
+
 _COUNT_WORDS = {"two": 2, "three": 3, "four": 4, "five": 5, "a couple of": 2, "a couple": 2, "2": 2, "3": 3, "4": 4,
                 "5": 5}
 
@@ -1130,10 +1141,11 @@ class RulePlanner:
             level = parse_level(c.slot("level"))
             if level is None and _SOUND_SAID.search(c.text) and not re.search(r"\d|\b(?:to|at)\s+\w", c.text, re.I):
                 t = c.text.lower()
+                big = _intensified(t, self.volume_step)
                 if re.search(r"\b(?:quiet|quieter|low|lower|soft|softer|down|less\s+loud)\b", t):
-                    return [A("set_volume", delta=-self.volume_step)]   # "make the music more quiet"
+                    return [A("set_volume", delta=-big)]   # "make the music more quiet"
                 if re.search(r"\b(?:loud|louder|up|higher)\b", t):
-                    return [A("set_volume", delta=self.volume_step)]
+                    return [A("set_volume", delta=big)]    # "make it super duper loud": a bigger step (D54)
             if level is None:
                 raise Escalate("volume level not understood")
             return [A("set_volume", level=level)]
@@ -1143,7 +1155,7 @@ class RulePlanner:
                 t = c.text.lower()
                 step = (self.volume_step * 2 if re.search(r"\b(a lot|way|much|lots)\b", t)
                         else self.volume_step // 2 if re.search(r"\b(a (little )?bit|slightly|a little|tad)\b", t)
-                        else self.volume_step)
+                        else _intensified(t, self.volume_step))
             t = c.text.lower()
             down_said = re.search(r"\b(?:low|lower|quiet|quieter|soft|softer|down|less\s+loud)\b", t)
             up_said = re.search(r"\b(?:loud|louder|up|higher|high|more\s+volume)\b", re.sub(r"\bless\s+loud", "", t))
