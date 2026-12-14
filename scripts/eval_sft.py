@@ -7,13 +7,17 @@ executed-pass rate (the valid tasks run on SimBackend with that model as VoxOS's
     PYTHONPATH=src .venv/bin/python scripts/eval_sft.py --api openai --endpoint http://192.168.1.20:8080 --model qwen
     # options: --limit N, --no-exec / --no-exact, --sources benchmark (only real benchmark tasks, not synthetic),
     #          --mode auto (rules first, the model when the router isn't sure; default ollama: every plan by the model)
-    #          --split data/sft/k3/valid.jsonl --examples 3 (the retrieved-examples variant), --json report.json
+    #          --split data/sft/k3/valid.jsonl --examples 3 --prompt default (the retrieved-examples variant),
+    #          --json report.json
+    # the candidate against the 7B baseline (production: schema, k=3, default prompt) on the hard valid tasks only
+    # (data/sft/valid_hard_tasks.jsonl: the rules can't pass them), both as VoxOS's planner in auto mode
+    PYTHONPATH=src .venv/bin/python scripts/eval_sft.py --model voxos-planner --compare
 
 The prompt, output format and parsing are VoxOS's own (agent/ollama.py OllamaPlanner): for --api ollama the planner
 itself is used with --endpoint as its host; for --api openai only its HTTP call is swapped for /v1/chat/completions.
 The same model through VoxOS's normal bench path (Ollama on localhost:11434, no code change):
 
-    VOXOS_OLLAMA_MODEL=voxos-planner VOXOS_PLAN_EXAMPLES=0 VOXOS_OLLAMA_FORMAT=schema-why \\
+    VOXOS_OLLAMA_MODEL=voxos-planner VOXOS_PROMPT=compact VOXOS_PLAN_EXAMPLES=0 VOXOS_OLLAMA_FORMAT=schema-why \\
         ./voxos bench --planner ollama --file data/sft/valid_tasks.jsonl --no-write
 
 Model calls are made here: don't run it while another model job (score_locked, an auto bench) is using Ollama.
@@ -79,13 +83,14 @@ class OpenAIPlanner(OllamaPlanner):
 
 
 def make_planner(api: str, endpoint: str, model: str, output_format: str, examples: int, timeout: float,
-                 json_schema: bool = False, client: httpx.Client | None = None) -> OllamaPlanner:
+                 json_schema: bool = False, client: httpx.Client | None = None,
+                 prompt: str = "compact") -> OllamaPlanner:
     lib = None
     if examples > 0:
         from voxos.agent.examples import ExampleLibrary
         lib = ExampleLibrary.load()
     kw = dict(model=model, host=endpoint, timeout=timeout, output_format=output_format, examples=lib,
-              n_examples=examples, client=client)
+              n_examples=examples, client=client, prompt=prompt)
     if api == "openai":
         return OpenAIPlanner(json_schema=json_schema, **kw)
     return OllamaPlanner(**kw)
@@ -168,19 +173,111 @@ def exec_eval(planner: OllamaPlanner, tasks_path: Path, mode: str = "ollama", li
         b[0] += 1
         b[1] += bool(r["passed"])
     calls = [c for r in rep["results"] for t in r["turns"] for c in t.get("llm_calls") or []]
+    call_ms = [float(c.get("total_ms") or 0) for c in calls]
+    model_turns = [t["latency_ms"] for r in rep["results"] for t in r["turns"] if t.get("llm_calls")]
     return {"n": rep["n"], "passed": rep["passed"], "pass_rate": rep["success_rate"], "per_tag": rep["per_tag"],
             "by_source": {k: {"n": v[0], "passed": v[1]} for k, v in sorted(by.items())},
             "model_calls": len(calls), "turn_latency_ms": rep["latency_ms"],
+            "model_turn_latency_ms": _dist(model_turns), "call_ms": _dist(call_ms),
+            "out_tokens_per_call": round(sum(c.get("out_tokens") or 0 for c in calls) / len(calls), 1) if calls else 0,
+            "prompt_tokens_per_call": round(sum(c.get("prompt_tokens") or 0 for c in calls) / len(calls), 1)
+            if calls else 0,
+            "results": {r["id"]: bool(r["passed"]) for r in rep["results"]},
             "failed": [r["id"] for r in rep["results"] if not r["passed"]][:200]}
+
+
+def _dist(xs: list[float]) -> dict:
+    if not xs:
+        return {"n": 0, "mean": 0.0, "p50": 0.0, "p95": 0.0}
+    s = sorted(xs)
+    pick = lambda q: s[min(len(s) - 1, int(round(q * (len(s) - 1))))]  # noqa: E731
+    return {"n": len(s), "mean": round(sum(s) / len(s), 1), "p50": round(pick(.5), 1), "p95": round(pick(.95), 1)}
+
+
+BASELINE = {"model": "qwen2.5:7b", "format": "schema", "examples": 3, "prompt": "default"}   # production (D13)
+
+
+def unload(endpoint: str, model: str) -> None:
+    try:
+        httpx.post(f"{endpoint}/api/generate", json={"model": model, "keep_alive": 0}, timeout=30)
+    except Exception:
+        pass
+
+
+def compare(cand: OllamaPlanner, tasks: Path, baseline_json: Path | None, endpoint: str, limit: int = 0,
+            unload_after: bool = True, progress=None) -> dict:
+    """The candidate against the 7B baseline (VoxOS's production planner config) on the hard valid tasks (the rules
+    can't pass them), both as VoxOS's planner in auto mode on SimBackend: executed-pass rate and latency. One model
+    at a time: the candidate runs (and is unloaded), then the baseline, unless --baseline-json has its results."""
+    out: dict = {"tasks": str(tasks)}
+    out["candidate"] = exec_eval(cand, tasks, "auto", limit, None, progress)
+    if unload_after and not isinstance(cand, OpenAIPlanner):
+        unload(cand.host, cand.model)
+    base = None
+    if baseline_json is not None and baseline_json.exists():
+        saved = json.loads(baseline_json.read_text(encoding="utf-8"))
+        base = saved.get("baseline") or saved
+        if base.get("tasks_file") not in (None, str(tasks)) or set(base.get("results", {})) != \
+                set(out["candidate"]["results"]):
+            print("  (the saved baseline was run on other tasks: running it again)", flush=True)
+            base = None
+    if base is None:
+        bp = OllamaPlanner(model=BASELINE["model"], host=endpoint, output_format=BASELINE["format"],
+                           n_examples=BASELINE["examples"], prompt=BASELINE["prompt"],
+                           examples=__import__("voxos.agent.examples", fromlist=["ExampleLibrary"])
+                           .ExampleLibrary.load())
+        base = exec_eval(bp, tasks, "auto", limit, None, progress)
+        base["tasks_file"] = str(tasks)
+        base["config"] = dict(BASELINE)
+        if unload_after:
+            unload(endpoint, BASELINE["model"])
+        if baseline_json is not None:
+            baseline_json.write_text(json.dumps({"baseline": base}, indent=1) + "\n", encoding="utf-8")
+    out["baseline"] = base
+    c, b = out["candidate"]["results"], base["results"]
+    out["only_candidate"] = sorted(t for t in c if c[t] and not b.get(t))
+    out["only_baseline"] = sorted(t for t in c if b.get(t) and not c[t])
+    return out
+
+
+def print_compare(rep: dict, cand_name: str) -> None:
+    rows = [(cand_name, rep["candidate"]), (f"{BASELINE['model']} (production)", rep["baseline"])]
+    print(f"hard valid tasks ({rep['tasks']}), auto mode on SimBackend:")
+    print(f"  {'planner':32} {'pass':>11} {'turn ms mean/p95':>18} {'model turn ms mean/p95':>24} "
+          f"{'call ms mean/p95':>18} {'calls':>6}")
+    for name, r in rows:
+        print(f"  {name[:32]:32} {r['passed']:>4}/{r['n']:<4} {r['pass_rate']:>4.0%} "
+              f"{r['turn_latency_ms']['mean']:>8.0f}/{r['turn_latency_ms']['p95']:<8.0f} "
+              f"{r['model_turn_latency_ms']['mean']:>11.0f}/{r['model_turn_latency_ms']['p95']:<11.0f} "
+              f"{r['call_ms']['mean']:>8.0f}/{r['call_ms']['p95']:<8.0f} {r['model_calls']:>6}")
+    tags = sorted(set(rep["candidate"]["per_tag"]) | set(rep["baseline"]["per_tag"]))
+    for t in tags:
+        cv = rep["candidate"]["per_tag"].get(t, {})
+        bv = rep["baseline"]["per_tag"].get(t, {})
+        print(f"    {t:12} candidate {cv.get('passed', 0)}/{cv.get('n', 0)}   baseline {bv.get('passed', 0)}/"
+              f"{bv.get('n', 0)}")
+    print(f"  only the candidate passed ({len(rep['only_candidate'])}): {', '.join(rep['only_candidate'][:30])}")
+    print(f"  only the baseline passed ({len(rep['only_baseline'])}): {', '.join(rep['only_baseline'][:30])}")
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--model", required=True)
+    ap.add_argument("--model", default="")
     ap.add_argument("--endpoint", default="http://localhost:11434")
     ap.add_argument("--api", choices=("ollama", "openai"), default="ollama")
     ap.add_argument("--format", default="schema-why", help="VOXOS_OLLAMA_FORMAT the data was built with")
     ap.add_argument("--examples", type=int, default=0, help="retrieved examples in the prompt (k; 0 for data/sft)")
+    ap.add_argument("--prompt", choices=("compact", "default"), default="compact",
+                    help="VOXOS_PROMPT the data was built with: compact (data/sft) or default (data/sft/long, k3)")
+    ap.add_argument("--compare", action="store_true",
+                    help="the candidate vs the 7B baseline (production config) on the hard valid tasks only "
+                         "(--hard-tasks), both in auto mode: executed-pass rate and latency")
+    ap.add_argument("--hard-tasks", type=Path, default=SFT / "valid_hard_tasks.jsonl")
+    ap.add_argument("--baseline-json", type=Path, default=SFT / "baseline_7b_hard.json",
+                    help="--compare: the baseline's saved results (reused when on the same tasks; written after a run)")
+    ap.add_argument("--no-unload", action="store_true", help="--compare: leave the models loaded")
+    ap.add_argument("--baseline-only", action="store_true",
+                    help="only run the 7B baseline on --hard-tasks and write --baseline-json (--model is ignored)")
     ap.add_argument("--split", type=Path, default=SFT / "valid.jsonl")
     ap.add_argument("--tasks", type=Path, default=SFT / "valid_tasks.jsonl")
     ap.add_argument("--mode", choices=("ollama", "auto"), default="ollama")
@@ -192,8 +289,37 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--timeout", type=float, default=60.0)
     ap.add_argument("--json", type=Path, default=None, help="write the full report here")
     a = ap.parse_args(argv)
-    planner = make_planner(a.api, a.endpoint, a.model, a.format, a.examples, a.timeout, a.json_schema)
-    out: dict = {"model": a.model, "endpoint": a.endpoint, "api": a.api, "format": a.format, "examples": a.examples}
+    if not a.model and not a.baseline_only:
+        ap.error("--model is required")
+    planner = make_planner(a.api, a.endpoint, a.model, a.format, a.examples, a.timeout, a.json_schema,
+                           prompt=a.prompt)
+    out: dict = {"model": a.model, "endpoint": a.endpoint, "api": a.api, "format": a.format, "examples": a.examples,
+                 "prompt": a.prompt}
+    if a.baseline_only:
+        def prog4(task, r):
+            print(f"  {'pass' if r['passed'] else 'FAIL'} {task.id}", flush=True)
+        bp = OllamaPlanner(model=BASELINE["model"], host=a.endpoint, output_format=BASELINE["format"],
+                           n_examples=BASELINE["examples"], prompt=BASELINE["prompt"],
+                           examples=__import__("voxos.agent.examples", fromlist=["ExampleLibrary"])
+                           .ExampleLibrary.load())
+        base = exec_eval(bp, a.hard_tasks, "auto", a.limit, None, prog4)
+        base["tasks_file"] = str(a.hard_tasks)
+        base["config"] = dict(BASELINE)
+        if not a.no_unload:
+            unload(a.endpoint, BASELINE["model"])
+        a.baseline_json.write_text(json.dumps({"baseline": base}, indent=1) + "\n", encoding="utf-8")
+        print(f"baseline {BASELINE['model']}: {base['passed']}/{base['n']}; turn {base['turn_latency_ms']['mean']:.0f} / "
+              f"{base['turn_latency_ms']['p95']:.0f} ms; {base['model_calls']} calls -> {a.baseline_json}")
+        return 0
+    if a.compare:
+        def prog3(task, r):
+            print(f"  {'pass' if r['passed'] else 'FAIL'} {task.id}", flush=True)
+        rep = compare(planner, a.hard_tasks, a.baseline_json, a.endpoint if a.api == "ollama" else
+                      "http://localhost:11434", a.limit, not a.no_unload, prog3)
+        print_compare(rep, f"{a.model} ({a.prompt}, {a.format}, k={a.examples})")
+        if a.json:
+            a.json.write_text(json.dumps({**out, "compare": rep}, indent=1) + "\n", encoding="utf-8")
+        return 0
     if not a.no_exact:
         def prog(i, n, ok):
             if i % 25 == 0 or i == n:

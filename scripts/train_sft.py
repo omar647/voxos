@@ -10,7 +10,7 @@ walk-through: data/sft/README.md. Self-contained: needs only this file and data/
 
 Backends: Unsloth (default when installed: fastest, least VRAM, needed for 3B on 8 GB) or plain TRL + PEFT +
 bitsandbytes (--backend trl). Both: 4-bit NF4 base, LoRA on all attention and MLP projections, bf16 (fp16 when the GPU
-has no bf16), gradient checkpointing, batch 1 with gradient accumulation, loss on the assistant answer only,
+has no bf16), gradient checkpointing, batch 4 x 4 gradient accumulation, loss on the assistant answer only,
 checkpoints every --save-steps (the last --keep kept), --resume picks the newest.
 
 Export: the adapter is merged into the 16-bit base and saved (out/merged), then converted with llama.cpp's
@@ -32,6 +32,7 @@ from pathlib import Path
 MODELS = {"1.5b": ("unsloth/Qwen2.5-1.5B-Instruct", "Qwen/Qwen2.5-1.5B-Instruct"),
           "3b": ("unsloth/Qwen2.5-3B-Instruct", "Qwen/Qwen2.5-3B-Instruct"),
           "0.5b": ("unsloth/Qwen2.5-0.5B-Instruct", "Qwen/Qwen2.5-0.5B-Instruct")}
+MAX_LEN = 2048       # data/sft (compact prompt): longest example ~1.5k tokens (stats.json); data/sft/long needs 4096
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
 RESPONSE_PART = "<|im_start|>assistant\n"
 INSTRUCTION_PART = "<|im_start|>user\n"
@@ -98,7 +99,8 @@ def _sft_config(a, out: Path, **extra):
 
     from trl import SFTConfig
     bf16 = _bf16()
-    kw = dict(output_dir=str(out / "checkpoints"), per_device_train_batch_size=1, per_device_eval_batch_size=1,
+    kw = dict(output_dir=str(out / "checkpoints"), per_device_train_batch_size=a.batch,
+              per_device_eval_batch_size=a.batch,
               gradient_accumulation_steps=a.grad_accum, num_train_epochs=a.epochs, learning_rate=a.lr,
               lr_scheduler_type="cosine", warmup_ratio=0.03, weight_decay=0.0, logging_steps=10,
               save_strategy="steps", save_steps=a.save_steps, save_total_limit=a.keep,
@@ -212,13 +214,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--out", type=Path, default=Path("runs/voxos-planner"))
     ap.add_argument("--model", default="1.5b", help="1.5b | 3b | 0.5b, or any HF model id")
     ap.add_argument("--backend", choices=("auto", "unsloth", "trl"), default="auto")
-    ap.add_argument("--max-len", type=int, default=4096,
-                    help="tokens per example (data/sft/stats.json: max ~3.9k with the k=0 prompt)")
+    ap.add_argument("--max-len", type=int, default=MAX_LEN,
+                    help="tokens per example (data/sft/stats.json: the compact prompt's longest example fits; "
+                         "4096 for data/sft/long)")
     ap.add_argument("--rank", type=int, default=16)
     ap.add_argument("--alpha", type=int, default=32)
     ap.add_argument("--epochs", type=float, default=2.0)
     ap.add_argument("--lr", type=float, default=2e-4)
-    ap.add_argument("--grad-accum", type=int, default=16, help="effective batch (batch 1 x this)")
+    ap.add_argument("--batch", type=int, default=4,
+                    help="examples per step on the GPU (short compact-prompt examples: 4 fits 8 GB for 1.5B; "
+                         "2 for 3B, 1 for data/sft/long)")
+    ap.add_argument("--grad-accum", type=int, default=4, help="steps per update (effective batch: batch x this)")
     ap.add_argument("--save-steps", type=int, default=100)
     ap.add_argument("--keep", type=int, default=3, help="checkpoints kept")
     ap.add_argument("--eval-steps", type=int, default=200, help="0: no eval loss during training")
@@ -249,7 +255,7 @@ def main(argv: list[str] | None = None) -> int:
         train_rows = read_jsonl(a.data / "train.jsonl", a.max_train, a.seed)
         valid_rows = read_jsonl(a.data / "valid.jsonl", a.max_valid, a.seed)
         print(f"{backend}: {a.base}, {len(train_rows)} train / {len(valid_rows)} valid examples, max_len {a.max_len}, "
-              f"LoRA r{a.rank}, {a.epochs} epochs, batch 1 x {a.grad_accum}")
+              f"LoRA r{a.rank}, {a.epochs} epochs, batch {a.batch} x {a.grad_accum}")
         fn = train_unsloth if backend == "unsloth" else train_trl
         model, tok, trainer = fn(a, a.out, train_rows, valid_rows)
         resume = last_checkpoint(a.out) if a.resume else None

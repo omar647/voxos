@@ -4,3 +4,6 @@ valid.jsonl
 train_meta.jsonl
 valid_meta.jsonl
 k*/
+long/
+teacher/runs.jsonl
+teacher/*.log

@@ -913,6 +913,29 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   alpha 32, lr 2e-4, 2 epochs, batch 1 x 16, max len 4096; 3B-Instruct 1 epoch as the second option.
 - Rebuild the data whenever the planner prompt changes (stats.json `system_prompt_sha256`). Dev bench scores of a
   model trained on this are inflated (the dev sets are in it); judge it on val3 (supervisor).
+- Worker 39 (2026-12-14): compact prompt + the 7B as teacher for the hard cases.
+  - `VOXOS_PROMPT=compact` (agent/ollama.py compact_system_prompt; OllamaPlanner(prompt=...); cli reads the env):
+    tool names with argument signatures, the untrusted-data line and the output format, ~475 tokens instead of
+    ~3.3k; the user message (context, request, hints, steps run) is unchanged. Default unchanged: system_prompt()
+    hashes identical before/after for schema, schema-why, -pwhy, -rwhy; rules bench old set 150/150.
+    `OllamaPlanner.plan_message()` is the plan call's user message (factored out of plan(), byte-identical).
+  - scripts/teach_sft.py: `select` (dev tasks + variants the build's teacher can't pass: 260 dev tasks, 520 variants
+    -> data/sft/teacher/hard_tasks.jsonl), `run` (qwen2.5:7b in production config: auto, schema, k=3, default
+    prompt; temperature 0, then up to 2 samples at 0.7 for a failure; resumable, a line per sample), `summary`.
+    2.5 h: 540/780 passed (182/260 dev tasks, 358/520 variants; 511 at t=0, 29 on a retry). 56 dev tasks were
+    decided by the rules under auto with no model call (left out of the hard list).
+  - build_sft.py: data/sft = compact prompt (main), data/sft/long = default prompt k=0, k3/ as before; the 7B's
+    passed calls added as targets (plan the planner returned, VoxOS's repairs folded in; replans and recoveries
+    kept, 43 replans repeating a step already run dropped), repeated x3 in train (--hard-repeat); families holding a
+    hard task go to valid at 25%; valid inputs also in train dropped; data/sft/valid_hard_tasks.jsonl (40 hard dev
+    tasks). Build: train 7339 (6459 unique: rules 5370, plan_examples 372, replan-done 277, 7B 440), valid 833
+    (7B 109). Compact tokens p50 686, p99 1020, max 1482 (long p50 3477): 5.1M tokens per epoch vs 25.6M.
+  - eval_sft.py `--compare`: the candidate vs the 7B baseline (production config) on valid_hard_tasks, both in auto
+    on SimBackend (pass rate, turn / model-turn / call latency, per tag, tasks only one passed); the baseline is
+    cached in data/sft/baseline_7b_hard.json (33/40, turn mean 6.7 s, p95 26.9 s). `--baseline-only`, `--prompt`.
+  - train_sft.py: max len 2048, batch 4 x 4 (est. 1.5B ~45-60 min/epoch on the 3070, 3B ~1.5-2 h).
+  - Caveat: the hard valid set is 40 tasks (one task = 2.5 points), and "hard" means the build's rules teacher
+    failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
 - Structured output for the 7B (worker 23): the chat call's `format` is the plan's JSON schema (Ollama 0.34

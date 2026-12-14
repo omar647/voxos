@@ -4,6 +4,17 @@ SFT read as they are.
     PYTHONPATH=src .venv/bin/python scripts/build_sft.py                 # data/sft/{train,valid}.jsonl + stats.json
     PYTHONPATH=src .venv/bin/python scripts/build_sft.py --examples 3    # also data/sft/k3/: the k=3 retrieved-examples prompt
 
+Prompt variants: data/sft/ is the compact prompt (VOXOS_PROMPT=compact: ollama.compact_system_prompt, tool signatures
+and the output format only; the same user message), data/sft/long/ the default prompt (k=0), data/sft/k3/ the default
+prompt with the 3 retrieved examples. Only the system message differs between compact and long.
+
+Hard cases: scripts/teach_sft.py runs the production 7B (auto, schema, k=3, default prompt) on the dev tasks this
+teacher can't pass (data/sft/teacher/hard_tasks.jsonl) and their variants; its passed runs (data/sft/teacher/runs.jsonl)
+are added here with the 7B's plans as targets (teacher "qwen2.5:7b"; replans after a failed step kept as recovery,
+replans repeating a step that already ran left out). Families holding a hard task go to valid at --hard-valid-frac;
+data/sft/valid_hard_tasks.jsonl lists the valid split's hard dev tasks (solved by the 7B or not) for
+scripts/eval_sft.py --compare.
+
 Each example is one call of the real OllamaPlanner: the messages it sends (its system prompt with the tool catalogue
 and output format, the context block with the conversation so far, the router's hints, for a replan the steps run
 and their outputs) and, as the answer, a plan in the format it parses ({"actions": [{"tool", "args"}], "done"}).
@@ -47,12 +58,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import httpx  # noqa: E402
 
 from voxos.agent.examples import ExampleLibrary, normalize  # noqa: E402
-from voxos.agent.ollama import OllamaPlanner  # noqa: E402
+from voxos.agent.ollama import OllamaPlanner, compact_system_prompt, system_prompt  # noqa: E402
 from voxos.core.tools import TOOLS  # noqa: E402
 from voxos.eval.benchmark import Task, load_tasks, run, sim_agent_factory  # noqa: E402
 
 LOCKED = (Path.home() / ".voxos" / "locked").resolve()
 OUT = ROOT / "data" / "sft"
+TEACHER_DIR = OUT / "teacher"
+TEACHER_MODEL = "qwen2.5:7b"
+TEACHER_DROPPED: Counter = Counter()     # the 7B's recorded calls left out (load_teacher), by why
 DONE_EMPTY = {"actions": [], "done": True}
 
 
@@ -145,7 +159,8 @@ class Teacher(OllamaPlanner):
     def _chat(self, messages):
         self.n_calls += 1
         self.records.append({"why": self._why, "messages": [dict(m) for m in messages], "answer": self._answer,
-                             "origin": self._origin, "turn": len(self._said)})
+                             "origin": self._origin, "turn": len(self._said),
+                             "system_compact": compact_system_prompt(self._tools, self.output_format.endswith("-why"))})
         return self._answer if self._why in ("plan", "replan") else json.dumps(DONE_EMPTY)
 
 
@@ -401,6 +416,7 @@ class Item:
     split: str = ""
     examples: list = field(default_factory=list)
     teacher: str = ""
+    hard: bool = False          # a task the rules can't pass (the 7B teacher's: scripts/teach_sft.py)
 
 
 def _target(rec: dict) -> dict:
@@ -416,6 +432,7 @@ class Runner:
         shadow = Shadow(output_format, k) if k > 0 else None
         self.teacher = Teacher(output_format, self.library, shadow=shadow)
         self.outcomes: Counter = Counter()     # per task, last try: passed with planner calls / without / failed
+        self.passed: dict[str, bool] = {}      # task id -> passed on its last try (with examples or not)
 
     def run(self, items: list[Item], log=None) -> list[Item]:
         """Run each item's task; keep its recorded planner calls when it passes (plan_examples first, then rules)."""
@@ -451,6 +468,7 @@ class Runner:
             run(fac, tasks, progress)
             for tid, (ok, recs) in box.items():
                 it = by_id[tid]
+                self.passed[tid] = ok or self.passed.get(tid, False)
                 if ok and recs:
                     self.outcomes["passed, planner called"] += 1
                 elif ok:
@@ -536,29 +554,60 @@ def _pct(xs: list[int], q: float) -> int:
     return s[min(len(s) - 1, max(0, int(round(q * (len(s) - 1)))))]
 
 
-def write_outputs(items: list[Item], out: Path, k: int, counter, log=print) -> dict:
+def _messages(rec: dict, variant: str) -> list[dict]:
+    """A recorded call's input in one prompt variant: "compact" (VOXOS_PROMPT=compact: the short system prompt, the
+    same user message), "long" (the default prompt, k=0) or "k3" (the default prompt with the retrieved examples)."""
+    msgs = rec["messages"]
+    if variant == "k3":
+        msgs = rec.get("messages_k") or msgs     # a replan has no examples block: the same messages
+    if variant == "compact":
+        msgs = [{"role": "system", "content": rec["system_compact"]}] + list(msgs[1:])
+    return msgs
+
+
+VARIANT_K = {"compact": 0, "long": 0, "k3": 3}
+
+
+def write_outputs(items: list[Item], out: Path, variant: str, counter, log=print, hard_repeat: int = 1) -> dict:
     from sft_tokens import estimate_tokens
     out.mkdir(parents=True, exist_ok=True)
+    k = VARIANT_K[variant]
     rows = {"train": [], "valid": []}
     seen: set = set()
-    for it in sorted(items, key=lambda i: i.task["id"]):
+    inputs: dict = {}
+    conflicts = 0
+    for it in sorted(items, key=lambda i: (i.teacher == TEACHER_MODEL, i.task["id"])):
         for n, rec in enumerate(it.examples):
-            msgs = rec["messages"]
-            if k > 0:
-                msgs = rec.get("messages_k") or msgs     # a replan has no examples block: the same messages
+            msgs = _messages(rec, variant)
             target = _target(rec)
-            chat = [{"role": m["role"], "content": m["content"]} for m in msgs] + \
-                [{"role": "assistant", "content": json.dumps(target, ensure_ascii=False)}]
+            prompt = [{"role": m["role"], "content": m["content"]} for m in msgs]
+            chat = prompt + [{"role": "assistant", "content": json.dumps(target, ensure_ascii=False)}]
             key = hashlib.sha256(json.dumps(chat, sort_keys=True).encode()).hexdigest()
             if key in seen:
                 continue
+            ikey = hashlib.sha256(json.dumps(prompt, sort_keys=True).encode()).hexdigest()
+            if ikey in inputs:
+                conflicts += 1  # the same input, another plan (e.g. the rules' and the 7B's): both kept, counted
+            inputs.setdefault(ikey, set()).add(it.split)
             seen.add(key)
             meta = {"task": it.task["id"], "family": it.base, "source": it.source, "teacher": rec["origin"],
                     "call": rec["why"], "turn": rec["turn"], "n_turns": len(it.task["turns"]),
-                    "tags": it.task.get("tags") or [], "tools": [a["tool"] for a in target["actions"]]}
-            rows[it.split].append((chat, meta))
+                    "tags": it.task.get("tags") or [], "tools": [a["tool"] for a in target["actions"]],
+                    "hard": bool(it.hard), "recovery": bool(rec.get("recovery"))}
+            rows[it.split].append((chat, meta, ikey))
+    # an input that is in train too (two families met in one prompt, e.g. "open safari" after the same turn) never
+    # counts in valid
+    leaked = sum(1 for r in rows["valid"] if "train" in inputs[r[2]])
+    rows = {sp: [(c, m) for c, m, ik in rs if sp == "train" or "train" not in inputs[ik]] for sp, rs in rows.items()}
+    unique = {sp: len(rs) for sp, rs in rows.items()}
+    if hard_repeat > 1:
+        # the 7B's hard cases are a small share of the data: seen hard_repeat times per epoch in train (valid as is)
+        rows["train"] += [(c, {**m, "repeat": n}) for n in range(1, hard_repeat) for c, m in rows["train"]
+                          if m["teacher"] == TEACHER_MODEL]
     systems = sorted({chat[0]["content"] for rs in rows.values() for chat, _ in rs if chat[0]["role"] == "system"})
-    stats: dict = {"examples": {s: len(v) for s, v in rows.items()}, "k_examples": k,
+    stats: dict = {"variant": variant, "examples": {s: len(v) for s, v in rows.items()}, "unique_examples": unique,
+                   "hard_repeat": hard_repeat, "k_examples": k,
+                   "same_input_other_plan": conflicts, "valid_inputs_also_in_train_dropped": leaked,
                    # rebuild when VoxOS's planner prompt changes: training has to match what inference sends
                    "system_prompt_sha256": [hashlib.sha256(x.encode()).hexdigest()[:16] for x in systems],
                    "tokenizer": "qwen2.5 BPE (local GGUF)" if counter else "estimate chars/3.3"}
@@ -586,13 +635,21 @@ def write_outputs(items: list[Item], out: Path, k: int, counter, log=print) -> d
                                       else m["source"] for _, m in rs).most_common()),
             "by_source_file": dict(Counter(m["source"] for _, m in rs).most_common()),
             "by_teacher": dict(Counter(m["teacher"] for _, m in rs).most_common()),
+            "by_teacher_unique": dict(Counter(m["teacher"] for _, m in rs if not m.get("repeat")).most_common()),
+            "by_teacher_call": dict(Counter(f"{m['teacher']} {'recovery' if m['recovery'] else m['call']}"
+                                            for _, m in rs).most_common()),
+            "hard_examples": sum(1 for _, m in rs if m["hard"]),
+            "hard_tasks": len({m["task"] for _, m in rs if m["hard"]}),
+            "by_tag_hard": dict(Counter(t for _, m in rs if m["hard"] for t in m["tags"]).most_common()),
             "by_call": dict(Counter(m["call"] for _, m in rs).most_common()),
             "by_tool": dict(Counter(t for _, m in rs for t in (m["tools"] or ["(none)"])).most_common()),
             "by_tag": dict(Counter(t for _, m in rs for t in m["tags"]).most_common()),
             "multi_turn_examples": sum(1 for _, m in rs if m["turn"] > 1),
             "tasks": len({m["task"] for _, m in rs}), "families": len({m["family"] for _, m in rs}),
             "tokens_total": dist(total), "tokens_prompt": dist(prompt), "tokens_answer": dist(answer),
-            "over_4096": sum(1 for x in total if x > 4096), "over_8192": sum(1 for x in total if x > 8192)}
+            "over_1024": sum(1 for x in total if x > 1024), "over_2048": sum(1 for x in total if x > 2048),
+            "over_4096": sum(1 for x in total if x > 4096), "over_8192": sum(1 for x in total if x > 8192),
+            "tokens_per_epoch": sum(total)}
     (out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n", encoding="utf-8")
     log(f"{out}: train {len(rows['train'])}, valid {len(rows['valid'])}")
     return stats
@@ -676,6 +733,79 @@ def make_compositions(kept: list[Item], n: int, seed: int) -> list[Item]:
     return out
 
 
+def load_teacher(runs: Path, hard_tasks: Path | None, fmt: str = "schema-why") -> tuple[list[Item], list[Item]]:
+    """The 7B teacher's passed runs (scripts/teach_sft.py run) as Items with their recorded calls, and every hard
+    task (scripts/teach_sft.py select; the 7B solved or not) as an Item without examples, for the split.
+
+    A recorded call keeps three renderings: the messages as sent (default prompt, k=3 examples), the same user message
+    without the examples block (+ the default prompt: the long k=0 variant) and the compact system prompt. Its target
+    is the plan the planner returned (the "why" per step dropped: schema-why)."""
+    passed: list[Item] = []
+    hard: list[Item] = []
+    if hard_tasks is not None and _safe(hard_tasks).exists():
+        for line in hard_tasks.read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                d = json.loads(line)
+                hard.append(Item(d["task"], d["source"], d["base"], hard=True, teacher=d["kind"]))
+    if runs is None or not _safe(runs).exists():
+        return passed, hard
+    no_why = fmt.endswith("-why")
+    seen = set()
+    lines = []
+    for line in runs.read_text(encoding="utf-8").splitlines():
+        try:
+            lines.append(json.loads(line))
+        except ValueError:
+            continue        # a line cut off by a stop
+    # a hard task the model was never asked about under auto (the rules decided it, or the loop) is no model case
+    asked: dict[str, bool] = {}
+    for d in lines:
+        asked[d["id"]] = asked.get(d["id"], False) or d.get("model_calls", 0) > 0
+    hard[:] = [it for it in hard if asked.get(it.task["id"], True)]
+    for d in lines:
+        if not d.get("passed") or not d.get("records") or d["id"] in seen:
+            continue
+        seen.add(d["id"])
+        exs = []
+        for r in d["records"]:
+            if r.get("repeats"):
+                TEACHER_DROPPED["replan repeating a step that already ran"] += 1
+                continue
+            long_sys = r["system_long"] if no_why else r["messages_sent"][0]["content"]
+            k3 = [{"role": "system", "content": long_sys}] + [dict(m) for m in r["messages_sent"][1:]]
+            exs.append({"why": r["why"], "turn": r["turn"], "origin": TEACHER_MODEL,
+                        "messages": [{"role": "system", "content": long_sys},
+                                     {"role": "user", "content": r["user_plain"]}],
+                        "messages_k": k3, "system_compact": r["system_compact"] if no_why else
+                        compact_system_prompt(None, False),
+                        "answer": json.dumps(r["target"], ensure_ascii=False), "recovery": bool(r.get("recovery")),
+                        "sample": d.get("sample", 0)})
+        if exs:
+            passed.append(Item(d["task"], d["source"], d["base"], examples=exs, teacher=TEACHER_MODEL, hard=True))
+    return passed, hard
+
+
+def write_hard_tasks(hard: list[Item], split: dict[str, str], path: Path, solved: set[str]) -> int:
+    """The valid split's hard dev tasks (the rules can't pass them; solved by the 7B teacher or not) in benchmark
+    format: what scripts/eval_sft.py --compare runs, the model's real job."""
+    n = 0
+    with open(path, "w", encoding="utf-8") as f:
+        for it in sorted(hard, key=lambda i: i.task["id"]):
+            if it.teacher != "base" or split.get(it.base) != "valid":
+                continue
+            t = dict(it.task)
+            t["source"] = it.source
+            t["teacher_solved"] = it.task["id"] in solved
+            f.write(json.dumps(t, ensure_ascii=False) + "\n")
+            n += 1
+    return n
+
+
+def _tok_summary(st: dict) -> dict:
+    return {sp: {"examples": st["examples"][sp], "tokens_total": st[sp]["tokens_total"],
+                 "tokens_per_epoch": st[sp]["tokens_per_epoch"]} for sp in ("train", "valid")}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", type=Path, default=OUT)
@@ -683,7 +813,17 @@ def main(argv: list[str] | None = None) -> int:
                     help="the planner's output format (VOXOS_OLLAMA_FORMAT at inference): schema-why has no 'why' "
                          "per step (fewer output tokens); schema keeps one (the rules' clause text)")
     ap.add_argument("--examples", type=int, default=0,
-                    help="also write <out>/k<N>/ with the N retrieved examples in the prompt (VOXOS_PLAN_EXAMPLES=N)")
+                    help="also write <out>/k<N>/ with the N retrieved examples in the prompt (VOXOS_PLAN_EXAMPLES=N; "
+                         "default prompt)")
+    ap.add_argument("--no-long", action="store_true", help="don't write <out>/long/ (the default prompt, k=0)")
+    ap.add_argument("--teacher", type=Path, default=TEACHER_DIR / "runs.jsonl",
+                    help="the 7B teacher's runs (scripts/teach_sft.py run); '' for none")
+    ap.add_argument("--hard-tasks", type=Path, default=TEACHER_DIR / "hard_tasks.jsonl",
+                    help="the hard tasks (scripts/teach_sft.py select); '' for none")
+    ap.add_argument("--hard-repeat", type=int, default=3,
+                    help="the 7B teacher's examples appear this many times in train (oversampling the hard cases)")
+    ap.add_argument("--hard-valid-frac", type=float, default=0.25,
+                    help="share of the families holding a hard task that go to valid")
     ap.add_argument("--variants", type=int, default=2, help="synthetic variants per task per kind")
     ap.add_argument("--kinds", default=",".join(VARIANTS), help="synthetic kinds, comma separated")
     ap.add_argument("--compositions", type=int, default=4000, help="two-task compositions (followup / chain)")
@@ -703,11 +843,20 @@ def main(argv: list[str] | None = None) -> int:
     log(f"{len(base)} benchmark tasks from {len(files)} files, {len(variants)} synthetic variants")
     runner = Runner(a.format, a.examples)
     kept = runner.run(base + variants, log)
-    fam = families(kept)
+    teacher_path = a.teacher if a.teacher and str(a.teacher) not in ("", ".") else None
+    hard_path = a.hard_tasks if a.hard_tasks and str(a.hard_tasks) not in ("", ".") else None
+    taught, hard = load_teacher(teacher_path, hard_path, a.format)
+    have = {it.task["id"] for it in kept}
+    taught = [it for it in taught if it.task["id"] not in have]     # the rules pass it now: theirs is kept
+    log(f"7B teacher: {len(taught)} passed tasks with examples; {len(hard)} hard tasks listed")
+    fam = families(kept + taught + hard)
     sizes = Counter(fam.values())
     big = max(10, int(0.02 * len(fam)))
-    for it in kept:
-        it.split = split_of(fam[it.base], a.valid_frac, a.seed, sizes[fam[it.base]], big)
+    hard_fams = {fam[it.base] for it in hard + taught}
+    split = {b: split_of(f, a.hard_valid_frac if f in hard_fams else a.valid_frac, a.seed, sizes[f], big)
+             for b, f in fam.items()}
+    for it in kept + taught + hard:
+        it.split = split[it.base]
     if a.compositions:
         comps = make_compositions(kept, a.compositions, a.seed)
         log(f"{len(comps)} compositions")
@@ -715,22 +864,52 @@ def main(argv: list[str] | None = None) -> int:
             c.split = c.split or "train"
         got = runner.run(comps, log)
         kept += got
+    data = kept + taught
     counter = QwenTokens.load()
-    stats = write_outputs(kept, a.out, 0, counter, log)
+    stats = write_outputs(data, a.out, "compact", counter, log, a.hard_repeat)
+    stats["prompt"] = "compact (VOXOS_PROMPT=compact)"
+    stats["default_system_prompt_sha256"] = hashlib.sha256(
+        system_prompt(None, no_why=a.format.endswith("-why")).encode()).hexdigest()[:16]
+    stats["variants"] = {}
+    if not a.no_long:
+        stats["variants"]["long"] = _tok_summary(write_outputs(data, a.out / "long", "long", counter, log, a.hard_repeat))
+    if a.examples > 0:
+        stats["variants"][f"k{a.examples}"] = _tok_summary(
+            write_outputs(data, a.out / f"k{a.examples}", "k3", counter, log, a.hard_repeat))
+    solved = {it.task["id"] for it in taught}
+    hard_base = [it for it in hard if it.teacher == "base"]
     stats["build"] = {"benchmark_tasks": len(base), "variants_tried": len(variants),
-                      "tasks_kept": len(kept), "kept_by_source": dict(Counter(
-                          it.source if not it.source.startswith("benchmark") else "benchmark" for it in kept)),
+                      "tasks_kept": len(data), "kept_by_source": dict(Counter(
+                          it.source if not it.source.startswith("benchmark") else "benchmark" for it in data)),
                       "families": len(set(fam.values())),
                       "largest_families": sorted(Counter(fam.values()).values(), reverse=True)[:5],
                       "task_outcomes": dict(runner.outcomes), "format": a.format, "seconds": round(time.time() - t0),
                       "files": [p.name for p in files]}
     tried = Counter(it.source if not it.source.startswith("benchmark") else "benchmark" for it in base + variants)
     stats["build"]["tried_by_source"] = dict(tried)
+    stats["teacher"] = {"model": TEACHER_MODEL, "config": "auto, schema, k=3, default prompt (production)",
+                        "hard_tasks_listed": {"base": len(hard_base), "variant": len(hard) - len(hard_base)},
+                        "tasks_solved": {"base": sum(1 for it in taught if not it.source.startswith("synthetic")),
+                                         "variant": sum(1 for it in taught if it.source.startswith("synthetic"))},
+                        "solved_by_split": dict(Counter(it.split for it in taught)),
+                        "calls_dropped": dict(TEACHER_DROPPED),
+                        "solved_by_sample": dict(Counter(f"sample {it.examples[0].get('sample', 0)}"
+                                                         for it in taught))}
+    if teacher_path is not None and teacher_path.exists():
+        tried_ids = set()
+        for line in teacher_path.read_text(encoding="utf-8").splitlines():
+            try:
+                tried_ids.add(json.loads(line)["id"])
+            except (ValueError, KeyError):
+                pass
+        stats["teacher"]["tasks_tried"] = len(tried_ids)
+    n = write_valid_tasks(data, a.out / "valid_tasks.jsonl")
+    nh = write_hard_tasks(hard, split, a.out / "valid_hard_tasks.jsonl", solved)
+    stats["valid_tasks"] = n
+    stats["valid_hard_tasks"] = nh
     (a.out / "stats.json").write_text(json.dumps(stats, indent=1) + "\n", encoding="utf-8")
-    n = write_valid_tasks(kept, a.out / "valid_tasks.jsonl")
-    log(f"valid tasks: {n} -> {a.out / 'valid_tasks.jsonl'}")
-    if a.examples > 0:
-        write_outputs(kept, a.out / f"k{a.examples}", a.examples, counter, log)
+    log(f"valid tasks: {n} -> {a.out / 'valid_tasks.jsonl'}; hard valid tasks: {nh} -> "
+        f"{a.out / 'valid_hard_tasks.jsonl'}")
     log(f"done in {time.time() - t0:.0f} s")
     return 0
 

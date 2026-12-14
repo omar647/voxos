@@ -1,5 +1,6 @@
 """SFT data builder (scripts/build_sft.py), its eval (scripts/eval_sft.py) and the training script's offline parts."""
 
+import hashlib
 import json
 import random
 import sys
@@ -14,7 +15,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import build_sft  # noqa: E402
 import eval_sft  # noqa: E402
 import train_sft  # noqa: E402
-from voxos.agent.ollama import system_prompt  # noqa: E402
+import teach_sft  # noqa: E402
+from voxos.agent.ollama import OllamaPlanner, compact_system_prompt, system_prompt  # noqa: E402
 
 TASKS = [
     {"id": "t-safari", "utterance": "open safari", "setup": {}, "check": [{"path": "frontmost", "eq": "Safari"}],
@@ -35,7 +37,7 @@ def built(tmp_path_factory):
     f.write_text("".join(json.dumps(t) + "\n" for t in TASKS))
     out = d / "out"
     assert build_sft.main(["--files", str(f), "--out", str(out), "--kinds", "polite,numbers", "--compositions", "2",
-                           "--valid-frac", "0.5", "--examples", "3"]) == 0
+                           "--valid-frac", "0.5", "--examples", "3", "--teacher", "", "--hard-tasks", ""]) == 0
     return out
 
 
@@ -51,8 +53,8 @@ def test_examples_are_the_real_prompt_and_pass_only(built):
         roles = [m["role"] for m in r["messages"]]
         assert roles == ["system", "user", "assistant"]
         assert set(r) == {"messages"}                      # plain chat format (mlx-lm / TRL)
-        assert r["messages"][0]["content"].startswith("You are VoxOS")
-        assert '"why"' not in r["messages"][0]["content"].split("Example.")[1].split("Notes:")[0]   # schema-why
+        assert r["messages"][0]["content"] == compact_system_prompt(None, no_why=True)   # the main variant
+        assert '"why"' not in r["messages"][0]["content"]                                  # schema-why
         plan = json.loads(r["messages"][2]["content"])
         assert set(plan) == {"actions", "done"}
     tasks = {m["task"].split("~")[0].split("+")[0] for m in metas}
@@ -65,10 +67,40 @@ def test_examples_are_the_real_prompt_and_pass_only(built):
 
 
 def test_system_prompt_matches_the_planner(built):
-    r = _rows(built / "train.jsonl")[0]
-    tools_part = r["messages"][0]["content"]
-    assert tools_part == system_prompt(None, no_why=True) or tools_part.split("Tools:")[0] == \
-        system_prompt(None, no_why=True).split("Tools:")[0]
+    long = _rows(built / "long" / "train.jsonl") + _rows(built / "long" / "valid.jsonl")
+    main = _rows(built / "train.jsonl") + _rows(built / "valid.jsonl")
+    assert len(long) == len(main)
+    for lo, co in zip(long, main):
+        assert lo["messages"][0]["content"] == system_prompt(None, no_why=True)     # the default prompt, k=0
+        assert lo["messages"][1:] == co["messages"][1:]     # the same user message and answer in both variants
+    stats = json.loads((built / "stats.json").read_text())
+    assert stats["variant"] == "compact" and "long" in stats["variants"]
+    assert stats["default_system_prompt_sha256"] == \
+        hashlib.sha256(system_prompt(None, no_why=True).encode()).hexdigest()[:16]
+    assert stats["train"]["tokens_total"]["p50"] < stats["variants"]["long"]["train"]["tokens_total"]["p50"] - 2000
+
+
+def test_compact_prompt_through_the_planner():
+    seen = []
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen2.5:7b"}]})
+        seen.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": '{"actions": [], "done": true}'}})
+    for prompt, want in (("compact", compact_system_prompt(None, no_why=True)),
+                         ("default", system_prompt(None, no_why=True))):
+        p = OllamaPlanner(client=httpx.Client(transport=httpx.MockTransport(handler)), output_format="schema-why",
+                          prompt=prompt)
+        p._last_answer = p._clock()
+        p.plan("open safari", None, None, None)
+        assert seen[-1]["messages"][0]["content"] == want
+    assert OllamaPlanner().prompt == "default"
+    with pytest.raises(ValueError):
+        OllamaPlanner(prompt="tiny")
+    c = compact_system_prompt(None)
+    assert "set_volume(level?: int, delta?: int, muted?: bool)" in c and '"why"' in c
+    assert len(c) < len(system_prompt(None)) / 5
 
 
 def test_k3_variant_and_stats(built):
@@ -171,3 +203,105 @@ def test_train_script_offline_parts(tmp_path):
     (tmp_path / "checkpoints" / "checkpoint-100").mkdir(parents=True)
     (tmp_path / "checkpoints" / "checkpoint-1200").mkdir()
     assert train_sft.last_checkpoint(tmp_path).endswith("checkpoint-1200")
+
+
+# -- the 7B teacher's runs (scripts/teach_sft.py) merged into the data ----------------------------------------------
+
+def _teacher_line(task, source, base, target, user, kind="base", passed=True, repeats=False, calls=1):
+    rec = {"why": "plan", "turn": 1, "user_plain": user, "system_long": system_prompt(None, no_why=True),
+           "system_compact": compact_system_prompt(None, no_why=True), "target": target, "recovery": False,
+           "repeats": repeats, "messages_sent": [{"role": "system", "content": system_prompt(None)},
+                                                 {"role": "user", "content": "EXAMPLES\n" + user}]}
+    return {"id": task["id"], "base": base, "source": source, "kind": kind, "sample": 0, "passed": passed,
+            "model_calls": calls, "records": [rec] if passed else [], "task": task}
+
+
+def test_teacher_runs_become_hard_examples(tmp_path):
+    f = tmp_path / "benchmark_t.jsonl"
+    f.write_text("".join(json.dumps(t) + "\n" for t in TASKS[:2]))
+    hard_task = {"id": "benchmark_h/h-mail", "turns": ["email sam the report"], "setup": {},
+                 "check": [{"path": "frontmost", "eq": "Mail"}], "tags": ["form"]}
+    unasked = {"id": "benchmark_h/h-rules", "turns": ["do a thing"], "setup": {}, "check": [{"x": 2}], "tags": []}
+    target = {"actions": [{"tool": "open_app", "args": {"name": "Mail"}}], "done": True}
+    hard = tmp_path / "hard.jsonl"
+    hard.write_text("".join(json.dumps({"id": t["id"], "source": "benchmark_h", "base": t["id"], "kind": "base",
+                                        "task": t}) + "\n" for t in (hard_task, unasked)))
+    runs = tmp_path / "runs.jsonl"
+    runs.write_text(json.dumps(_teacher_line(hard_task, "benchmark_h", hard_task["id"], target, "USER-H")) + "\n" +
+                    json.dumps(_teacher_line(unasked, "benchmark_h", unasked["id"], target, "U", passed=False,
+                                             calls=0)) + "\n" + "{cut off")
+    out = tmp_path / "out"
+    assert build_sft.main(["--files", str(f), "--out", str(out), "--kinds", "polite", "--compositions", "0",
+                           "--teacher", str(runs), "--hard-tasks", str(hard), "--hard-valid-frac", "1.0",
+                           "--examples", "3"]) == 0
+    rows = _rows(out / "valid.jsonl")
+    metas = _rows(out / "valid_meta.jsonl")
+    got = [(r, m) for r, m in zip(rows, metas) if m["teacher"] == "qwen2.5:7b"]
+    assert len(got) == 1
+    r, m = got[0]
+    assert m["hard"] and m["task"] == "benchmark_h/h-mail"
+    assert r["messages"][0]["content"] == compact_system_prompt(None, no_why=True)
+    assert r["messages"][1]["content"] == "USER-H"                       # no examples block in the compact input
+    assert json.loads(r["messages"][2]["content"]) == target
+    k3 = [x for x in _rows(out / "k3" / "valid.jsonl") if x["messages"][1]["content"].startswith("EXAMPLES")]
+    assert k3 and k3[0]["messages"][0]["content"] == system_prompt(None, no_why=True)
+    hard_valid = _rows(out / "valid_hard_tasks.jsonl")
+    assert [t["id"] for t in hard_valid] == ["benchmark_h/h-mail"]      # the never-asked one is no model case
+    assert hard_valid[0]["teacher_solved"] is True
+    stats = json.loads((out / "stats.json").read_text())
+    assert stats["valid"]["by_teacher"]["qwen2.5:7b"] == 1 and stats["valid_hard_tasks"] == 1
+    assert stats["teacher"]["tasks_tried"] == 2
+
+
+def test_teacher_plan_target_and_sampling():
+    from voxos.core.types import Action, Plan
+    p = Plan(actions=[Action("open_app", {"name": "Mail"}, why="w"),
+                      Action("done", {"summary": ""}, why=teach_sft.DONE_MARK)], source="ollama", utterance="x")
+    assert teach_sft.plan_target(p) == {"actions": [{"tool": "open_app", "args": {"name": "Mail"}}], "done": True}
+    assert teach_sft.plan_target(None) == {"actions": [], "done": True}
+    q = Plan(actions=[Action("done", {"summary": "Nothing to open."}, why="m")], source="ollama", utterance="x")
+    assert teach_sft.plan_target(q)["actions"] == [{"tool": "done", "args": {"summary": "Nothing to open."}}]
+    bodies = []
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "qwen2.5:7b"}]})
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"message": {"content": '{"actions": [{"tool": "open_app", "args": '
+                                                                 '{"name": "Mail"}, "why": "w"}], "done": true}'}})
+    rec = teach_sft.Recorder(k=0)
+    rec.client = httpx.Client(transport=httpx.MockTransport(handler))
+    rec._last_answer = rec._clock()
+    rec.start_task()
+    rec.sampling = {"temperature": 0.7, "seed": 1001}
+    rec.plan("open mail", None, None, None)
+    assert bodies[-1]["options"]["temperature"] == 0.7 and bodies[-1]["options"]["seed"] == 1001
+    assert bodies[-1]["messages"][0]["content"] == system_prompt(None)     # the teacher: production prompt
+    r = rec.records[-1]
+    assert r["why"] == "plan" and r["target"]["actions"][0]["tool"] == "open_app" and not r["repeats"]
+    assert r["system_compact"] == compact_system_prompt(None, no_why=True)
+    assert "Request: \"open mail\"" in r["user_plain"]
+
+
+def test_eval_compare_with_a_saved_baseline(tmp_path):
+    tasks = tmp_path / "hard.jsonl"
+    tasks.write_text("".join(json.dumps({**t, "source": "benchmark_t"}) + "\n" for t in TASKS[:2]))
+
+    def handler(request):
+        user = json.loads(request.content)["messages"][1]["content"]
+        content = '{"actions": [{"tool": "open_app", "args": {"name": "Safari"}}], "done": true}' \
+            if "safari" in user else '{"actions": [], "done": true}'
+        return httpx.Response(200, json={"choices": [{"message": {"content": content}}], "usage": {}})
+    cand = eval_sft.make_planner("openai", "http://fake", "m", "schema-why", 0, 5.0,
+                                 client=httpx.Client(transport=httpx.MockTransport(handler)))
+    base_json = tmp_path / "base.json"
+    base = {"n": 2, "passed": 1, "pass_rate": .5, "per_tag": {}, "model_calls": 1, "tasks_file": str(tasks),
+            "results": {"t-safari": False, "t-vol": True}, "turn_latency_ms": {"mean": 1, "p50": 1, "p95": 1},
+            "model_turn_latency_ms": {"mean": 1, "p50": 1, "p95": 1}, "call_ms": {"mean": 1, "p50": 1, "p95": 1}}
+    base_json.write_text(json.dumps({"baseline": base}))
+    rep = eval_sft.compare(cand, tasks, base_json, "http://fake", unload_after=False)
+    assert rep["baseline"]["passed"] == 1                   # reused, not run again
+    assert set(rep["candidate"]["results"]) == {"t-safari", "t-vol"}
+    assert rep["candidate"]["results"]["t-safari"] is True
+    assert "t-safari" in rep["only_candidate"]
+    eval_sft.print_compare(rep, "m")
