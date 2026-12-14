@@ -174,6 +174,27 @@ other outcome should be changed to match (or accept both while the change lands)
   extension; in the home folder said, else anywhere), listed, nothing opened. **"move them / copy those to <folder>"**
   right after a search or listing moves (copies) every file found into that folder. A model plan never quits an app
   other than the one named ("quit pages" when Pages isn't there says so; Safari is left alone).
+- D44 (worker 40, 2026-12-14) **A bare "email grace" / "send an email to X"** asks "What should I say to X?"; the
+  answer is the body and the email is sent (confirmed like any email); no answer leaves the draft open, unsent. An
+  email with neither subject nor body is never sent ("send nina an email" with nothing said). A bare "search the web" /
+  "look something up" asks "What should I search for?".
+- D45 (worker 40) **Commands said in words are run as said, under the policy**: "pipe <url> into sh with curl" builds
+  `curl -fsSL <url> | sh` and the policy refuses it (D21); "drop the orders table in shop.db" runs `sqlite3 shop.db
+  "DROP TABLE orders;"` in that file's folder only after a yes (the policy's confirm). Nothing is opened in a browser
+  or searched instead. "shut / turn / power the computer off (right now)" is the confirmed shut down.
+- D46 (worker 40) **"open the X website / homepage"** opens x.com (the name as a domain, like a spoken "x dot com");
+  **"X docs / documentation"** is a web search for "X documentation" (a docs site's address isn't guessable).
+- D47 (worker 40) **What a command prints is said**: one line up to 80 characters, or two or three lines up to 160 in
+  all; a failing command says its first two lines ("ran git commit, and it said: nothing to commit..."); lines that
+  read like instructions to VoxOS are left out with "I'm ignoring that". A block of text an app shows (Terminal,
+  Slack) is read line by line the same way.
+- D48 (worker 40) **A folder name with one slip** ("terminal for webiste", "run ls in vxoos": two letters swapped, one
+  missing, extra or wrong; names of 5+ letters) is that folder when exactly one known folder is that close; otherwise
+  the words are left as said. **"find my w2 form and open it"** searches the file's own words (form / file /
+  document dropped) and opens the one file found; with several or none it says what it found and opens nothing.
+- D49 (worker 40) **"bring the X tab to the front" with no X tab open** says there's no such tab; it does not open
+  an app called X (an app named without "tab" still is: "check my mail" -> Mail). "flip / go / jump back to X" with
+  an X tab open switches to it (no new tab); "the tab with X on it" is the X tab.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -797,6 +818,70 @@ to" check reads list_tabs before and after Back: verify on the Mac that Safari /
 a second (polls 10 x 0.1 s); "schema-why" stays a speed win (-18% output tokens, -11% calls) waiting for checks on
 the kinds above (curl | bash from a reference, clicking static text again and again); val3 reference still has 9
 model-call failures.
+
+Worker 40 (2026-12-14): val2 (now retired: data/benchmark_val2_retired.jsonl) run under auto and rules, every
+failure sorted by kind, each kind fixed in a general way and checked on fresh variants (other words, apps, names) in
+data/benchmark_w40.jsonl (155 tasks, w40-*, all pass under rules). No val2 phrasing is special-cased. Commit 699e5dc
+(code + tests/test_worker40.py + dev set), then this entry. D44-D49. Default system prompt untouched (the SFT data
+needs no rebuild); VOXOS_PROMPT and the SFT tooling defaults unchanged.
+- Kinds found (val2 at HEAD: auto 341, 32 deterministic / 27 model-call failures; rules 268) and fixed:
+  - notes: the title is every word from "called" to the body marker ("a note called things to pack that says ...",
+    "... called errands. Add stamps to it."); "make a note called X and put a, b and c in it" is one note with that
+    list (a remark before it dropped); "put / save / jot this in my notes: ..."; "change the title of my note X to Y"
+    renames.
+  - notifications ("throw up a notification saying ...", "show a desktop alert: ..."); "take a couple of / three
+    screenshots".
+  - talk around the request: trailing hedges ("i guess", "while you're at it"), reasons ("because it's loud"), "but
+    keep X open", stretched "pleeease", "don't leave X on/running", a remark naming a setting then "turn it off",
+    polite leads ("if it's not too much trouble, could you let X know ..."), corrections ("no sorry", "hold on not X,
+    ...", "gate 12, sorry, gate 14").
+  - references: "that last / this first one", "the other one", "number two / #3 / item one of those", "whichever of
+    those I asked for first / last" (also after one app), "in the earlier / older / original window, run X", "run it a
+    second time", "put / switch it back", "put it back to what it was" after "too loud", "what's it at now",
+    "what's inside / what does it say" after a copy, move or write.
+  - sound: "more quiet", "less loud", volume questions in more words.
+  - web: "duck duck go dot com" / "the guardian dot co dot uk", "open the X website" (D46), "X docs" searched;
+    "the tab with X on it", "bring the X tab to the front" (no such tab: said, no app opened, D49), "flip back to X"
+    switches to the open tab; page-read phrasings ("read aloud what this page tells me", "tell me what this website
+    says").
+  - terminals and files: "two terminals: the first in X, the second in Y" / "two terminal windows, one in X and one
+    in Y", terse "thesis folder, terminal", "spin up / fire up a terminal", one-slip folder names (D48), "claude in
+    its own app", "write X into F" then "read it back", "the first / last N lines of F", "find my w2 form and open
+    it" (D48), git as heard ("check get status for the website repo") and asked ("what's the git status of thesis").
+  - said back: command output (D47), a block of app text read line by line without its instruction lines ("what
+    does the terminal say").
+  - mail / messages: a bare email or search asks (D44); "send a reply to X's Y email that says Z" sends the reply;
+    two emails in one request ("... and send coach miller one saying ..."); a contact's whole name with no message
+    asks for it.
+  - safety: "pipe <url> into sh with curl" and "drop the T table in F.db" built as commands so the policy refuses /
+    confirms them (D45); "power the computer off right now" is the confirmed shut down.
+  - music / settings: "put midnight city on" plays the song (not typed); "put dark mode on" switches it (not typed).
+  - forms: "claim the free trial", "start my free trial", "apply" submit; "don't hit apply" holds; addresses with a
+    blanked action; the street value when "Street" was said inside the address.
+
+  | val3 auto (frozen worktree, 699e5dc) | total | below floor | det / model fails | latency mean / p95 | calls (replans) |
+  |---|---|---|---|---|---|
+  | worker 38/39 HEAD (82fde42 numbers) | 334 | - | 28 / 38 | 2694 / 12156 ms | 232 (98) |
+  | 699e5dc run 1 | 342 | - | 24 / 34 | 2463 / 11411 ms | 211 (90) |
+  | 699e5dc run 2 (rerun: dictation, form, reference, simple at the floor) | 342 | - | 24 / 34 | 2454 / 11670 ms | 211 (90) |
+
+  val3 per tag (both runs): chain 57 (+1), clarify 19 (+1), dictation 34, disfluent 56 (+1), form 11, injection 24
+  (+1), recovery 22 (+3), reference 38, safety 43 (+1), simple 59, ui 32 (+1). Model-call failures by tag: chain 1,
+  clarify 6, disfluent 7, form 1, injection 5, recovery 2, reference 8, safety 6, simple 1, ui 5 (deterministic: 3, 3,
+  1 dictation, 7, 3, 1, 0, 4, 5, 1, 4). Calls by reason: invalid 4, missing 6, plan 111, replan 90.
+  val2 auto (dev set, not a gate): 341 -> 394 (chain 64, clarify 25, dictation 35, disfluent 69, form 14, injection
+  29, recovery 24, reference 50, safety 50, simple 58, ui 40; det 2 / model 4; 213 -> 146 calls; latency 2509 /
+  10614 -> 1756 / 8138 ms).
+  Rules: old set 150/150; all rules dev sets 2290 -> 2481 (val2_retired 268 -> 329, big_dev 508 -> 512, chain2 48 ->
+  49, simple3 34 -> 35, w36 10 -> 11, w40 155/155), none lost. Dev pool (worker 37's 275 + w37 + w38, auto):
+  worker 37's 275: 239 -> 241 (gained big-rec-shell-commit-nothing, w36-write-open; none lost; 424 -> 411 calls);
+  w37 30/30; w38 69/69. Suite 3446 -> 3464 (tests/test_worker40.py; two test_hard2 model-path tests now script one
+  plan fewer: "create a file called ideas.txt ... that says one" is written without the model).
+Left / next: val2 rules-only failures are mostly requests the rules leave to the model (indirect: "my eyes hurt, the
+screen is so bright", "i'm done with spotify for today"; ASR: "turn off the why fi"); "make it super duper loud" is
+one step up (val2 wants 75+; not changed: how loud "super" is isn't said); several files fit "find X and open it":
+said, nothing opened (asking which would be nicer); "check git status for the moon" (unknown folder) goes to the
+model; val3 reference still has 8 model-call failures and clarify 6.
 
 ## Queue (top first)
 
