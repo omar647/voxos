@@ -947,11 +947,33 @@ class ToolRegistry:
     def _t_find_files(self, query: str) -> list[str] | str:
         hits = list(self._need("find_files")(query))
         if not hits:
+            hits = self._find_by_kind(query)
+        if not hits:
             hits = self._find_by_words(query)
         if not hits:     # a small model searched "thesis chapters" again and again; say what would find more
             return (f"no file or folder name contains {query!r}. Names are matched as one piece of text: try a "
                     "single word from the name (e.g. 'chapter'), or list the folder with run_shell ls.")
         return hits
+
+    def _find_by_kind(self, query: str) -> list[str]:
+        """'pdfs', 'the spreadsheets in documents', 'photos on my desktop': a kind of file (and the home folder it is
+        in), found by its extensions; no name contains those words."""
+        m = re.fullmatch(r"(?:all\s+)?(?:(?:of\s+)?(?:the|my)\s+)?(?P<k>[a-z]+)(?:\s+files?)?(?:\s+(?:in|on|from|inside)\s+"
+                         r"(?:my\s+|the\s+)?(?P<d>documents|downloads|desktop|pictures|music|movies)(?:\s+folder)?)?",
+                         query.strip().lower())
+        k = m and (m.group("k") if m.group("k") in _FILE_KINDS else m.group("k")[:-1])     # 'photos': photo
+        if not m or k not in _FILE_KINDS:
+            return []
+        exts, d = _FILE_KINDS[k], m.group("d")
+        hits: list[str] = []
+        for e in exts:
+            try:
+                pool = self._need("find_files")("." + e)
+            except BackendError:
+                continue
+            hits += [p for p in pool if p.lower().endswith("." + e) and p not in hits and
+                     (not d or f"/{d.capitalize()}/" in p)]
+        return sorted(hits)[:50]
 
     def _find_by_words(self, query: str) -> list[str]:
         """No name contains the whole query ('budget.xlsx' for budget-2026.xlsx, 'thesis chapters'): the files whose

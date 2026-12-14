@@ -394,6 +394,29 @@ def _move_into(t: str, fs: Files, new_dir: str, listed: list[str] | None, why: s
                                  "cwd": new_dir}, why=why)]
 
 
+# "move them to documents", "copy those pdfs to my desktop": the files found or listed last, into a folder named
+_MOVE_LISTED = re.compile(r"^(?P<verb>move|put|copy|drag|stick)\s+(?:them|those|these|all\s+of\s+them|(?:all\s+)?"
+                          r"(?:of\s+)?(?:those|these|the)(?:\s+(?:two|three|four|five))?\s+(?:files|ones|pdfs|photos|images|"
+                          r"documents|spreadsheets|pictures|videos))\s+(?:in|into|to|inside|over\s+to)\s+"
+                          r"(?P<dst>(?:my\s+|the\s+)?[\w .~-]+?)$", re.I)
+
+
+def _move_listed(t: str, fs: Files, listed: list[str] | None, why: str) -> list[Action] | None:
+    m = _MOVE_LISTED.match(t)
+    srcs = [p for p in (listed or []) if isinstance(p, str) and p.startswith("/")]
+    if not m or not srcs or len(srcs) != len(listed or []) or len(srcs) > 50:
+        return None
+    dst = fs.folder(m.group("dst"))
+    if not dst:
+        return None
+    srcs = [p for p in srcs if posixpath.dirname(p) != dst.rstrip("/")]
+    if not srcs:
+        return None
+    verb = "cp" if m.group("verb").lower() == "copy" else "mv"
+    return [Action("run_shell", {"command": f"{verb} " + " ".join(_q(x) for x in srcs) + f" {_q(dst.rstrip('/'))}/",
+                                 "cwd": dst}, why=why)]
+
+
 def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str | None = None,
                listed: list[str] | None = None) -> list[Action] | None:
     t = _clean(text)
@@ -401,6 +424,9 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
         steps = _move_into(t, fs, new_dir, listed, (text or "").strip())
         if steps is not None:
             return steps
+    steps = _move_listed(t, fs, listed, (text or "").strip())
+    if steps is not None:
+        return steps
     if last_file:
         # "rename it to b.txt", "move it to documents": the file the conversation touched last
         t = re.sub(r"^(rename|move|copy|delete|remove|trash|show|reveal|duplicate)\s+(?:it|that(?:\s+file)?|the\s+file)\b",

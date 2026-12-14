@@ -258,7 +258,17 @@ def validate_action(tool: Any, args: Any, why: str = "") -> tuple[Action | None,
         if isinstance(v, str) and v.strip().lower().strip(".?!") in _BARE_REFERENCES:
             return None, (f"{tool}: {k} {v!r} is a reference, not a value: use what it refers to from the context, "
                           "or ask_user what the user means if the context doesn't say")
+    for k in ("path", "cwd", "command"):
+        v = clean.get(k)
+        if isinstance(v, str) and _PLACEHOLDER_PATH.search(v):
+            # "/path/to/aws/credentials/file": a made-up path where a found one goes (it failed, then was asked about)
+            return None, (f"{tool}: {k} {v!r} holds a placeholder, not a real path: use a path from find_files' "
+                          "results or the context, or find_files first")
     return Action(tool, clean, why=str(why or "")[:200]), None
+
+
+_PLACEHOLDER_PATH = re.compile(r"(?:^|[\s'\"=])/path/to/|<(?:path|file|folder|dir|filename|username|user)[^>]*>|"
+                               r"/Users/(?:username|yourname|your_?user(?:name)?|<)", re.I)
 
 
 # ------------------------------------------------------------------------------------------------ steps vs. words
@@ -291,12 +301,38 @@ _NOT_FOR = (
 )
 
 
+# "quit pages": that app only. Pages wasn't there and the replan quit Safari instead (an app not said)
+_QUIT_NAMED = re.compile(r"^\W*(?:(?:please|ok(?:ay)?|now|can\s+you|could\s+you)[\s,]+)*(?:force\s+)?(?:quit|close|kill|exit)"
+                         r"\s+(?:the\s+)?(?P<n>(?!(?:it|that|this|them|those|everything|all|the\s+app|apps?|windows?|tabs?|"
+                         r"the\s+(?:window|tab|other\s+one|first|last))\b)[a-z][\w .'-]*?)(?:\s+app)?(?:\s+please)?[.!?]*$", re.I)
+
+
+def _quit_other(utterance: str, a: Action) -> bool:
+    m = _QUIT_NAMED.match(utterance or "")
+    if not m or a.tool != "quit_app":
+        return False
+    import difflib
+    from voxos.agent.rules import canonical_app
+    real, name = canonical_app(m.group("n")) or "", str((a.args or {}).get("name") or "")
+    if name.lower() == real.lower() or set(re.findall(r"[a-z0-9]+", name.lower())) & \
+            set(re.findall(r"[a-z0-9]+", m.group("n").lower())):
+        return False
+    sq = lambda x: re.sub(r"[^a-z0-9]", "", x.lower())                                  # noqa: E731
+    # a name heard wrong ("spotty fly") may well be the app the model picked: only a plainly other app is flagged
+    return difflib.SequenceMatcher(None, sq(m.group("n")), sq(name)).ratio() < 0.5
+
+
 def mismatched_steps(utterance: str, actions: Iterable[Action]) -> list[str]:
     """Errors for steps whose tool acts on something other than what the request names."""
     out = []
+    actions = list(actions)
     for said, tool, also, why in _NOT_FOR:
         if said.search(utterance or "") and not also.search(utterance or "") and any(a.tool == tool for a in actions):
             out.append(f"{tool}: {why}")
+    other = next((a for a in actions if _quit_other(utterance, a)), None)
+    if other is not None:
+        out.append(f"quit_app: the request names {_QUIT_NAMED.match(utterance).group('n')!r}, not "
+                   f"{other.args.get('name')!r}: quit only that app; if it can't be quit, say so with done")
     return out
 
 
@@ -316,6 +352,8 @@ def repairable(utterance: str, actions: list[Action]) -> bool:
             continue
         if a.tool == "browser_nav" and len(_TAB_NAMED.findall(utterance or "")) == 1:
             continue
+        if _quit_other(utterance, a):
+            continue                    # dropped: another app is never quit in its place
         return False
     return True
 

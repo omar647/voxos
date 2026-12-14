@@ -419,6 +419,11 @@ def _how_many(text: str, noun: str) -> int:
     return _COUNT_WORDS.get(re.sub(r"\s+", " ", m.group("n").lower()), 1) if m else 1
 
 
+_KIND_FIND = re.compile(r"^(?:(?:ok|okay|so|um+|uh+|please|can\s+you|could\s+you|hey)[\s,]+)*(?:find|show|list|get|"
+                        r"look\s+for|search\s+for|pull\s+up)(?:\s+me)?\s+(?:all\s+)?(?:(?:of\s+)?(?:the|my)\s+)?"
+                        r"(?P<k>pdfs?|spreadsheets?|excel\s+files|documents?|docs|photos?|pictures?|images?|presentations?|"
+                        r"slides|decks?|videos?|zips?)(?:\s+files?)?(?:\s+(?:in|on|from|inside)\s+(?:my\s+|the\s+)?"
+                        r"(?P<d>documents|downloads|desktop|pictures|music|movies)(?:\s+folder)?)?(?:\s+please)?[.!?]*$", re.I)
 _BLANK_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|please|can\s+you|could\s+you)[\s,]+)*(?:(?:open|make|create|start|"
                          r"give\s+me|get\s+me|add|i\s+need|i\s+want)\s+(?:me\s+)?(?:up\s+)?)?(?:an?\s+)?(?:(?:new|fresh|blank|empty|"
                          r"clean)\s+)+note(?:\s+in\s+notes)?(?:[\s,]+(?:please|for\s+me|now|real\s+quick|thanks))*[.!]*$", re.I)
@@ -588,6 +593,15 @@ class RulePlanner:
             if off and on and any(a.tool == "set_toggle" for a in off) and any(a.tool == "set_toggle" for a in on):
                 return Plan(actions=off + [a for a in on if a.tool == "set_toggle"], source=self.name,
                             utterance=utterance)
+        kf = _KIND_FIND.match(utterance.strip())
+        if kf and (kf.group("d") or not re.match(r"doc|pic", kf.group("k"), re.I)):
+            # "find the pdfs in my downloads", "show me my spreadsheets": files of that kind (in that folder), by
+            # their extensions (find_files); "find my documents" alone is the folder, left to the rest
+            q = kf.group("k").lower() + (f" in {kf.group('d').lower()}" if kf.group("d") else "")
+            self.sure = True
+            self.sure_clauses.append(utterance.strip())
+            return Plan(actions=[Action("find_files", {"query": q}, why=utterance.strip())], source=self.name,
+                        utterance=utterance)
         cn = colon_note(utterance)
         if cn is not None:
             return Plan(actions=[Action("create_note", {"title": cn[0], "body": cn[1]}, why="the note said after the colon")],

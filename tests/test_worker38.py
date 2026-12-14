@@ -197,3 +197,42 @@ def test_risky_why_format_keeps_a_reason_only_on_acting_steps():
     assert "why" in with_why["properties"] and "why" not in without["properties"]
     assert set(with_why["properties"]["tool"]["enum"]) <= set(WHY_TOOLS)
     assert "open_app" in without["properties"]["tool"]["enum"]
+
+
+# -- files of a kind ---------------------------------------------------------------------------------------------------
+KIND_FILES = {"/Users/user/Downloads/report.pdf": "r", "/Users/user/Downloads/tax_2025.pdf": "t",
+              "/Users/user/Downloads/a.xlsx": "x", "/Users/user/Documents/resume.pdf": "cv"}
+
+
+def test_find_the_pdfs_in_a_folder_lists_that_kind_there_without_the_model():
+    res, _, llm = run(["find the pdfs in my downloads"], setup={"files": KIND_FILES})
+    assert "report.pdf" in res[-1].spoken_reply and "tax_2025.pdf" in res[-1].spoken_reply
+    assert "resume" not in res[-1].spoken_reply and "a.xlsx" not in res[-1].spoken_reply and no_model(llm)
+    res, _, llm = run(["show me my spreadsheets"], setup={"files": KIND_FILES})
+    assert "a.xlsx" in res[-1].spoken_reply and no_model(llm)
+
+
+def test_move_them_to_a_folder_after_a_search_moves_every_file_found():
+    _, snap, llm = run(["find the pdfs in my downloads", "move them to documents"], setup={"files": KIND_FILES})
+    files = snap["files"]
+    assert "/Users/user/Documents/report.pdf" in files and "/Users/user/Documents/tax_2025.pdf" in files
+    assert "/Users/user/Downloads/a.xlsx" in files and no_model(llm)
+
+
+# -- model plans checked -----------------------------------------------------------------------------------------------
+def test_quitting_another_app_than_the_one_named_is_dropped_from_a_model_plan():
+    from voxos.agent.prompting import mismatched_steps, repairable, repair_mismatched
+    from voxos.core.types import Action
+    plan = [Action("quit_app", {"name": "Safari"})]
+    assert mismatched_steps("quit pages", plan) and repairable("quit pages", plan)
+    assert repair_mismatched("quit pages", plan) == []
+    for said, name in (("quit vscode", "Visual Studio Code"), ("quit spotty fly", "Spotify"), ("quit it", "Safari"),
+                       ("close chrome", "Google Chrome"), ("quit everything", "Safari")):
+        assert not mismatched_steps(said, [Action("quit_app", {"name": name})])
+
+
+def test_a_placeholder_path_is_sent_back():
+    from voxos.agent.prompting import validate_action
+    assert validate_action("open_file", {"path": "/path/to/aws/credentials/file"})[0] is None
+    assert validate_action("run_shell", {"command": "cat <path>"})[0] is None
+    assert validate_action("open_file", {"path": "/Users/user/Documents/a.pdf"})[1] is None
