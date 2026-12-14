@@ -1754,7 +1754,7 @@ class SimBackend:
         for a in args:
             if not done and a == "--":
                 done = True
-            elif not done and a.startswith("-") and len(a) > 1 and not a[1:].isdigit():
+            elif not done and a.startswith("-") and len(a) > 1 and (not a[1:].isdigit() or all(c in known for c in a[1:])):
                 for ch in a[1:]:
                     if ch not in known:
                         raise _ShellError(1, f"illegal option -- {ch}\n")

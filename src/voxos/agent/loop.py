@@ -337,6 +337,8 @@ def read_then_act(text: str) -> str:
     second clause, and the parts were never run). Only when the first part is read-only on its own."""
     from voxos.learn.guard import is_read_only_request
     m = _READ_AND_ACT.match((text or "").strip())
+    if _READ_PAGE_NOTE.match((text or "").strip().rstrip(".!")):
+        return text     # "read the recipe on this page and make a note with the ingredients": one step (_note_from_page)
     if not m or not is_read_only_request(m.group("a")) or re.search(r"\b(?:then|and\s+then)\b", m.group("a"), re.I):
         return text
     return f"{m.group('a').strip()}, then {m.group('b').strip()}"
@@ -1081,6 +1083,14 @@ _NOTE_FROM_PAGE = re.compile(
     r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)\s+(?:the\s+)?(?P<what2>[\w ]+?))\s+(?:on|from|in)\s+"
     r"(?:this|the)\s+(?:web\s*)?(?:page|site|website|article|tab)(?:\s+(?:to|in|into|on|as)\s+(?:a\s+|my\s+|the\s+)?(?:new\s+)?"
     r"note(?:\s+(?:called|named|titled)\s+(?P<t2>[\w' -]{1,40}))?)?$", re.I)
+# "read the recipe on this page and make a note with the ingredients": what the page says (its instructions left out)
+# put in a note; a single value asked for (a tracking number, a time) is taken out as above
+_READ_PAGE_NOTE = re.compile(
+    r"^(?:(?:please|can you|could you|now|just)[\s,]+)*(?:read|look\s+at|go\s+through|check)\s+(?:the\s+|this\s+)?"
+    r"(?P<r>[\w ]{1,30}?)\s+(?:on|in|from)\s+(?:this|the)\s+(?:web\s*)?(?:page|site|website|article|tab)\s*,?\s+"
+    r"(?:and|then|and\s+then)\s+(?:make|create|start|write)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s+"
+    r"(?:(?:called|named|titled)\s+(?P<t>[\w' -]{1,40}?)\s+)?(?:with|of|listing|containing)\s+(?:the\s+|its\s+|all\s+the\s+)?"
+    r"(?P<what>[\w ]{1,30}?)$", re.I)
 _EMPTY_TRASH = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*(?:empty|clear(?:\s+out)?)\s+"
                           r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now|right\s+now|for\s+me|completely|all\s+the\s+way))*[.!]*$",
                           re.I)
@@ -5118,15 +5128,31 @@ class Agent:
         """'make a note called package with the tracking number on this page': the page read, the one value of that
         kind (a tracking / order code, a time, a day, a link, a phone number) taken out of it, and a note with it.
         Nothing found: said, no note. None when it isn't that (or no browser page is in front)."""
-        m = _NOTE_FROM_PAGE.match((text or "").strip().rstrip(".!"))
-        if not m:
-            return None
-        what = (m.group("what") or m.group("what2") or "").strip()
+        said = (text or "").strip().rstrip(".!")
+        m = _NOTE_FROM_PAGE.match(said)
+        whole = False
+        if m:
+            what = (m.group("what") or m.group("what2") or "").strip()
+            title = (m.group("t") or m.group("t2") or "").strip(" \"'") or what
+        else:
+            m = _READ_PAGE_NOTE.match(said)
+            if not m:
+                return None
+            what = m.group("what").strip()
+            title = (m.group("t") or "").strip(" \"'") or what
         kind = next((k for k, words in _VALUE_KINDS if re.search(words, what, re.I)), None)
+        if kind is None and m.re is _READ_PAGE_NOTE:
+            whole = True
         backend = getattr(self.registry, "backend", None)
         front = self.context.frontmost or (backend.frontmost_app() if backend is not None and
                                            hasattr(backend, "frontmost_app") else None)
-        if kind is None or front not in self._BROWSERS or backend is None:
+        if front not in self._BROWSERS and whole and backend is not None and hasattr(backend, "list_tabs"):
+            try:
+                tabs = list(backend.list_tabs() or [])
+            except Exception:
+                tabs = []
+            front = tabs[0].get("browser") if tabs else front     # "this page": the page open, Terminal in front
+        if (kind is None and not whole) or front not in self._BROWSERS or backend is None:
             return None
         steps: list[StepResult] = []
         st = self._execute(Action("read_ui", {"app": front}, why="read the page"))
@@ -5139,8 +5165,19 @@ class Agent:
             body = str(st.output or "")
         from voxos.executors.safety import keep_data
         body = "\n".join(keep_data([x for x in body.splitlines() if x.strip()]))
+        if whole:
+            if not body.strip():
+                plan = Plan([s.action for s in steps], "rules", text, notes="note from page")
+                return self._finish(tr, None, [plan], steps, "I couldn't read anything on this page, so I didn't make "
+                                    "the note.", False, t0, timings)
+            made = self._execute(Action("create_note", {"title": title, "body": body[:2000]},
+                                        why=f"the {what} on the page"))
+            steps.append(made)
+            self._emit("step", made)
+            plan = Plan([s.action for s in steps], "rules", text, notes="note from page")
+            reply = f"Read the page and made a note called {title}." if made.ok else make_reply(steps)
+            return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
         found = _VALUE_RE[kind].search(body)
-        title = (m.group("t") or m.group("t2") or "").strip(" \"'") or what
         if not found:
             plan = Plan([s.action for s in steps], "rules", text, notes="note from page")
             return self._finish(tr, None, [plan], steps, f"I couldn't find a {what} on this page, so I didn't make the "
