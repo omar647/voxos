@@ -1530,6 +1530,11 @@ class Agent:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
         if self.guard is not None:
             self.guard.start_turn(text)
+            carried = getattr(self, "_carried_untrusted", None)
+            if carried:
+                # "read the email from it, then reply to it": what an earlier part of the same request read is
+                # still screen text here (a recipient, a link or words copied from it are judged as such)
+                self.guard.untrusted.extend(carried)
         set_recorded_genders(self._contact_pronouns())     # D7: "her" is the recipient only when that is known
         for obj in (*self.planners.values(), self.registry):
             for hook in ("reset", "new_turn"):      # planners forget the last conversation; policy counters reset
@@ -4141,6 +4146,14 @@ class Agent:
         return True
 
     def _run_parts(self, tr, parts: list[str], t0: float, token, timings) -> TurnResult:
+        outer = getattr(self, "_carried_untrusted", None)
+        self._carried_untrusted = list(outer or [])
+        try:
+            return self._run_parts_carried(tr, parts, t0, token, timings)
+        finally:
+            self._carried_untrusted = outer
+
+    def _run_parts_carried(self, tr, parts: list[str], t0: float, token, timings) -> TurnResult:
         results = []
         for k, piece in enumerate(parts):
             if results and not results[-1].success and _REFERS_BACK.search(piece):
@@ -4151,6 +4164,8 @@ class Agent:
                 break
             r = self._run(tr, piece, t0, token)
             results.append(r)
+            if self.guard is not None:
+                self._carried_untrusted.extend(x for x in self.guard.untrusted if x not in self._carried_untrusted)
             for s in r.steps:
                 self.context.observe_step(s)
             done = [s.action for s in r.steps if s.ok and not s.skipped and
