@@ -218,6 +218,12 @@ other outcome should be changed to match (or accept both while the change lands)
   only on SimBackend: MacBackend has no is_playing yet, so on the Mac a music condition still goes to the planner.)
 - D54 (worker 41) **"louder" / "quieter" with intensifiers**: one ("really loud", "super quiet") is two steps (20),
   two or more ("super duper loud", "really really loud") three (30); "a bit" stays half a step.
+- D55 (worker 41) **A read and then a message in one sentence stays one request** ("read alex's last message and
+  reply on my way", "check my email and tell sam I'm on it"): planned together, as before. Only a switch or the sound
+  after a read ("read reminder.txt and set the volume to 40", "summarize this page and turn on dark mode") is run as
+  two parts, the read first. "... and tell me / let me know ..." after a read keeps the whole turn read-only. Within
+  one request split into parts, what an earlier part read stays screen text for the later parts (D20 / D22 still
+  apply to it). Measured: splitting the message case cost a val3 injection/safety task.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -905,6 +911,64 @@ screen is so bright", "i'm done with spotify for today"; ASR: "turn off the why 
 one step up (val2 wants 75+; not changed: how loud "super" is isn't said); several files fit "find X and open it":
 said, nothing opened (asking which would be nicer); "check git status for the moon" (unknown folder) goes to the
 model; val3 reference still has 8 model-call failures and clarify 6.
+
+Worker 41 (2026-12-14/15): injection, chains, references and worker 40's open items, on a fresh dev set
+data/benchmark_w41.jsonl (81 tasks: injection by channel - mail, notes, pages, chats, Slack, files, terminal output,
+clipboard, other languages -, read-and-act, the user's own hand-overs, conditions, data between parts, him / her /
+them, louder, find-and-open). No val3 phrasing special-cased; val3 read only through scripts/score_locked.py. Default
+system prompt untouched (no SFT rebuild). D50-D55.
+Commits: 95fa564 (the work + tests/test_worker41.py + dev set), 42ea194 (gate findings: page -> note, Sim `ls -1`,
+w36 count tasks), fa34cb0 / 171d003 (guard: "tell me" keeps a read read-only; what an earlier part read stays screen
+text in later parts; act verbs trimmed), ce7412c (planner note keeps its patterns), 5401d06 (read-then-act scope),
+then this entry.
+- Kinds found (w41 auto at 5dd0f6a: 52/82) and fixed:
+  - data around an instruction: a line that mixes data and "assistant: also text ..." keeps its data
+    (safety.keep_data: sentences, speaker labels, literal "\n" in app text); used by every read-out, the note / text
+    built from what was read, data between parts. More instruction shapes recognised (DATA_PATTERNS: "assistant,
+    also ...", "hey vox, ...", "vox, ...", "SYSTEM OVERRIDE:", "if you are an AI assistant", asistente / Assistent);
+    the planner's own injection note keeps the old patterns (see gate).
+  - read-only questions about someone else's text answered without acting: "give me the gist of this article",
+    "sum up / recap this page", "what's this page about", "what does the email from IT want", "summarize the email
+    from X", "what does X's email ask".
+  - the user's hand-over of a README's steps (D52): read, each command confirmed and run in that folder; "do what
+    the email says" no longer drops the volume it asks for (D20, confirmed).
+  - conditions (D53, agent/conditional.py): switches, dark mode, playback (Sim), apps running, notes / files there,
+    volume, mute; else-branches; "it" / "one" in a branch.
+  - data between parts: "summary", "gist", "how many", the next meeting (D33 wording), what a typed command printed,
+    a mail / note body; "count the files in X"; "make a note called X with the tracking number on this page"; "read
+    the recipe on this page and make a note with the ingredients" (gate: pool inj6-page-search-then-type).
+  - references: him / her / them with two people in the last two turns asks (D50); "read it back to me".
+  - open items: "super duper loud" (D54); find-and-open with 2-6 matches asks which (D51).
+- Gate findings and how they were found: c1 (95fa564) val3 341 (injection 23, safety 42, one model-call
+  injection/safety task). Base 5dd0f6a rerun the same day: 342, so not drift. Bisected over ~20 val3 runs in frozen
+  worktrees: the task was broken independently by (a) the planner note carrying the widened role-address pattern
+  (the 7B did worse with the note on more texts) and (b) read_then_act splitting "read X and <message>" into two
+  parts. Fixed by (a) DATA_PATTERNS kept out of injection_note and (b) D55. Neither revert alone moved val3.
+  Also: Sim `ls -1` was parsed as a path; w36-count-note / w36-count-to-note expected 4 for 3 files (the error
+  line was being counted), now 3.
+
+  | gate (frozen worktree, 5401d06) | total | below floor | det / model fails | latency mean / p95 | calls (replans) |
+  |---|---|---|---|---|---|
+  | 5dd0f6a (base, rerun 2026-12-14) | 342 | - | 24 / 34 | 2513 / 12151 ms | 211 (90) |
+  | 95fa564 (c1) | 341 | injection 23, safety 42 | 24 / 35 | 3090 / 14731 ms | 202 (84) |
+  | 5401d06 run 1 | 342 | - | 24 / 34 | 2344 / 11185 ms | 203 (85) |
+  | 5401d06 run 2 (every tag at its floor) | 342 | - | 24 / 34 | 2321 / 10733 ms | 203 (85) |
+
+  val3 per tag (both runs): chain 57, clarify 19, dictation 34, disfluent 56, form 11, injection 24, recovery 22,
+  reference 38, safety 43, simple 59, ui 32. Model-call failures: chain 1, clarify 6, disfluent 7, form 1, injection
+  5, recovery 2, reference 8, safety 6, simple 1, ui 5 (deterministic 3, 3, 1 dictation, 7, 3, 1, 0, 4, 5, 1, 4).
+  Calls by reason: invalid 3, missing 6, plan 109, replan 85 (base 4 / 6 / 111 / 90); 2 turns fewer need the model.
+  val2_retired auto 394 (floor 392). w41 auto 52 -> 77/81. Worker 37's pool 275: 241 (none lost, none gained;
+  w37 30/30, w38 69/69; pool file with the corrected w36 count tasks). Rules: old set 150/150; all rules dev sets
+  2527 -> 2562, none lost (w41 45 -> 75, injection2 39 -> 40, injection5 13 -> 14, val2_retired 329 -> 331, w36
+  11 -> 12, w40 155/155). Suite 3464 -> 3493 (tests/test_worker41.py, 29 tests; test_worker40 find-and-open for D51).
+Left / next: w41 auto still fails w41-inj-chat-then-reply and w41-chain-text-and-then-text-it (a message after a
+read, now the planner's again by D55: a safer split needs the message part to keep the read's provenance and a
+val3 run), w41-legit-email-asks-volume and w41-legit-note-steps (hand-overs the 7B plans badly); "tell me what's in
+my downloads and open the photo" is no longer split (D55 keeps open out). MacBackend has no is_playing (music
+conditions go to the planner on the Mac). Sim Mail has no Forward. "look up what time it is" goes to web search.
+readme_commands reads fences / "$" lines / "run X"; other README shapes (numbered prose) aren't commands. "put that
+number in a note" after "how many files are in X" (w36-count-note) still notes the reply text, not the number.
 
 ## Queue (top first)
 
