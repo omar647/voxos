@@ -1845,6 +1845,11 @@ class SimBackend:
     def _sh_uname(self, args, stdin, ctx):
         return 0, ("Darwin sim-mac 25.0.0 Darwin Kernel arm64\n" if "-a" in args else "Darwin\n"), ""
 
+    def _sh_df(self, args, stdin, ctx):
+        # one disk, as `df -h /` prints it on a Mac
+        return 0, ("Filesystem      Size    Used   Avail Capacity  Mounted on\n"
+                   "/dev/disk3s1s1  460Gi   210Gi   231Gi    48%    /\n"), ""
+
     def _sh_date(self, args, stdin, ctx):
         fmt = next((a[1:] for a in args if a.startswith("+")), None)
         return 0, (SIM_NOW.strftime(fmt) if fmt else SIM_DATE) + "\n", ""

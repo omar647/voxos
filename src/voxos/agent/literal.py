@@ -218,6 +218,12 @@ _FACT_CMD = (
     (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see)\s+)?(?:what|which)\s+(?:version\s+of\s+python|python\s+version)"
                 r"(?:\s+(?:i\s+have|i'?ve\s+got|is\s+installed|this\s+(?:mac|computer)\s+has))?\s*[?.!]*$|"
                 r"^(?:(?:check|find\s+out|get)\s+)?(?:my\s+|the\s+)?python\s+version\s*[?.!]*$", re.I), "python3 --version"),
+    # "find out how much disk space is free", "how much storage do i have left": the disk's free space
+    (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|see|look\s+up|figure\s+out)\s+)?how\s+much\s+(?:free\s+)?(?:disk\s+|hard\s+drive\s+)?"
+                r"(?:space|storage)\s+(?:is\s+(?:free|left|available)|i\s+have(?:\s+left)?|do\s+i\s+have(?:\s+left)?|"
+                r"(?:there\s+is|is\s+there)\s+(?:left|free)?|(?:is\s+)?left)(?:\s+on\s+(?:my|the|this)\s+(?:mac|disk|drive|"
+                r"computer|laptop))?\s*[?.!]*$|^(?:(?:check|find\s+out|get)\s+)?(?:my\s+|the\s+)?(?:free\s+)?disk\s+space"
+                r"\s*[?.!]*$", re.I), "df -h /"),
 )
 
 
@@ -300,7 +306,10 @@ _MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|check|look\s+at|s
                       r"(?P<j>[\w.' -]+?)\s+(?:say|says|want|wants|ask(?:s)?(?:\s+for)?|need|needs|mean|means)|"
                       r"(?:what\s+does|tell\s+me\s+what)\s+(?:the|my|this|that)\s+(?!(?:latest|last|new|newest|first|next|other|same)\b)"
                       r"(?P<k>[\w.'-]+(?:\s+[\w.'-]+){0,2})\s+e-?mail\s+(?:say|says|want|wants|ask(?:s)?(?:\s+for)?|need|needs|"
-                      r"mean|means)|what\s+does\s+(?P<l>[\w.'-]+)'s\s+e-?mail\s+(?:want|ask(?:\s+for)?|need|mean))"
+                      r"mean|means)|what\s+does\s+(?P<l>[\w.'-]+)'s\s+e-?mail\s+(?:want|ask(?:\s+for)?|need|mean)|"
+                      r"(?:open|check|look\s+at|go\s+to)\s+(?:mail|(?:my|the)\s+(?:e-?mail|inbox|mail))\s*,?\s+and\s+(?:then\s+)?"
+                      r"(?:tell\s+me|let\s+me\s+know|read\s+me)\s+what\s+(?P<m>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:wants|said|says|"
+                      r"needs|is\s+asking(?:\s+for)?|asked(?:\s+for)?|asks(?:\s+for)?|wrote|sent(?:\s+me)?))"
                       r"(?:\s+(?:to\s+me|out\s+loud|in\s+mail|please))?\s*[?.!]*$", re.I)
 
 
@@ -308,7 +317,7 @@ def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
     m = _MAIL_OF.match((text or "").strip())
     if not m or not messages:
         return None
-    who = next((m.group(k) for k in "abcefdghijkl" if m.group(k)), "") or ""
+    who = next((m.group(k) for k in "abcefdghijklm" if m.group(k)), "") or ""
     who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
     if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
         return None

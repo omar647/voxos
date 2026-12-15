@@ -38,7 +38,7 @@ _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|t
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
-                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip|tell(?!\s+(?:me|us)\b)|ask(?!\s+(?:me|us)\b)|let(?!\s+(?:me|us)\b)|message|"
+                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|jot|fill|submit|take|pause|skip|tell(?!\s+(?:me|us)\b)|ask(?!\s+(?:me|us)\b)|let(?!\s+(?:me|us)\b)|message|"
                    r"do\s+(?:what|whatever|"
                    r"everything)|follow)\b",
                    re.I)
@@ -54,7 +54,8 @@ _WHOLE_ARGS = {"set_toggle": ("label",), "quit_app": ("name",)}
 _KIND_ASKED = {
     "set_volume": r"\b(?:volume|sound|audio|mute|unmute|louder|quieter|softer|loud|quiet|hear)\b",
     "media": r"\b(?:play|playing|pause|resume|skip|next|previous|song|songs|track|music|playback|tune|stop)\b",
-    "send_message": r"\b(?:text|txt|message|messages|imessage|sms|tell|ask|send|reply|respond|ping|dm|remind|let)\b",
+    "send_message": r"\b(?:text|txt|message|messages|imessage|sms|tell|ask|send|reply|respond|ping|dm|remind|let|"
+                    r"write\s+back|answer)\b",
     "press_keys": r"\b(?:press|hit|key|keys|shortcut|cmd|command|ctrl|control|option|escape|esc|return|enter|tab|tabs|"
                   r"zoom|scroll|full\s*screen|minimi[sz]e|hide|window|windows|copy|paste|select|undo|save|close|quit|"
                   r"reload|refresh|type|new|back|forward|top|bottom)\b",

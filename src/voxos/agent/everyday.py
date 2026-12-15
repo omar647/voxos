@@ -142,12 +142,12 @@ _MSG_FROM = re.compile(
     r"(?:texts?|messages?|imessages?)\s+from\s+" + _who(2) + r"(?:\s+(?:today|yet))?|"
     r"what\s+did\s+" + _who(3) + r"\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?|message(?:\s+me)?|reply|want|need|ask(?:\s+for)?)|"
     r"what(?:'s|\s+is|s)\s+(?:the\s+)?(?:last|latest|newest)\s+(?:text|message)\s+from\s+" + _who(4) + r"|"
-    r"(?:read|show)(?:\s+me)?\s+(?:my\s+|the\s+)?(?:latest\s+|last\s+|new\s+)?(?:texts?|messages?)\s+from\s+" + _who(5) + r"|"
-    r"(?:read|show|tell)(?:\s+me)?\s+" + _who(6) + r"'s\s+(?:latest\s+|last\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
-    r"what(?:'s|\s+is|s|\s+was)\s+" + _who(7) + r"'s\s+(?:latest\s+|last\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
+    r"(?:read|show|check)(?:\s+me)?\s+(?:my\s+|the\s+)?(?:latest\s+|last\s+|newest\s+|new\s+)?(?:texts?|messages?)\s+from\s+" + _who(5) + r"|"
+    r"(?:read|show|tell|check)(?:\s+me)?\s+" + _who(6) + r"'s\s+(?:latest\s+|last\s+|newest\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
+    r"what(?:'s|\s+is|s|\s+was)\s+" + _who(7) + r"'s\s+(?:latest\s+|last\s+|newest\s+|new\s+|most\s+recent\s+)?(?:texts?|messages?)|"
     r"what\s+was\s+the\s+last\s+thing\s+" + _who(8) + r"\s+(?:said|sent(?:\s+me)?|texted(?:\s+me)?|wrote)|"
     r"what\s+did\s+" + _who(9) + r"\s+last\s+(?:say|text(?:\s+me)?|write|send(?:\s+me)?)"
-    r")(?:\s+(?:in\s+)?(?:on\s+)?(?:messages|imessages?))?\s*[?.!]*$", re.I)
+    r")(?:\s+to\s+me)?(?:\s+(?:in\s+)?(?:on\s+)?(?:messages|imessages?))?\s*[?.!]*$", re.I)
 _NOT_PEOPLE = {"you", "i", "it", "that", "this", "anyone", "anybody", "someone", "somebody", "they", "he", "she",
                "we", "the", "my"}
 
@@ -190,7 +190,7 @@ _SLACK_READ = re.compile(
     _LEAD + _OPEN_SLACK + r"(?:(?:can|could)\s+you\s+)?(?:"
     r"(?:tell\s+me\s+)?what(?:'s|\s+is|s|\s+are)?\s+(?:people|everyone|everybody|folks|they|the\s+team)\s+"
     r"(?:are\s+|is\s+)?(?:saying|talking\s+about|posting|chatting\s+about)\s+(?:in|on)\s+" + _CHAN.format(k=1) + "|"
-    r"what(?:'s|\s+is|s)\s+(?:going\s+on|happening|new|up)\s+(?:in|on)\s+" + _CHAN.format(k=2) + "|"
+    r"what(?:'s|\s+is|s)\s+(?:going\s+on|happening|new|up|the\s+latest|the\s+news)\s+(?:in|on)\s+" + _CHAN.format(k=2) + "|"
     r"(?:read|show|tell)(?:\s+me)?\s+(?:what(?:'s|\s+is)\s+(?:new\s+)?in\s+|(?:the\s+)?(?:latest|last|new|recent)\s+"
     r"(?:messages?\s+|posts?\s+)?(?:in|from|on)\s+|(?:the\s+)?(?:messages?|posts?)\s+(?:in|from|on)\s+)?" + _CHAN.format(k=3) + "|"
     r"(?:check|catch\s+me\s+up\s+on)\s+" + _CHAN.format(k=4) + "|"

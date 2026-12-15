@@ -108,6 +108,9 @@ _SEND_IT = re.compile(r"^(?:text|send|message|txt)\s+(?:it|that|this|the\s+note|
 _SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w' -]*?)\s+)?what\s+(?:it|that|the\s+file|"
                         r"(?P<who>the\s+email|the\s+message|she|he|they))\s+(?:says|said|wrote|asked|wants)"
                         r"(?:\s+to\s+(?P<to2>[a-z][\w' -]*?))?$", re.I)
+# "text the second line to ana", "send the last line to sam" after a file / an email was read
+_LINE_TO = re.compile(r"^(?P<v>text|message|txt|send)\s+(?:the\s+)?(?P<ord>first|second|third|fourth|fifth|last)\s+line"
+                      r"(?:\s+of\s+(?:it|that|the\s+file))?\s+to\s+(?P<to>[a-z][\w' -]*?)\s*[.!]*$", re.I)
 # "then delete it", "open it", "trash that file" after a file was made, found or read
 _FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|that\s+file|the\s+file|this\s+file|"
                       r"that\s+one|this\s+one|the\s+one|the\s+screenshot)(?:\s+(?:up|please|for\s+me|in\s+preview|now))?$", re.I)
@@ -632,7 +635,25 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
         body = (getattr(ctx, "note_text", {}) or {}).get(note) or note
         return f"text {m.group('to').strip()} saying {' '.join(body.split())}"   # the name can't take the words
     m = _SEND_READ.match(t)
+    hist = list(getattr(ctx, "history", None) or [])
+    if m and (m.group("to1") or m.group("to2")) and not m.group("who") and last is not None and \
+            last.tool in ("read_ui", "click") and hist and "read_ui" in (hist[-1].tools or []):
+        # "what's new in the engineering channel", "text alex what it says": what VoxOS just said the channel / chat
+        # shows (its instruction-like lines were already left out), not the words "what it says"
+        said = answer_said(ctx) or ""
+        said = re.sub(r"\s*Some of (?:it|the text there|that text) looks like instructions to me.*$", "", said).strip()
+        said = re.sub(r"^In\s+#?[\w-]+,\s*", "", said).strip().rstrip(".")
+        if said and len(said) <= 300 and not re.match(r"^(?:nothing|i\s+don't)\b", said, re.I):
+            return f"text {(m.group('to2') or m.group('to1')).strip()} saying {said}"
+    m2 = _LINE_TO.match(t)
     read = getattr(ctx, "last_read", None)
+    if m2 and read and last is not None and last.tool in ("run_shell", "read_ui", "show_email"):
+        # "what does letter.txt say", "text the second line to ana": that line of what was read
+        from voxos.executors.safety import keep_data
+        lines = keep_data([x.strip() for x in read.splitlines() if x.strip()])
+        k = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}[m2.group("ord").lower()]
+        if lines and -len(lines) <= k < len(lines):
+            return f"text {m2.group('to').strip()} saying {lines[k].rstrip()}"
     if m and read and (m.group("to1") or m.group("to2")) and last is not None and \
             (last.tool == "run_shell" and not m.group("who") or last.tool == "show_email"):
         from voxos.executors.safety import detect_injection, keep_data

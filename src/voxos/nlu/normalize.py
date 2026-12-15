@@ -345,12 +345,18 @@ _IF_NO_TROUBLE = re.compile(r"^(?:(?:so|ok(?:ay)?|hey|um+|uh+)[\s,]+)*(?:if\s+(?
                             r"minute|moment)|can)|if\s+possible|no\s+rush(?:\s+but)?)\s*,\s*(?P<rest>\S.*)$", re.I)
 
 
+# "hey sorry to bother you but would you mind pausing the music": an apology before the request is talk
+_SORRY_LEAD = re.compile(r"^(?:(?:so|ok(?:ay)?|hey|hi|um+|uh+)[\s,]+)*(?:i'?m\s+|so\s+)?sorry\s+(?:to\s+(?:bother|interrupt|trouble|"
+                         r"pester|bug)\s+you|for\s+(?:bothering|interrupting|bugging)\s+you)(?:\s+again)?(?:\s*,\s*|\s+)"
+                         r"(?:but\s+)?(?P<rest>\S.*)$", re.I)
+
+
 def polite_off(text: str) -> str:
     """The request without the talk that leads into it: "uh can you text sam ..." -> "text sam ...", "yo text maya
     ..." -> "text maya ...", "would you mind closing spotify for me" -> "close spotify". Only when what is left starts
     like a request; otherwise the words stay as said."""
     t = _LIKE_FILLER.sub(lambda m: m.group("p") + " ", (text or "").strip())
-    lead = _IF_NO_TROUBLE.match(t)
+    lead = _IF_NO_TROUBLE.match(t) or _SORRY_LEAD.match(t)
     if lead and (looks_like_request(lead.group("rest")) or
                  re.match(r"(?:(?:can|could|would|will)\s+you|please|let\s+(?!me\b|us\b)\w+\s+know)\b", lead.group("rest"), re.I)):
         t = lead.group("rest")      # "if it's not too much trouble, could you let fatima know ...": the request

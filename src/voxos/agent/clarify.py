@@ -82,7 +82,7 @@ _VAGUE = (
 # "move it to the desktop", "copy that to documents", "make it bigger", "change it to 50", "email her the link":
 # the rest of the request is said, what it is about isn't
 _REST_AFTER = re.compile(rf"^{_LEAD}(?P<v>move|copy|duplicate|make|turn|change|set|put|email|text|send|rename)\s+"
-                         rf"(?P<ref>it|that|this|them|those|the\s+thing)\s+(?P<rest>(?:to|into|in|onto|as|bigger|smaller|"
+                         rf"(?P<ref>it|that|this|them|those|the\s+thing|(?:the|that|this)\s+(?:file|document|doc|folder))\s+(?P<rest>(?:to|into|in|onto|as|bigger|smaller|"
                          rf"larger|wider|faster|slower)\b.*?){_POLITE_END}$",
                          re.I)
 # "delete everything", "erase it all", "wipe all of it": with nothing said before, everything is nothing in particular

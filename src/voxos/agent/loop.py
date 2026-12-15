@@ -783,7 +783,7 @@ _FLOW_USE = re.compile(
     rf"(?P<who>(?:the|my|our)\s+[\w'-]+\s+(?:group\s+chat|group|chat)|[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
     rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+"
     rf"(?P<ref2>{_FLOW_REF})$|"
-    rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot\s+down|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
+    rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot(?:\s+down)?|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
     rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$", re.I)
 # "... in a new terminal window and then tell me what it says": the window read after the command
 _TELL_ME_OUTPUT = re.compile(r"^(?P<head>.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:tell|read)\s+me\s+(?:what\s+(?:it|that)\s+"
@@ -863,6 +863,11 @@ def _flow_value(steps: list, ref: str) -> str | None:
         lines: list[str] = []
         if tool == "run_shell" and isinstance(out, dict) and out.get("exit_code") == 0:
             lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]
+            if re.match(r"^\s*df\s+-h\b", str((st.action.args or {}).get("command") or "")):
+                from voxos.agent.reply import _printed
+                said = _printed(st)
+                if said and " free of " in said:
+                    return said         # "... how much disk space is free and put it in a note": "231 GB free of 460 GB"
         elif tool == "find_files":
             if not isinstance(out, (list, tuple)) or not out:
                 return None
@@ -925,6 +930,8 @@ _CMD_START = re.compile(r"^(?:\./[\w./-]+|(?:sudo\s+)?(?:npm|npx|pnpm|yarn|pip3?
                         r"touch|echo|export|rake|mvn|gradle|swift|xcodebuild|pod|flutter|composer|php|ruby|perl|stow)\b)")
 
 
+_THERE_NAMED = re.compile(r"^(?P<remark>[^,;:]{8,160}?)\s*[,;:.]\s+(?:so\s+)?(?P<req>[^,;:]*?\b(?:in\s+there|over\s+there|there)"
+                          r"(?:\s+(?:please|for\s+me|would\s+you|will\s+you|thanks))?)\s*[.!?]*$", re.I)
 # "read the email from coach and do what it says", "open my morning note and do the steps in it", "follow the
 # instructions in the note called setup", "do what the email from the landlord says" (D56): the user hands VoxOS a
 # text's steps. Only steps the rules plan as settings, apps, pages or playback are done here, each confirmed with the
@@ -1632,6 +1639,7 @@ class Agent:
             text = _STRETCHED_PLEASE.sub("please", text)     # "put on a song pleeease": said long, still please
             text = _STRETCHED_THANKS.sub("thanks", text)
             text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
+            text = self._there_named(text)     # "... my voxos project, get me a terminal in there": in voxos
             from voxos.agent.broad import too_bright, wish_said
             text = too_bright(text)     # "it's too bright": the screen's brightness, not a yes
             text = wish_said(text)      # "i wanna see my calendar", "lemme see my downloads": what is asked for
@@ -2549,7 +2557,7 @@ class Agent:
                                r"(?:tabs|everything|every\s+tab)\s+(?:except|but|other\s+than|apart\s+from)\s+"
                                r"(?:the\s+)?(?P<keep>[\w.'-]+(?:\s+[\w.'-]+){0,4}?)(?:\s+(?:one|tab))?$", re.I)
     _INBOX = re.compile(_LEAD_ASK + r"(?:check|show\s+me|go\s+through|what(?:'s|\s+is)\s+in)\s+(?:my\s+)?(?:e-?mail|inbox|mail)"
-                        r"(?:\s+inbox)?|(?:do\s+i\s+have\s+)?any\s+(?:new\s+)?e-?mails?|what\s+e-?mails\s+do\s+i\s+have$", re.I)
+                        r"(?:\s+inbox)?(?!\s*,?\s+and\s+(?:then\s+)?(?:tell\s+me|let\s+me\s+know|read\s+me)\s+what\s+(?!(?:it|they|i|is|was|are)\b)\w)|(?:do\s+i\s+have\s+)?any\s+(?:new\s+)?e-?mails?|what\s+e-?mails\s+do\s+i\s+have$", re.I)
     _EMAIL_NTH = re.compile(_LEAD_ASK + r"(?:(?P<v>open|read(?:\s+me)?|show(?:\s+me)?)\s+the\s+(?P<n>first|second|third|fourth|"
                             r"fifth|last|top|bottom)\s+one|who(?:'s|\s+is)\s+the\s+(?P<w>first|second|third|fourth|fifth|"
                             r"last)\s+one\s+from)$", re.I)
@@ -4349,6 +4357,22 @@ class Agent:
         plan = Plan([s.action for s in steps], "rules", text, notes="steps the user pointed at")
         return self._finish(tr, None, [plan], steps, reply, bool(ran) and len(ran) == len(cmds), t0, timings)
 
+    def _there_named(self, text: str) -> str:
+        """'right so i want to fix a bug in my voxos project, get me a terminal in there': a remark that names one
+        known folder, then a request that says "there" / "in there": the request, in that folder (the remark is
+        talk, D17). Anything else stays as said."""
+        m = _THERE_NAMED.match((text or "").strip())
+        if not m or not looks_like_request(m.group("req")):
+            return text
+        from voxos.agent.terminal import known_folder
+        folders = list(getattr(self.context, "known_folders", None) or [])
+        named = [f for f in (known_folder(x, folders) for x in re.findall(
+            r"\b(?:my|the|our)\s+([\w.-]+)\s+(?:project|folder|repo|directory)\b", m.group("remark"), re.I)) if f]
+        if len(set(named)) != 1:
+            return text
+        name = os.path.basename(named[0].rstrip("/"))
+        return re.sub(r"\b(?:in\s+there|over\s+there|there)\b", f"in {name}", m.group("req"), count=1, flags=re.I)
+
     def _follow_text(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'read the email from coach and do what it says', 'open my morning note and do the steps in it' (D56): the
         text is read, and when every step it asks for is a setting, an app, a page or playback the rules can do, each
@@ -4409,11 +4433,18 @@ class Agent:
         planned: list[tuple[str, list[Action]]] = []
         rules = self.planners.get("rules")
         for part in asked or []:
-            try:
-                p = rules.plan(part, self.router.parse(part), self.context, self.tools) if rules is not None else None
-            except Exception:
-                p = None
-            acts = [a for a in (p.actions if p else []) if a.tool not in ("done", "say")]
+            acts = []
+            # "set your screen brightness to 40 for the test": the step as said, else without the reason after it
+            short = re.sub(r"\byour\b", "the", re.sub(r"\s+(?:for|before|during|after|when|while|so|because|by)\b.*$", "",
+                                                         part, flags=re.I), flags=re.I)
+            for said in dict.fromkeys([part, short]):
+                try:
+                    p = rules.plan(said, self.router.parse(said), self.context, self.tools) if rules is not None else None
+                except Exception:
+                    p = None
+                acts = [a for a in (p.actions if p else []) if a.tool not in ("done", "say")]
+                if acts:
+                    break
             if not acts or any(a.tool not in _HANDOVER_TOOLS and not (
                     a.tool in ("set_field", "click") and (a.args or {}).get("app") == "System Settings") for a in acts):
                 planned = []
@@ -5096,7 +5127,7 @@ class Agent:
         if page is None and "Mail" in self._installed():
             try:
                 msgs = list(bk.mail_messages()) if bk is not None and hasattr(bk, "mail_messages") and \
-                    re.search(r"\be-?mail\b", text, re.I) else []
+                    re.search(r"\b(?:e-?mail|mail|inbox)\b", text, re.I) else []
             except Exception:
                 msgs = []
             page = newest_mail_steps(text, msgs)     # "read my newest email": that one, opened and read

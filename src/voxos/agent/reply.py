@@ -490,6 +490,9 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                     piece = f"{line} ({value})" if value else line
                     if detect_injection(piece):
                         flagged = True
+                        from voxos.executors.safety import keep_data
+                        kept = [x for x in keep_data([piece]) if x.strip() and not detect_injection(x)]
+                        items.extend(x for x in kept if x not in items)
                         continue
                     if piece.strip() and piece not in items:
                         items.append(piece)
@@ -610,6 +613,12 @@ def _printed(s: StepResult) -> str | None:
         return f"ran {cmd}, and it said: {text}"
     if errs:
         return None
+    if re.match(r"^\s*df\s+-h\b", cmd) and len(lines) == 2:
+        # "how much disk space is free": the free space and the size, not df's table
+        cols = lines[1].split()
+        if len(cols) >= 5 and re.fullmatch(r"[\d.]+[KMGTP]i?", cols[3]) and re.fullmatch(r"[\d.]+[KMGTP]i?", cols[1]):
+            unit = lambda v: re.sub(r"([KMGTP])i?$", lambda u: f" {u.group(1)}B", v)
+            return f"{unit(cols[3])} free of {unit(cols[1])}"
     keep = [x.strip() for x in keep_data(lines)]
     if out.get("note") or len(keep) < len(lines) or keep != [x.strip() for x in lines]:
         # "run status.py and tell me what it prints": the lines that aren't instructions, and that some were

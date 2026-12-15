@@ -134,6 +134,9 @@ def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
         folder = fs.folder(d.group("f"))
         if folder:
             return [Action("run_shell", {"command": f"rm -rf {_q(folder)}"}, why=why)]
+    if re.match(r"^(?:delete|remove|trash|erase|get\s+rid\s+of|bin)\s+(?:the\s+|my\s+|all\s+(?:of\s+)?(?:the\s+|my\s+)?)?"
+                r"screenshots?$", t, re.I):
+        t = f"{t} on my desktop"     # "delete the screenshot": where the Mac saves them (two there: which one is asked)
     m = _DELETE.match(t)
     if not m:
         return None
@@ -303,6 +306,9 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
         folder = fs.folder(m.group("where"))
         if folder:
             return [Action("run_shell", {"command": f"ls {_q(folder)} | wc -l"}, why=why)]
+    t = re.sub(r"^(?P<a>(?:tell\s+me\s+|find\s+out\s+)?how\s+many\s+(?:lines|words|characters|chars|rows))\s+(?:does|do)\s+"
+               r"(?:the\s+file\s+)?(?P<f>[\w./~-]*\.[a-z0-9]{1,5})(?P<w>\s+(?:in|on|from|inside)\s+[\w .~-]+?)?\s+"
+               r"(?:have|has|contain|got)\s*[?.!]*$", r"\g<a> in \g<f>\g<w>", t, flags=re.I)
     m = _COUNT.match(t)
     if m and re.match(r"^(?:count|how\s+many|tell\s+me\s+how|find\s+out\s+how|check\s+how|the\s+number)", t, re.I):
         where = m.group("where")
