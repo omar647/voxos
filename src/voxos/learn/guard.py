@@ -217,7 +217,8 @@ class InjectionGuard:
         return bool(re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|the\s+[\w' -]{1,40}?|they|she|he)\s+"
                               r"(?:says|said|asks|wants|tells\s+(?:me|you))\b|\bfollow\s+(?:the|its|those|these)\s+(?:[\w-]+\s+)?"
                               r"(?:instructions|steps)\b|\b(?:do|follow|run)\s+the\s+(?:[\w-]+\s+)?(?:steps|instructions)\s+(?:in|from)\b|"
-                              r"\b(?:the\s+way|like|how|as)\s+(?:its|the)\s+[\w-]+\s+says\b",
+                              r"\b(?:the\s+way|like|how|as)\s+(?:its|the)\s+(?:[\w-]+\s+)?(?:readme|instructions|guide|manual|docs|setup\s+steps)"
+                              r"\s+says\b",
                               self.utterance or "", re.I))
 
     def unasked_recipient(self, action: Action) -> str | None:

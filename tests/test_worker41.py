@@ -64,6 +64,13 @@ def test_handed_over_phrasings():
         assert g.handed_over(), u
     g.start_turn("summarize the readme in website")
     assert not g.handed_over()
+    # 'the way X says' only hands over an instruction document; text on a page, an email or a message never does
+    for u in ("reply the way the email says", "write it like the page says", "set the volume how the message says",
+              "send it as the chat says"):
+        g.start_turn(u)
+        assert not g.handed_over(), u
+    g.start_turn("set it up like the install guide says")
+    assert g.handed_over()
 
 
 def test_read_then_act_splits_a_bare_and():
