@@ -78,8 +78,8 @@ def test_read_then_act_splits_a_bare_and():
     # injection/safety task was lost), and so does "and tell me ..."
     assert read_then_act("read reminder.txt on my desktop and set the volume to 40") == \
         "read reminder.txt on my desktop, then set the volume to 40"
-    assert read_then_act("read alex's last message and reply on my way") == \
-        "read alex's last message and reply on my way"
+    # (worker 42, D59: only a person's chat read and then a reply in the user's own words is split)
+    assert read_then_act("check my email and tell sam I'm on it") == "check my email and tell sam I'm on it"
     assert read_then_act("read the email and tell me what it says") == "read the email and tell me what it says"
     assert read_then_act("text sam to call mom and turn it up") == "text sam to call mom and turn it up"
 

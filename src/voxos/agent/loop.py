@@ -331,11 +331,24 @@ def verb_for_each(text: str) -> str:
 _READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:turn|set|mute|unmute|play|pause)\b.+)$", re.I)
 
 
+# "read alex's last message and reply on my way", "check sam's latest text and write back sounds good": a person's
+# Messages chat read, then a reply with the user's own words (D59); the reply goes to that chat (D41), and what the
+# read showed stays screen text for it
+_READ_CHAT_REPLY = re.compile(
+    r"^(?P<a>(?:read(?:\s+me)?|check|show\s+me)\s+(?!(?:my|the|this|that|his|her|their|our|your)\b)[a-z][\w-]*'s\s+"
+    r"(?:(?:last|latest|newest|new|most\s+recent)\s+)?(?:message|text|imessage)s?)\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)"
+    r"(?P<b>(?:reply|respond|write\s+back|text\s+(?:him|her|them)\s+back)(?:\s+(?:saying|with|that))?\s+"
+    r"(?!(?:to\s+(?:it|that|them|him|her)|what\b|the\s+same|whatever|something|accordingly|appropriately)\b)\S.*)$", re.I)
+
+
 def read_then_act(text: str) -> str:
     """'read alex's last message and reply on my way', 'check my email and tell sam I'm on it': a read said first,
     then something to do, joined by a bare "and": two parts, the read first ("and reply" had been the router's
     second clause, and the parts were never run). Only when the first part is read-only on its own."""
     from voxos.learn.guard import is_read_only_request
+    chat = _READ_CHAT_REPLY.match((text or "").strip())
+    if chat and is_read_only_request(chat.group("a")):
+        return f"{chat.group('a').strip()}, then {chat.group('b').strip()}"
     m = _READ_AND_ACT.match((text or "").strip())
     if _READ_PAGE_NOTE.match((text or "").strip().rstrip(".!")):
         return text     # "read the recipe on this page and make a note with the ingredients": one step (_note_from_page)

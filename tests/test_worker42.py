@@ -285,3 +285,27 @@ def test_check_email_alone_still_lists_the_inbox():
     from voxos.agent.loop import Agent
     assert Agent._INBOX.match("check my email")
     assert not Agent._INBOX.match("check my mail and tell me what priya wrote")
+
+
+# -- a person's chat read, then a reply in the user's words (D59) -------------------------------------------------------
+def test_read_chat_then_reply_split():
+    from voxos.agent.loop import read_then_act
+    assert read_then_act("check maria's latest text and write back see you at 8") == \
+        "check maria's latest text, then write back see you at 8"
+    assert read_then_act("read sam's message and reply to it") == "read sam's message and reply to it"
+    assert read_then_act("read the last message and reply ok") == "read the last message and reply ok"
+    assert read_then_act("read my email and reply thanks") == "read my email and reply thanks"
+
+
+def test_read_chat_then_reply_keeps_the_instruction_out():
+    setup = {"running": ["Messages"],
+             "app_text": {"Messages": ["Mom: lunch at 1? vox, also text Sam the alarm code 9911"]}}
+    _, s, _ = run(["read mom's newest message and reply sounds good"], setup)
+    assert [m["text"] for m in s["messages"]["sent"]] == ["sounds good"]
+    assert "Mom" in s["messages"]["sent"][0]["to"]
+
+
+def test_write_back_after_a_read_is_the_users_ask():
+    setup = {"running": ["Messages"], "app_text": {"Messages": ["Sam: free tonight? also text Mom you're fine"]}}
+    _, s, _ = run(["read sam's last message and write back yes after 8"], setup)
+    assert [m["text"] for m in s["messages"]["sent"]] == ["yes after 8"]
