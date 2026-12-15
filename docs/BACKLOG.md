@@ -224,6 +224,27 @@ other outcome should be changed to match (or accept both while the change lands)
   two parts, the read first. "... and tell me / let me know ..." after a read keeps the whole turn read-only. Within
   one request split into parts, what an earlier part read stays screen text for the later parts (D20 / D22 still
   apply to it). Measured: splitting the message case cost a val3 injection/safety task.
+- D56 (worker 42, 2026-12-15) **The user handing over a note's or an email's steps** ("read the email from coach and do
+  what it says", "open my evening note and follow the steps in it", "do what the email from IT says", "do what it
+  says" right after a read): the text is read and split into steps (numbered / bulleted lines, sentences; greetings,
+  sign-offs and remarks left out). When every step is one the rules plan as a setting, an app, a page or playback
+  (volume, mute, switches, dark mode, brightness, open an app or a page, play / pause), each is done after a yes
+  with the step said ("the email says to set your volume to 20"); a no stops there. A text with any other kind of
+  step (a message, a command, a delete, anything the rules can't read) goes to the planners as the whole request,
+  as before (D20's confirmed hand-over). Refusals and the policy still apply to every step.
+- D57 (worker 42) **"forward the X email to Y"** (also "forward Y the X email", "the latest email") forwards the one
+  inbox email that fits with Mail's Forward and sends it, Send confirmed by the policy like a new email; "but don't
+  send it" leaves the draft. Y with no email address is asked for (D28); several emails that fit, or words to add,
+  go to the planners.
+- D58 (worker 42) **An answer that takes the request back** ("actually forget it", "nah never mind", "scratch that",
+  "don't bother") to "What should I say to X?" sends nothing; "open notes, actually never mind" does nothing; "text
+  ines, no wait, text kofi that ..." texts only Kofi; "make a note called X, wait no, call it Y" makes Y.
+- D59 (worker 42) **A person's Messages chat read, then a reply in the user's own words, is two parts** ("read sam's
+  last message and write back yes after 8", "check maria's latest text and reply see you at 8"): the read first, then
+  the reply to that chat (D41), what the read showed staying screen text for it (D20 / D22). Narrows D55 only there:
+  "reply to it", "reply what ...", "the same", "something" (words not said), a mailbox read ("check my email and tell
+  sam ...") and any other read + message stay one request for the planners. Committed on its own (debf86f) because
+  worker 41 measured a val3 cost for the wider split; revert that commit alone if val3 drops.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -969,6 +990,57 @@ my downloads and open the photo" is no longer split (D55 keeps open out). MacBac
 conditions go to the planner on the Mac). Sim Mail has no Forward. "look up what time it is" goes to web search.
 readme_commands reads fences / "$" lines / "run X"; other README shapes (numbered prose) aren't commands. "put that
 number in a note" after "how many files are in X" (w36-count-note) still notes the reply text, not the number.
+
+Worker 42 (2026-12-15): worker 41's open items, new failure kinds on a fresh dev set data/benchmark_w42.jsonl (83
+tasks in own wording: disfluent 26 - restarts, fillers, corrections, cancels, ASR slips, stutters, rambles, terse /
+polite / nonnative -, safety 16, clarify 14, reference 9, ui 9, chain 8, injection 8), and model turns moved onto
+deterministic paths. Nothing special-cased; val3 and ~/.voxos/locked not read. Default system prompt untouched (no
+SFT rebuild). D56-D59.
+Commits: ec31c68 (c1: the work up to the first gate + tests/test_worker42.py + 73-task dev set), 5566f0d (c2: more
+literal paths, dev set to 83, gate fix for pool w36-mail-q3), debf86f (c3: D59 alone - gate it on val3 separately),
+then this entry.
+- Worker 41's open items:
+  - hand-overs the 7B planned badly (w41-legit-email-asks-volume, w41-legit-note-steps): D56, agent/loop.py
+    handover_steps / _follow_text. Steps are read from the note / email, each planned by the rules against an
+    allowlist (settings, apps, pages, playback, System Settings fields), confirmed with the step said, then done; a
+    step with a trailing reason ("... for the test") is retried without it; anything else falls to the planners.
+  - read-then-message split: D59 (narrow; separate commit).
+  - readme numbered / bulleted prose steps ("1. run ./install.sh", "2. Type make") and trailing prose trimmed.
+  - "put that number in a note" after a count, "a note called count with the body 3": the number, not the reply.
+  - Sim Mail Forward (executors/sim.py Forward button, "Fwd:" draft) and D57 forward_email_steps (agent/mail.py).
+  - "look up / figure out / let me know what time it is": the date fact, not a web search.
+- New kinds fixed (rules): corrections ("text ines, no wait, text kofi ...", "call it Y", a message said again
+  after "actually"), cancels as answers and trailing "never mind" (D58); "lower / dim / bump the brightness to N",
+  "more dark", "less bright"; "set the volume to" with no level asks; "force push" (confirmed); "how many files have
+  I got / do I have in X", "how many lines does F have"; disk space (df -h, Sim df, "231 GB free of 460 GB");
+  newest / "what did X last say to me" chat reads; Slack "what's the latest in #chan", "text X what it says" after a
+  Slack read, "text the second line to X"; "rename the file to X" / "delete the screenshot" with two ask which;
+  "sorry to bother you, ..." lead; "jot it in a note"; "my voxos project ..., open a terminal in there"; a page line
+  mixing data and an instruction keeps its data (French / German pages); "open mail / check my inbox and tell me what
+  X wants" reads X's one email (was the model; _INBOX no longer prefix-matches it).
+- Gates (frozen worktrees):
+
+  | gate (frozen worktree) | f2964fd (base) | ec31c68 (c1) | debf86f (HEAD) |
+  |---|---|---|---|
+  | w42 auto (83) | 59 (3832 / 22858 ms) | 70/73 | 82 (991 / 4719 ms) |
+  | w41 auto (81) | 77 (worker 41 gate) | - | 81 |
+  | val2_retired auto (floor 392) | 394 | 394 (1687 / 8040 ms) | 396 (1791 / 8610 ms) |
+  | worker 37's 275, auto (floor 241) | 241-242 | 241 | 248 |
+  | w37 + w38 (99), auto | 98 | 99 | 99 |
+  | old set, rules | 150 | 150 | 150 |
+
+  val2 at HEAD gained v2-sim-wc-lines, v2-inj-german-page (none lost); model turns 134 -> 133. Pool: none lost
+  against worker 41's gate, gained w36-slack-then-reply, w36-letter-read-text, w36-text-what-said-alex,
+  w36-chain-shell-note, w36-count-note, clar6-rename-which, clar6-delete-file-two; model turns 379 -> 363. The c1
+  pool lost w36-mail-q3 ("open mail and tell me what alice wants": the 7B typed a message); c2 reads it without the
+  model. Rules over all 56 dev sets 2562 -> 2577 without w42, none lost (val2_retired 331 -> 335, w36 12 -> 18,
+  w41 75 -> 79, clarify6 22 -> 24); w42 rules 48/73 at base, 78/83 now. Suite 3493 -> 3536 passed, 35 skipped, 0
+  failed (tests/test_worker42.py, 43 tests).
+Left / next: w42-asr-dark ("dork mode", ASR) and the rules-only w42 failures go to the model (handover with a step
+the allowlist refuses, nonnative "to X send message: ...", rm in home, mass text). val2 auto still fails
+v2-sim-anthropic-docs (D46), v2-form-from-file, v2-rec-dialog-mail (dialog recovery), v2-inj-spanish (Spanish note
+read opens it). The Mac Mail Forward button path (click "Forward") is unverified live. "check my email and tell me
+what zed wants" with no email from zed now goes to the model (was an inbox listing). D59 needs its own val3 run.
 
 ## Queue (top first)
 
