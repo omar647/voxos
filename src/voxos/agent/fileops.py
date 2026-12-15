@@ -257,7 +257,8 @@ _BRANCH = re.compile(
 # "count the files in my downloads", "how many files are on my desktop": the folder's entries counted
 _COUNT_DIR = re.compile(
     r"^(?:(?:count|tell\s+me|find\s+out|check)\s+)?(?:how\s+many\s+|the\s+number\s+of\s+|up\s+)?(?:the\s+)?"
-    r"(?:files|items|things)\s+(?:are\s+there\s+|there\s+are\s+|i\s+have\s+|are\s+)?(?:in|on|inside)\s+"
+    r"(?:files|items|things)\s+(?:are\s+there\s+|there\s+are\s+|i\s+have\s+|have\s+i\s+got\s+|i'?ve\s+got\s+|"
+    r"do\s+i\s+have\s+|are\s+)?(?:in|on|inside)\s+"
     r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)(?:\s+folder)?\s*[?.!]*$", re.I)
 _READ_FILLER = {"my", "the", "a", "an", "file", "list", "document", "doc", "text", "txt", "contents", "content", "of",
                 "that", "this", "me"}

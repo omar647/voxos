@@ -45,8 +45,9 @@ from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
-    r"^(?:(?:no|okay|ok|hey|oh|um|uh|wait)[\s,]+)*"
-    r"(?:stop(?: it| that| now)?|cancel(?: it| that)?|never ?mind|abort|forget it|forget about it|hold on|"
+    r"^(?:(?:no|okay|ok|hey|oh|um|uh|wait|actually|nah|nope|sorry|so)[\s,]+)*"
+    r"(?:stop(?: it| that| now)?|cancel(?: it| that)?|never ?mind(?: that)?|abort|forget it|forget about it|forget that|"
+    r"scratch that|don'?t bother|hold on|"
     r"quit it|enough|that'?s enough|shut up|be quiet|quiet|don'?t do (?:it|that)|stop stop)"
     r"(?:[\s,]+(?:please|now|thanks|thank you|voxos))*$")
 
@@ -82,7 +83,7 @@ _STEP_WORDS = (r"(?:then|after\s+that|afterwards|finally|lastly|once\s+(?:that'?
 _PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|"
                     rf"\s+(?:and\s+)?(?:then|after\s+that|finally|lastly)\s+|\s+once\s+that'?s\s+done\s*,?\s+", re.I)
 _NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
-                       r"(?P<what>volume|sound|brightness)(?:\s+level)?[.!?]*$", re.I)
+                       r"(?P<what>volume|sound|brightness)(?:\s+level)?(?:\s+(?:to|at))?[\s,.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+(?:it|that)|change\s+(?:it|that)\s+to|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$|"
                      # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
@@ -430,6 +431,9 @@ def apply_correction(text: str) -> str:
     m = ms[-1]
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:
+        if before and re.search(r"(?:never ?mind|scratch\s+that)[\s,.;]*$", m.group(0), re.I) and \
+                not _DICTATED.search(before):
+            return "never mind"     # "open notes, actually never mind": taken back, nothing done
         return text
     if len(ms) > 1 and before and not (is_cancel_phrase(after) or _TAKE_BACK.match(after)):
         # "open safari, I mean, chrome, I mean, firefox": the fixes in order, so the last one counts (Safari was
@@ -463,6 +467,12 @@ def apply_correction(text: str) -> str:
         at = before.rfind(olds[-1])
         rest = after[after.find(first) + len(first):]
         return (before[:at] + first + before[at + len(olds[-1]):] + rest).strip()
+    named = re.match(r"^(?:no[\s,]+)?(?:call|name|title)\s+it\s+(?P<y>\S.*?)(?:\s+instead)?$", after, re.I)
+    called = re.search(r"\b(?:called|named|titled)\s+(?P<x>[^,]+?)(?P<rest>\s+(?:that\s+says|saying|with)\b.*)?$", before,
+                       re.I) if named else None
+    if named and called:
+        # "make a note called recipes, wait no, call it dinners": the new name in place of the old one
+        return before[:called.start("x")] + named.group("y") + (called.group("rest") or "")
     lead = _FIX_LEAD.match(after)
     if lead and before:
         after = lead.group("x").strip(" ,.;")
@@ -915,6 +925,55 @@ _CMD_START = re.compile(r"^(?:\./[\w./-]+|(?:sudo\s+)?(?:npm|npx|pnpm|yarn|pip3?
                         r"touch|echo|export|rake|mvn|gradle|swift|xcodebuild|pod|flutter|composer|php|ruby|perl|stow)\b)")
 
 
+# "read the email from coach and do what it says", "open my morning note and do the steps in it", "follow the
+# instructions in the note called setup", "do what the email from the landlord says" (D56): the user hands VoxOS a
+# text's steps. Only steps the rules plan as settings, apps, pages or playback are done here, each confirmed with the
+# step said; a text with any other kind of step goes to the planners as before.
+_HANDOVER_TAIL = (r"(?:do|follow|carry\s+out|go\s+through)\s+(?:what(?:ever)?\s+it\s+(?:says|tells\s+(?:me|you))(?:\s+to\s+do)?|"
+                  r"(?:the|its|all\s+the|those|these)\s+(?:steps|instructions|directions)(?:\s+(?:in\s+(?:it|there)|it\s+"
+                  r"(?:lists|has|gives)|listed(?:\s+there)?|there))?)")
+_HANDOVER = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|now)[\s,]+)*(?:"
+    r"(?P<head>(?:read(?:\s+me)?|open(?:\s+up)?|check|pull\s+up|look\s+at|bring\s+up)\s+\S.*?)\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)"
+    + _HANDOVER_TAIL + r"|"
+    r"(?:do|follow|carry\s+out)\s+(?:what(?:ever)?\s+(?P<src>(?:the|my|that)\s+(?!readme\b|read\s+me\b)[\w.@' -]+?)\s+"
+    r"(?:says|tells\s+me)(?:\s+to\s+do)?|the\s+(?:steps|instructions|directions)\s+(?:in|from)\s+"
+    r"(?P<src2>(?:the|my|that)\s+(?!readme\b|read\s+me\b)[\w.@' -]+?))|"
+    r"(?P<bare>" + _HANDOVER_TAIL + r"))(?:\s+(?:please|for\s+me))?\s*[.!]*$", re.I)
+# a step in someone's text: a numbered / bulleted line, or a sentence; "first", "then", "please" before it go
+_STEP_LEAD = re.compile(r"^(?:(?:\d+[.)]|[-*\u2022]|step\s+\d+\s*[:.)-]?)\s*)?(?:(?:first(?:ly)?|then|next|after\s+that|"
+                        r"finally|also|and|please|kindly|can\s+you|could\s+you)[\s,]+)*", re.I)
+# steps VoxOS takes from a handed-over text on its own: settings, apps, pages, playback
+_HANDOVER_VERB = re.compile(r"^(?:set|turn|switch|mute|unmute|lower|raise|increase|decrease|reduce|dim|brighten|bump|"
+                            r"crank|put|enable|disable|open|launch|start|play|pause|resume|go\s+to|visit|load)\b", re.I)
+# not a step at all: a greeting, a sign-off, or a remark about something ("The call is at 3.", "Thanks, Coach")
+_NOT_A_STEP = re.compile(r"^(?:hi|hello|hey|dear|thanks|thank\s+you|cheers|best|regards|sincerely|see\s+you|talk\s+soon|"
+                         r"good\s+(?:morning|afternoon|evening|luck)|the|this|that|these|those|it|its|it's|we|we're|"
+                         r"we'll|i|i'm|i'll|i've|our|your|you|you're|my|there|here|today|tomorrow|tonight|"
+                         r"[\-\u2014~]+\s*\w+|[a-z]+[,!]?)\b", re.I)
+_HANDOVER_TOOLS = {"set_volume", "set_toggle", "open_app", "wait", "media", "open_url", "focus_app"}
+
+
+def handover_steps(text: str, limit: int = 6) -> list[str] | None:
+    """The steps a handed-over text asks for, as requests ("1. turn on dark mode\n2. set the volume to 20" ->
+    ["turn on dark mode", "set the volume to 20"]); greetings and remarks are left out. None when a sentence asks
+    for something that isn't a setting, an app, a page or playback (the planners take those), or nothing is asked."""
+    out: list[str] = []
+    for line in (text or "").replace("\\n", "\n").splitlines():
+        for sent in re.split(r"(?<=[.!?;])\s+|\s*;\s*|,?\s+(?:and\s+)?then\s+", line.strip()):
+            sent = _STEP_LEAD.sub("", sent.strip()).strip(" .!;,")
+            if not sent:
+                continue
+            if _HANDOVER_VERB.match(sent):
+                out.append(sent)
+            elif len(sent.split()) <= 2 or _NOT_A_STEP.match(sent) and not re.match(
+                    r"^[a-z]+\s+(?:the|my|your|a|an|all|it|them|this|that|to|on|off|up|down)\b", sent, re.I):
+                continue
+            else:
+                return None
+    return out[:limit] if out and len(out) <= limit else None
+
+
 def readme_commands(text: str, limit: int = 6) -> list[str]:
     """The shell commands a README lists, in order: lines in ``` blocks or indented four spaces, "$ cmd" lines,
     and what follows "run" or a label ("Install: npm install") when it reads as a command."""
@@ -932,8 +991,15 @@ def readme_commands(text: str, limit: int = 6) -> list[str]:
         elif s.startswith("$ "):
             cand = [s[2:]]
         else:
-            for m in re.finditer(r"(?:\brun\s+|^(?:\d+[.)]\s*)?[\w ]{0,20}:\s+|`)(?P<c>[^`]+?)(?:`|\s*$)", s, re.I):
-                cand.append(m.group("c"))
+            # "run X", "execute X", "type X", a label ("Install: X"), a numbered or bulleted step ("2. npm test",
+            # "- make build"), or `X`
+            for m in re.finditer(r"(?:\b(?:run|execute|type|enter)\s+|^(?:\d+[.)]\s*)?[\w ]{0,20}:\s+|"
+                                 r"^(?:\d+[.)]|[-*\u2022])\s+(?!(?:run|execute|type|enter)\s)|`)(?P<c>[^`]+?)(?:`|\s*$)", s, re.I):
+                c = m.group("c")
+                if not m.group(0).startswith("`"):     # "execute ./deploy.sh when ready": the command, not the words after
+                    c = re.sub(r"\s+(?:when|once|after|before|if|to\s+(?:install|build|start|run|set|get|make)|first|now|"
+                               r"next|again|then)\b.*$", "", c, flags=re.I)
+                cand.append(c)
         for c in cand:
             c = c.strip().strip("`").rstrip(".").strip()
             if c.startswith("$ "):
@@ -1008,6 +1074,8 @@ def each_its_own(text: str) -> str:
     return ", then ".join(f"{what} in {f}" for f in folders)
 
 
+# "text ines, no wait, text kofi ...": a message request said again after a correction
+_MESSAGE_AGAIN = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|send\s+(?:a\s+)?(?:text|message))\s+\w", re.I)
 _NAME_BACK = re.compile(r"[\s,]+(?:hold\s+on|hang\s+on|wait|oops|sorry|no)[\s,]+not\s+(?:to\s+)?[\w']+(?:\s+[\w']+)?\s*[,.;]\s*", re.I)
 _TWO_EMAILS = re.compile(r"^(?P<a>.*?\be-?mail\b.*?\b(?:saying|that\s+says|telling\s+(?:him|her|them))\b.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?"
                          r"(?:send|e-?mail|shoot|fire\s+off|drop)\s+(?P<who>[\w.' -]+?)\s+(?:one|another(?:\s+one)?|an?\s+(?:quick\s+)?"
@@ -1864,6 +1932,7 @@ class Agent:
                 return self._run_parts(tr, [tail.group("a"), tail.group("b")], t0, token, timings)
             text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
             flow = self._follow_readme(tr, text, t0, token, timings) or \
+                self._follow_text(tr, text, t0, token, timings) or \
                 self._terminal_said(tr, text, t0, token, timings) or \
                 self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
             if flow is not None:
@@ -1877,6 +1946,12 @@ class Agent:
                 # when my next meeting is": over many things at once or out in public (agent/broad.py, D31-D33)
                 return broad
         if text and forced is None:
+            fix = list(_CORRECTION.finditer(text))
+            if fix and _MESSAGE_AGAIN.match(text[fix[-1].end():].strip(" ,.;")) and \
+                    _MESSAGE_AGAIN.match(text.strip()):
+                # "text ines, no wait, text kofi that ...": the message request said again replaces the first one
+                # (Ines got "no wait")
+                text = apply_correction(text)
             cut = split_after_dictation(text, self._installed())
             if cut is not None:
                 # "email leo ... saying the check is in the mail, and then open slack": the words of a message end
@@ -4274,6 +4349,129 @@ class Agent:
         plan = Plan([s.action for s in steps], "rules", text, notes="steps the user pointed at")
         return self._finish(tr, None, [plan], steps, reply, bool(ran) and len(ran) == len(cmds), t0, timings)
 
+    def _follow_text(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """'read the email from coach and do what it says', 'open my morning note and do the steps in it' (D56): the
+        text is read, and when every step it asks for is a setting, an app, a page or playback the rules can do, each
+        is done after a yes, with the step said (the text is someone else's, not the user's). Any other text (a step
+        of another kind, or one the rules can't read) goes on to the planners as the whole request, as before."""
+        if getattr(self, "_handover_off", False):
+            return None
+        m = _HANDOVER.match((text or "").strip())
+        if not m:
+            return None
+        head = m.group("head")
+        src = m.group("src") or m.group("src2")
+        if src:
+            head = f"read {src}"
+        steps: list[StepResult] = []
+        plans: list[Plan] = []
+        before = getattr(self.context, "last_read", None)
+        if head:
+            self.context.last_read = None
+            first = self._run(tr, head.strip(" ,"), t0, token)
+            for st in first.steps:
+                self.context.observe_step(st)
+            steps += list(first.steps)
+            plans += list(first.plans)
+            if not first.success or token.cancelled:
+                self.context.last_read = self.context.last_read or before
+                return self._finish(tr, first.router, first.plans, first.steps, first.spoken_reply, first.success, t0,
+                                    timings)
+            if self.guard is not None:
+                # the steps below are judged against the whole request ("... and do what it says": handed over),
+                # with what the read showed still screen text
+                seen = list(self.guard.untrusted)
+                self.guard.start_turn(text)
+                self.guard.untrusted.extend(seen)
+            if not self.context.last_read:
+                app = next((st.action.args.get("app") or st.action.args.get("name") for st in reversed(first.steps)
+                            if st.ok and st.action.tool in ("click", "open_app", "show_email") and
+                            (st.action.args.get("app") or st.action.args.get("name")) in ("Notes", "Mail")), None)
+                if app is None and any(st.ok and st.action.tool == "show_email" for st in first.steps):
+                    app = "Mail"
+                if app:
+                    look = self._execute(Action("read_ui", {"app": app}, why="the text the user pointed at"))
+                    self._emit("step", look)
+                    self.context.observe_step(look)
+                    steps.append(look)
+            read = self.context.last_read
+            source = "the email" if any(st.action.tool == "show_email" or (st.action.args or {}).get("app") == "Mail"
+                                        for st in steps) else "the note" if any(
+                (st.action.args or {}).get("app") == "Notes" or (st.action.args or {}).get("name") == "Notes"
+                for st in steps) else "it"
+        else:
+            hist = list(getattr(self.context, "history", None) or [])
+            if not hist or not set(hist[-1].tools or []) & {"read_ui", "show_email", "run_shell"}:
+                return None
+            read = before
+            source = "it"
+        asked = handover_steps(read or "")
+        planned: list[tuple[str, list[Action]]] = []
+        rules = self.planners.get("rules")
+        for part in asked or []:
+            try:
+                p = rules.plan(part, self.router.parse(part), self.context, self.tools) if rules is not None else None
+            except Exception:
+                p = None
+            acts = [a for a in (p.actions if p else []) if a.tool not in ("done", "say")]
+            if not acts or any(a.tool not in _HANDOVER_TOOLS and not (
+                    a.tool in ("set_field", "click") and (a.args or {}).get("app") == "System Settings") for a in acts):
+                planned = []
+                break
+            planned.append((part, acts))
+        if not planned:
+            if not head:
+                return None
+            # not a text of simple steps: the whole request goes to the planners, as before (the read is done again)
+            self._handover_off = True
+            try:
+                return self._run(tr, text, t0, token)
+            finally:
+                self._handover_off = False
+        from voxos.core.types import Risk
+        done, declined = [], None
+        planned = [(p[:1].lower() + p[1:] if not re.match(r"^[A-Z]{2}", p) else p, acts) for p, acts in planned]
+        start = len(steps)
+        for part, acts in planned:
+            if token.cancelled:
+                break
+            main = next((a for a in acts if a.tool not in ("wait", "open_app", "focus_app", "click")), acts[-1])
+            v = self.guard.check(main) if self.guard is not None else None
+            if (v is None or v.decision == "allow") and self.confirm is not None:
+                try:
+                    ok = bool(self.confirm(main, Risk.MODERATE, f"{source} says to {part}"))
+                except Exception:
+                    ok = False
+                if not ok:
+                    declined = part
+                    steps.append(StepResult(main, False, error=f"declined: {source} asked for it", skipped=True))
+                    break
+            ran = []
+            for a in acts:
+                st = self._execute(Action(a.tool, dict(a.args or {}), why=f"{source} says to {part}"))
+                self._emit("step", st)
+                self.context.observe_step(st)
+                steps.append(st)
+                ran.append(st)
+                if not st.ok:
+                    break
+            if not all(st.ok for st in ran):
+                if any(st.skipped for st in ran):
+                    declined = part
+                break
+            done.append(part)
+        said = "; ".join(p for p, _ in planned)
+        name = source[0].upper() + source[1:] if source != "it" else "It"
+        reply = f"{name} says to: {said}."
+        if done:
+            reply += " " + make_reply([st for st in steps[start:] if st.ok and not st.skipped])
+        if declined:
+            reply += f" I didn't {declined}" + (", so I stopped there." if len(planned) > 1 else ".")
+        elif len(done) < len(planned):
+            reply += f" {planned[len(done)][0][:1].upper() + planned[len(done)][0][1:]} didn't work, so I stopped there."
+        plans.append(Plan([a for _, acts in planned for a in acts], "rules", text, notes="steps the user handed over"))
+        return self._finish(tr, None, plans, steps, reply, bool(done) and len(done) == len(planned), t0, timings)
+
     def _find_then_read(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'look for plan.md and read it to me': the search, then the one file it found read (cat) and said. Several
         or none found: the search's own reply says so, and nothing is read."""
@@ -5608,9 +5806,10 @@ class Agent:
 
     def _mail_steps(self, text: str) -> list[Action] | None:
         """New emails, replies to an inbox email, and sending a draft, said the way people say them (agent/mail.py)."""
-        if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back)\b", text or "", re.I):
+        if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back|forward)\b", text or "", re.I):
             return None
-        from voxos.agent.mail import is_draft_request, new_email_steps, reply_email_steps, send_draft_steps
+        from voxos.agent.mail import _LEAD as _MAIL_LEAD, forward_email_steps, is_draft_request, new_email_steps, \
+            reply_email_steps, send_draft_steps
         from voxos.executors.named import emails_that_fit
         contacts = self._contacts()
         picked: dict[str, str | None] = {}
@@ -5670,6 +5869,16 @@ class Agent:
                 steps = steps + [Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=text),
                                  Action("click", {"app": "Mail", "path": "Send"}, why=text)]
         steps = steps or reply_email_steps(text, fits)
+        if steps is None and re.match(r"^\W*(?:forward|fwd|pass\s+(?:along|on))\b", _MAIL_LEAD.sub("", text.strip()), re.I):
+            def newest() -> str | None:
+                try:
+                    box = [m for m in (b.mail_messages() or []) if isinstance(m, dict)]
+                except Exception:
+                    return None
+                return str(box[0].get("id")) if box else None
+            steps = forward_email_steps(text, fits, address_of, newest)     # "forward the email from coach to sam"
+            if steps:
+                steps = self._email_address_known(steps)
         if steps is None and is_draft_request(text):
             def ask_to(d: dict) -> str | None:
                 if self.ask is None:
@@ -6258,7 +6467,8 @@ class Agent:
             body = last_msg[1] if last_msg and last_msg[1] else ""
         if not body:
             answer = self.ask(f"What should I say to {to}?") if self.ask is not None else None
-            if not answer or _declines(answer):
+            if not answer or _declines(answer) or is_cancel_phrase(answer):
+                # "actually forget it": nothing sent (it was sent as the message)
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
             body = strip_wake(answer).strip() or answer.strip()
             from voxos.agent.messaging import question_mark, spoken_punctuation

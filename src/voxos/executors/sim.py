@@ -1162,6 +1162,18 @@ class SimBackend:
             self.drafts.append({"to": m.get("from", ""), "subject": "Re: " + m.get("subject", ""), "body": ""})
             self._focus["Mail"] = f"body:{len(self.drafts) - 1}"
 
+    def _mail_forward(self) -> None:
+        """Mail's Forward: a new message with the selected email's subject ("Fwd: ...") and its words quoted below;
+        To is empty and focused."""
+        box = self._mailbox_items()
+        if self.mailbox != "Drafts" and box and 0 <= self.selected_mail < len(box):
+            m = box[self.selected_mail]
+            quoted = (f"\n\n---------- Forwarded message ----------\nFrom: {m.get('from', '')}\n"
+                      f"Subject: {m.get('subject', '')}\n\n{m.get('body', '')}")
+            self.drafts.append({"to": "", "subject": "Fwd: " + m.get("subject", ""), "body": quoted,
+                                "forwarded": m.get("subject", "")})
+            self._focus["Mail"] = f"to:{len(self.drafts) - 1}"
+
     def _mailbox_items(self) -> list[dict]:
         return {"Inbox": self.inbox, "Drafts": self.drafts, "Sent": self.sent, "Trash": self.mail_trash}[self.mailbox]
 
@@ -1189,6 +1201,7 @@ class SimBackend:
                 _N("button", "Get Mail", on_press=lambda: None),
                 _N("button", "New Message", on_press=self._new_draft),
                 _N("button", "Reply", on_press=self._reply, enabled=bool(box) and self.mailbox != "Drafts"),
+                _N("button", "Forward", on_press=self._mail_forward, enabled=bool(box) and self.mailbox != "Drafts"),
                 _N("button", "Delete", on_press=self._delete_mail, enabled=bool(box) and self.mailbox != "Drafts")]),
             _N("list", "Mailboxes", children=[
                 _N("row", f"{name} ({len(items)})" if name != "Inbox" else "Inbox",

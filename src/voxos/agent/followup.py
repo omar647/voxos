@@ -569,7 +569,7 @@ def _file_followups(t: str, ctx, last) -> str | None:
 
 _SAID_PREFIX = re.compile(r"^(?:[^:]{1,60}?\b(?:shows?|says?|said|printed|found|reads?)|ran\s+[^:]{1,80}?)\s*:\s+", re.I)
 _NOTE_ANSWER = re.compile(r"^(?:put|save|write|add|jot(?:\s+down)?|store|keep)\s+(?:that|it|this|the)(?:\s+(?:number|answer|"
-                          r"result|count|total|list|output|info))?\s+(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
+                          r"result|count|total|list|output|info))?(?:\s+down)?\s+(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+"
                           r"(?:called|named|titled)\s+(?P<t>[\w' -]{1,40}?)\s*[.!]?$", re.I)
 
 

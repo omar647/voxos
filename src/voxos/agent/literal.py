@@ -212,7 +212,7 @@ _FACT_Q = re.compile(
 
 # "find out today's date", "check what python version i have", "what time is it": the command that prints it
 _FACT_CMD = (
-    (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see)\s+)?(?:what\s+)?(?:today'?s\s+date|the\s+date(?:\s+today)?|"
+    (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see|look\s+up|figure\s+out|let\s+me\s+know)\s+)?(?:what\s+)?(?:today'?s\s+date|the\s+date(?:\s+today)?|"
                 r"what\s+(?:day|date)\s+(?:it\s+is|is\s+it)(?:\s+today)?|what(?:'s|\s+is)\s+(?:the\s+date|today'?s\s+date)"
                 r"(?:\s+today)?|the\s+time|what\s+time\s+(?:it\s+is|is\s+it))\s*[?.!]*$", re.I), "date"),
     (re.compile(r"^(?:(?:check|find\s+out|tell\s+me|get|see)\s+)?(?:what|which)\s+(?:version\s+of\s+python|python\s+version)"
@@ -287,7 +287,7 @@ _NEWEST_MAIL = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show)(?:\s+me
 
 # "read me bob's email", "what did bob email me about", "what was the github email about", "read the email from alice":
 # that one email (one fits the words said), opened and read
-_MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|show|open\s+and\s+read|summari[sz]e|sum\s+up|recap|"
+_MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|check|look\s+at|show|open\s+and\s+read|summari[sz]e|sum\s+up|recap|"
                       r"(?:give|get)\s+me\s+the\s+gist\s+of|tell\s+me\s+about)(?:\s+me)?\s+(?:(?P<a>[\w.' -]+?)'s"
                       r"\s+(?:latest\s+|last\s+|new\s+)?e-?mail|the\s+(?:latest\s+|last\s+|new\s+)?e-?mail\s+(?:from|"
                       r"about)\s+(?P<b>[\w.' -]+?)|the\s+(?!(?:latest|last|new|newest|first|next|other|same)\b)"

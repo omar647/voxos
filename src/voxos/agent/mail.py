@@ -224,6 +224,60 @@ def reply_email_steps(text: str, fits: Callable[[str], int]) -> list[Action] | N
     return steps
 
 
+_FWD_WHICH = (r"(?:(?:the|that|this|my)(?:\s+[\w.@' -]+?)?|[\w.-]+'?s(?:\s+[\w-]+){0,3}?)\s+(?:e-?mail|message|mail)"
+              r"(?:\s+(?:from|about|on|re)\s+[\w.@' -]+?)?")
+_FORWARD = re.compile(
+    rf"^(?:forward|fwd|pass\s+(?:along|on))\s+(?P<which>{_FWD_WHICH})\s+(?:on\s+|along\s+)?to\s+(?P<to>{_ADDR}|{_NAME})$|"
+    rf"^(?:forward|fwd)\s+(?P<to2>{_ADDR}|{_NAME})\s+(?P<which2>{_FWD_WHICH})$", re.I)
+
+
+def forward_email_steps(text: str, fits: Callable[[str], int],
+                        address_of: Callable[[str], str | None] | None = None,
+                        newest: Callable[[], str | None] | None = None) -> list[Action] | None:
+    """'forward the email from coach to sam', 'forward bob's invoice email to priya', 'forward nadia the lunch email':
+    the one inbox email the words pick, Mail's Forward, the recipient, Send (confirmed by the policy; "but don't send
+    it" leaves the draft). Words to add to it, several emails that fit, or no one with that name: the planners."""
+    t = _LEAD.sub("", spoken_addresses((text or "").strip(), always=True)).rstrip(" .!")
+    hold = _HOLD.search(t)
+    if hold:
+        t = (t[:hold.start()] + t[hold.end():]).strip(" ,.")
+    send_it = _SEND_IT.search(t)
+    if send_it:
+        t = t[:send_it.start()].strip(" ,")
+    m = _FORWARD.match(t)
+    if not m:
+        return None
+    which = m.group("which") or m.group("which2") or ""
+    to = (m.group("to") or m.group("to2") or "").strip()
+    q = re.sub(r"\b(?:the|that|this|my|e-?mail|message|from|about|latest|last|newest|most\s+recent)\b", " ", which, flags=re.I)
+    q = re.sub(r"'s\b|s'\b", "", q)
+    q = " ".join(q.split())
+    if re.search(r"\b(?:latest|last|newest|most\s+recent)\b", which, re.I):
+        if not q:
+            got = newest() if newest else None      # "the latest email": the newest in the inbox
+            q = f"id:{got}" if got else ""
+        else:
+            q = f"latest {q}"
+    if not q or not q.startswith("id:") and fits(q) != 1:
+        return None
+    if to.lower() in ("me", "myself", "it", "them", "him", "her", "us"):
+        return None
+    if "@" not in to:
+        addr = address_of(to) if address_of else None
+        if not addr:
+            return None
+        to = addr
+    why = (text or "").strip()
+    steps = [Action("open_app", {"name": "Mail"}, why=why),
+             Action("show_email", {"query": q}, why=why),
+             Action("click", {"app": "Mail", "path": "Forward"}, why=why),
+             Action("wait", {"seconds": 1.0}, why="let the forward open"),
+             Action("set_field", {"app": "Mail", "path": "To", "value": to}, why=why)]
+    if not hold:
+        steps.append(Action("click", {"app": "Mail", "path": "Send"}, why=why))     # confirmed by the safety policy
+    return steps
+
+
 _SEND_DRAFT = re.compile(r"^(?:send|send\s+off|send\s+out)\s+(?:the|that|my|this)\s+(?:(?P<subj>[\w' -]+?)\s+)?"
                          r"(?:(?:e-?mail\s+)?draft(?:\s+e-?mail)?|(?<=\s)e-?mail)(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
                          r"(?:\s+(?:about|on|re)\s+(?P<about>[\w' -]+?))?"

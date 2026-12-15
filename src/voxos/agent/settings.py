@@ -52,7 +52,12 @@ _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|
 _BRIGHT_SET = re.compile(r"^(?:(?:set|put|change|make|turn)\s+)?(?:the\s+|my\s+)?(?:screen(?:'s)?\s+|display\s+)?brightness"
                          r"(?:\s+(?:to|at|up to|down to))?\s+(?P<n>\d{1,3})\s*(?:percent|%)?$|"
                          r"^(?:set|put|turn|change)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:brightness\s+)?(?:to|at)\s+"
-                         r"(?P<m>\d{1,3})\s*(?:percent|%)?$", re.I)
+                         r"(?P<m>\d{1,3})\s*(?:percent|%)?$|"
+                         # "lower the brightness to 30", "dim the screen to 20", "bump the brightness up to 70": a level
+                         r"^(?:lower|raise|increase|decrease|reduce|drop|bump|bring|dim|darken|brighten|crank|knock|turn|"
+                         r"put|set|change|adjust)\s+(?:the\s+|my\s+)?(?:screen(?:'s)?\s+|display(?:'s)?\s+)?"
+                         r"(?:brightness|screen|display)(?:\s+(?:up|down|back))?\s+(?:to|at)\s+(?P<k>\d{1,3})\s*"
+                         r"(?:percent|%)?$", re.I)
 _BRIGHT_ALL = re.compile(r"^(?:turn|put|set|crank|bring|make)?\s*(?:the\s+)?(?:screen\s+)?brightness\s+(?:(?:all\s+the\s+way\s+|"
                          r"right\s+)(?P<d>up|down)|(?P<d3>up|down)\s+all\s+the\s+way)$|"
                          r"^(?:turn|put|set|crank|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+(?:all\s+the\s+way\s+)"
@@ -60,11 +65,13 @@ _BRIGHT_ALL = re.compile(r"^(?:turn|put|set|crank|bring|make)?\s*(?:the\s+)?(?:s
                          re.I)
 _DIM = re.compile(r"^(?:dim|darken)\s+(?:the\s+|my\s+)?(?:screen|display|brightness)(?P<bit>\s+(?:a\s+(?:little\s+)?bit|a\s+little|"
                   r"slightly|a\s+tad))?$|^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+down(?P<bit2>\s+a\s+(?:little\s+)?bit)?$|"
-                  r"^(?:make\s+)?(?:the\s+)?screen\s+(?:a\s+(?:little\s+)?bit\s+)?(?:darker|dimmer)$|"
+                  r"^(?:you\s+)?(?:make\s+)?(?:the\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?(?:darker|dimmer|"
+                  r"more\s+dark|more\s+dim|less\s+bright)$|"
                   r"^lower\s+(?:the\s+)?(?:screen\s+)?brightness$|^(?:the\s+)?(?:screen\s+)?brightness\s+down$|"
                   r"^(?:(?:it's|it\s+is|its)\s+)?(?:the\s+|my\s+)?(?:screen|display)(?:'s|\s+is|s)\s+(?:(?:way|a\s+bit|kind\s+of|kinda|really|so)\s+)?"
                   r"too\s+bright$|^(?:the\s+)?screen\s+is\s+(?:blinding|hurting\s+my\s+eyes)$", re.I)
-_BRIGHTER = re.compile(r"^(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?brighter|"
+_BRIGHTER = re.compile(r"^(?:you\s+)?(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?"
+                       r"(?:brighter|more\s+bright|less\s+dark)|"
                        r"^(?:brighten|light up)\s+(?:the\s+|my\s+)?(?:screen|display)|"
                        r"^(?:turn|bring)\s+(?:the\s+)?(?:screen\s+)?brightness\s+up|^(?:the\s+)?(?:screen\s+)?brightness\s+up$|^(?:raise|increase)\s+(?:the\s+)?(?:screen\s+)?brightness|"
                        r"\b(?:can't|cannot|can barely|hard to|barely)\s+see\s+(?:the|my)\s+screen\b|"
@@ -129,7 +136,7 @@ def brightness_steps(text: str) -> list[Action] | None:
     value = None
     m = _BRIGHT_SET.match(t)
     if m:
-        value = str(max(0, min(100, int(m.group("n") or m.group("m")))))
+        value = str(max(0, min(100, int(m.group("n") or m.group("m") or m.group("k")))))
     elif _BRIGHT_ALL.match(t):
         m = _BRIGHT_ALL.match(t)
         d = (m.group("d") or m.group("d3") or m.group("e") or "").lower()

@@ -1401,6 +1401,13 @@ class RulePlanner:
                     if body and body.strip().lower() in span.lower():
                         body = None     # the words span had taken part of the name
                     title = span
+                if not body:
+                    # "a note called count with the body 3": the words span came back empty or inside the name
+                    rest = re.search(r"\s(?:with\s+the\s+(?:body|text|content)|that\s+(?:says|reads)|saying|which\s+says)"
+                                     r"\s+(?P<b>\S.*)$", c.text[said.end():], re.I)
+                    if rest and not re.search(r"\b(?:and|then)\s+(?:then\s+)?(?:put|add|write|text|email|send|share|open|"
+                                              r"make|create|start)\b", rest.group("b"), re.I):
+                        body = rest.group("b").strip().rstrip(".!") or None
             if title and body:
                 # "a note called count with the body 2": the title span ran into the words that start the body
                 title = re.sub(r"\s+(?:with(?:\s+the\s+(?:body|text|content))?|saying|that\s+says|which\s+says)\s*:?$",
