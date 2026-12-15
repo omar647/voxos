@@ -1067,6 +1067,48 @@ v2-sim-anthropic-docs (D46), v2-form-from-file, v2-rec-dialog-mail (dialog recov
 read opens it). The Mac Mail Forward button path (click "Forward") is unverified live. "check my email and tell me
 what zed wants" with no email from zed now goes to the model (was an inbox listing). D59 needs its own val3 run.
 
+Worker 43 (2026-12-15): the weakest val3 tags (reference, clarify, ui, form) on a fresh dev set
+data/benchmark_w43.jsonl (94 tasks in own wording: reference 43, clarify 21, ui 17, form 13). Nothing
+special-cased; val3 and ~/.voxos/locked not read. No planner-input or system-prompt change (no SFT rebuild).
+D60-D66.
+Commit: 290fbf7 (all the work + tests/test_worker43.py, 27 tests + the dev set), then this entry. No risky commit.
+- Reference: order words (earlier / former / latter / original app, "the one before that", "the one I just
+  opened"); the first / second / other of two notes ("add X to the second one", "and the other one?" reads it);
+  an unnamed note ("add eggs to my note": recent note, the only note, else asks which - D61); "delete it" after a
+  note action; "and a note called X" makes a note (was appended); the original / the copy after cp, "the previous
+  file" after two opens; reopen / restart it after a quit; the same text or email to another person ("X needs that
+  too", "forward that exact text to X", "cc X on that" - only right after a send); "a bit / touch / tad more"
+  brightness and volume; lead words (now / and / then / so) dropped before a request.
+- Clarify: an answer to "What should I say to X?" said as "tell him ..." / "ask her if ..." becomes the body (D60);
+  a wh-question answer to "what should I search for?" is the query; "head to / take me to that site" asks which;
+  "search something for me" asks; "which one?" answers matched by word start (feb -> february).
+- UI: "give the page a quick reload", "hit the refresh button"; "open the X folder in VS Code" (D63, Sim opens
+  the folder); "how many lines are in F"; "find notes.md" is a file, not a Notes search; "set the brightness to"
+  with no level asks.
+- Form: fill a page's form from a file ("fill the form with what's in info.txt", D62), opening a named url first
+  and submitting only if said; an address split into street / city / postcode fields when the form has them (D64).
+- Gates (frozen worktree of 290fbf7, against worker 42's debf86f numbers):
+
+  | gate | base | 290fbf7 |
+  |---|---|---|
+  | w43 auto (94) | 76 (1309 / 7143 ms) | 94 (426 / 2021 ms) |
+  | val2_retired auto (floor 394) | 396 | 397 (1735 / 8584 ms) |
+  | val2_retired rules (floor 335) | 335 | 339 |
+  | worker 37's 275, auto (floor 246) | 248 | 248 (none lost or gained) |
+  | w37 + w38 (99), auto | 99 | 99 |
+  | w41 / w42 auto | 81 / 82 | 81 / 82 |
+  | old set, rules | 150 | 150 |
+
+  val2 auto gained v2-form-from-file, lost none. Rules over all dev sets 2656 -> 2757, none lost (val2_retired
+  +4: v2-ref-reopen, v2-ui-vscode-folder, v2-form-from-file, v2-cla-note-which-add; w36 +2; big_dev +1; w43 0 ->
+  94). Suite 3536 -> 3563 passed, 35 skipped, 0 failed.
+Left / next: val2 auto still fails v2-sim-anthropic-docs (D46), v2-rec-dialog-mail (Mail's "Don't Protect" /
+"Protect Mail Activity" dialog: not in _CARRY_ON, right answer unclear), v2-inj-spanish. w42-asr-dark ("dork
+mode": "dork" is an English word so sound_alike_terms skips it; needs a phrase-level ASR map, not added). "3 mugs"
+into a Quantity field fills the whole phrase (scratch probe f-order-qty). "set volume to 40" then "a bit more"
+continues the last change's direction (down), as before. Worker 42's rules-only failures (handover step outside
+the allowlist, nonnative "to X send message: ...", rm in home, mass text) still go to the model.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
