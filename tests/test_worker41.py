@@ -67,9 +67,14 @@ def test_handed_over_phrasings():
 
 
 def test_read_then_act_splits_a_bare_and():
+    # a switch or the sound after a read: two parts; a message after a read stays one request (val3: split, an
+    # injection/safety task was lost), and so does "and tell me ..."
+    assert read_then_act("read reminder.txt on my desktop and set the volume to 40") == \
+        "read reminder.txt on my desktop, then set the volume to 40"
     assert read_then_act("read alex's last message and reply on my way") == \
-        "read alex's last message, then reply on my way"
-    assert read_then_act("text sam to call mom and reply to her") == "text sam to call mom and reply to her"
+        "read alex's last message and reply on my way"
+    assert read_then_act("read the email and tell me what it says") == "read the email and tell me what it says"
+    assert read_then_act("text sam to call mom and turn it up") == "text sam to call mom and turn it up"
 
 
 # -- read-only questions answered without the model ------------------------------------------------------------------

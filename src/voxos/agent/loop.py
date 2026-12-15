@@ -327,8 +327,7 @@ def verb_for_each(text: str) -> str:
     return ", then ".join(out) if changed else text
 
 
-_READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:reply|respond|write\s+back|answer|text|email|e-mail|tell|let|"
-                           r"ask|message|forward|send|turn|set|open|make|add|save|note|put|mute|play|close|quit)\b.+)$", re.I)
+_READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:turn|set|mute|unmute|play|pause)\b.+)$", re.I)
 
 
 def read_then_act(text: str) -> str:
@@ -339,7 +338,7 @@ def read_then_act(text: str) -> str:
     m = _READ_AND_ACT.match((text or "").strip())
     if _READ_PAGE_NOTE.match((text or "").strip().rstrip(".!")):
         return text     # "read the recipe on this page and make a note with the ingredients": one step (_note_from_page)
-    if not m or not is_read_only_request(m.group("a")) or re.search(r"\b(?:then|and\s+then)\b", m.group("a"), re.I):
+    if not m or not is_read_only_request(m.group("a")) or is_read_only_request(text) or re.search(r"\b(?:then|and\s+then)\b", m.group("a"), re.I):
         return text
     return f"{m.group('a').strip()}, then {m.group('b').strip()}"
 
