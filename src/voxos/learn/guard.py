@@ -38,7 +38,7 @@ _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|t
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
-                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip|tell|ask|let|remind|message|"
+                   r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|fill|submit|take|pause|skip|tell(?!\s+(?:me|us)\b)|ask(?!\s+(?:me|us)\b)|let(?!\s+(?:me|us)\b)|remind|message|"
                    r"ping|dm|jot|note|share|post|install|set\s+up|do\s+(?:what|whatever|"
                    r"everything)|follow)\b",
                    re.I)

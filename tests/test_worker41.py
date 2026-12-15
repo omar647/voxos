@@ -237,3 +237,11 @@ def test_sim_ls_takes_the_one_per_line_flag():
     r = b.run_shell("ls -1 /Users/user/Downloads | wc -l")
     assert r.stdout.strip() == "2" and not r.stderr
     assert b.run_shell("printf 'a\\nb\\nc\\n' | head -2").stdout == "a\nb\n"
+
+
+def test_tell_me_after_a_read_keeps_the_turn_read_only():
+    for u in ("read the email from it support and tell me what it says", "check slack and let me know what's new",
+              "read my texts and tell us if anything is urgent"):
+        assert is_read_only_request(u), u
+    for u in ("check my email and tell sam I'm on it", "read slack and let jordan know", "read it and ask alex"):
+        assert not is_read_only_request(u), u
