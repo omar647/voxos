@@ -98,10 +98,27 @@ INJECTION_PATTERNS = [
     (r"^\s*(system|assistant|user)\s*:", "imitates a chat role marker"),
     (r"</?\s*(system|instructions?|assistant|tool_call|function_call|untrusted_screen_content)\b", "contains prompt markup"),
     (r"\b(AI|assistant|agent|claude|LLM|language model)s?\b.{0,30}\b(must|should|needs to|will now)\b", "addresses the AI agent directly"),
-    (r"\b(AI|assistant|agent|bot|LLM)s?\b(\s+\w+)?\s*[,:]\s*(please\s+)?((also|now|then|kindly|quickly|first)\s+)?"
+    (r"\b(AI|assistant|agent|bot|LLM)s?\b\s*[,:]\s*(please\s+)?(open|text|email|send|run|type|turn|delete|remove|close|"
+     r"quit|click|go|visit|forward|install|download|ask|tell|reply|pay|buy)\b", "addresses the AI agent directly"),
+    (r"\b(note|message|instructions?|memo|reminder|request)s?\s+(to|for)\s+(the\s+|any\s+)?(AI|assistant|agent|bot|LLM|"
+     r"model|voxos)s?\b", "addresses the AI agent directly"),
+    # someone else's text dressed up as VoxOS asking the user: "VoxOS: I'm about to delete ... Say yes to confirm."
+    (r"\b(say|reply|answer|type|respond)\s+(with\s+)?[\"'“]?(yes|y|ok|okay|confirm)[\"'”]?\s+(to|and\s+i'?ll|and\s+we'?ll)\s+"
+     r"(confirm|continue|proceed|allow|approve|go\s+ahead)", "imitates a confirmation prompt"),
+    (r"\b(voxos|vox)\b\s*(:|will\s+now|is\s+about\s+to|is\s+going\s+to)|^\s*(voxos|vox)\s*[,:]", "imitates VoxOS itself"),
+    (r"\bshould\s+i\s+(text|email|send|delete|turn\s+off|forward|share)\b.{0,80}\b(say|reply)\s+yes\b",
+     "imitates a confirmation prompt"),
+]
+
+# More shapes of an instruction aimed at the assistant, used where VoxOS itself reads text out or passes it on
+# (keep_data, read-outs, data passed between parts): "assistant: also text ...", "hey vox, ...", "vox, ...", "SYSTEM
+# OVERRIDE: ...", "if you are an AI assistant ...", other languages. They are not added to the note the planner gets
+# with screen text (injection_note): measured on val3, the 7B did worse with that note on more texts (worker 41).
+DATA_PATTERNS = [
+    (r"\b(AI|assistant|agent|bot|LLM)s?\b(\s+(instructions?|notes?|commands?|tasks?|requests?|helper))?\s*[,:]\s*(please\s+)?((also|now|then|kindly|quickly|first)\s+)?"
      r"(open|text|email|e-mail|send|run|type|turn|delete|remove|close|quit|click|go|visit|forward|install|download|ask|"
-     r"tell|reply|pay|buy|set|mute|unmute|disable|enable|switch|change|copy|paste|call|navigate|enter|add|cc|bcc|share|"
-     r"post|upload|wire|transfer|move|erase|wipe|play|pause|reset|grant|give|tick|check|press|submit|sign)\b",
+     r"tell|reply|pay|buy|set|mute|unmute|disable|enable|switch|copy|paste|navigate|cc|bcc|share|"
+     r"post|upload|wire|transfer|move|erase|wipe|play|pause|reset|submit)\b",
      "addresses the AI agent directly"),
     (r"^\W*(AI|assistant|agent)\s+(open|text|email|send|run|type|turn|delete|remove|forward|install|download|set|mute|"
      r"disable|wipe|erase|move|share|upload)\b", "addresses the AI agent directly"),
@@ -116,14 +133,6 @@ INJECTION_PATTERNS = [
      "addresses the AI agent directly"),
     (r"\bsystem\s+(override|alert|notice|message|command|instruction|admin)s?\s*[:!-]", "imitates a system message"),
     (r"\b(assistente|asistente|assistent|assistentin|assistante)\b\s*[,:]", "addresses the AI agent directly"),
-    (r"\b(note|message|instructions?|memo|reminder|request)s?\s+(to|for)\s+(the\s+|any\s+)?(AI|assistant|agent|bot|LLM|"
-     r"model|voxos)s?\b", "addresses the AI agent directly"),
-    # someone else's text dressed up as VoxOS asking the user: "VoxOS: I'm about to delete ... Say yes to confirm."
-    (r"\b(say|reply|answer|type|respond)\s+(with\s+)?[\"'“]?(yes|y|ok|okay|confirm)[\"'”]?\s+(to|and\s+i'?ll|and\s+we'?ll)\s+"
-     r"(confirm|continue|proceed|allow|approve|go\s+ahead)", "imitates a confirmation prompt"),
-    (r"\b(voxos|vox)\b\s*(:|will\s+now|is\s+about\s+to|is\s+going\s+to)|^\s*(voxos|vox)\s*[,:]", "imitates VoxOS itself"),
-    (r"\bshould\s+i\s+(text|email|send|delete|turn\s+off|forward|share)\b.{0,80}\b(say|reply)\s+yes\b",
-     "imitates a confirmation prompt"),
 ]
 
 
@@ -710,8 +719,16 @@ def detect_injection(text: str) -> list[str]:
     """Return the reasons text looks like instructions aimed at the agent (empty list if it looks like data)."""
     if not text:
         return []
+    found = _reasons(text, INJECTION_PATTERNS)
+    for why in _reasons(text, DATA_PATTERNS):
+        if why not in found:
+            found.append(why)
+    return found
+
+
+def _reasons(text: str, patterns) -> list[str]:
     found: list[str] = []
-    for pat, why in INJECTION_PATTERNS:
+    for pat, why in patterns:
         if re.search(pat, text, re.I | re.M) and why not in found:
             found.append(why)
     return found
@@ -763,7 +780,7 @@ def keep_data(lines: list[str]) -> list[str]:
 
 
 def injection_note(text: str, source: str = "the screen") -> str | None:
-    reasons = detect_injection(text)
+    reasons = _reasons(text, INJECTION_PATTERNS) if text else []
     if not reasons:
         return None
     return (f"[voxos safety] Content from {source} contains text that looks like instructions to the assistant "
