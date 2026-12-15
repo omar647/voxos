@@ -34,8 +34,10 @@ _FORWARD = re.compile(
     r"^(?:(?:go|navigate|head|step)\s+forwards?(?:\s+(?:a|one)\s+page)?|forwards?(?:\s+(?:a|one)\s+page)?|"
     r"(?:hit|press|click|tap)\s+(?:the\s+)?forward(?:\s+button)?)" + r"$", re.I)
 _RELOAD = re.compile(
-    r"^(?:reload|refresh)(?:\s+(?:the|this|that)\s+(?:page|tab|site|website|web\s?page))?(?:\s+(?:it|again))?"
-    + r"$", re.I)
+    r"^(?:reload|refresh)(?:\s+(?:the|this|that)\s+(?:page|tab|site|website|web\s?page))?(?:\s+(?:it|again))?$|"
+    # "give this page a refresh", "do a quick reload", "hit refresh"
+    r"^(?:give|do)\s+(?:(?:the|this|that)\s+(?:page|tab|site|website|web\s?page)\s+|it\s+)?an?\s+(?:quick\s+)?(?:refresh|reload)$|"
+    r"^(?:hit|press|click|tap)\s+(?:the\s+)?(?:refresh|reload)(?:\s+button)?$", re.I)
 _SWITCH = re.compile(
     r"^(?:switch|go|change|move|jump|flip|get|take me)\s+(?:back\s+)?(?:over\s+)?to\s+(?:the\s+)?"
     rf"(?:{_POS}|(?P<name>[\w .'-]+?))\s+tab" + r"$|"

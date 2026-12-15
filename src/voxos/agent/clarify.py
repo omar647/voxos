@@ -51,7 +51,7 @@ _BARE_PICK = re.compile(r"^(?:(?:and|ok(?:ay)?|now|so|um+|uh+|no|yes|yeah)[\s,]+
 _BARE_ASKS = (
     # "search the web", "look something up online", "do a google search": what to search for
     (re.compile(rf"^{_LEAD}(?:search\s+(?:the\s+web|the\s+internet|online|google|the\s+net)(?:\s+for\s+(?:me|something))?|"
-                rf"(?:google|look\s+up)\s+something(?:\s+(?:online|for\s+me))?|look\s+something\s+up(?:\s+online)?|"
+                rf"(?:google|look\s+up|search(?:\s+up)?)\s+something(?:\s+(?:up|online))?(?:\s+for\s+me)?|look\s+something\s+up(?:\s+online)?|"
                 rf"do\s+an?\s+(?:web\s+|google\s+|internet\s+)?search|search\s+for\s+something|"
                 rf"open\s+a\s+(?:web\s+)?search){_POLITE_END}$", re.I), "What should I search for?", "search for {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:a\s+)?(?:message|text|imessage)(?:\s+to\s+someone)?{_POLITE_END}$|"
@@ -70,7 +70,8 @@ _VAGUE = (
     (r"fix|repair", "What should I fix?", "fix {x}"),
     (r"do|handle|sort\s+out|take\s+care\s+of|deal\s+with|finish|get\s+done", "What would you like me to do?", None),
     (r"send|forward|share", "What should I send, and to whom?", None),
-    (r"open|pull\s+up|bring\s+up|show(?:\s+me)?|launch|go\s+to|visit", "What should I open?", "open {x}"),
+    (r"open|pull\s+up|bring\s+up|show(?:\s+me)?|launch|go\s+to|visit|take\s+me\s+to|head\s+to|navigate\s+to|load",
+     "What should I open?", "open {x}"),
     (r"play|put\s+on", "What should I play?", "play {x}"),
     (r"turn\s+on|switch\s+on|enable", "What should I turn on?", "turn on {x}"),
     (r"turn\s+off|switch\s+off|disable", "What should I turn off?", "turn off {x}"),
@@ -92,6 +93,13 @@ _ALL_GONE = re.compile(rf"^{_LEAD}(?P<v>delete|remove|erase|trash|wipe|clear|get
 _PARTICLE_AFTER = {"turn on": ("turn", "on"), "turn off": ("turn", "off"), "switch on": ("switch", "on"),
                    "switch off": ("switch", "off"), "look up": ("look", "up"), "pull up": ("pull", "up"),
                    "bring up": ("bring", "up"), "sort out": ("sort", "out"), "put on": ("put", "on")}
+
+
+def _QUERY_SAID(put: str | None, answer: str) -> bool:
+    """"What should I search for?" -> "how tall is the eiffel tower": a question is what to search, not a request."""
+    return bool(put and put.startswith("search for") and
+                re.match(r"(?:how|what|what's|who|whose|when|where|why|which|is|are|was|were|does|do|did|can|could|"
+                         r"will|should)\b", answer.strip(), re.I))
 
 
 def _vague_pattern(verbs: str) -> re.Pattern:
@@ -148,7 +156,7 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
                 a = _clean(answer)
                 if not a:
                     return None
-                if looks_like_request(a) and not re.match(r"(?:to|about)\b", a, re.I):
+                if looks_like_request(a) and not re.match(r"(?:to|about)\b", a, re.I) and not _QUERY_SAID(put, a):
                     return a
                 g = {k: (v or "").strip() for k, v in m.groupdict().items()}
                 return re.sub(r"\s+", " ", put.format(x=a, **{"rest": "", "v": ""} | g)).strip()
@@ -190,7 +198,7 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
             a = _clean(answer)
             if not a:
                 return None
-            if looks_like_request(a):
+            if looks_like_request(a) and not _QUERY_SAID(put, a):
                 return a            # "turn on the wifi": the answer is the request
             return put.format(x=a) if put else None
         return Question(q, resume, "Okay, I didn't do anything, since I don't know what you meant.")
@@ -399,7 +407,7 @@ def the_usual(text: str) -> Question | None:
 
 
 # ------------------------------------------------------------------------------------------------ no recipient
-_NO_WHO = re.compile(rf"^{_LEAD}(?:send|shoot|fire\s+off|write)\s+(?:a|an)\s+(?P<k>text|message|imessage|sms|email|"
+_NO_WHO = re.compile(rf"^{_LEAD}(?:send|shoot|fire\s+off|write)\s+(?:a|an)\s+(?:(?:quick|short|little|new|brief)\s+)?(?P<k>text|message|imessage|sms|email|"
                      rf"e-mail)(?:\s+(?:message))?\s+(?P<sep>saying|that\s+says|that|which\s+says|reading|with)\s+"
                      rf"(?P<body>.+)$|^{_LEAD}(?P<k2>text|message|email)\s+(?P<sep2>saying|that\s+says)\s+(?P<body2>.+)$",
                      re.I | re.S)

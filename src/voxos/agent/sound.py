@@ -151,12 +151,13 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
     last = _last_change(ctx)
     if last is not None:
         before, after, delta = last
-        if re.fullmatch(r"(?:(?:a\s+(?:little\s+)?bit|a\s+little|even|some|a\s+lot|way|much)\s+)?more(?:\s+than\s+that)?|"
+        if re.fullmatch(r"(?:(?:(?:just\s+)?(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)|a\s+little|even|some|a\s+lot|"
+                        r"way|much)\s+)?more(?:\s+than\s+that)?|"
                         r"(?:keep\s+going|again|do\s+it\s+again|further|lower|higher)", low):
             if delta is None and before is not None and after is not None and after != before:
                 delta = STEP if after > before else -STEP
             if delta:
-                if re.match(r"(?:a\s+(?:little\s+)?bit|a\s+little)\b", low):
+                if re.match(r"(?:just\s+)?(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)\b|a\s+little\b", low):
                     delta = max(1, abs(delta) // 2) * (1 if delta > 0 else -1)
                 elif re.match(r"(?:a\s+lot|way|much)\b", low):
                     delta *= 2

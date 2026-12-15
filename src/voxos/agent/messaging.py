@@ -984,11 +984,21 @@ _NEXT_MESSAGE = re.compile(r"\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)(?=(?:text|tx
                            r"drop|wish|thank)\b)", re.I)
 _SAME = re.compile(r"^(?:and\s+|also\s+|now\s+)*(?:(?:send|text|message|forward)\s+)?(?:the\s+)?same(?:\s+(?:thing|message|text))?"
                    r"\s+to\s+(?P<to>.+?)(?:\s*,?\s+but\s+(?:add|with)\s+(?P<add>.+))?$|"
-                   r"^(?:and\s+|also\s+)*(?:(?:send|text|tell|message)\s+)?(?P<to2>[\w'-]+(?:\s+[\w'-]+)?)\s+too$|"
+                   r"^(?:and\s+|also\s+)*(?:(?:send|text|tell|message)\s+)?(?P<to2>[\w'-]+(?:\s+[\w'-]+)?)\s+(?:too|as\s+well)$|"
                    r"^and\s+(?P<to3>[\w'-]+(?:\s+[\w'-]+)?)$|"
                    # "then text mom the same", "message sam the same thing too": the words just sent, to them
                    r"^(?:and\s+|also\s+|then\s+|now\s+)*(?:send|text|message|tell)\s+(?P<to4>[\w'-]+(?:\s+[\w'-]+)?)"
-                   r"\s+the\s+same(?:\s+(?:thing|message|text))?(?:\s+too)?$", re.I)
+                   r"\s+the\s+same(?:\s+(?:thing|message|text))?(?:\s+too)?$|"
+                   # "send that exact text to dev as well", "forward it to ivy too": the words just sent, to them
+                   r"^(?:and\s+|also\s+|now\s+|then\s+)*(?:send|text|message|forward)\s+(?:that|it|this)(?:\s+(?:exact|same|very))?"
+                   r"(?:\s+(?:thing|message|text|one))?\s+(?:over\s+)?to\s+(?P<to5>[\w'-]+(?:\s+[\w'-]+)?)(?:\s+(?:too|as\s+well|also))?$|"
+                   # "hugo should get it too", "ivy gets that as well", "dev needs that one too"
+                   r"^(?:and\s+|also\s+)*(?P<to6>[\w'-]+(?:\s+[\w'-]+)?)\s+(?:(?:should|can|could|needs\s+to|has\s+to|ought\s+to)\s+get|"
+                   r"gets|needs|wants)\s+(?:it|that|this|the\s+same(?:\s+(?:thing|message|text))?|that\s+(?:one|message|text)|"
+                   r"one)(?:\s+(?:too|as\s+well|also))$|"
+                   # "copy gita on that", "loop dev in on it too"
+                   r"^(?:and\s+|also\s+)*(?:cc|copy|loop)\s+(?P<to7>[\w'-]+(?:\s+[\w'-]+)?)\s+(?:in\s+)?(?:on|in)\s+(?:that|it|this)"
+                   r"(?:\s+(?:too|as\s+well))?$", re.I)
 
 
 _GROUPS = {"parents": (("mom", "mother", "mum", "mama"), ("dad", "father", "papa")),
@@ -1026,7 +1036,8 @@ def other_contact(name: str, last_to: str | None, contacts: list[str] | None) ->
     return hits[0] if len(hits) == 1 else None
 
 
-def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | None = None) -> tuple[str, str] | None:
+def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | None = None,
+                 just_sent: bool = True) -> tuple[str, str] | None:
     """(to, message) for 'send the same to omar', 'tell dad too', 'mom too', 'and priya', 'and the same to sam but add
     my treat' right after a message: the last message again, to someone else (with what was added)."""
     if not last or not last[1]:
@@ -1034,7 +1045,10 @@ def same_message(text: str, last: tuple[str, str] | None, contacts: list[str] | 
     m = _SAME.match((text or "").strip().rstrip(".!?"))
     if not m:
         return None
-    to = (m.group("to") or m.group("to2") or m.group("to3") or m.group("to4") or "").strip()
+    if (m.group("to5") or m.group("to6") or m.group("to7")) and not just_sent:
+        return None             # "send it to sam" / "sam should get it too" after a read: what was read, not an old text
+    to = (m.group("to") or m.group("to2") or m.group("to3") or m.group("to4") or m.group("to5") or m.group("to6")
+          or m.group("to7") or "").strip()
     to = re.sub(r"^(?:my|our)\s+", "", to, flags=re.I)
     other = re.match(r"^the\s+other\s+(?P<n>[\w'-]+(?:\s+[\w'-]+)?)$", to, re.I)
     if other:
@@ -1135,3 +1149,27 @@ def split_after_dictation(text: str, installed: list[str] | None = None) -> list
         if _plain_request(tail, installed, bare_and):
             return [head, tail]
     return None
+
+
+# the answer to "What should I say to X?" said the way people answer it: "say I'm outside", "tell him the game is at
+# 7", "let her know that I'm late", "ask him if he's coming"
+_ANSWER_SAY = re.compile(r"^(?:(?:just|um+|uh+|oh|ok(?:ay)?|so)[\s,]+)*(?:"
+                         r"(?:say|write|put)(?:\s+(?:to\s+)?(?:him|her|them))?|"
+                         r"(?:tell|text|message)\s+(?:him|her|them)|let\s+(?:him|her|them)\s+know)"
+                         r"\s*[:,]?\s+(?:that\s+)?(?P<x>\S.*)$", re.I)
+_ANSWER_ASK = re.compile(r"^(?:(?:just|um+|uh+|oh|ok(?:ay)?|so)[\s,]+)*ask\s+(?:him|her|them)\s+(?P<q>(?:if|whether|when|what|"
+                         r"where|why|how|who|to|for|about)\b.+)$", re.I)
+
+
+def answer_body(answer: str, to: str) -> str:
+    """The words to send from the answer to "What should I say to X?": what comes after "say" / "tell him (that)" /
+    "let her know (that)"; "ask him if he's coming" is the question itself (as for "ask X if ..."). Anything else is
+    the message as said."""
+    a = (answer or "").strip()
+    m = _ANSWER_ASK.match(a)
+    if m:
+        return _question(m.group("q").strip().rstrip(".!?"), to)
+    m = _ANSWER_SAY.match(a)
+    if m and m.group("x").strip(" .!\"'"):
+        return m.group("x").strip().strip("\"'“”")
+    return a

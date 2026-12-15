@@ -469,6 +469,7 @@ def _by_kind(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans
         for lab, (s, e, v) in zip(labs, picked):
             out[lab] = v
             vspans[lab] = (s, e)
+    _address_rest(t, labels, out, vspans, spans)
     for lab in [x for x in labels if _kind(x) in ("name", "first", "last")]:
         if lab in out:
             continue
@@ -504,6 +505,57 @@ def _by_kind(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans
                 out[lab] = ("asking " + v) if m.group(0).lower().startswith("asking") else v
                 spans.append((s, s + len(x)))
                 break
+
+
+def _address_rest(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans: list) -> None:
+    """"221 Baker Street, London, NW1 6XE" with Street, City and Postcode fields: the parts said after the street,
+    comma by comma, in the fields for them (a city's words, a postcode with a digit, a state, a country), in the
+    order said; the first part that fits none ends it."""
+    street = next((lab for lab in labels if _kind(lab) == "address" and lab in out), None)
+    if street is None or not any(lab not in out and (_kind(lab) == "zip" or re.search(
+            r"\b(?:city|town|locality|suburb|state|province|county|region|country)\b", lab, re.I)) for lab in labels):
+        return                              # nowhere else for the rest: the address stays whole in its field
+    whole = out[street]
+    m = _ADDRESS.match(whole)
+    if m and re.match(r"\s*,", whole[m.end():]):
+        # the street's field took the whole address ("221 Baker Street, London, NW1 6XE"): the street is its own
+        out[street] = m.group(0).strip()
+        tail = re.match(r"\s*,\s*(?P<rest>.+)", whole[m.end():])
+        at = t.find(whole)
+        e = (at + m.end()) if at >= 0 else 0
+    elif street in vspans:
+        e = vspans[street][1]
+        tail = re.match(r"\s*,\s*(?P<rest>[^;:!?]+)", t[e:])
+    else:
+        return
+    if not tail:
+        return
+    rest = re.split(r"\s+(?:and|then|but)\s+|\s*\.\s+", tail.group("rest"))[0]
+    free = lambda rx: [lab for lab in labels if lab not in out and re.search(rx, lab, re.I)]
+    city, post = free(r"\b(?:city|town|locality|suburb)\b"), [lab for lab in labels if lab not in out and _kind(lab) == "zip"]
+    state, country = free(r"\b(?:state|province|county|region)\b"), free(r"\bcountry\b")
+    pos = e
+    for part in rest.split(","):
+        p = part.strip(" .")
+        if not p:
+            continue
+        if post and re.fullmatch(r"(?=[a-z0-9 -]*\d)[a-z0-9]{2,5}(?:[\s-]?[a-z0-9]{3,4})?", p, re.I):
+            lab = post.pop(0)
+        elif city and re.fullmatch(r"[a-z][a-z .'-]{1,40}", p, re.I):
+            lab = city.pop(0)
+            city = []                       # one city; a second words-only part is a state or a country
+        elif state and re.fullmatch(r"[a-z][a-z .'-]{1,30}", p, re.I):
+            lab = state.pop(0)
+        elif country and re.fullmatch(r"[a-z][a-z .'-]{1,40}", p, re.I):
+            lab = country.pop(0)
+        else:
+            break
+        s = t.find(p, pos)
+        out[lab] = p
+        if s >= 0:
+            vspans[lab] = (s, s + len(p))
+            spans.append((s, s + len(p)))
+            pos = s + len(p)
 
 
 def _command(c: str) -> bool:

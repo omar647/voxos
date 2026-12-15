@@ -55,8 +55,10 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
         return None
     what = m.group("what").strip()
     low = re.sub(r"^(?:the|my|a)\s+", "", what.lower())
+    filey = re.search(r"\s(?:file|document|doc)$", low)    # "my notes file": a file, not the Notes app
     if low in {x.lower() for x in not_files} or re.search(r"\b(?:and|then|tab|tabs|app|website|site|page|terminal|"
-                                                          r"window|note|notes|email|mail)\b", low) or \
+                                                          r"window" + ("" if filey else r"|note|notes|email|mail") +
+                                                          r")\b(?![.\w])", low) or \
             re.search(r"\b(?:folder|directory)$", low):
         return None
     if re.search(r"\b(?:https?|www)\b|\.(?:com|org|net|io|ai|dev|app|edu|gov)\b|/", low):

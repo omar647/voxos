@@ -2255,7 +2255,21 @@ class SimBackend:
 
     def _sh_open(self, args, stdin, ctx):
         if len(args) >= 2 and args[0] == "-a":
-            self.open_app(args[1])
+            app = self._known(args[1])
+            for a in args[2:]:
+                p = self._abs(a, ctx.cwd)
+                if not self._exists(p):
+                    return 1, "", f"The file {p} does not exist.\n"
+            self.open_app(app)
+            for a in args[2:]:
+                # "open -a 'Visual Studio Code' ~/code/voxos": that folder (or file) opened in that app
+                p = self._abs(a, ctx.cwd)
+                if KIND.get(app) == "vscode":
+                    if p in self.dirs:
+                        self.vscode["folder"] = p
+                    else:
+                        self.vscode["file"] = p
+                self.opened_files.append(p)
             return 0, "", ""
         if len(args) >= 2 and args[0] == "-R":
             # reveal in Finder: its folder shown there, with it selected

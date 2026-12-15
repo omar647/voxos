@@ -226,6 +226,10 @@ class Context:
                     self.push("note", shown[0])          # "add marshmallows to it" after the note was read
                     self.last_read = shown[1].replace("\\n", "\n")
                     self.last_read_from, self.last_read_title = None, str(shown[0])
+            if t == "click" and str(a.get("app") or "") == "Notes" and a.get("path") and \
+                    not re.fullmatch(r"(?i)new\s+note|new\s+folder|delete|share|done|search|format|[\d/]+|.*\bbutton",
+                                     str(a.get("path")).strip()):
+                self.push("note", a.get("path"))         # "open my shopping note" (its row clicked), "add x to it"
             if t == "click" and str(a.get("app") or "") == "Messages" and a.get("path") and \
                     not re.fullmatch(r"(?i)send|new message|compose|[\d/]+", str(a.get("path"))):
                 self.push("person", a.get("path"))       # "did alex text me" read, then "text him back ..."

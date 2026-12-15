@@ -24,7 +24,7 @@ from typing import Any, Callable
 from voxos.agent.messaging import (recipients, role_group, same_message, set_recorded_genders, several_messages,
                                    split_after_dictation, split_message, trailing_request)
 from voxos.agent.browser import browser_steps
-from voxos.agent.followup import followup
+from voxos.agent.followup import followup, strip_lead as _strip_lead
 from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, page_and_rest, reply_steps,
                                  split_compose, submit_steps,
                                  web_form_steps)
@@ -82,8 +82,9 @@ _STEP_WORDS = (r"(?:then|after\s+that|afterwards|finally|lastly|once\s+(?:that'?
                r"when\s+(?:that'?s|you'?re|it'?s)\s+done)")
 _PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|"
                     rf"\s+(?:and\s+)?(?:then|after\s+that|finally|lastly)\s+|\s+once\s+that'?s\s+done\s*,?\s+", re.I)
-_NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?)[\s,]+)*(?:set|change|adjust)\s+(?:the\s+|my\s+)?"
-                       r"(?P<what>volume|sound|brightness)(?:\s+level)?(?:\s+(?:to|at))?[\s,.!?]*$", re.I)
+_NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?|um+|uh+)[\s,]+)*(?:set|change|adjust|put|tweak|modify)\s+"
+                       r"(?:the\s+|my\s+)?(?:screen\s+|display\s+|mac'?s\s+)?(?P<what>volume|sound|brightness)(?:\s+level)?"
+                       r"(?:\s+(?:to|at))?(?:[\s,.]+(?:u+h+|u+m+|e+r+m*|hmm+|like))*(?:\s+(?:for\s+me|please))?[\s,.!?]*$", re.I)
 _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+(?:it|that)|change\s+(?:it|that)\s+to|rather)\b[\s,]*)?"
                      r"(?P<fix>\S.*)$|"
                      # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
@@ -118,6 +119,29 @@ def _head_swapped(last: str, x: str) -> str | None:
         rest = re.sub(r"^\s+(?:in|at|near)\b", " to", rest, flags=re.I)
     return f"{last[:m.start()]}{x}{rest}"
 
+
+# "open the website folder in vs code", "load my voxos project into visual studio code"
+_IN_CODE = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|load|pull\s+up|bring\s+up|launch|put)\s+"
+                      r"(?:up\s+)?(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
+                      r"\s+(?:in|into|with|using|up\s+in)\s+(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)(?:\s+please)?$", re.I)
+
+# "and the other one?", "what about the other note", "read the other one"
+_OTHER_ONE = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:what|how)\s+about\s+|(?:read|show|open)\s+(?:me\s+)?)?"
+                        r"the\s+other\s+(?:one|note)(?:\s+(?:please|too))?\s*[?.!]*$", re.I)
+
+# "add bread to my note", "put call the bank on my list": a note (or list) not named
+_NOTE_UNNAMED = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:add|put|write|jot(?:\s+down)?|stick|throw|"
+                           r"append|pop|toss)\s+(?P<x>\S.*?)\s+(?:to|in|into|on|onto)\s+(?:my|the)\s+(?:note|notes)"
+                           r"(?:\s+(?:please|for\s+me))?$", re.I)
+
+# a file named as where a form's values are: "... with my details from profile.txt in documents"
+_FORM_FILE = re.compile(r"\b(?P<f>[\w-]+(?:\.[\w-]+)*\.(?:txt|md|csv|rtf|json|vcf|text))\b"
+                        r"(?P<w>\s+(?:in|on|from)\s+(?:my|the)\s+[\w-]+(?:\s+folder)?)?", re.I)
+_FORM_WORDS = re.compile(r"\b(?:fill(?:\s+\w+)?\s+(?:in|out)|fill\s+(?:the|this|that|it|in)|form|sign\s*up|signup|register|"
+                         r"check[\s-]*in|rsvp|apply|intake|enroll)\b", re.I)
+
+# "now ...", "and then ...", "alright so ...": talk before a request (agent/followup.py strip_lead takes it off)
+_TALK_LEAD = re.compile(r"^(?:now|and|then|also|next|alright|all\s+right|so|plus)\b", re.I)
 
 # "go back", "go back a page", "go back to the last page", "go forward": the way back, with nothing else named
 _BARE_BACK = re.compile(r"^(?:(?:ok(?:ay)?|now|and|um+|uh+|please|can\s+you|could\s+you)[\s,]+)*go\s+(?:back|forward)"
@@ -724,6 +748,15 @@ def pick_option(answer: str, options: list[str], paths: bool = True) -> int | No
     best = max(score)
     if best and score.count(best) == 1:
         return score.index(best)
+    if best == 0:
+        # "february" for report_feb.pdf, "the jan one": a word said that one name has the start of (or the other way)
+        heard = [w for w in said if w.isalpha() and len(w) >= 3 and w not in _NOT_A_NAME]
+
+        def near(p: str) -> bool:
+            return p.isalpha() and len(p) >= 3 and any(w.startswith(p) or p.startswith(w) for w in heard)
+        near_score = [sum(1 for p in set(n) - common if near(p)) for n in names]
+        if max(near_score) and near_score.count(max(near_score)) == 1:
+            return near_score.index(max(near_score))
     nums = [w for w in said if w.isdigit()]
     if best == 0 and len(nums) == 1 and 1 <= int(nums[0]) <= len(options):
         return int(nums[0]) - 1         # "number 2", "two": the second one listed
@@ -1754,6 +1787,17 @@ class Agent:
                           r"\s+(?P<o>first|last|second|earlier|later)\b",
                           lambda m: "the " + {"earlier": "first", "later": "last"}.get(m.group("o").lower(), m.group("o").lower())
                           + " one", text, flags=re.I)
+            # "open a blank new tab", "a new empty tab": a new tab
+            text = re.sub(r"\b(?:blank|empty)\s+new\s+tab\b|\bnew\s+(?:blank|empty)\s+tab\b", "new tab", text, flags=re.I)
+            # "quit the one before that", "close the one before it": the one before the last
+            text = re.sub(r"\bthe\s+one\s+before\s+(?:that(?:\s+one)?|it|this(?:\s+one)?|the\s+last\s+one)\b", "the previous one",
+                          text, flags=re.I)
+            # "close the one i just opened", "quit the app you launched last": the last one
+            text = re.sub(r"\bthe\s+(?:one|app|application)\s+(?:that\s+)?(?:i|you|we)\s+(?:just\s+|most\s+recently\s+)"
+                          r"(?:opened|launched|started|brought\s+up|pulled\s+up|opened\s+up)\b|"
+                          r"\bthe\s+(?:one|app|application)\s+(?:that\s+)?(?:i|you|we)\s+(?:opened|launched|started)\s+"
+                          r"(?:just\s+now|a\s+second\s+ago|most\s+recently)\b",
+                          "the last one", text, flags=re.I)
             terse = re.match(r"^(?:the\s+|my\s+)?(?P<f>[\w.-]+)\s+(?:folder|project|repo|directory)\s*[,:-]?\s*(?:a\s+|new\s+)?"
                              r"(?P<k>terminal|shell|claude(?:\s+code)?|finder)(?:\s+window)?(?:\s*,?\s*(?:please|thanks|now))*[.!]*$|"
                              r"^(?:a\s+|new\s+)?(?P<k2>terminal|shell|claude(?:\s+code)?)(?:\s+window)?\s*[,:-]\s*(?:the\s+|my\s+)?"
@@ -1803,6 +1847,12 @@ class Agent:
                 text = re.sub(r"\bget\s+(?=(?:pull|push|commit|branch|add|clone|merge)\b)", "git ", text, flags=re.I)
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
         # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
+        if text:
+            from_file = self._form_from_file(tr, text, t0, token, timings)
+            if from_file is not None:
+                # "fill in the signup form at gym.example/join with my details from profile.txt": the file read, its
+                # "Label: value" lines put in the form's fields by label, sent only when that was said
+                return from_file
         forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
         if text and forced is None:
             from voxos.agent.everyday import again_steps
@@ -1945,6 +1995,16 @@ class Agent:
             # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
             # about put in (agent/followup.py)
             text = followup(text, self.context, self._contacts()) or text
+            other = self._other_note(text)
+            if other:
+                text = other
+                if self.guard is not None:
+                    self.guard.start_turn(text)     # "and the other one?" is a read, like "read me my home note"
+            bare = _strip_lead(text)
+            if bare and bare != text.strip() and _TALK_LEAD.match(text.strip()) and looks_like_request(bare):
+                # "now open todo.txt in documents", "and then quit slack": the talk before a request of its own
+                # (not a follow-up) isn't part of it; every reader below reads the request as if said alone
+                text = bare
         if text and forced is None:
             tail = re.match(r"^(?P<a>.+?)(?:\s*,\s*(?:and\s+)?then|\s+and\s+then|\s+then)\s+(?P<b>\S.+)$", text.strip(), re.I)
             if tail and clipboard_flow(tail.group("a")) and looks_like_request(tail.group("b")):
@@ -1979,7 +2039,8 @@ class Agent:
                 # where the next step starts; each part done in order, what one did known to the next
                 return self._run_parts(tr, cut, t0, token, timings)
         if text and forced is None:
-            same = same_message(text, getattr(self.context, "last_message", None), self._contacts())
+            just_sent = any(a.tool == "send_message" for a in (getattr(self.context, "last_actions", None) or []))
+            same = same_message(text, getattr(self.context, "last_message", None), self._contacts(), just_sent)
             if same is not None:
                 # "send the same to alex", "tell dad too", "and priya": the last message, to them
                 return self._text_someone(tr, text, same, t0, timings)
@@ -5291,6 +5352,16 @@ class Agent:
                     self._ask_later(several, lambda j: Action("open_file", {"path": several[j]}, why="the one picked"))
                 return [Action("done", {"summary": "Okay, I didn't open any of them."}, why=text.strip())]
             return [Action("open_file", {"path": several[k]}, why=f"the one the user picked: {answer}")]
+        m = _IN_CODE.match(text.strip().rstrip(".!"))
+        if m and "Visual Studio Code" in installed:
+            folder = self._folder_named(m.group("f"))
+            if folder:
+                # "open the website folder in vs code", "load my voxos project into visual studio code"
+                return [Action("run_shell", {"command": f"open -a 'Visual Studio Code' {shlex.quote(folder)}"},
+                               why=text.strip())]
+        unnamed = self._note_unnamed_steps(text)
+        if unnamed is not None:
+            return unnamed          # "add bread to my note": the one note there is, else which one (asked)
         steps = literal_steps(text, installed, SITES) or click_steps(text, installed, SITES) or \
             play_on_site_steps(text, installed, SITES) or song_steps(text, installed or None, self.context.last_app)
         if steps is None:
@@ -5603,6 +5674,60 @@ class Agent:
             return [Action("click", {"app": app, "path": pick}, why=f"close {sheet.label!r} without agreeing to it")]
         return None
 
+    def _other_note(self, text: str) -> str | None:
+        """'read me my work note' / 'and the other one?': with two notes, the one not just read (or opened)."""
+        if not _OTHER_ONE.match((text or "").strip()):
+            return None
+        acts = list(getattr(self.context, "last_actions", None) or [])
+        shown = [str((a.args or {}).get("path") or "") for a in acts if a.tool == "click" and
+                 (a.args or {}).get("app") == "Notes"]
+        if not shown or not shown[-1]:
+            return None
+        try:
+            titles = list(dict.fromkeys(str(x) for x in (self.registry.backend.note_titles() or []) if str(x).strip()))
+        except Exception:
+            return None
+        others = [x for x in titles if x.lower() != shown[-1].lower()]
+        if len(titles) != 2 or len(others) != 1:
+            return None
+        verb = "read me" if any(a.tool == "read_ui" for a in acts) else "open"
+        return f"{verb} my {others[0]} note"
+
+    def _note_unnamed_steps(self, text: str) -> list[Action] | None:
+        """'add bread to my note', 'put call the bank on my list', 'jot milk in the note' with no note named: the note
+        the last request was on; else the one note there is; two to six notes: which one (asked), then that one.
+        None when it isn't that, or there are no notes (left as before)."""
+        m = _NOTE_UNNAMED.match((text or "").strip().rstrip(".!"))
+        if not m:
+            return None
+        backend = getattr(self.registry, "backend", None)
+        try:
+            titles = list(dict.fromkeys(str(x) for x in (backend.note_titles() or []) if str(x).strip()))
+        except Exception:
+            return None
+        if not titles:
+            return None
+        x, why = m.group("x").strip().strip("\"'“”"), (text or "").strip()
+        recent = self.context.last_note
+        touched = any(a.tool in ("create_note", "add_to_note", "rename_note") or
+                      (a.tool in ("click", "read_ui") and (a.args or {}).get("app") == "Notes")
+                      for a in (getattr(self.context, "last_actions", None) or []))
+        if recent in titles and touched:
+            pick = recent
+        elif len(titles) == 1:
+            pick = titles[0]
+        elif len(titles) <= 6 and self.ask is not None:
+            answer = self._asked("Which note: " + ", ".join(titles[:-1]) + " or " + titles[-1] + "?",
+                                 "several notes and the user didn't say which")
+            k = pick_option(str(answer or ""), titles, paths=False) if answer and not _declines(answer) and \
+                not is_cancel_phrase(answer) else None
+            if k is None:
+                return [Action("done", {"summary": "Okay, I left the notes as they are."}, why=why)]
+            pick = titles[k]
+        else:
+            return None
+        return [Action("add_to_note", {"title": pick, "text": x}, why=why)]
+
     def _note_delete_steps(self, text: str) -> list[Action] | None:
         """'trash the groceries note', 'delete that note', 'delete all my notes': in Notes, the note selected, then
         Delete Note (confirmed like any delete; a "no" leaves every note). Never a new note. One note by its words;
@@ -5664,6 +5789,79 @@ class Agent:
             steps += [Action("click", {"app": "Notes", "path": title}, why=f'select the "{title}" note'),
                       Action("click", {"app": "Notes", "path": "Delete Note"}, why=f'delete "{title}", as asked')]
         return steps
+
+    def _form_from_file(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
+        """A web form filled from a file the user named: "fill in the form at x.example/join with my details from
+        profile.txt in documents", "use info.txt on the desktop to fill out clinic.example/intake and send it", "fill
+        this form in with what's in contact.txt". The file is read (cat), each "Label: value" line whose label is
+        one of the form's fields goes in that field (lines that read like instructions are left out), and the form
+        is sent (Return, confirmed by the policy like any submit) only when sending was said. None when it isn't
+        that, or the file has no line for any field (left to the planners)."""
+        t = (text or "").strip().rstrip(".!")
+        m = _FORM_FILE.search(t)
+        if not m or not _FORM_WORDS.search(t):
+            return None
+        url = next((u for u in _COMPOUND.finditer(t) if "@" not in u.group(0) and "/" in u.group(0) and
+                    not u.group(0).lower().endswith(m.group("f").lower())), None)
+        if url is None and not self._page_labels():
+            return None
+        where = (m.group("w") or "").strip()
+        first = self._run(tr, f"read {m.group('f')} {where}".strip(), t0, token)
+        for st in first.steps:
+            self.context.observe_step(st)
+        read = [st for st in first.steps if st.ok and st.action.tool == "run_shell" and isinstance(st.output, dict)
+                and st.output.get("stdout") and not st.output.get("exit_code")]
+        if not read or token.cancelled:
+            return None if not first.steps else self._finish(tr, first.router, first.plans, first.steps,
+                                                             first.spoken_reply, False, t0, timings)
+        from voxos.executors.safety import keep_data
+        lines = keep_data([x for x in str(read[-1].output.get("stdout") or "").splitlines() if x.strip()])
+        pairs = [(a.strip(), b.strip()) for a, _, b in (x.partition(":") for x in lines)
+                 if _ and a.strip() and b.strip() and len(a.split()) <= 4]
+        steps, plans = list(first.steps), list(first.plans)
+        why = t
+        if self.guard is not None:
+            # the read was only the first part: the request as a whole fills the form with the file's values, which
+            # the user named as theirs (lines that read like instructions were left out above)
+            self.guard.start_turn(t)
+        if url is not None:
+            page = url.group(0).rstrip(".,")
+            for a in (Action("open_url", {"url": page if "://" in page else "https://" + page}, why=why),
+                      Action("wait", {"seconds": 2.0}, why="let the page load")):
+                st = self._execute(a)
+                self._emit("step", st)
+                steps.append(st)
+                if not st.ok:
+                    return self._finish(tr, None, plans, steps, make_reply(steps), False, t0, timings)
+        labels = self._page_labels()
+
+        def same(a: str, b: str) -> bool:
+            wa, wb = set(re.findall(r"[a-z]+", a.lower())), set(re.findall(r"[a-z]+", b.lower()))
+            return bool(wa and wb and (wa <= wb or wb <= wa))
+        fields = [(lab, v) for lab, v in pairs if any(same(lab, x) for x in labels)]
+        if not fields:
+            return self._finish(tr, None, plans, steps, make_reply(steps) + (" " if steps else "") +
+                                f"{m.group('f')} has nothing for this form's fields.", False, t0, timings)
+        acts = [Action("fill_form", {"fields": ", ".join(f"{lab}: {v}" for lab, v in fields)}, why=why)]
+        from voxos.executors.forms import said_actions, button_verbs
+        rest = t[:m.start()] + t[m.end():]
+        submit, held = said_actions(rest, button_verbs(self._page_buttons() or []), labels)
+        if submit and not held:
+            acts.append(Action("press_keys", {"keys": "return"}, why="send the form"))
+        plan = Plan(acts, "rules", t, notes="form from a file")
+        self._emit("plan", plan)
+        plans.append(plan)
+        ok = True
+        for a in acts:
+            st = self._execute(a)
+            self._emit("step", st)
+            steps.append(st)
+            if not st.ok or token.cancelled:
+                ok = False
+                break
+        done = make_reply(steps[len(first.steps):])
+        reply = f"Read {m.group('f')}" + (", then " + done[:1].lower() + done[1:] if done else ".")
+        return self._finish(tr, None, plans, steps, reply, ok, t0, timings)
 
     def _page_labels(self) -> list[str]:
         """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
@@ -5909,7 +6107,8 @@ class Agent:
             answer = self._asked(f"What should I say to {to}?", "the email has nothing in it to send yet")
             if answer and not _declines(answer) and not is_cancel_phrase(answer):
                 from voxos.agent.mail import _body_of
-                body = _body_of(strip_wake(answer).strip() or answer, to)
+                from voxos.agent.messaging import answer_body
+                body = _body_of(answer_body(strip_wake(answer).strip() or answer, to), to)
                 steps = steps + [Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=text),
                                  Action("click", {"app": "Mail", "path": "Send"}, why=text)]
         steps = steps or reply_email_steps(text, fits)
@@ -6149,7 +6348,8 @@ class Agent:
         if not answer or _declines(answer) or is_cancel_phrase(answer):
             return [Action("done", {"summary": f"Okay, I didn't email {to}."}, why="nothing to say was given")]
         from voxos.agent.mail import _body_of
-        body = _body_of(strip_wake(answer).strip() or answer, to)
+        from voxos.agent.messaging import answer_body
+        body = _body_of(answer_body(strip_wake(answer).strip() or answer, to), to)
         why = steps[send].why
         return steps[:send] + [Action("set_field", {"app": "Mail", "path": "Message Body", "value": body}, why=why)] + \
             steps[send:]
@@ -6514,8 +6714,8 @@ class Agent:
             if not answer or _declines(answer) or is_cancel_phrase(answer):
                 # "actually forget it": nothing sent (it was sent as the message)
                 return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
-            body = strip_wake(answer).strip() or answer.strip()
-            from voxos.agent.messaging import question_mark, spoken_punctuation
+            from voxos.agent.messaging import answer_body, question_mark, spoken_punctuation
+            body = answer_body(strip_wake(answer).strip() or answer.strip(), to)
             body = question_mark(spoken_punctuation(body))      # "are you coming" -> "are you coming?" (D3)
         to, body = self._rejoin_recipient(to, body)
         page = self.context.last_url

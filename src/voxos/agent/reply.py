@@ -233,6 +233,10 @@ def _file_command_said(command: str) -> str | None:
         return f"wrote {what} to {where}" if len(what) <= 60 else f"wrote that to {where}"
     if re.search(r"[|;&<>$`]", command):
         return None
+    opened = re.fullmatch(r"open\s+-a\s+('[^']+'|\S+)\s+('[^']+'|\S+)", command.strip())
+    if opened:
+        # "open -a 'Visual Studio Code' ~/code/voxos" -> "opened voxos in Visual Studio Code"
+        return f"opened {os.path.basename(opened.group(2).strip(chr(39)).rstrip('/'))} in {opened.group(1).strip(chr(39))}"
     try:
         argv = shlex.split(command)
     except ValueError:

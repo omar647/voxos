@@ -248,7 +248,7 @@ _LIST_DIR2 = re.compile(
 # "count the lines in chores.txt in my documents", "how many TODOs are in voxos/main.py", "count the words in x.md"
 _COUNT = re.compile(
     r"^(?:count|tell\s+me|find\s+out|check)?\s*(?:how\s+many\s+|the\s+number\s+of\s+|the\s+)?(?P<what>[\w-]+?)s?\s+"
-    r"(?:are\s+there\s+|there\s+are\s+)?(?:in|of)\s+(?:the\s+file\s+)?(?P<f>[\w./~-]*\.[a-z0-9]{1,5})"
+    r"(?:are\s+there\s+|there\s+are\s+|are\s+|is\s+)?(?:in|of)\s+(?:the\s+file\s+)?(?P<f>[\w./~-]*\.[a-z0-9]{1,5})"
     r"(?:\s+(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?(?:\s+(?:are\s+there|has))?\s*[?.!]*$",
     re.I)
 # "which git branch the voxos project is on", "the current branch in website", "what branch is dotfiles on"

@@ -111,7 +111,10 @@ def fake_factory(task):
               .add("set the volume to 20", clause("set the volume to 20", "volume_set", 0.99, level="20"))
               .add("open notes", clause("open notes", "open_app", 0.99, app="notes"))
               .add("now make a note in it called ideas",
-                   clause("now make a note in it called ideas", "create_note", 0.99, title="ideas")))
+                   clause("now make a note in it called ideas", "create_note", 0.99, title="ideas"))
+              # the talk before a request ("now") is taken off before it is parsed (worker 43)
+              .add("make a note in it called ideas",
+                   clause("make a note in it called ideas", "create_note", 0.99, title="ideas")))
     backend = FakeBackend(task.setup)
     ollama = ScriptedPlanner("ollama", plans=[[Action("web_search", {"query": "h100 prices"}),
                                                Action("done", {"summary": "ok"})]])

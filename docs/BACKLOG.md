@@ -245,6 +245,31 @@ other outcome should be changed to match (or accept both while the change lands)
   "reply to it", "reply what ...", "the same", "something" (words not said), a mailbox read ("check my email and tell
   sam ...") and any other read + message stay one request for the planners. Committed on its own (debf86f) because
   worker 41 measured a val3 cost for the wider split; revert that commit alone if val3 drops.
+- D60 (worker 43, 2026-12-15) **The answer to "What should I say to X?" said as an instruction** ("say I'm outside",
+  "tell him the game is at 7", "let her know that I'm late") sends what comes after it ("I'm outside"); "ask him if
+  he's coming" sends the question ("Are you coming?"), as "ask X if ..." does. Any other answer is the message as said.
+  Texts and emails alike (the email's body).
+- D61 (worker 43) **"add bread to my note" with no note named**: the note the last request was on; else the one note
+  there is (no question); two to six notes: "Which note: A or B?" and the pick; no answer leaves the notes as they are.
+  "... to my list" keeps its old path (a note that is a list, asked when none or several fit).
+- D62 (worker 43) **A web form filled from a file the user names** ("fill in the form at x.example/join with my details
+  from profile.txt", "use info.txt to fill out ... and send it", "fill this form in with what's in contact.txt"): the
+  file is read (cat), each "Label: value" line whose label is one of the form's fields goes in that field, lines that
+  read like instructions are left out, nothing else in the file is done. Sent only when sending was said (Return; the
+  policy confirms Submit / Send as always). The file's values are the user's own (they named it), so they aren't
+  screen-text taint for the fill.
+- D63 (worker 43) **"open the website folder in vs code"** / "load my voxos project into visual studio code": that
+  known folder opened in VS Code (`open -a 'Visual Studio Code' <folder>`), never a click on the words or a tab.
+- D64 (worker 43) **An address said whole** ("221 Baker Street, London, NW1 6XE") on a form with Street and City /
+  Postcode / State / Country fields: the parts after the street go in those fields, comma by comma, in the order said;
+  with only one address field it stays whole there.
+- D65 (worker 43) **Order words for things opened in this conversation**: "the earlier / former / older one" is the one
+  before the last, "the latter / newer one" the last, "the original" the first; "the one before that" is the one
+  before the last; "the one I just opened" is the last. "close the former" with two apps opened quits the first.
+- D66 (worker 43) **Files of the last request**: "delete the original" right after a copy deletes the file copied from;
+  "open the copy" opens the new one; "open the previous / other file" after opening two files opens the one before.
+  "quit X" then "reopen it / bring it back" opens X again. "make a note called X" then "delete it" deletes that note
+  (it pressed the Delete key). "quit it" stays a cancel phrase (stop); "close it" with nothing said before asks what.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

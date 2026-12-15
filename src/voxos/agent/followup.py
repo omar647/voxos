@@ -19,7 +19,7 @@ import re
 from voxos.nlu.normalize import looks_like_request
 
 # "ok", "now", "and", "so" before a request: talk, not part of it ("ok now rename it to reading list")
-_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|and|also|so|then|alright|all\s+right|great|cool|perfect|nice|right|oh|um+|"
+_LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|and|also|so|then|alright|all\s+right|great|cool|perfect|nice|right|oh|um+|hmm+|"
                    r"uh+|well|next|plus|yes|yeah|yep|yup|sure)\b[\s,]*)+", re.I)
 _ADD_VERB = (r"(?:add|put|throw|write|stick|jot(?:\s+down)?|include|append|toss|pop|type|drop|list|stick|note"
              r"(?:\s+down)?|chuck|slap)")
@@ -28,6 +28,9 @@ _TARGET = (r"(?:in|into|to|on|onto|under|inside)\s+(?:(?:that|this|the\s+same|th
            r"the\s+(?:note|list)|it|there|that|this|here)")
 _ADD_TO_IT = re.compile(rf"^{_ADD_VERB}\s+(?P<x>.+?)\s+{_TARGET}(?:\s+(?P<tail>.+?))?$|"
                         rf"^{_ADD_VERB}\s+{_TARGET}\s+(?P<x2>.+)$", re.I)
+# "put eggs in the first one", "add milk to the other note" with two notes in this conversation
+_NOTE_NTH = re.compile(rf"^{_ADD_VERB}\s+(?P<x>.+?)\s+(?:in|into|to|on|onto)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|"
+                       r"other|previous|earlier|former|older|latter|newer)\s+(?:one|note|list)$", re.I)
 _ADD_BARE = re.compile(rf"^{_ADD_VERB}\s+(?P<x>.+?)(?:\s+(?:too|as\s+well|also))?$", re.I)
 _MORE = re.compile(r"^(?:(?:and|also|plus)\s+(?:also\s+)?)?(?P<x>.+?)(?:\s+(?:too|as\s+well))?$", re.I)
 _RENAME = re.compile(r"^(?:change|make|set)\s+(?:its|the(?:\s+note'?s)?|that\s+note'?s|the\s+note)\s+(?:name|title)\s+"
@@ -41,9 +44,11 @@ _SEARCH_MORE = re.compile(r"^(?:(?:do|try)\s+)?(?:the\s+)?same(?:\s+(?:thing|sea
                           r"about|on)\s+(?P<x>.+)$|^(?:try|what\s+about|how\s+about|now)\s+(?P<x2>.+?)\??$|"
                           r"^(?:search|look\s+up|google|find)\s+(?:for\s+)?(?P<x3>.+?)\s+(?:instead|too|as\s+well)$", re.I)
 _ORDINAL = {"first": 0, "1st": 0, "second": 1, "2nd": 1, "third": 2, "3rd": 2, "last": -1, "previous": -2,
-            "other": -2}
+            "other": -2, "earlier": -2, "former": -2, "older": -2, "latter": -1, "newer": -1, "later": -1,
+            "original": 0}
 _APP_PICK = re.compile(r"^(?P<v>quit|close|kill|exit|shut(?:\s+down)?|switch\s+(?:back\s+)?to|go\s+(?:back\s+)?to|focus(?:\s+on)?|"
-                       r"bring\s+up|open)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|previous|other)"
+                       r"bring\s+up|open)\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|previous|other|earlier|former|older|latter|"
+                       r"newer|later|original)"
                        r"(?:\s+(?:one|app|application|program))?(?:\s+of\s+(?:those|them|the\s+two|these))?"
                        r"(?:\s+(?:i|we|you)\s+opened)?$", re.I)
 # "quit the first two", "close the last three apps" right after opening several
@@ -116,9 +121,15 @@ _FILE_IT = re.compile(r"^(?P<v>delete|remove|trash|open|show\s+me)\s+(?:it|that|
                       r"that\s+one|this\s+one|the\s+one|the\s+screenshot)(?:\s+(?:up|please|for\s+me|in\s+preview|now))?$", re.I)
 # "send the same email to nina@example.com", "forward that to bob@x.com" after an email was sent
 _SAME_EMAIL = re.compile(r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|message))?|that(?:\s+email)?|"
-                         r"it|this(?:\s+email)?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s+(?:too|as\s+well))?$", re.I)
+                         r"it|this(?:\s+email)?)\s+to\s+(?P<to>[\w.+-]+@[\w-]+(?:\.[\w-]+)+)(?:\s+(?:too|as\s+well))?$|"
+                         # "send carmen the same email", "email ivy that too", "forward the same to dev"
+                         r"^(?:send|email|mail|forward)\s+(?P<to2>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|"
+                         r"message))?|that(?:\s+email)?|it)(?:\s+(?:too|as\s+well))?$|"
+                         r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:email|e-mail|thing|message))?|that\s+email)\s+to\s+"
+                         r"(?P<to3>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)(?:\s+(?:too|as\s+well))?$", re.I)
 # "a little brighter" after the brightness was set
-_BRIGHT_MORE = re.compile(r"^(?:(?:make\s+it|go)\s+)?(?P<bit>a\s+(?:little\s+|tiny\s+)?bit\s+|a\s+little\s+|slightly\s+)?"
+_BRIGHT_MORE = re.compile(r"^(?:(?:make\s+it|go|turn\s+it|get\s+it)\s+)?(?P<bit>(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)\s+|"
+                          r"a\s+little\s+|slightly\s+|just\s+a\s+(?:bit|touch|tad)\s+)?"
                           r"(?P<d>brighter|dimmer|darker)(?:\s+(?:still|please))?$", re.I)
 # "run ls in the first one" / "in the other terminal" with several terminals open
 _RUN_IN_NTH = re.compile(r"^(?:run|type|do)\s+(?P<cmd>.+?)\s+in\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|other|previous)"
@@ -159,6 +170,12 @@ _YOU_THING = re.compile(r"\b(?:the|that|this)\s+(?P<n>(?:first|second|third|four
                         + _YOU_DID + r"\b", re.I)
 _YOU_SAID = re.compile(r"\bwhat\s+(?:you|u)\s+(?:just\s+)?(?:said|read(?:\s+out)?(?:\s+(?:to\s+)?me)?|told\s+me|"
                        r"found|came\s+up\s+with)(?:\s+(?:earlier|before|just\s+now))?\b", re.I)
+
+
+# "reopen it", "open it back up", "bring it back", "launch that again" right after an app was quit
+_REOPEN = re.compile(r"^(?:(?:actually|wait|oops|sorry)[\s,]+)*(?:re-?open|re-?launch|restart)\s+(?:it|that|that\s+app|the\s+app)"
+                     r"(?:\s+(?:again|please|for\s+me))*$|^(?:(?:actually|wait|oops|sorry)[\s,]+)*(?:open|launch|start|bring)\s+"
+                     r"(?:it|that|that\s+app|the\s+app)\s+(?:back(?:\s+up)?|again|back\s+up\s+again)(?:\s+please)?$", re.I)
 
 
 def voxos_refs(text: str) -> str:
@@ -279,12 +296,21 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
     fu = _file_followups(t, ctx, last)
     if fu:
         return fu
-    fu = _more_followups(t, ctx, last, note)
+    fu = _more_followups(t, ctx, last, note, contacts)
     if fu:
         return fu
     fu = _it_again(t, ctx, last)
     if fu:
         return fu
+    m = _NOTE_NTH.match(t)
+    notes = [e.value for e in getattr(ctx, "entities", []) or [] if e.kind == "note"]
+    if m and len(notes) >= 2 and last is not None and (last.tool in ("create_note", "add_to_note", "rename_note") or (
+            last.tool == "click" and (last.args or {}).get("app") == "Notes")):
+        # "new note called a", "another called b", "put eggs in the first one": the notes of this conversation, in
+        # the order they came up
+        n = _ORDINAL.get(m.group("n").lower())
+        if n is not None and -len(notes) <= n < len(notes):
+            return f"add {m.group('x').strip()} to the {notes[n]} note"
     if note:
         m = _ADD_TO_IT.match(t)
         if m:
@@ -300,6 +326,11 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
         if _NOTE_READ_IT.match(t) and last is not None and last.tool in ("create_note", "add_to_note", "rename_note"):
             # "what's in it" / "read it back to me" right after making a note: that note read, not Notes' list
             return f"read me my {note} note"
+        if re.match(r"^(?:delete|trash|remove|bin|erase|get\s+rid\s+of|throw\s+(?:it|that)\s+away)(?:\s+(?:it|that|this)"
+                    r"(?:\s+(?:one|note))?)?(?:\s+please)?$", t, re.I) and not re.match(r"^throw", t, re.I) and \
+                re.search(r"\b(?:it|that|this)\b", t, re.I) and last is not None and \
+                last.tool in ("create_note", "add_to_note", "rename_note"):
+            return f"delete the {note} note"    # "make a note called scratch" / "delete it": that note, not a key
         m = _SEND_TITLE.match(t)
         if m and (m.group("to1") or m.group("to2")):
             who = (m.group("to2") or m.group("to1")).strip()
@@ -313,6 +344,8 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 m = _MORE.match(raw)
                 x = (m.group("x") if m else "").strip()
                 x = strip_lead(x)
+                if re.match(r"(?:a|an|another|one\s+more)\s+(?:new\s+)?note\s+(?:called|named|titled)\s+\S", x, re.I):
+                    return f"make {x}"      # "make a note called chores", "and a note called errands": a second note
                 if x and not looks_like_request(x) and not _is_contact(x, contacts) and len(x.split()) <= 6:
                     return f"add {x} to the {note} note"
     if last is not None and last.tool == "send_message":
@@ -492,6 +525,9 @@ def followup(text: str, ctx, contacts: list[str] | None = None) -> str | None:
                 verb = m.group("v").lower()
                 verb = "quit" if verb in ("kill", "exit", "shut", "shut down") else verb
                 return f"{verb} {pick}"
+    m = _REOPEN.match(t)
+    if m and last is not None and last.tool == "quit_app" and (last.args or {}).get("name"):
+        return f"open {last.args['name']}"      # "quit slack" / "hmm, reopen it": that app again
     m = _SAME_PAGE.match(t)
     if m:
         url = _page_or_search(ctx, last)
@@ -523,6 +559,29 @@ _WHERE_PUT = re.compile(r"^where\s+(?:did\s+(?:you|it)\s+(?:put|move|go|end\s+up
                         re.I)
 
 
+# "delete the original", "remove the source file", "open the original" right after a copy
+_ORIGINAL = re.compile(r"^(?P<v>delete|remove|trash|get\s+rid\s+of|bin|open)\s+the\s+(?:original|source|old)(?:\s+(?:one|file|copy))?$",
+                       re.I)
+# "open the copy", "delete the new one" right after a copy
+_THE_COPY = re.compile(r"^(?P<v>open|show(?:\s+me)?|delete|remove)\s+the\s+(?:copy|duplicate|new\s+(?:one|copy|file))$", re.I)
+# "open the previous file again", "go back to the other file", "reopen the first document"
+_FILE_BEFORE = re.compile(r"^(?:(?:re)?open|show(?:\s+me)?|pull\s+up|go\s+back\s+to|switch\s+back\s+to)\s+the\s+"
+                          r"(?P<n>previous|other|earlier|first)\s+(?:file|document|doc)(?:\s+again)?$|"
+                          r"^(?:(?:re)?open|go\s+back\s+to)\s+the\s+(?P<n2>one)\s+(?:file\s+)?before(?:\s+(?:that|it))?(?:\s+again)?$",
+                          re.I)
+
+
+def _file_said(path: str) -> str | None:
+    """A file's path said the way a request names it: "report.pdf in my downloads", "plan.md in the website folder"."""
+    path = (path or "").rstrip("/")
+    name, folder = os.path.basename(path), os.path.basename(os.path.dirname(path))
+    if not name or not folder or "." not in name:
+        return None
+    if folder in ("Desktop", "Documents", "Downloads", "Pictures", "Music"):
+        return f"{name} in my {folder.lower()}"
+    return f"{name} in the {folder} folder"
+
+
 def _made_dir(acts) -> str | None:
     """The folder the last request made (mkdir), or None."""
     for a in reversed(acts or []):
@@ -548,6 +607,26 @@ def _file_followups(t: str, ctx, last) -> str | None:
     if m and last is not None and last.tool == "web_search" and (last.args or {}).get("query"):
         # "in chrome search for X" / "do the same in safari": the same search, there
         return f"search for {last.args['query']} in {m.group('b') or m.group('b2')}"
+    m = _ORIGINAL.match(t)
+    cmd = str((last.args or {}).get("command") or "") if last is not None and last.tool == "run_shell" else ""
+    cp = re.fullmatch(r"\s*cp\s+(?:-\w+\s+)*(?P<src>'[^']+'|/\S+)\s+(?:'[^']+'|/\S+)\s*", cmd)
+    if m and cp:
+        # "copy report.pdf from downloads to documents" / "now delete the original": the file it was copied from
+        said = _file_said(cp.group("src").strip("'"))
+        return f"{'delete' if m.group('v').lower() != 'open' else 'open'} {said}" if said else None
+    m = _THE_COPY.match(t)
+    cp2 = re.fullmatch(r"\s*cp\s+(?:-\w+\s+)*(?:'[^']+'|/\S+)\s+(?P<dst>'[^']+'|/\S+)\s*", cmd)
+    if m and cp2:
+        # "copy plan.pdf to the desktop" / "now open the copy": the file it made
+        said = _file_said(cp2.group("dst").strip("'"))
+        return f"{m.group('v').lower() if m.group('v').lower() in ('open', 'delete', 'remove') else 'open'} {said}" \
+            if said else None
+    m = _FILE_BEFORE.match(t)
+    files = [e.value for e in getattr(ctx, "entities", []) or [] if e.kind == "file"]
+    if m and last is not None and last.tool == "open_file" and len(files) >= 2:
+        # "open budget.xlsx", "open todo.txt", "open the previous file again": the one opened before the last
+        said = _file_said(files[0] if (m.group("n") or "").lower() == "first" else files[-2])
+        return f"open {said}" if said else None
     made = _made_dir(acts)
     m = _DIR_RENAME.match(t)
     if m and made:
@@ -594,7 +673,7 @@ def answer_said(ctx) -> str | None:
     return _SAID_PREFIX.sub("", reply, count=1).strip().rstrip(".") or None
 
 
-def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
+def _more_followups(t: str, ctx, last, note: str | None, contacts: list[str] | None = None) -> str | None:
     """Switches, pages, notes, files and apps referred to the way the last request left them (worker 22)."""
     m = _NOTE_ANSWER.match(t)
     if m:
@@ -682,7 +761,11 @@ def _more_followups(t: str, ctx, last, note: str | None) -> str | None:
     sent_mail = getattr(ctx, "last_email", None)
     if m and sent_mail and getattr(ctx, "last_sent", None) == "email" and (sent_mail[2] or "").strip():
         to, subject, body = sent_mail
-        return f"email {m.group('to').strip()}" + (f" with the subject {subject}" if subject else "") + \
+        who = (m.group("to") or m.group("to2") or m.group("to3") or "").strip()
+        if not who or who.lower() in ("him", "her", "them", "me", "it", "that", "this") or \
+                (not m.group("to") and not _is_contact(who, contacts)):
+            return None
+        return f"email {who}" + (f" with the subject {subject}" if subject else "") + \
             f" saying {' '.join(body.split())}"
     m = _BRIGHT_MORE.match(t)
     if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
