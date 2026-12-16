@@ -2510,9 +2510,16 @@ class Agent:
                     action = self._screenshot_where_said(action, text)
                     if self._opens_shot_unasked(action, text, steps):
                         continue            # "save it to my documents" planned as opening a guessed screenshot file
-                    action = self._known_folder(action)
+                    action = self._cwd_made_by_command(self._known_folder(action))
                     action = self._shown_in_terminal(action, text, steps)
                     action = self._options_named(action, steps)
+                    gone = self._said_file_gone(action, text)
+                    if gone:
+                        # "list my thesis folder and open chapter2.md" with no chapter2.md anywhere: say so. The
+                        # planner opened ch1.md instead, and "delete report.txt" with none ran rm on a guessed path
+                        # (confirmed first): neither is what was said
+                        done_summary, stuck = f"Sorry, I couldn't find {gone}.", True
+                        break
                 guess = (self._guessed_path(action, steps) or self._packed_fields(action) or
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._reference_as_text(action, steps) or
@@ -2649,6 +2656,14 @@ class Agent:
                         # a search this turn found nothing by that name and the planner then guessed a path for it:
                         # the file isn't there, so say so (asking again only guessed more paths, 3-6 model calls)
                         done_summary, stuck = f"Sorry, I couldn't find {missing}: no file has that name.", True
+                        break
+                    gone = self._said_folder_missing(step, text) if pname not in ("rules", "replay", "game") \
+                        else None
+                    if gone:
+                        # "go into the photos project in a terminal" with no folder called photos anywhere VoxOS
+                        # looks: say so. Asking again picked another project the user never named and ran the
+                        # command there
+                        done_summary, stuck = f"Sorry, I couldn't find a folder called {gone}.", True
                         break
                     if pname not in ("rules", "replay", "game"):
                         tool_fails[action.tool] = tool_fails.get(action.tool, 0) + 1
@@ -3537,6 +3552,28 @@ class Agent:
             pass
         return Action(action.tool, {**action.args, key: same[0]}, why=action.why, id=action.id)
 
+    def _cwd_made_by_command(self, action: Action) -> Action:
+        """'in the terminal make a folder called scratch in voxos ...' planned as new_terminal(cwd=.../voxos/scratch,
+        command='mkdir -p scratch && ...'): the folder the command makes can't be where it runs. It runs in the
+        folder above, which exists (the 7B repeated the same plan on each replan)."""
+        if action.tool not in ("new_terminal", "run_shell"):
+            return action
+        g = action.args or {}
+        cwd, cmd = str(g.get("cwd") or "").rstrip("/"), str(g.get("command") or "")
+        if not cwd.startswith(("/", "~")) or not cmd:
+            return action
+        name, parent = os.path.basename(cwd), os.path.dirname(cwd)
+        made = re.findall(r"\bmkdir\s+(?:-p\s+)?['\"]?([^\s'\";&|]+)", cmd)
+        if not name or not parent or not any(os.path.basename(m.rstrip("/")) == name for m in made):
+            return action
+        try:
+            bk = self.registry.backend
+            if bk.path_exists(cwd) or not bk.path_exists(parent):
+                return action
+        except Exception:
+            return action
+        return Action(action.tool, {**g, "cwd": parent}, why=action.why, id=action.id)
+
     def _unnamed_folder(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """'open my project in a terminal' with several projects: the LLM picked one the user never named. A known
         folder is used only when something the user said names it; otherwise ask which."""
@@ -4422,6 +4459,75 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    _SAID_FILE = re.compile(r"(?<![\w./~-])[\w-]+\.(?:md|txt|pdf|docx?|xlsx?|pptx?|key|pages|numbers|csv|json|ya?ml|py|"
+                            r"js|ts|html?|css|png|jpe?g|gif|heic|zip|sh|log|rtf|mov|mp[34]|wav)\b", re.I)
+
+    def _said_file_gone(self, action: Action, text: str) -> str | None:
+        """The one file name the user said ("chapter2.md"), when a step opens another file in its place or runs
+        rm / mv / cp / cat / open on that name where it isn't, and no file of that name exists anywhere: that name
+        (nothing is done; the reply says it isn't there). Else None."""
+        said = {m.group(0).lower() for m in self._SAID_FILE.finditer(text or "")}
+        if len(said) != 1:
+            return None
+        name = next(iter(said))
+        g = action.args or {}
+        bk = getattr(self.registry, "backend", None)
+        if bk is None:
+            return None
+        try:
+            if action.tool == "open_file":
+                path = str(g.get("path") or "")
+                if not path.startswith(("/", "~")):
+                    return None
+                if os.path.basename(path.rstrip("/")).lower() == name and bk.path_exists(path):
+                    return None
+                if os.path.basename(path.rstrip("/")).lower() != name and bk.path_exists(path):
+                    try:
+                        bk.resolve_dir(path)
+                        return None     # a folder ("open the folder chapter2.md is in"): not a file put in its place
+                    except Exception:
+                        pass
+            elif action.tool == "run_shell":
+                cmd = str(g.get("command") or "")
+                m = re.match(r"^\s*(?:rm|mv|cp|cat|open)\s+(?P<args>.+)$", cmd)
+                if not m or re.search(r"[|;&<>`$*]", cmd):
+                    return None
+                import shlex
+                try:
+                    toks = [t for t in shlex.split(m.group("args")) if not t.startswith("-")]
+                except ValueError:
+                    return None
+                named = [t for t in toks if os.path.basename(t.rstrip("/")).lower() == name]
+                if not named or any(bk.path_exists(t, g.get("cwd")) for t in named):
+                    return None
+            else:
+                return None
+            hits = list(bk.find_files(name))
+        except Exception:
+            return None
+        if any(os.path.basename(str(h).rstrip("/")).lower() == name for h in hits):
+            return None                 # it is somewhere: the step's own failure (or the replan) puts it right
+        return name
+
+    def _said_folder_missing(self, step: StepResult, text: str) -> str | None:
+        """The folder name a terminal / Claude / shell step failed on with no such folder anywhere, when that name is
+        words the user said ("the photos project": /Users/user/Desktop/photos), else None. A folder the planner made
+        up from words the user didn't say is left to the replan."""
+        if step.action.tool not in ("new_terminal", "start_claude", "run_shell"):
+            return None
+        m = re.match(r"no folder named '([^']+)'", str(step.error or ""))
+        if not m:
+            return None
+        name = os.path.basename(m.group(1).rstrip("/"))
+        want = set(re.findall(r"[a-z0-9]+", name.lower())) - _PLACE_WORDS
+        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+        if not want or not want <= said:
+            return None
+        # not a folder the request itself makes ("make a folder called scratch and open a terminal in it")
+        if re.search(r"\b(?:make|create|new|mkdir)\b[^,.]*\b(?:folder|directory|dir)\b", text or "", re.I):
+            return None
+        return name
 
     @staticmethod
     def _searched_and_missing(step: StepResult, steps: list[StepResult]) -> str | None:
