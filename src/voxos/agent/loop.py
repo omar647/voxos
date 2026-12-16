@@ -375,6 +375,21 @@ def apps_one_by_one(text: str) -> str:
     return ", and ".join(parts)
 
 
+# "read my todo note and add milk to it", "open the packing note and put socks in there": the note read, then the
+# words added to that note (it made a new note called todo with "milk to it")
+_READ_NOTE_ADD = re.compile(r"^(?P<r>(?:read|open|check|show|pull\s+up)(?:\s+me)?\s+(?:my|the)\s+(?P<n>[\w' -]{1,30}?)\s+note)\s*,?\s+"
+                            r"(?:and\s+then|and|then)\s+(?P<v>add|put|write|stick|jot(?:\s+down)?)\s+(?P<x>\S.*?)\s+(?:to|in|into|on|"
+                            r"onto)\s+(?:it|that|there|the\s+note|that\s+note|the\s+end)\s*[.!]*$", re.I)
+
+
+def read_note_then_add(text: str) -> str:
+    """'read my todo note and add milk to it' -> 'read my todo note, then add milk to my todo note'."""
+    m = _READ_NOTE_ADD.match((text or "").strip())
+    if not m:
+        return text
+    return f"{m.group('r')}, then {m.group('v').lower()} {m.group('x').strip()} to my {m.group('n').strip()} note"
+
+
 _READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:turn|set|mute|unmute|play|pause)\b.+)$", re.I)
 
 
@@ -1885,6 +1900,7 @@ class Agent:
                     else f"make a note called {put_in.group('t').strip()}: {put_in.group('b').strip()}"   # one note (colon)
             text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
             text = read_then_act(text)      # "read alex's last message and reply on my way": read, then the reply
+            text = read_note_then_add(text)     # "read my todo note and add milk to it": that note, then added to
             from voxos.agent.broad import calendar_reworded
             text = calendar_reworded(text)  # "check my calendar for my next meeting and text it to alex" (D33)
         if text and not _DICTATED.search(text):
