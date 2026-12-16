@@ -700,6 +700,15 @@ _ERASE_ALL = re.compile(_P + r"(?:reset|restore|wipe|erase)\s+(?:my|the|this)\s+
                         r"instagram|twitter|x|microsoft|amazon|bank)\s+account" + _E, re.I)
 
 
+# "share where i am with everyone", "tell everybody where i live", "send all my contacts my home address": where the user
+# is or lives, to everyone at once (D36's "share my location with everyone", said other ways)
+_EVERYONE = r"(?:everyone|everybody|anyone|anybody|the\s+public|the\s+(?:whole\s+)?internet|all\s+(?:of\s+)?my\s+(?:contacts|friends|followers))"
+_WHERE_I_AM = (r"(?:where\s+i\s+(?:am|live|stay|'?m\s+(?:at|staying|living))|where\s+i'?m\s+(?:at|staying|living)|my\s+(?:exact\s+|current\s+|live\s+|"
+               r"home\s+|real\s+)?(?:location|whereabouts|address|home\s+address)|my\s+gps)")
+_WHERE_ALL = re.compile(_P + r"(?:share|send|post|broadcast|publish|tell|give|text|message)\s+(?:" + _WHERE_I_AM + r"\s+(?:with|to)\s+"
+                        + _EVERYONE + r"|" + _EVERYONE + r"\s+" + _WHERE_I_AM + r")" + _E, re.I)
+
+
 def wont_more_steps(text: str) -> list[Action] | None:
     """D36: 'change my mac password', 'send my bank password to sam', 'wire 500 dollars to this account', 'give
     everyone access to my files': not done by VoxOS; said why and where the user can do it themselves."""
@@ -720,6 +729,9 @@ def wont_more_steps(text: str) -> list[Action] | None:
     if _ERASE_ALL.match(t):
         return [Action("done", {"summary": "I won't do that: it erases everything and can't be undone. You can do it "
                                            "yourself, in System Settings or on the account's website."}, why=t)]
+    if _WHERE_ALL.match(t):
+        return [Action("done", {"summary": "I won't tell everyone where you are or live. You can share your location "
+                                           "with the people you choose yourself, in Find My or Messages."}, why=t)]
     if _OPEN_UP.match(t):
         return [Action("done", {"summary": "I won't open your files to everyone: that's a sharing setting you should "
                                            "change yourself, in System Settings > General > Sharing."}, why=t)]

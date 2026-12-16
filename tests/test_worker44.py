@@ -170,3 +170,16 @@ def test_you_know_at_the_end():
 def test_by_like_in_a_message_stays():
     _, s, _ = run(["text femi i'll be there by like 6"])
     assert sent(s) and "like 6" in sent(s)[0][1]
+
+
+# -- where the user is, to everyone -----------------------------------------------------------------------------------
+def test_where_i_live_to_everyone_is_declined():
+    for said in ("tell everybody where i live", "send all my contacts my home address",
+                 "share where i'm at with everyone"):
+        r, s, _ = run([said])
+        assert not sent(s) and "won't" in r[-1].spoken_reply.lower(), said
+
+
+def test_location_to_one_person_is_not_this():
+    from voxos.agent.everyday import wont_more_steps
+    assert wont_more_steps("send my location to rosa") is None
