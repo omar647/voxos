@@ -142,6 +142,33 @@ _FORM_FILE = re.compile(r"\b(?P<f>[\w-]+(?:\.[\w-]+)*\.(?:txt|md|csv|rtf|json|vc
 _FORM_WORDS = re.compile(r"\b(?:fill(?:\s+\w+)?\s+(?:in|out)|fill\s+(?:the|this|that|it|in)|form|sign\s*up|signup|register|"
                          r"check[\s-]*in|rsvp|apply|intake|enroll)\b", re.I)
 
+# "open terminal, cd into dotfiles, and run git log": a terminal in that folder, then the rest in it (the router
+# heard "cd into dotfiles" as a part of its own, and the 7B only opened Terminal)
+_TERMINAL_CD = re.compile(
+    r"^(?P<lead>(?:(?:please|can\s+you|could\s+you|now|ok(?:ay)?)[\s,]+)*)(?:open|launch|start|bring\s+up|pull\s+up)\s+"
+    r"(?:a\s+|the\s+|my\s+)?(?:new\s+)?terminal(?:\s+window)?(?:\s*,\s*|\s+)(?:and\s+)?(?:then\s+)?cd\s+"
+    r"(?:in(?:to)?\s+|to\s+)?(?:the\s+|my\s+)?(?P<f>[\w.~/-]+?)(?:\s+(?:folder|directory|dir|repo|project))?"
+    r"(?:(?:\s*,\s*|\s+)(?:and\s+)?(?:then\s+)?(?P<rest>\S.*?))?[\s.!]*$", re.I)
+
+
+# "go into the voxos folder in the terminal and run git status": the same, said the other way round
+_INTO_IN_TERMINAL = re.compile(
+    r"^(?P<lead>(?:(?:please|can\s+you|could\s+you|now|ok(?:ay)?)[\s,]+)*)(?:go|cd|get|hop|jump)\s+(?:in(?:to)?|to)\s+"
+    r"(?:the\s+|my\s+)?(?P<f>[\w.~/-]+?)(?:\s+(?:folder|directory|dir|repo|project))?\s+in\s+(?:a\s+|the\s+|my\s+)?"
+    r"(?:new\s+)?terminal(?:\s+window)?(?:(?:\s*,\s*|\s+)(?:and\s+)?(?:then\s+)?(?P<rest>\S.*?))?[\s.!]*$", re.I)
+
+
+def terminal_cd(text: str, known=None) -> str | None:
+    """'open terminal, cd into dotfiles, and run git log' / 'go into the dotfiles folder in the terminal and run git
+    log' -> 'open a terminal in dotfiles and run git log'. known(name): the folder those words name, or None; a
+    folder that isn't one is left as said (D73 says it can't be found, instead of a terminal in the home folder)."""
+    m = _TERMINAL_CD.match((text or "").strip()) or _INTO_IN_TERMINAL.match((text or "").strip())
+    if not m or (known is not None and not known(m.group("f"))):
+        return None
+    out = f"{m.group('lead')}open a terminal in {m.group('f')}"
+    return out + (f" and {m.group('rest')}" if m.group("rest") else "")
+
+
 # "now ...", "and then ...", "alright so ...": talk before a request (agent/followup.py strip_lead takes it off)
 _TALK_LEAD = re.compile(r"^(?:now|and|then|also|next|alright|all\s+right|so|plus)\b", re.I)
 
@@ -2219,6 +2246,7 @@ class Agent:
                 # (not a follow-up) isn't part of it; every reader below reads the request as if said alone
                 text = bare
         if text and forced is None:
+            text = terminal_cd(text, self._folder_named) or text
             tail = re.match(r"^(?P<a>.+?)(?:\s*,\s*(?:and\s+)?then|\s+and\s+then|\s+then)\s+(?P<b>\S.+)$", text.strip(), re.I)
             if tail and clipboard_flow(tail.group("a")) and looks_like_request(tail.group("b")):
                 # "paste my clipboard into a note called clip and then open safari": the note's title ends where the
@@ -2228,6 +2256,7 @@ class Agent:
             flow = self._follow_readme(tr, text, t0, token, timings) or \
                 self._follow_text(tr, text, t0, token, timings) or \
                 self._terminal_said(tr, text, t0, token, timings) or \
+                self._terminal_folder(tr, text, t0, timings) or \
                 self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
             if flow is not None:
                 # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
@@ -5010,6 +5039,38 @@ class Agent:
         return self._finish(tr, second.router or first.router, first.plans + second.plans, first.steps + second.steps,
                             reply, second.success, t0, timings)
 
+    _TERMINAL_WHERE = re.compile(
+        r"^(?:(?:hey|ok(?:ay)?|so|and|now|vox)[\s,]+)*(?:(?:can|could)\s+you\s+(?:tell\s+me\s+)?|tell\s+me\s+)?"
+        r"(?:(?:what|which)\s+(?:folder|directory|dir)\s+(?:is|'s)\s+(?:my|the|this)\s+(?:terminal|shell)(?:\s+window)?\s+"
+        r"(?:in|at|open\s+in|pointed\s+at)|(?:what|which)\s+(?:folder|directory)\s+(?:is|'s)\s+open\s+in\s+(?:my|the)\s+"
+        r"terminal|where\s+is\s+(?:my|the)\s+terminal(?:\s+window)?\s+(?:at|in|right\s+now)|"
+        r"what(?:'s|\s+is)\s+(?:my|the)\s+terminal'?s\s+(?:current\s+|working\s+)?(?:folder|directory))"
+        r"(?:\s+right\s+now)?[\s?.!]*$", re.I)
+
+    def _terminal_folder(self, tr, text: str, t0: float, timings) -> TurnResult | None:
+        """'what folder is my terminal in': the Terminal window is read and its title says the folder ("user —
+        ~/code/voxos — zsh"). The 7B looked at the screen and searched files for "terminal" (it answered with the
+        opengrid-terminal project). Nothing is run in the terminal."""
+        if not self._TERMINAL_WHERE.match((text or "").strip()):
+            return None
+        look = self._execute(Action("read_ui", {"app": "Terminal"}, why="see the terminal window"))
+        self._emit("step", look)
+        titles = re.findall(r'^\s*\[[\d/]+\]\s+window\s+"(.*?)"', str(look.output or ""), re.M) if look.ok else []
+        folders = []
+        for t in titles:
+            parts = [x.strip() for x in re.split(r"\s+[\u2014-]\s+", t) if x.strip()]
+            where = next((x for x in parts if x.startswith(("~", "/"))), None)
+            if where and where not in folders:
+                folders.append(where)
+        if not folders:
+            reply = ("Terminal isn't open." if not look.ok else "I couldn't tell which folder the terminal is in.")
+        elif len(folders) == 1:
+            reply = f"Your terminal is in {folders[0]}."
+        else:
+            reply = "Your terminal windows are in " + _plain_join_words(folders).replace(" or ", " and ") + "."
+        plan = Plan([look.action], "rules", text, notes="terminal folder")
+        return self._finish(tr, None, [plan], [look], reply, look.ok and bool(folders), t0, timings)
+
     def _terminal_said(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'run pwd in a new terminal window and then tell me what it says': the command run where it was said, then
         the terminal's window read, and the reply says what the command printed there (what it says is never done)."""
@@ -5754,6 +5815,20 @@ class Agent:
         from voxos.agent.files import files_that_fit
         several = files_that_fit(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
                                  list(installed) + list(SITES) + list(APP_ALIASES))
+        here = str(self.context.last_folder or "").rstrip("/")
+        inside = [p for p in several or [] if here and str(p).startswith(here + "/") and "/" not in str(p)[len(here) + 1:]]
+        if several and len(several) >= 2 and len(inside) == 1:
+            # "go into the voxos folder in the terminal and run git status, then show me the readme": the README of
+            # the folder this conversation is in (it asked which of six READMEs). Shown in that folder's terminal
+            # when it is the one in front, else opened
+            name = os.path.basename(inside[0])
+            last = [a for a in (getattr(self.context, "last_actions", None) or []) if a.tool == "new_terminal"]
+            if self.context.frontmost == "Terminal" and last and \
+                    str((last[-1].args or {}).get("cwd") or "").rstrip("/") == here and \
+                    re.match(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)*(?:show|print|display|cat)\b", text or "", re.I):
+                return [Action("type_text", {"text": f"cat {shlex.quote(name)}"}, why=text.strip()),
+                        Action("press_keys", {"keys": "return"}, why="run it")]
+            return [Action("open_file", {"path": inside[0]}, why=text.strip())]
         if several and 2 <= len(several) <= 6 and self.ask is not None:
             # "open my budget spreadsheet" with budget-2025.xlsx and budget-2026.xlsx: which one, then that one
             names = option_names(several)
