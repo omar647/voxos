@@ -2524,12 +2524,14 @@ class Agent:
                          self._misplaced_value(action) or
                          self._unsaid_value(action, text, steps) or self._reference_as_text(action, steps) or
                          self._ambiguous_pick(action, text, steps) or
-                         self._quits_for_one(action, text) or self._tab_unsaid(action, text) or
+                         self._quits_for_one(action, text) or self._quit_for_windows(action, text) or
+                         self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
                          self._claude_unsaid(action, text) or self._bare_terminal(action, text) or
                          self._terminal_unasked(action, text) or
                          self._folder_for_file(action, text) or
-                         self._unnamed_folder(action, text, steps)
+                         self._unnamed_folder(action, text, steps) or
+                         self._ask_about_other_notes(action)
                          ) if pname not in ("rules", "replay", "game") else \
                     (self._ambiguous_pick(action, text, steps) if pname == "rules" else None)
                 if guess and guess.startswith("set_volume: the user didn't say") and self.ask is not None and \
@@ -4250,6 +4252,16 @@ class Agent:
                 "'first' / 'second' / 'last' / 'other'")
 
     @staticmethod
+    def _quit_for_windows(action: Action, text: str) -> str | None:
+        """'close all the terminal windows': the windows, not the app (the 7B quit Terminal). Quitting is only for a
+        request that says quit / exit / kill, or says the app itself."""
+        if action.tool != "quit_app" or not re.search(r"\bwindows?\b", text or "", re.I) or \
+                re.search(r"\b(?:quit|exit|kill|shut\s+down|force)\b", text or "", re.I):
+            return None
+        return ("quit_app: the user asked to close windows, not to quit the app; close them with press_keys "
+                "\"cmd+w\" in that app (once per window) and leave the app running")
+
+    @staticmethod
     def _quits_for_one(action: Action, text: str) -> str | None:
         """Closing a tab, or one of several things ('close the first one'), is never quitting the app (live in the
         bench: the 7B quit Safari for 'close the first one' after opening two tabs). Quitting an app the user named
@@ -4459,6 +4471,31 @@ class Agent:
             plan.source = plan.source or name
             return plan, name
         return None, pname
+
+    def _ask_about_other_notes(self, action: Action) -> str | None:
+        """A question about notes that names notes that aren't here, or says a note that is here isn't: copied from a
+        worked example ('There's no note called "shopping". Which one: "Groceries", "Work stuff" ...?' asked with a
+        note called shopping right there). The planner is told what notes there are, instead of the user being asked
+        about notes they don't have."""
+        if action.tool != "ask_user":
+            return None
+        q = str((action.args or {}).get("question") or "")
+        if not re.search(r"\bnotes?\b", q, re.I):
+            return None
+        try:
+            titles = [str(x) for x in (self.registry.backend.note_titles() or []) if str(x).strip()]
+        except Exception:
+            return None
+        if not titles:
+            return None
+        have = {t.strip().lower() for t in titles}
+        denied = re.search(r"\bno\s+note\s+(?:called|named|titled)\s+[\"\u201c']?(?P<t>[^\"\u201d'?.]+)", q, re.I)
+        quoted = [x.strip().lower() for x in re.findall(r"[\"\u201c]([^\"\u201d]{1,40})[\"\u201d]", q)]
+        named = [x for x in quoted if not (denied and x == denied.group("t").strip().lower())]
+        if (denied and denied.group("t").strip().lower() in have) or (named and not any(x in have for x in named)):
+            listed = ", ".join(f'"{t}"' for t in titles[:8])
+            return f"ask_user: that question doesn't fit the notes here; the notes are {listed}: use the one the user means"
+        return None
 
     _SAID_FILE = re.compile(r"(?<![\w./~-])[\w-]+\.(?:md|txt|pdf|docx?|xlsx?|pptx?|key|pages|numbers|csv|json|ya?ml|py|"
                             r"js|ts|html?|css|png|jpe?g|gif|heic|zip|sh|log|rtf|mov|mp[34]|wav)\b", re.I)

@@ -346,6 +346,19 @@ def parse_plan(text: str) -> tuple[list[Action], bool, list[str]]:
     return actions, done, errors
 
 
+_REF_TO = re.compile(r"^send_message: to '(?P<w>[^']+)' is a reference\b")
+
+
+def _with_referent(error: str, context) -> str:
+    """The re-ask for a text sent to "her" / "him" / "them" names who the last text went to, so the answer is that
+    person and not one from the worked examples (the 7B texted Priya, an example's contact, after texting Leila)."""
+    if not _REF_TO.match(error or ""):
+        return error
+    last = getattr(context, "last_message", None) if context is not None else None
+    who = str(last[0]).strip() if last and last[0] else ""
+    return f"{error} (the last text in this conversation went to {who})" if who else error
+
+
 def _opens_terminal(a: Action) -> bool:
     return (a.tool == "new_terminal" and not a.args.get("command")) or \
         (a.tool in ("open_app", "focus_app") and str(a.args.get("name", "")).strip().lower() in ("terminal", "iterm",
@@ -358,7 +371,20 @@ def fixup(actions: list[Action]) -> list[Action]:
     - "open a terminal (in X) and run Y": a run_shell right after opening a terminal runs Y in that terminal
       (new_terminal(command=Y, cwd=X)), where the user can see it, as they asked. run_shell runs hidden."""
     out: list[Action] = []
+    typed_cd = False
     for a in actions:
+        if typed_cd and a.tool == "press_keys" and str(a.args.get("keys", "")).strip().lower() in ("return", "enter"):
+            typed_cd = False
+            continue                # the Return after a "cd" typed into the terminal: the folder is set already
+        typed_cd = False
+        cd = re.fullmatch(r"\s*cd\s+(['\"]?)(?P<p>[^'\";&|]+?)\1\s*(?:\n)?", str(a.args.get("text") or "")) \
+            if a.tool == "type_text" else None
+        if cd and out and _opens_terminal(out[-1]):
+            # "open terminal, cd into dotfiles, and run git log" planned as open Terminal, type "cd ...", Return: a
+            # terminal opened in that folder (the rest of the plan, a command to run, then goes into it)
+            out[-1] = Action("new_terminal", {"cwd": cd.group("p").strip()}, why=a.why or out[-1].why, id=out[-1].id)
+            typed_cd = True
+            continue
         if a.tool == "start_claude" and not a.args.get("path") and out and out[-1].tool == "new_terminal" \
                 and out[-1].args.get("cwd"):
             a = Action(a.tool, {**a.args, "path": out[-1].args["cwd"]}, why=a.why, id=a.id)
@@ -471,6 +497,7 @@ class OllamaPlanner:
     def plan(self, utterance: str, router: RouterResult | None, context, tools: list[dict] | None) -> Plan:
         user = self.plan_message(utterance, router, context)
         self._router = router
+        self._context = context
         return self._run(utterance, tools, user, router=router)
 
     def plan_message(self, utterance: str, router: RouterResult | None, context, examples: bool = True) -> str:
@@ -497,6 +524,7 @@ class OllamaPlanner:
                 'If everything is finished, answer {"actions": [], "done": true}.')
         router = getattr(self, "_router", None)
         router = router if router is not None and router.text == utterance else None
+        self._context = context
         plan = self._run(utterance, tools, user, router=router, history=history)
         return plan if plan.actions else None
 
@@ -667,6 +695,7 @@ class OllamaPlanner:
             else:
                 errors += mism
         if errors:
+            errors = [_with_referent(e, getattr(self, "_context", None)) for e in errors]
             if self.calls:
                 self.calls[-1]["errors"] = errors[:4]       # what made it ask again (profiling)
             messages += [{"role": "assistant", "content": content},

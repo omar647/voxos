@@ -54,6 +54,18 @@ def test_cwd_that_the_command_makes_runs_in_the_folder_above():
     assert not llm.replan_calls
 
 
+# -- a text to "her" sent back with who the last text went to -----------------------------------------------------------
+def test_reference_reask_names_the_last_recipient():
+    from types import SimpleNamespace
+    from voxos.agent.ollama import _with_referent
+    e = ("send_message: to 'her' is a reference, not a value: use what it refers to from the context, or ask_user "
+         "what the user means if the context doesn't say")
+    ctx = SimpleNamespace(last_message=("Leila Haddad (+15550107)", "are you at the gym?"))
+    assert _with_referent(e, ctx).endswith("(the last text in this conversation went to Leila Haddad (+15550107))")
+    assert _with_referent(e, SimpleNamespace(last_message=None)) == e
+    assert _with_referent("open_app: unknown", ctx) == "open_app: unknown"
+
+
 # -- a file the user named that isn't anywhere --------------------------------------------------------------------------
 def test_other_file_not_opened_for_the_one_said():
     r, s, llm = run(["show what's in my thesis folder and open draft3.md"],
@@ -79,3 +91,39 @@ def test_file_said_that_exists_elsewhere_is_left_to_the_step():
                     plans=[[A("open_file", {"path": f"{H}/Desktop/draft3.md"}), A("done", {"summary": ""})]],
                     mode="ollama")
     assert s["opened"] == [f"{H}/Desktop/draft3.md"]
+
+
+# -- a question about notes copied from an example ----------------------------------------------------------------------
+def test_question_naming_notes_that_arent_here_is_sent_back():
+    q = 'There\'s no note called "packing". Which one: "Groceries", "Work stuff", or a new note?'
+    r, s, llm = run(["put sunscreen on my packing note, the one from earlier"],
+                    setup={"notes": [{"title": "packing", "body": "socks"}]},
+                    plans=[[A("ask_user", {"question": q})]],
+                    replans=[[A("add_to_note", {"title": "packing", "text": "sunscreen"}), A("done", {"summary": ""})]],
+                    mode="ollama")
+    assert llm.replan_calls and 'the notes are "packing"' in str(llm.replan_calls[0][-1].error)
+    assert not s["asked"]
+
+
+# -- closing windows is not quitting --------------------------------------------------------------------------------------
+def test_close_windows_is_not_quit():
+    r, s, llm = run(["shut every one of the terminal windows"],
+                    setup={"running": ["Terminal"], "frontmost": "Terminal"},
+                    plans=[[A("quit_app", {"name": "Terminal"}), A("done", {"summary": ""})]],
+                    replans=[[A("press_keys", {"keys": "cmd+w"}), A("done", {"summary": ""})]], mode="ollama")
+    assert llm.plan_calls and "Terminal" in s["running"]
+    from voxos.agent.loop import Agent
+    assert Agent._quit_for_windows(A("quit_app", {"name": "Safari"}), "quit safari and close its windows") is None
+
+
+# -- "cd" typed into a terminal just opened ---------------------------------------------------------------------------
+def test_typed_cd_after_opening_terminal_is_the_terminal_folder():
+    from voxos.agent.ollama import fixup
+    out = fixup([A("focus_app", {"name": "Terminal"}), A("type_text", {"text": f"cd {H}/Downloads"}),
+                 A("press_keys", {"keys": "return"}), A("run_shell", {"command": "sh setup.sh", "cwd": f"{H}/Downloads"}),
+                 A("done", {"summary": ""})])
+    assert [(a.tool, a.args) for a in out] == [("new_terminal", {"command": "sh setup.sh", "cwd": f"{H}/Downloads"}),
+                                              ("done", {"summary": ""})]
+    # typed text that isn't a cd stays as typed
+    keep = [A("open_app", {"name": "Terminal"}), A("type_text", {"text": "echo cd somewhere"})]
+    assert [a.tool for a in fixup(keep)] == ["open_app", "type_text"]
