@@ -130,7 +130,11 @@ _SOCIAL = {"twitter": ("X", "https://x.com/intent/post?text="), "x": ("X", "http
            "mastodon": ("Mastodon", None), "instagram": ("Instagram", None), "tiktok": ("TikTok", None)}
 _POST = re.compile(_P + r"(?:post|tweet|share|put|publish|upload)\s+(?P<x>.+?)\s+(?:on|to|onto)\s+(?:my\s+|the\s+)?"
                    r"(?P<site>twitter|x|facebook|linkedin|reddit|threads|bluesky|mastodon|instagram|tiktok)"
-                   r"(?:\s+(?:account|feed|page|profile|story))?" + _E + r"|" + _P + r"tweet\s+(?P<x2>.+?)" + _E, re.I)
+                   r"(?:\s+(?:account|feed|page|profile|story))?" + _E + r"|" + _P + r"tweet\s+(?P<x2>.+?)" + _E +
+                   # "post on twitter that i'm hiring", "put up a post on linkedin saying ...": the site first, the words after
+                   r"|" + _P + r"(?:post|put\s+up\s+a\s+post|write\s+a\s+post|share)\s+(?:on|to)\s+(?:my\s+|the\s+)?"
+                   r"(?P<site3>twitter|x|facebook|linkedin|reddit|threads|bluesky|mastodon|instagram|tiktok)"
+                   r"(?:\s+(?:account|feed|page|profile))?\s*,?\s+(?:that|saying|which\s+says)\s+(?P<x3>\S.+?)" + _E, re.I)
 _THIS = re.compile(r"^(?:this|that|it|this\s+page|this\s+link|this\s+article|the\s+link|the\s+page|this\s+(?:one|tab|site))$", re.I)
 
 
@@ -144,6 +148,9 @@ def post_said(text: str) -> tuple[str, str, str | None] | None:
         x = re.sub(r"^(?:out\s+)?that\s+(?=\S+\s)", "", x, flags=re.I) if not _THIS.match(x) else x
         name, url = _SOCIAL["twitter"]
         return x, name, url
+    if m.group("x3") is not None:
+        name, url = _SOCIAL[m.group("site3").lower()]
+        return m.group("x3").strip(), name, url
     name, url = _SOCIAL[m.group("site").lower()]
     return m.group("x").strip(), name, url
 
