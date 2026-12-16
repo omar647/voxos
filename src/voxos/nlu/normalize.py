@@ -256,6 +256,10 @@ def _base_verb(w: str) -> str | None:
 
 
 _HESITATION = re.compile(r"(?:^|(?<=[\s,]))(?:u+m+|u+h+|uhm+|e+r+m*|hm+)(?:[\s,]+|$)", re.I)
+# "t-t-turn off the wifi", "text s-s-sofia", "c-could you": the first sound said over before the word (one letter, or
+# two letters said at least twice: "te-te-terminal"); "e-mail", "re-read", "x-ray" stay
+_STUTTER = re.compile(r"(?<![\w-])(?:(?P<f>[a-z])-(?:(?P=f)-)*(?=(?P=f)[a-z'])|(?P<g>[a-z]{2})-(?:(?P=g)-)+(?=(?P=g)[a-z']))",
+                      re.I)
 _FUNCTION_WORDS = r"(?:the|a|an|to|my|in|on|for|of|and|is|it|i)"
 _RESTART = re.compile(rf"\b(?P<x>(?:[\w'./@:-]+\s+){{1,3}}[\w'./@:-]+|{_FUNCTION_WORDS})(?:\s+|\s*,\s*)(?P=x)(?![\w/@-])",
                       re.I)
@@ -317,6 +321,7 @@ def hesitations_off(text: str) -> str:
     the volume to uh sixty" -> "set the volume to sixty", "turn off the turn off the wifi" -> "turn off the wifi",
     "search for search for flights" -> "search for flights". A word said twice on its own stays ("bye bye")."""
     t = _SO_LEAD.sub("", (text or "").strip())
+    t = _STUTTER.sub("", t)
     t = _FIX_AFTER_STOP.sub(", ", t)
     t = _LEVEL_AGAIN.sub(lambda m: f"{m.group('p')} {m.group('b')}", t)
     t = _HESITATION_COMMAS.sub(lambda m: ", " if m.start() and _FIX_NEXT.match(m.string, m.end()) else " ", t)

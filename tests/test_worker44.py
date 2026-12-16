@@ -45,3 +45,18 @@ def test_person_fix_needs_both_contacts_and_a_clear_fix():
     assert who_said_again("tell rosa no femi can't come", names) == "tell rosa no femi can't come"
     assert who_said_again("text mom, no, i am not coming", names) == "text mom, no, i am not coming"
     assert who_said_again("text dad, sorry, mira, that dinner is ready", names) == "text mira that dinner is ready"
+
+
+# -- stutters -------------------------------------------------------------------------------------------------------
+def test_stuttered_command_and_name():
+    _, s, _ = run(["b-b-bluetooth off please"])
+    assert s["settings"]["bluetooth"] is False
+    _, s, _ = run(["tell m-m-mira the door is open"])
+    assert sent(s) and "Mira" in sent(s)[0][0]
+
+
+def test_hyphenated_words_stay():
+    from voxos.nlu.normalize import hesitations_off
+    for w in ("send an e-mail", "re-read the file", "an x-ray", "a u-turn"):
+        assert hesitations_off(w) == w
+    assert hesitations_off("ch-ch-check my mail") == "check my mail"
