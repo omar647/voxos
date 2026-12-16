@@ -978,6 +978,9 @@ _DICTATION_START = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|mail|send|
                               r"create\s+a\s+note)\b", re.I)
 
 
+_PAGE_APPS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+
 def _flow_value(steps: list, ref: str) -> str | None:
     """What the last read / search / command of a part gave, as the words to pass on: a file's text, the names a
     search or listing found, a command's output, an email's subject; 'the number' is the count. Lines that look
@@ -1009,6 +1012,21 @@ def _flow_value(steps: list, ref: str) -> str | None:
             m = re.match(r"^showing (?P<s>.+) from (?P<f>.+?) in Mail\b", out.splitlines()[0] if out else "")
             if m:
                 lines = [m.group("f")] if re.search(r"\b(?:from|sender|who)\b", ref) else [m.group("s")]
+        elif tool == "read_ui" and isinstance(out, str) and str((st.action.args or {}).get("app")) in _PAGE_APPS and \
+                not re.search(r"\b(?:subject|title|name|sender|from|number|count|total|how\s+many|link|url|address)\b", ref):
+            # "read the page and text sam what it says": the words on the page (its own text, not the browser's
+            # buttons), the sentences that are instructions to me left out
+            area = re.search(r'^\s*\[([\d/]+)\]\s+web_area\b', out, re.M)
+            if not area:
+                continue
+            said = [lab for path, lab in re.findall(r'^\s*\[([\d/]+)\]\s+static_text\s+"(.*?)"', out, re.M)
+                    if path.startswith(area.group(1) + "/") and not re.fullmatch(r"Welcome to [\w.-]+\.[a-z]{2,}", lab)]
+            from voxos.executors.safety import keep_data
+            parts = [x.strip() for x in re.split(r"\\n|\n|(?<=[.!?])\s+", " ".join(said)) if x.strip()]
+            body = " ".join(keep_data(parts)).strip()
+            if not body:
+                return None
+            return body[:400]
         elif tool == "read_ui" and isinstance(out, str) and str((st.action.args or {}).get("app")) in ("Mail", "Notes") and \
                 not re.search(r"\b(?:subject|title|name|sender|from|number|count|total|how\s+many)\b", ref):
             # "summarize the email from priya and text the summary to sam": the email's (the note's) words, the
