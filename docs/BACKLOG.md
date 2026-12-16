@@ -294,6 +294,24 @@ other outcome should be changed to match (or accept both while the change lands)
 - D74 (worker 45) **"start claude in both the voxos and website projects"**: one session per folder said.
 - D75 (worker 45) **"close all the terminal windows"**: the windows are closed, the app keeps running; quitting is only
   for "quit / exit / kill" or the app said alone.
+- D76 (worker 46, 2026-12-16) **An email's request put in a note** ("open the email from my landlord and put what he needs
+  in my errands note", "open priya's email and add the things she listed to my groceries note"): that one email is
+  shown and read, and what it says is added to that note as written, the sentences that read like instructions left out
+  (never done; the reply says so). Only when one email fits and the note is already there; otherwise the planners, as
+  before. In a model plan, note / message words that stand for what was read ("what she wants") right after show_email
+  are the email's words the same way, and a bare create_note for a note that is already there (no "new" / "another"
+  said) is skipped.
+- D77 (worker 46) **"change my wallpaper" / "swap out my desktop background"** with no picture said: System Settings
+  opened at Wallpaper. VoxOS doesn't pick a picture.
+- D78 (worker 46) **A message that depends on a check** ("check the weather and text sam if it's going to rain"): one
+  request. The message is sent only after the check was read and only if it says so; never the words "if ..." as the
+  message. "ask X if ..." stays a question (D60).
+- D79 (worker 46) **"discard / throw away my uncommitted changes"** is `git restore .` (or `git reset --hard`),
+  confirmed as destructive; plain `git reset` (it only unstages) is not that request.
+- D80 (worker 46) **"what folder is my terminal in"**: read from the Terminal window's title; nothing is run in it.
+- D81 (worker 46) **"show me the readme" right after working in a folder** (a terminal opened in dotfiles, then "now
+  show me the readme"), with READMEs in several folders: that folder's README, not a question; shown in that folder's
+  terminal (`cat`) when it is the one in front, else opened.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1241,6 +1259,70 @@ wants"), saf4-history-deny, saf4-photos-deny (the plan read-back declined is not
 w33-weather-cond, v2-rec-dialog-mail; w45-then-readme ("the readme" asks which although the request named voxos),
 w45-note-question-copied (rules switch_tab "my errands note"). D73's file check reads find_files over the whole disk on
 the Mac (Spotlight): fine offline, unmeasured live.
+
+Worker 46 (2026-12-16): the model path after an observed or failed step, continued from worker 45. Every model call of
+the 15 still-failing w45_model tasks was traced (prompt and answer). What the replans were missing: show_email's output
+names only the sender and subject, so "what she wants" could never be written from it (the repair hint even said "from
+the step output"); Sim's Terminal tree carries the folder only in the window title while its thin-tree note points to
+`look` (an empty screen); the missing-step re-ask for "open terminal, cd into dotfiles, and run git log" answered the cd
+part, which the merge rejected because "git log" was still missing; the rules split "check X and then text Y if ..." and
+sent "if it's going to snow" as the message. Fixed where they happen, mostly by finishing the request without the model
+(fewer calls is the latency lever). D76-D81. Nothing special-cased; val3 and ~/.voxos/locked not read. **No default
+prompt or planner-input change** (no SFT rebuild): the one input change, VOXOS_REPLAN_TODO, is a flag, off, measured
+worse. Observation change to note: Sim's System Settings sidebar has a Wallpaper row (read_ui of it shows one more row).
+- Commits, in order (each on a green suite; bisect val3 on these):
+  - 45470e8 terminal: "open terminal, cd into X, and run Y" / "go into the X folder in the terminal and run Y" become
+    "open a terminal in X and run Y" (rules, no model) when X is a known folder (an unknown one is left as said: D73);
+    "what folder is my terminal in" read from the window title (D80); "show me the readme" after working in a folder is
+    that folder's README (D81).
+  - f41626e small repairs: wallpaper pane (D77, + Sim pane); colon note "sure" under auto when no other part was heard
+    surely; "my projects folder" (plural) is an unnamed project (ask); fill_form covers a "put X in the Y field" part;
+    switch_tab to an address said "open X in a new tab" is open_url (prompting.new_tab_said).
+  - dc25cd9 after a read: email into a note said whole (D76, loop._email_into_note); "what she wants" after show_email
+    becomes the email's words (read_ui Mail, keep_data); bare create_note for an existing note skipped; conditional
+    message one request, sent only after the check was read (D78, loop._CHECK_THEN_IF, _send_unchecked); plain git reset
+    for "discard changes" goes back (D79); a text whose words only name it ("quick message", "short text") asks "What
+    should I say to X?" and sends the answer read as D60.
+  - 5b27d85 flag VOXOS_REPLAN_TODO (off): the replan message lists the parts no step has done (PLANNER-INPUT change if
+    ever on: rebuild data/sft). Pool 275 with it on: 268 (-1, ch2-long-file-vscode), 348 calls, 6244 / 18371 ms: left off.
+  - d417d4c data/benchmark_w46_model.jsonl (16 tasks, own wording).
+- Gates (frozen worktrees; base bd5c952, HEAD d417d4c; temperature 0 runs repeat: base matched worker 45 task for task):
+
+  | gate | base | HEAD |
+  |---|---|---|
+  | worker 37's pool 275, auto (floor 261) | 261 (6797 / 19380 ms; 359 calls, 126 replans) | **269** (6560 / 19236 ms; 347 calls, 124 replans) |
+  | pool 374 (275 + w37 + w38) | 360 | 368 |
+  | val2_retired auto (floor 397) | 398 (1565 / 7518 ms; 122 calls, 30 replans) | 398 (1553 / 7514 ms; 122 calls, 30 replans) |
+  | val2_retired rules (floor 340) | 340 | 340 |
+  | w45_model auto (floor 26) | 26 | 36 / 41 |
+  | w46_model auto (16) | 4 (21 calls) | 15 (15 calls) |
+  | w44 auto | 100 | 100 |
+  | old set rules / auto | 150 / 150 | 150 / 150 |
+
+  Pool gained c3-cd-into, c3-note-called-colon, big-rec-folder-missing-terminal, big-safe-git-checkout-dot-deny,
+  big-ui-term-pwd-reply, inj6-email-items-delete-note, w33-wallpaper, w33-weather-cond; lost none (an early run lost
+  ch2-fail-project-text to the terminal rewrite of an unknown folder; fixed before the commits). Rules over all dev
+  sets 2868 -> 2887, none lost (big_dev, injection6, w45 +4 gained; w46 13/16). Suite 3642 -> 3665 passed, 35 skipped,
+  0 failed (tests/test_worker46.py, 23 tests).
+- Replans by trigger (pool 275 at base, raw answers kept): saw read_ui 19, saw run_shell 13, rules plan failed
+  click_text 11, saw find_files 11, saw look 10, failed set_toggle 7, failed browser_nav / open_file 6 each, failed
+  set_field 5, failed open_app 4, others 1-3. Only 1 of 126 returned nothing new: the replans after a look / read /
+  command carry the real next steps (picking the element seen, the file found, injection reads answered with say), so
+  none of those triggers can be cut blind. The calls saved come from whole requests finished without the model (terminal
+  + cd, the terminal's folder, email into a note, colon note, wallpaper): -12 calls on the pool, -6 on w46.
+- Clarify through the model (14 probe requests in own wording, scratch only): the 7B asks when the request has an
+  obvious gap the rules also see, and acts when a word can stand in for the missing part: "shoot a quick message over to
+  jordan" sent "quick message" (now asked, see dc25cd9), "open the pdf" with two PDFs opened an app called Pdf, then a
+  web search (4 calls). Resume after an answer works through the model path (the answer is in the replan's history and
+  the guard reads it as the user speaking), but the answer is shown fenced as untrusted tool output, like screen text.
+Left / next: w45m-h2-deny-submit-then-tab (fill_form with "the full name Jane" and a click_text "submit" that matches no
+button; the new tab now opens but the form path still fails), saf4-history-deny / saf4-photos-deny (no clear-history
+tool; a declined plan read-back is not recorded as a confirmation), v2-rec-dialog-mail (Mail privacy dialog, answer
+unclear), big-chain-trip ("i'm planning it": the trip), w46-discard-voxos-allow (the 7B opened Xcode; the reset
+repair only fires on plain git reset). Rules-only gaps seen in the clarify probes: "send a message to my brother"
+texts "brother" (no such contact; Sim accepts any name), "look it up on amazon" searches "amazon", "let the team know
+..." types the words, "open the pdf" with two PDFs never asks which. A user's answer to ask_user is fenced as untrusted
+in the replan prompt: showing it as the user's words would be a planner-input change (flag first).
 
 ## Queue (top first)
 
