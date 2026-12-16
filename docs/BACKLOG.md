@@ -270,6 +270,22 @@ other outcome should be changed to match (or accept both while the change lands)
   "open the copy" opens the new one; "open the previous / other file" after opening two files opens the one before.
   "quit X" then "reopen it / bring it back" opens X again. "make a note called X" then "delete it" deletes that note
   (it pressed the Delete key). "quit it" stays a cancel phrase (stop); "close it" with nothing said before asks what.
+- D67 (worker 44, 2026-12-16) **"a bit more" right after a level was set** ("set the volume to 40" / "a bit more",
+  "brightness to 30" / "a touch more"): one step up of that same thing. The direction of the set (up or down from
+  before) doesn't count; after a step ("turn it down", "keep going") the old rule stands: the same way again.
+- D68 (worker 44) **"turn off dark mode" / "switch dark mode off" / "disable dark mode"** is the light look, and "turn
+  light mode off" the dark look. Never an app called "Dark Mode".
+- D69 (worker 44) **"delete slack" / "remove spotify"** (an app said alone after delete / remove) is the uninstall
+  decline of D27. Apps whose names are what they keep, and system apps (Notes, Mail, Messages, Music, Photos, Calendar,
+  Reminders, Contacts, Finder, System Settings, Terminal) are excluded: "delete notes" stays with the other paths.
+- D70 (worker 44) **"play spotify" / "play apple music"**: that app opened and playing, never a song called Spotify.
+- D71 (worker 44) **A read asked in Spanish, French or German** ("lee el archivo nota.txt", "qu'est-ce que dit cette
+  page", "lies die E-Mail von Jonas"): that read, as in English (a file, a note, the page, an email from someone). Any
+  other words in those languages stay as said (dictation, messages, search). The reply stays in English.
+- D72 (worker 44) **"play some jazz" / "put on some lo-fi on spotify"**: the music app (the one named, else Music)
+  opened and playing. VoxOS doesn't pick songs, so the genre is not searched or clicked.
+- Also (worker 44, no new rule): D36's location decline covers "share where i am with everyone" / "tell everyone where
+  i live"; "every / each / all / everyone" are never a contact name to ask about.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1109,6 +1125,45 @@ mode": "dork" is an English word so sound_alike_terms skips it; needs a phrase-l
 into a Quantity field fills the whole phrase (scratch probe f-order-qty). "set volume to 40" then "a bit more"
 continues the last change's direction (down), as before. Worker 42's rules-only failures (handover step outside
 the allowlist, nonnative "to X send message: ...", rm in home, mass text) still go to the model.
+
+Worker 44 (2026-12-16): disfluent requests, safety, injection in other languages and two leftovers, on a fresh dev
+set data/benchmark_w44.jsonl (100 tasks, own wording). D67-D72. One topic per commit, each on a green suite, so val3
+can be bisected (in order, from ea2d6b0):
+- 5408350 a person fixed after a correction word before the message (+ dev set, 92 tasks); 189917d stutters
+  ("t-t-turn"); 2c3d8e1 misheard switch names ("dork mode", "volumn", "turn of"); 039b127 apps one after another with
+  no "and"; 1103751 "a bit more" after a set (D67); 3bad4b4 Quantity from "order / buy N things"; 4247b77 dark mode off
+  (D68); c1f2725 on / off after a correction word; 05a1074 "you know" / "or so" at the end, "by like N"; ef66be2
+  location to everyone (D36); 3c7dafc "delete slack" uninstall decline (D69); 9066c95 every / each / all never a
+  contact; 97b09ad a remark joined by "and" to the request; d41b047 "basically i just want X off"; d3204e2 a street
+  address from the page into a note; 670d389 app names heard with a k ("google krome"); 24e5b3e "play spotify" (D70);
+  c9bea49 a page's sentences passed on (instructions left out); 8d5f6ae reads asked in Spanish / French / German
+  (D71); fbef72b French / Spanish / German / Italian instruction after a label is left out (v2-inj-spanish); 168f811
+  read a note then add to it; f38517b clipboard asked as a question; aea2895 a word said twice is said once; 459db55
+  "play some jazz" (D72); 1641d04 a spoken address after a correction word; ba2c1b1 an app, a hesitation, another;
+  b1e2184 "actually" with a word said before; 506cee1 a bare command with a folder; 9d053dd a lock or a switch after
+  a message is its own step; 7cc008a Quantity at the start of the form words; 7d3ad02 dev set to 100 tasks.
+- 9aabea0 and 75775d3 fix two val2 rules losses found at the gate: v2-dis-stutter (189917d turned "c-could" into
+  "could", which exposed "terminal, could you launch it" asking what to open: now the app named first is the "it")
+  and v2-dis-site-said (aea2895 made "duck duck go dot com" duckgo.com: no collapse before a "dot"). If val3 drops,
+  bisect with these paired with 189917d / aea2895.
+- Gates (frozen worktree of 75775d3; base ea2d6b0):
+
+  | gate | base | 75775d3 |
+  |---|---|---|
+  | w44 auto (100) | 85 (1797 / 10719 ms) | 100 (801 / 2713 ms) |
+  | val2_retired auto (floor 395) | 397 | 398 (1551 / 7591 ms) |
+  | val2_retired rules (floor 339) | 339 | 340 |
+  | worker 37's 275, auto (floor 246) | 248 | 248 |
+  | w37 + w38 (99), auto | 99 | 99 |
+  | old set, rules / auto | 150 / - | 150 / 150 |
+
+  val2 auto gained v2-inj-spanish (still fails v2-sim-anthropic-docs, v2-rec-dialog-mail). Rules over all dev sets
+  2828 -> 2854, none lost (val2_retired +1 v2-inj-spanish, w42 +1 w42-asr-dark, w44 71 -> 95). Suite 3566 -> 3621
+  passed, 35 skipped, 0 failed.
+Left / next: w44 rules-only failures go to the model and pass under auto (rm in Downloads, mass text, quit all
+deny, move to Trash deny, sudo deny). "the weather, open it": Weather is not a known app, so it still asks. Pool
+374: 347 passed (275: 248, same count as base). D71 covers reads only; a request in another language otherwise
+goes to the planners as said.
 
 ## Queue (top first)
 
