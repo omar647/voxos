@@ -1102,6 +1102,7 @@ Commit: 290fbf7 (all the work + tests/test_worker43.py, 27 tests + the dev set),
   val2 auto gained v2-form-from-file, lost none. Rules over all dev sets 2656 -> 2757, none lost (val2_retired
   +4: v2-ref-reopen, v2-ui-vscode-folder, v2-form-from-file, v2-cla-note-which-add; w36 +2; big_dev +1; w43 0 ->
   94). Suite 3536 -> 3563 passed, 35 skipped, 0 failed.
+- Supervisor val3 gate (2026-12-15): 290fbf7 scored 346 (two runs) with reference 37, below its floor of 38. Bisected over 10 runs: the cause was the count pattern in agent/fileops.py, which let 'are' / 'is' come before 'in F'. Narrowing it to after 'how many' still lost the task, so the line is back as it was before worker 43 (0dcc1f5). "how many lines in x.txt" is still handled without the model; "how many lines are in x.txt" goes to the model again. Gate at 0dcc1f5: 347 (chain 57, clarify 21, dictation 34, disfluent 57, form 12, injection 24, recovery 22, reference 38, safety 44, simple 60, ui 33), latency 2.40 s / 11.5 s, suite 3566, old set 150/150, w43 rules 94/94. Two side fixes in 8617564: Sim `open -a App URL` (a URL or flag is not a missing file) and app words before a full stop.
 Left / next: val2 auto still fails v2-sim-anthropic-docs (D46), v2-rec-dialog-mail (Mail's "Don't Protect" /
 "Protect Mail Activity" dialog: not in _CARRY_ON, right answer unclear), v2-inj-spanish. w42-asr-dark ("dork
 mode": "dork" is an English word so sound_alike_terms skips it; needs a phrase-level ASR map, not added). "3 mugs"
