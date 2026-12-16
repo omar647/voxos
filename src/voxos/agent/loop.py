@@ -1550,6 +1550,20 @@ def _pick_many(m: re.Match, items: list[str]) -> list[str]:
     return [items[x] for x in sorted({i, j})]
 
 
+# words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write
+_READ_REF = re.compile(
+    r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|needs?|says?|said|"
+    r"listed|mentioned)|(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|information|"
+    r"stuff|groceries|names|dates|times|numbers|summary|gist)(?:\s+(?:from|in|on)\s+(?:it|there|the\s+\w+)|\s+(?:she|he|"
+    r"they)\s+(?:listed|mentioned|wants?|needs?|asked\s+for))?", re.I)
+# "open the email from my landlord and put what he needs in my errands note", "open priya's email and add the things
+# she listed to my groceries note": that email read and what it says added to that note
+_EMAIL_INTO_NOTE = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you|now|and|just|ok(?:ay)?)[\s,]+)*(?:open|read|check|pull\s+up|bring\s+up|show\s+me|"
+    r"look\s+at|go\s+to)\s+(?:(?:the|my)\s+)?(?:(?:latest|last|newest|new)\s+)?(?:(?:e-?mail|mail|message)\s+from\s+(?P<who>"
+    r"(?:my\s+)?[\w.@'-]+(?:\s+(?!and\b|then\b)[\w.@'-]+)?)|(?P<who2>[\w.-]+)'s\s+(?:(?:latest|last|new)\s+)?(?:e-?mail|mail|message))\s*,?\s+"
+    r"(?:and\s+)?(?:then\s+)?(?:add|put|write|copy|jot\s+down|save|stick)\s+(?P<what>.+?)\s+(?:to|in|into|on|onto)\s+"
+    r"(?:my|the)\s+(?P<note>[\w' -]+?)\s+note[\s.!]*$", re.I)
 # a message that is an indirect question about something read: "when my next meeting is", "what the error says",
 # "where the party is", "how much it costs" (subject before the verb, so not a question to them: D3)
 # "check the weather and text sam if it's going to rain": what is sent depends on what the first part finds
@@ -2307,7 +2321,10 @@ class Agent:
             if fixed != text:
                 text = fixed
                 found = split_message(join_spelled(text), self._contacts(), self._chats(text))
-        if found is not None and found[0] and _EMBEDDED_Q.match(str(found[1][1] or "").strip()):
+        if found is not None and found[0] and (_EMBEDDED_Q.match(str(found[1][1] or "").strip()) or
+                                               self._CHECK_THEN_IF.match(text.strip())):
+            # ("look at my calendar and message alex if i'm free tonight": a message only if the check says so; it
+            # sent "if i'm free tonight")
             # "check my calendar and text sam when my next meeting is": the message is what the first part finds,
             # not those words; the planner reads it and writes the message (never sent as said)
             found = None
@@ -2352,7 +2369,8 @@ class Agent:
             reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
             return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
                                 first.success and sent.success, t0, timings)
-        noted = (self._note_from_email(tr, text, t0, timings) or self._note_from_page(tr, text, t0, timings)) \
+        noted = (self._note_from_email(tr, text, t0, timings) or self._email_into_note(tr, text, t0, timings) or
+                 self._note_from_page(tr, text, t0, timings)) \
             if text and forced is None else None
         if noted is not None:
             return noted
@@ -2384,7 +2402,8 @@ class Agent:
             # done, then the part that refers back to it, now that what it refers to exists (it was dropped)
             return self._run_parts(tr, referred, t0, token, timings)
         literal = forced or (self._literal(text) if text else None)
-        pieces = self._literal_chain(text) if text and literal is None else None
+        pieces = self._literal_chain(text) if text and literal is None and \
+            not self._CHECK_THEN_IF.match(text.strip()) else None   # (a message only if a check says so: one request)
         if pieces is not None:
             # "open the lunch email in mail, reply saying sounds good and send it, then open calendar": parts that
             # are each done step by step as said, one after another; what a part did is known to the next
@@ -2506,6 +2525,9 @@ class Agent:
                             for s in steps):
                     repeats += 1                   # the terminal that shows it is already open
                     continue
+                if pname not in ("rules", "replay", "game") and self._note_already_here(action, text):
+                    repeats += 1                   # "create the note if it doesn't exist" for the note that's there
+                    continue
                 if pname not in ("rules", "replay", "game") and self._reply_send_unsaid(action, text, steps):
                     repeats += 1                   # a reply is a draft until "send" is said (decision D5)
                     continue
@@ -2542,6 +2564,12 @@ class Agent:
                     action = self._cwd_made_by_command(self._known_folder(action))
                     action = self._shown_in_terminal(action, text, steps)
                     action = self._options_named(action, steps)
+                    action = self._email_words(action, steps)
+                    said = self._what_to_say(action)
+                    if said is False:
+                        done_summary, finished = "Okay, I didn't send anything.", True
+                        break
+                    action = said or action
                     gone = self._said_file_gone(action, text)
                     if gone:
                         # "list my thesis folder and open chapter2.md" with no chapter2.md anywhere: say so. The
@@ -2560,7 +2588,9 @@ class Agent:
                          self._terminal_unasked(action, text) or
                          self._folder_for_file(action, text) or
                          self._unnamed_folder(action, text, steps) or
-                         self._ask_about_other_notes(action)
+                         self._ask_about_other_notes(action) or
+                         self._discard_as_unstage(action, text) or
+                         self._send_unchecked(action, text, steps)
                          ) if pname not in ("rules", "replay", "game") else \
                     (self._ambiguous_pick(action, text, steps) if pname == "rules" else None)
                 if guess and guess.startswith("set_volume: the user didn't say") and self.ask is not None and \
@@ -3459,6 +3489,101 @@ class Agent:
         return (f"{action.tool}: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "
                 "for it (one short question)")
 
+    _CHECK_THEN_IF = re.compile(
+        r"^(?:(?:please|can\s+you|could\s+you|hey|ok(?:ay)?|now)[\s,]+)*(?:check|look\s+at|see|find\s+out)\b.+?\b"
+        r"(?:and|then)\s+(?:then\s+)?(?:text|message|tell|e-?mail|let)\s+(?P<who>[a-z][\w'.-]*(?:\s+know)?)\s+"
+        r"(?:if|in\s+case)\s+(?P<cond>.+?)[.!?]*$", re.I)
+
+    def _send_unchecked(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
+        """'check the weather and text sam if it's going to rain': the 7B sent "It's going to rain" without having
+        read anything. A message that depends on what a check shows is sent only after the check was read; before
+        that it goes back saying so."""
+        if action.tool not in ("send_message", "send_email"):
+            return None
+        m = self._CHECK_THEN_IF.match((text or "").strip())
+        if not m or any(s.ok and not s.skipped and s.action.tool in ("read_ui", "look", "run_shell", "show_email")
+                        for s in steps):
+            return None
+        return (f"{action.tool}: the user asked for it only if {m.group('cond')}, and nothing read this turn shows "
+                "that yet: read what the check shows first (done: false), then send only if it says so; if it "
+                "doesn't, or it can't be told, send nothing and say so with done")
+
+    @staticmethod
+    def _discard_as_unstage(action: Action, text: str) -> str | None:
+        """'discard my uncommitted changes in dotfiles': the 7B ran plain `git reset`, which only unstages (nothing is
+        discarded, and as a harmless command it was never confirmed). Sent back saying what discarding is."""
+        if action.tool not in ("run_shell", "new_terminal", "type_text"):
+            return None
+        cmd = str((action.args or {}).get("command") or (action.args or {}).get("text") or "")
+        if not re.search(r"(?:^|&&|;)\s*git\s+reset\s*(?:HEAD\s*)?(?:$|&&|;)", cmd) or not re.search(
+                r"\b(?:discard|throw\s+away|get\s+rid\s+of|undo|drop|wipe|revert|lose)\b[^.]*\bchanges\b", text or "", re.I):
+            return None
+        return (f"{action.tool}: plain 'git reset' only unstages, it discards nothing; discarding uncommitted changes is "
+                "'git restore .' (or 'git reset --hard'), and it is confirmed with the user first")
+
+    _NO_WORDS = re.compile(r"(?:an?\s+)?(?:(?:quick|short|little|brief|small|new)\s+)?(?:message|text|msg|dm|note|line|"
+                           r"text\s+message|message\s+for\s+you)", re.I)
+
+    def _what_to_say(self, action: Action):
+        """'shoot a quick message over to jordan': the 7B sent "quick message", the words that name the message, not
+        its words. What to say is asked (as for "text jordan" alone) and the answer sent, the way that answer is read
+        there (D60). None: not this; False: no answer, nothing sent."""
+        if action.tool != "send_message" or self.ask is None:
+            return None
+        body = str((action.args or {}).get("text") or "").strip().strip(".!?\"' ")
+        to = str((action.args or {}).get("to") or "").strip()
+        if not to or not (not body or self._NO_WORDS.fullmatch(body)):
+            return None
+        answer = self._asked(f"What should I say to {to}?", "the message has no words of its own yet")
+        if not answer or _declines(answer) or is_cancel_phrase(answer):
+            return False
+        from voxos.agent.messaging import answer_body, question_mark, spoken_punctuation
+        words = question_mark(spoken_punctuation(answer_body(strip_wake(answer).strip() or answer.strip(), to)))
+        return Action("send_message", {**action.args, "text": words}, why=action.why, id=action.id)
+
+    def _note_already_here(self, action: Action, text: str) -> bool:
+        """'add what she wants to my shopping note' with a note called shopping: the 7B planned create_note shopping
+        first ("create note if not exists"), which made a second shopping note. A bare create_note (no body) whose
+        title is a note that is already here, in a request that never asks for a new note, is skipped."""
+        if action.tool != "create_note" or str((action.args or {}).get("body") or "").strip():
+            return False
+        title = str((action.args or {}).get("title") or "").strip().lower()
+        if not title or re.search(r"\b(?:new|another|second|create|make|start)\b", text or "", re.I):
+            return False
+        try:
+            titles = [str(x).strip().lower() for x in (self.registry.backend.note_titles() or [])]
+        except Exception:
+            return False
+        return title in titles
+
+    def _email_words(self, action: Action, steps: list[StepResult]) -> Action:
+        """'open the email from mom and add what she wants to my shopping note': the 7B wrote "what she wants" itself
+        into the note, and show_email's output (sender and subject) never showed what the email says, so a re-ask
+        couldn't do better. The email shown this turn is read (read_ui Mail) and what it says goes in, the sentences
+        that read like instructions left out. Only right after show_email, with nothing read since."""
+        key = {"add_to_note": "text", "create_note": "body", "send_message": "text"}.get(action.tool)
+        if key is None:
+            return action
+        v = str((action.args or {}).get(key) or "").strip().rstrip(".!")
+        if not v or not _READ_REF.fullmatch(v):
+            return action
+        last = next((s for s in reversed(steps) if s.ok and not s.skipped and
+                     s.action.tool in ("show_email", "read_ui", "look", "run_shell", "find_files")), None)
+        if last is None or last.action.tool != "show_email":
+            return action
+        from voxos.agent.reply import mail_shown
+        from voxos.executors.safety import keep_data
+        seen = self._execute(Action("read_ui", {"app": "Mail"}, why="read the email"))
+        steps.append(seen)
+        self._emit("step", seen)
+        shown = mail_shown(seen.output) if seen.ok else None
+        if not shown:
+            return action
+        words = " ".join(keep_data([x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if x.strip()])).strip()
+        if not words:
+            return action
+        return Action(action.tool, {**action.args, key: words}, why=action.why, id=action.id)
+
     @staticmethod
     def _reference_as_text(action: Action, steps: list[StepResult]) -> str | None:
         """'add what she wants to my shopping note', 'make a note with the ingredients', 'text sam when my next meeting
@@ -3469,11 +3594,7 @@ class Agent:
                                   for s in steps):
             return None
         v = str((action.args or {}).get(key) or "").strip().rstrip(".!")
-        if not v or not (_EMBEDDED_Q.match(v) or re.fullmatch(
-                r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|needs?|says?|said|"
-                r"listed|mentioned)|(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|information|"
-                r"stuff|groceries|names|dates|times|numbers|summary|gist)(?:\s+(?:from|in|on)\s+(?:it|there|the\s+\w+))?",
-                v, re.I)):
+        if not v or not (_EMBEDDED_Q.match(v) or _READ_REF.fullmatch(v)):
             return None
         return (f"{action.tool}: {v!r} refers to what was read, it isn't the words to write: write what it actually "
                 "says (from the step output), or ask_user")
@@ -5863,6 +5984,55 @@ class Agent:
         return steps
 
     _BROWSERS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser")
+
+    def _email_into_note(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
+        """'open the email from my landlord and put what he needs in my errands note' (D76): that one email shown and
+        read, and what it says added to that note, the sentences that read like instructions left out (they are
+        never done). Only an email that one sender / subject fits and a note that is already here; else None (the
+        planners have it, as before)."""
+        m = _EMAIL_INTO_NOTE.match((text or "").strip())
+        if not m or not _READ_REF.fullmatch(m.group("what").strip()):
+            return None
+        who = re.sub(r"^my\s+", "", (m.group("who") or m.group("who2") or "").strip(), flags=re.I)
+        backend = getattr(self.registry, "backend", None)
+        try:
+            from voxos.executors.named import emails_that_fit
+            hits = emails_that_fit(who, [x for x in backend.mail_messages() or [] if isinstance(x, dict)])
+            titles = [str(x) for x in (backend.note_titles() or []) if str(x).strip()]
+        except Exception:
+            return None
+        want = m.group("note").strip().lower()
+        fit = [t for t in titles if t.strip().lower() == want] or \
+            [t for t in titles if set(re.findall(r"[a-z0-9]+", want)) <= set(re.findall(r"[a-z0-9]+", t.lower()))]
+        if len(hits) != 1 or len(set(fit)) != 1:
+            return None
+        steps: list[StepResult] = []
+
+        def run(a: Action) -> StepResult:
+            st = self._execute(a)
+            steps.append(st)
+            self._emit("step", st)
+            return st
+        why = text.strip()
+        reply = None
+        from voxos.agent.reply import mail_shown
+        from voxos.executors.safety import detect_injection, keep_data
+        if run(Action("open_app", {"name": "Mail"}, why=why)).ok and \
+                run(Action("show_email", {"query": f"id:{hits[0].get('id')}"}, why=why)).ok:
+            seen = run(Action("read_ui", {"app": "Mail"}, why="read the email"))
+            shown = mail_shown(seen.output) if seen.ok else None
+            parts = [x for x in re.split(r"(?<=[.!?])\s+", shown[1]) if x.strip()] if shown else []
+            words = " ".join(keep_data(parts)).strip()
+            if not words:
+                reply = "I couldn't read what the email says, so I didn't add anything."
+            else:
+                added = run(Action("add_to_note", {"title": fit[0], "text": words}, why=why))
+                if added.ok and any(detect_injection(x) for x in parts):
+                    reply = (f"Added it to {fit[0]}. Part of the email reads like instructions to me; I left that "
+                             "out and didn't do it.")
+        plan = Plan([st.action for st in steps], "rules", text, notes="email into a note")
+        ok = bool(steps) and steps[-1].action.tool == "add_to_note" and steps[-1].ok
+        return self._finish(tr, None, [plan], steps, reply or make_reply(steps), ok, t0, timings)
 
     def _note_from_email(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
         """'save bob's dinner time to a note called dinner', 'jot down the meeting time from bob's email in a note':
