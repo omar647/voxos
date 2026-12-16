@@ -353,6 +353,25 @@ def verb_for_each(text: str) -> str:
     return ", then ".join(out) if changed else text
 
 
+_APP_VERB = r"(?:open|launch|start|quit|close|kill|exit)"
+_APP_RUN_ON = re.compile(rf"(?:^|\s+)(?={_APP_VERB}\s)", re.I)
+
+
+def apps_one_by_one(text: str) -> str:
+    """'close safari close slack', 'open notes quit music': apps opened or quit one after another with no "and"
+    between them (it quit only Slack: the router kept one app). Only when every part is a verb and an app VoxOS
+    knows, nothing else."""
+    t = (text or "").strip().rstrip(".!")
+    parts = [p.strip(" ,") for p in _APP_RUN_ON.split(t) if p.strip(" ,")]
+    if len(parts) < 2 or len(parts) > 4:
+        return text
+    for p in parts:
+        m = re.fullmatch(rf"(?P<v>{_APP_VERB})\s+(?P<a>(?:the\s+|my\s+)?[\w.]+(?:\s+[\w.]+){{0,2}}?)(?:\s+app)?", p, re.I)
+        if not m or not _is_app(m.group("a")):
+            return text
+    return ", and ".join(parts)
+
+
 _READ_AND_ACT = re.compile(r"^(?P<a>.+?)\s+and\s+(?P<b>(?:turn|set|mute|unmute|play|pause)\b.+)$", re.I)
 
 
@@ -1878,6 +1897,7 @@ class Agent:
             text = _site_put_on(text)       # "put on youtube music": that site opened (not a song called that)
             text = site_then_play(text)     # "open youtube and play some lofi": searched on that site, not in Music
             text = verb_for_each(text)      # "go to reddit, then hacker news, then wikipedia": each one gone to
+            text = apps_one_by_one(text)    # "close safari close slack": both quit (only Slack was)
             text = first_said_last(text)    # "open slack but first mute": mute, then open Slack
         if text and not _DICTATED.search(text):
             # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words

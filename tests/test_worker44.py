@@ -87,3 +87,20 @@ def test_dictated_words_keep_misheard_names():
 def test_it_with_a_mode_is_the_mac():
     _, s, _ = run(["could you switch it into light mode"])
     assert s["settings"]["appearance"] == "Light" and not s["asked"]
+
+
+# -- apps one after another, no "and" -------------------------------------------------------------------------------
+def test_two_quits_said_back_to_back():
+    _, s, _ = run(["quit music quit slack"], {"running": ["Finder", "Music", "Slack"]})
+    assert "Music" not in s["running"] and "Slack" not in s["running"]
+
+
+def test_open_and_close_back_to_back():
+    _, s, _ = run(["open notes close spotify"], {"running": ["Finder", "Spotify"]})
+    assert "Notes" in s["running"] and "Spotify" not in s["running"]
+
+
+def test_back_to_back_only_for_apps():
+    from voxos.agent.loop import apps_one_by_one
+    assert apps_one_by_one("close safari close the door") == "close safari close the door"
+    assert apps_one_by_one("open slack") == "open slack"
