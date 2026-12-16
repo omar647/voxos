@@ -495,6 +495,25 @@ def particle_fixed(text: str) -> str:
     return f"{m.group('head')}{m.group('b')}"
 
 
+_ACTUALLY_AGAIN = re.compile(r"^(?P<a>.+?)\s*,\s*(?:(?:no|oh|um+|uh+)[\s,]+)?actually\s*,?\s+(?P<w>[a-z][a-z']{2,})\b(?P<rest>[^,]*)$",
+                             re.I)
+_NOT_ANCHOR = {"the", "and", "you", "for", "but", "not", "can", "will", "that", "this", "its", "it's", "i'm", "was", "are"}
+
+
+def actually_again(text: str) -> str:
+    """'text leo bring chips, actually bring salsa' -> 'text leo bring salsa': after "actually", words that start
+    with a word said before replace what was said from there (Leo got "actually bring salsa" or it failed). Only
+    when that word was said earlier; anything else stays as said."""
+    m = _ACTUALLY_AGAIN.match((text or "").strip())
+    if not m or m.group("w").lower() in _NOT_ANCHOR:
+        return text
+    head = m.group("a")
+    at = [x for x in re.finditer(rf"\b{re.escape(m.group('w'))}\b", head, re.I)]
+    if not at or at[-1].start() == 0 and len(head.split()) < 2:
+        return text
+    return head[:at[-1].start()] + m.group("w") + m.group("rest")
+
+
 def number_fixed(text: str) -> str:
     """'brightness to thirty, um, no, seventy' -> 'brightness to seventy': a number fixed by the number said right
     after it ("no" / "sorry" / "actually" / "I mean" between them). "two no one ..." stays ("no one" is words)."""
@@ -1840,6 +1859,7 @@ class Agent:
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)
+            text = actually_again(text)     # "text leo bring chips, actually bring salsa": salsa, to Leo
             if not _DICTATED.search(text):
                 text = particle_fixed(text)     # "turn wifi off, actually on": on (it was turned off)
             # "open the voxos folder in terminal": a terminal in that folder, before anything reads "in terminal"

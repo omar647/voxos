@@ -331,3 +331,14 @@ def test_app_after_a_hesitation():
 def test_two_words_after_er_that_are_not_apps_stay():
     from voxos.agent.loop import app_after_er
     assert app_after_er("open the door er window") == "open the door er window"
+
+
+# -- "actually" and a word said before ------------------------------------------------------------------------------
+def test_actually_with_the_same_word_again():
+    _, s, _ = run(["text rosa grab bread, actually grab rolls"])
+    assert sent(s) and "Rosa" in sent(s)[0][0] and sent(s)[0][1].lower() == "grab rolls"
+
+
+def test_actually_with_new_words_stays():
+    _, s, _ = run(["text rosa the film was fine, actually great"])
+    assert sent(s) and "actually great" in sent(s)[0][1]
