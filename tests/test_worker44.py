@@ -203,3 +203,14 @@ def test_every_contact_is_not_a_name():
     r, s, _ = run(["text every contact i have that i got a new number"], plans=[[]])
     assert not any("every isn't" in q.lower() for q in s["asked"])
     assert not sent(s)
+
+
+# -- a remark, then "and i want you to" -------------------------------------------------------------------------------
+def test_remark_and_i_want_you_to():
+    _, s, _ = run(["so i'm off to bed and i want you to set the volume to 10"])
+    assert s["volume"] == 10
+
+
+def test_remark_and_could_you_text_then_more():
+    _, s, _ = run(["i'm leaving the office and could you text rosa that i'm on my way and then mute"])
+    assert sent(s) and "Rosa" in sent(s)[0][0] and "way" in sent(s)[0][1] and s["muted"] is True

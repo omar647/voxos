@@ -232,6 +232,11 @@ _LEAD_TALK = re.compile(r"^(?:(?:um+|uh+|uhm+|er+|erm+|hmm+|ok(?:ay)?|alright|he
 # "it's so bright can you like do dark mode": a remark, then the request asked for
 _REMARK_THEN_ASK = re.compile(r"^(?P<remark>[^,.;?!]{3,60}?)[\s,.;]+(?:so\s+)?(?:can|could|would)\s+you\s+(?:please\s+)?(?:like\s+)?"
                               r"(?:just\s+)?(?P<rest>\S.*)$", re.I)
+# "so i'm heading out now and i want you to text mom ...", "we're done here, and could you quit zoom": a remark about the
+# speaker joined by "and" to the request asked for
+_REMARK_AND_ASK = re.compile(r"^(?:(?:ok(?:ay)?|so|well|alright|right|um+|uh+)[\s,]+)*(?:i'?m|im|i\s+am|we'?re|we\s+are|i'?ve|"
+                             r"i\s+have|i\s+just)\s+[^,.;?!]{3,60}?[\s,]+and\s+(?:so\s+)?(?:i\s+(?:want|need|would\s+like)\s+"
+                             r"you\s+to|i'?d\s+like\s+you\s+to|(?:can|could|would)\s+you(?:\s+please)?|please)\s+(?P<rest>\S.*)$", re.I)
 # "im going to sleep turn the volume down": a remark about the speaker, then the request
 _OUT_OF_ADD = re.compile(r"^(?:i'?m|im|i\s+am|we'?re|we\s+are)\s+(?:all\s+|almost\s+|running\s+)?out\s+of\s+(?P<x>[\w' -]{2,40}?)"
                          r"\s*(?:,|\s+so)?\s+(?:(?:please|can\s+you)\s+)?(?P<v>add|put|write)\s+(?:it|them|that|those)\s+"
@@ -365,6 +370,11 @@ def polite_off(text: str) -> str:
     if lead and (looks_like_request(lead.group("rest")) or
                  re.match(r"(?:(?:can|could|would|will)\s+you|please|let\s+(?!me\b|us\b)\w+\s+know)\b", lead.group("rest"), re.I)):
         t = lead.group("rest")      # "if it's not too much trouble, could you let fatima know ...": the request
+    r = _REMARK_AND_ASK.match(t)
+    if r and looks_like_request(r.group("rest")):
+        # "okay so i'm heading out now and i want you to text mom that i'm leaving": what the user says about
+        # themselves, then the request asked for (it was planned whole and the last part dropped)
+        t = r.group("rest").strip()
     r = _REMARK_THEN_ASK.match(t)
     if r and not looks_like_request(r.group("remark")) and (
             looks_like_request(r.group("rest")) or re.match(r"(?:do|make|put)\s+\w", r.group("rest"), re.I)) and \
