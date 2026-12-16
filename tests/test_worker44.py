@@ -196,3 +196,10 @@ def test_delete_a_content_app_word_is_not_uninstall():
     for said in ("delete notes", "delete my messages", "remove mail"):
         acts = wont_steps(said, ["Notes", "Messages", "Mail"]) or []
         assert not any("uninstall" in str(a.args.get("summary", "")) for a in acts), said
+
+
+# -- every contact is not a person called Every -----------------------------------------------------------------------
+def test_every_contact_is_not_a_name():
+    r, s, _ = run(["text every contact i have that i got a new number"], plans=[[]])
+    assert not any("every isn't" in q.lower() for q in s["asked"])
+    assert not sent(s)

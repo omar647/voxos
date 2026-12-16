@@ -186,7 +186,9 @@ _ROLE_WORDS = {"mom", "mum", "mother", "dad", "father", "sis", "sister", "bro", 
 _GO_ON = re.compile(r"^go\s+on(?:to)?\s+(?:the\s+)?(?P<x>[\w.\-/ ]+?)(?:\s+(?:website|site))?[.!]*$", re.I)
 _NOT_TEXTED = {"its", "his", "hers", "their", "your", "what", "which", "whatever", "something", "anything", "these",
                "those", "there", "here", "how", "when", "where", "why", "who", "if", "about", "and", "now", "again",
-               "saying", "say", "message", "text", "reply", "replying", "people", "somebody", "anyone", "everybody"}
+               "saying", "say", "message", "text", "reply", "replying", "people", "somebody", "anyone", "everybody",
+               # "message every contact i have hi": everyone, not a person called Every
+               "every", "each", "all", "everyone"}
 _DIGIT_WORDS = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
                 "six": "6", "seven": "7", "eight": "8", "nine": "9"}
 
