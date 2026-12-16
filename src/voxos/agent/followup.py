@@ -131,6 +131,10 @@ _SAME_EMAIL = re.compile(r"^(?:send|email|mail|forward)\s+(?:the\s+same(?:\s+(?:
 _BRIGHT_MORE = re.compile(r"^(?:(?:make\s+it|go|turn\s+it|get\s+it)\s+)?(?P<bit>(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)\s+|"
                           r"a\s+little\s+|slightly\s+|just\s+a\s+(?:bit|touch|tad)\s+)?"
                           r"(?P<d>brighter|dimmer|darker)(?:\s+(?:still|please))?$", re.I)
+# "a touch more", "keep going" right after a change (brightness here; the volume has its own in agent/sound.py)
+_MORE_BARE = re.compile(r"^(?:(?P<bit>(?:just\s+)?(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)|a\s+little)\s+|"
+                        r"(?:even|some|a\s+lot|way|much)\s+)?more(?:\s+than\s+that)?(?:\s+please)?$|"
+                        r"^(?P<on>keep\s+going|again|do\s+it\s+again|further)(?:\s+please)?$", re.I)
 # "run ls in the first one" / "in the other terminal" with several terminals open
 _RUN_IN_NTH = re.compile(r"^(?:run|type|do)\s+(?P<cmd>.+?)\s+in\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|other|previous)"
                          r"(?:\s+(?:one|terminal|window|terminal\s+window|tab))?$", re.I)
@@ -771,6 +775,14 @@ def _more_followups(t: str, ctx, last, note: str | None, contacts: list[str] | N
     if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
         bit = "a bit " if m.group("bit") else ""
         return f"make the screen {bit}brighter" if m.group("d").lower() == "brighter" else f"dim the screen {bit}".strip()
+    m = _MORE_BARE.match(t)
+    if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
+        # "brightness to 30", "a touch more": more of the brightness (it turned the volume up); after a step up or
+        # down ("+25" / "-25"), "more" / "keep going" goes on the same way
+        v = str((last.args or {}).get("value", "")).strip()
+        if v[:1] in ("+", "-") or not m.group("on"):
+            bit = "a bit " if m.group("bit") else ""
+            return f"dim the screen {bit}".strip() if v.startswith("-") else f"make the screen {bit}brighter"
     m = _RUN_IN_NTH.match(t)
     terms = _terminal_folders(ctx)
     if m and len(terms) >= 2:

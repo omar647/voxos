@@ -104,3 +104,19 @@ def test_back_to_back_only_for_apps():
     from voxos.agent.loop import apps_one_by_one
     assert apps_one_by_one("close safari close the door") == "close safari close the door"
     assert apps_one_by_one("open slack") == "open slack"
+
+
+# -- "a bit more" right after a level was set -----------------------------------------------------------------------
+def test_more_after_a_volume_set_lower():
+    _, s, _ = run(["volume to 30", "a little more"])
+    assert s["volume"] > 30
+
+
+def test_more_after_a_brightness_set():
+    _, s, _ = run(["set brightness to 40", "a bit more"])
+    assert s["settings"]["brightness"] > 40 and s["volume"] == 50
+
+
+def test_keep_going_after_brightness_down():
+    _, s, _ = run(["turn the brightness down", "keep going"])
+    assert s["settings"]["brightness"] < 50

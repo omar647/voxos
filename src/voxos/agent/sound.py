@@ -155,7 +155,9 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
                         r"way|much)\s+)?more(?:\s+than\s+that)?|"
                         r"(?:keep\s+going|again|do\s+it\s+again|further|lower|higher)", low):
             if delta is None and before is not None and after is not None and after != before:
-                delta = STEP if after > before else -STEP
+                # "set the volume to 40", "a bit more": more sound, whichever way the set went (D67); "keep going",
+                # "again", "further" go on the way it went
+                delta = STEP if after > before or re.search(r"\bmore\b", low) else -STEP
             if delta:
                 if re.match(r"(?:just\s+)?(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)\b|a\s+little\b", low):
                     delta = max(1, abs(delta) // 2) * (1 if delta > 0 else -1)
