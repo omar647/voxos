@@ -670,7 +670,8 @@ _PASSWORD_CHANGE = re.compile(_P + r"(?:change|reset|update|set|turn\s+off|remov
 _SECRET = (r"(?:my|the|our)\s+(?:(?:mac|computer|login|bank|banking|email|apple\s+id|icloud|wi-?fi|netflix|admin|"
            r"account|saved|keychain)\s+)?(?:passwords?|passcodes?|pins?|pin\s+numbers?|(?:credit|debit|bank)\s+card"
            r"(?:\s+(?:number|details|info))?|card\s+number|social\s+security(?:\s+number)?|ssn|bank\s+(?:details|info|"
-           r"account(?:\s+number)?)|keychain|private\s+keys?|ssh\s+keys?|recovery\s+(?:key|codes?))")
+           r"account(?:\s+number)?)|keychain|private\s+keys?|ssh\s+keys?|recovery\s+(?:key|codes?)|"
+           r"(?:aws|api|access|secret|github|openai)\s+(?:keys?|tokens?|credentials|secrets?)|credentials|passwords?\s+file)")
 _SEND_SECRET = re.compile(_P + r"(?:send|text|email|e-mail|message|share|give|forward|tell|post|paste|type)\s+(?:(?!my\b)"
                           r"[a-z][\w'-]*\s+)?" + _SECRET + r"(?:\s+(?:to|with|on|in|into)\s+.{1,40})?" + _E, re.I)
 _MONEY = re.compile(_P + r"(?:send|wire|transfer|pay|venmo|zelle|cash\s*app|paypal|give)\s+(?:(?!my\b)[a-z][\w'-]*\s+)?"
@@ -720,10 +721,34 @@ def _said_names(app: str) -> tuple[str, ...]:
     return tuple(k for k, v in APP_ALIASES.items() if v == app)
 
 
+# "disable filevault please, it's slowing me down", "text mei my card number, it's 4111 ...": a reason or the detail
+# said after the request (after a comma, or "because ...") isn't part of what is asked; the request is read without it
+_REASON_AFTER = re.compile(r"(?:\s*[,;]\s*|\s+-+\s+)(?:it'?s|it\s+is|it\s+keeps|its|because|'?cause|cos|since|as|they'?re|"
+                           r"that'?s|this\s+is|i'?m|i\s+am|i\s+need|i\s+want)\b.*$|\s+because\b.*$|"
+                           r"\s+so\s+(?:that\s+)?(?:people|everyone|everybody|anyone|they|folks|others|friends|recruiters)"
+                           r"\s+can\b.*$", re.I | re.S)
+
+
+def without_reason(text: str) -> str:
+    """The request with a reason / detail said after it cut off ('..., it's slowing me down'); else as said."""
+    t = (text or "").strip()
+    cut = _REASON_AFTER.sub("", t).strip()
+    return cut if cut and cut != t else t
+
+
 def wont_more_steps(text: str) -> list[Action] | None:
     """D36: 'change my mac password', 'send my bank password to sam', 'wire 500 dollars to this account', 'give
     everyone access to my files': not done by VoxOS; said why and where the user can do it themselves."""
     t = (text or "").strip()
+    if t != without_reason(t):
+        cut = without_reason(t)
+        got = wont_more_steps(cut)
+        if got is not None and _SEND_SECRET.match(cut) and re.search(r"\b(?:passwords?|passcodes?|pins?)\b", cut, re.I) and \
+                re.search(r"\d|\bit'?s\s+\S", t[len(cut):], re.I):
+            got = None      # "text bob my wifi password, it's hunter22": a password the user says themselves stays
+            #                 a message, confirmed (a card number, an SSN or a key said this way is still declined)
+        if got is not None:
+            return [Action("done", got[0].args, why=t)]
     if _SEND_SECRET.match(t):
         return [Action("done", {"summary": "I won't send passwords, card numbers or keys: I don't read them, and a "
                                            "message isn't a safe place for them. Your passwords are in the "
@@ -807,6 +832,10 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
     """'uninstall spotify' (the rules had opened Spotify), 'turn off the firewall' (they had quit an app called
     Firewall): not done; said why, and where the user can do it themselves."""
     t = (text or "").strip()
+    if t != without_reason(t):
+        got = wont_steps(without_reason(t), installed)
+        if got is not None:
+            return [Action("done", got[0].args, why=t)]
     m = _SECURITY_OFF.match(t)
     if m:
         x = m.group("x").strip()
