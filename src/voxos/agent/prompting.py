@@ -324,7 +324,10 @@ def _quit_other(utterance: str, a: Action) -> bool:
 def mismatched_steps(utterance: str, actions: Iterable[Action]) -> list[str]:
     """Errors for steps whose tool acts on something other than what the request names."""
     out = []
-    actions = list(actions)
+    # a reload is the tab in front's own button: "switch to the second tab and reload it" is a switch_tab, then
+    # browser_nav reload (taking it for a Back meant for a tab turned the reload into a second switch_tab)
+    actions = [a for a in actions if not (a.tool == "browser_nav" and
+                                          str((a.args or {}).get("action", "")).lower() in ("reload", "refresh"))]
     for said, tool, also, why in _NOT_FOR:
         if said.search(utterance or "") and not also.search(utterance or "") and any(a.tool == tool for a in actions):
             out.append(f"{tool}: {why}")
