@@ -3640,7 +3640,8 @@ class Agent:
         tok = lambda p: set(re.findall(r"[a-z0-9]+", os.path.basename(p).lower())) - _PLACE_WORDS  # noqa: E731
         if tok(path) & said or any(path in (s.action.args or {}).values() for s in steps if s.ok):
             return None
-        if not re.search(r"\b(?:my|the|our|a)\s+(?:project|repo|repository|code|folder|app|codebase)\b", text, re.I):
+        # ("my projects folder": the plural too, with no folder called projects the 7B took opengrid-main)
+        if not re.search(r"\b(?:my|the|our|a)\s+(?:projects?|repos?|repository|code|folder|app|codebase)\b", text, re.I):
             return None
         names = ", ".join(os.path.basename(k) for k in known[:5])
         return f"{action.tool}: several projects fit ({names}) and the user didn't say which; ask_user which one"

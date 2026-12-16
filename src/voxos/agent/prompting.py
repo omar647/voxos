@@ -422,6 +422,38 @@ def reload_said(utterance: str, actions: list[Action]) -> list[Action]:
     return out
 
 
+_OPEN_IN_NEW_TAB = re.compile(r"\b(?:open|load|pull\s+up|bring\s+up|go\s+to)\s+(?P<url>(?:https?://)?(?:www\.)?"
+                              r"[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?)\s+in\s+(?:a\s+)?new\s+tab\b", re.I)
+
+
+def _bare_url(u: str) -> str:
+    return re.sub(r"^(?:https?://)?(?:www\.)?", "", str(u or "").strip().lower()).rstrip("/")
+
+
+def new_tab_said(utterance: str, actions: list[Action]) -> list[Action]:
+    """'..., then open youtube.com in a new tab' planned as switch_tab youtube.com (+ Return, as if typed): switching
+    finds no such tab, and the re-ask for the missing part answered the same. A switch_tab to an address the request
+    says to open in a new tab is that address opened (open_url gives a new tab); a Return right after it is dropped."""
+    said = {_bare_url(m.group("url")): m.group("url") for m in _OPEN_IN_NEW_TAB.finditer(utterance or "")}
+    if not said:
+        return actions
+    out: list[Action] = []
+    swapped = False
+    for a in actions:
+        if swapped and a.tool == "press_keys" and str((a.args or {}).get("keys", "")).strip().lower() in ("return", "enter"):
+            swapped = False
+            continue
+        swapped = False
+        if a.tool == "switch_tab":
+            q = _bare_url((a.args or {}).get("query"))
+            hit = next((u for b, u in said.items() if q and (q == b or q == b.split(".")[0])), None)
+            if hit is not None:
+                a = Action("open_url", {"url": hit if "://" in hit else "https://" + hit}, why=a.why, id=a.id)
+                swapped = True
+        out.append(a)
+    return out
+
+
 def one_volume(utterance: str, actions: list[Action]) -> list[Action]:
     """set_volume with both a level and a delta fails ("give exactly one") and cost a model call to put right. Keep
     the one the words say: a delta of 0 is nothing; "to 30" / "30 percent" is the level; "up" / "down" / "by" the
@@ -462,7 +494,7 @@ _COVER_TOOLS: dict[str, tuple[str, ...]] = {
     "media_play": ("media", "click", "click_text"), "media_pause": ("media", "click", "click_text"),
     "media_next": ("media", "click", "click_text"), "media_previous": ("media", "click", "click_text"),
     "screenshot": ("screenshot",),
-    "type_text": ("type_text", "set_field"),
+    "type_text": ("type_text", "set_field", "fill_form"),   # "put Jane in the name field" as part of a fill_form
     "run_command": ("run_shell", "new_terminal", "type_text"),
     "new_terminal": ("new_terminal", "start_claude"),
     "start_claude": ("start_claude",),

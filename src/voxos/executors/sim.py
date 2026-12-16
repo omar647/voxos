@@ -84,7 +84,7 @@ CALENDAR = [{"title": "Standup", "time": "Thu 10:00"}, {"title": "1:1 with Alice
             {"title": "Dentist", "time": "Fri 09:00"}]
 
 SETTINGS_PANES = ["Wi-Fi", "Bluetooth", "Network", "Notifications", "Sound", "General", "Appearance",
-                  "Privacy & Security", "Displays", "Battery"]
+                  "Privacy & Security", "Displays", "Battery", "Wallpaper"]
 
 SITE_TITLES = {"github.com": "GitHub", "www.github.com": "GitHub", "youtube.com": "YouTube",
                "www.youtube.com": "YouTube", "google.com": "Google", "www.google.com": "Google",

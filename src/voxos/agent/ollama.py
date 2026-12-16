@@ -19,7 +19,7 @@ from typing import Any
 
 import httpx
 
-from voxos.agent.prompting import (each_folder_named, reload_said, SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
+from voxos.agent.prompting import (each_folder_named, new_tab_said, reload_said, SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
                                    _COVER_TOOLS, _uncovered, mismatched_steps, one_volume, repair_mismatched, repairable, router_hint,
                                    tool_schemas, uncovered_clauses, unplanned_parts, validate_action)
 from voxos.core.tools import TOOLS
@@ -724,7 +724,7 @@ class OllamaPlanner:
             except PlannerError:
                 if not parsed:
                     raise
-        actions = reload_said(utterance, one_volume(utterance, fixup(actions)))
+        actions = new_tab_said(utterance, reload_said(utterance, one_volume(utterance, fixup(actions))))
         uncovered = self._missing(router, actions, history)
         missing = [m for m in uncovered if m not in self._asked_missing]
         if missing:

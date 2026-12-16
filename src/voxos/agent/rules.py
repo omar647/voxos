@@ -666,6 +666,13 @@ class RulePlanner:
                         utterance=utterance)
         cn = colon_note(utterance)
         if cn is not None:
+            # "new note called recipe: two eggs, one cup of flour": the router cut the body at its commas (a search for
+            # "flour"), and under auto the 7B copied that clause as a step; the colon says where the title ends
+            # (only when no other part was heard surely: "new note: milk and text sam hi" stays the planners')
+            if all(c.confidence < 0.9 or (c.intent == "complex" and not looks_like_request(c.text))
+                   for c in clauses[1:]):
+                self.sure = True
+                self.sure_clauses.extend(c.text for c in clauses)
             return Plan(actions=[Action("create_note", {"title": cn[0], "body": cn[1]}, why="the note said after the colon")],
                         source=self.name, utterance=utterance)
         for clause in clauses:

@@ -99,9 +99,20 @@ _PANE = re.compile(r"^(?:(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+pr
                    r"(?P<k2>system\s+settings|system\s+preferences|settings)(?:\s+app)?)$", re.I)
 
 
+# "change my wallpaper" with no picture said (D77): the Wallpaper pane, where the user picks one (it searched files
+# for "wallpaper", found none, and ran a script setting a picture that isn't there)
+_WALLPAPER = re.compile(r"^(?:change|set|switch|update|swap|pick|choose|replace)\s+(?:out\s+)?(?:the\s+|my\s+)?"
+                        r"(?:(?:desktop|screen|mac)\s+)?(?:wallpaper|background(?:\s+(?:image|picture|photo))?|"
+                        r"desktop\s+(?:picture|image|photo))$", re.I)
+
+
 def pane_steps(text: str) -> list[Action] | None:
     """'open the sound settings', 'go to bluetooth in system settings': System Settings opened at that pane."""
     t = _TRAIL.sub("", _LEAD.sub("", (text or "").strip(" ,.!?"))).strip(" ,.!?")
+    if _WALLPAPER.match(t):
+        why = (text or "").strip()
+        return [Action("open_app", {"name": APP}, why=why), Action("wait", {"seconds": 1.0}, why="let it open"),
+                Action("click", {"app": APP, "path": "Wallpaper"}, why="the Wallpaper pane: pick a picture there")]
     in_app = bool(re.match(r"^(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)\b", t, re.I))
     m = _PANE.match(t)
     if not m:
