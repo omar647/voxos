@@ -227,3 +227,14 @@ def test_sim_open_a_with_a_url_or_flag_opens_the_app():
     assert r.exit_code == 0, r.stderr
     assert b.run_shell("open -a Safari --new").exit_code == 0
     assert b.run_shell("open -a Safari ~/no/such/file.txt").exit_code != 0
+
+
+def test_count_reads_are_or_is_only_after_how_many():
+    # "how many lines are in x.txt" counts lines; "what is in x.txt" asks what the file says, it counts nothing
+    # (the 'is' after any word read 'what' as the thing counted; it cost a val3 reference task, bisected)
+    from voxos.agent.fileops import _COUNT
+    assert _COUNT.match("how many lines are in notes.txt").group("what") == "line"
+    assert _COUNT.match("the number of words is in essay.md").group("what") == "word"
+    assert _COUNT.match("count the lines in chores.txt").group("what") == "line"
+    for u in ("what is in todo.txt", "tell me what is in plan.md", "what's in it is in notes.txt"):
+        assert _COUNT.match(u) is None, u
