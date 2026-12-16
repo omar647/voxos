@@ -229,3 +229,11 @@ def test_page_address_into_a_note():
     _, s, _ = run(["save the address on this page to a note called cafe"], {"running": ["Safari"], "tabs": tabs})
     note = next(n for n in s["notes"] if "cafe" in n["title"].lower())
     assert "48 Harbor Road" in note["body"] and not s["mail"]["sent"]
+
+
+# -- an app name heard with a k --------------------------------------------------------------------------------------
+def test_app_name_heard_with_k():
+    _, s, _ = run(["launch krome"])
+    assert s["frontmost"] == "Google Chrome"
+    _, s, _ = run(["start google krome"])
+    assert s["frontmost"] == "Google Chrome"

@@ -574,6 +574,8 @@ _GLUE = frozenset("is are was were be been am so then also just like um umm uh e
 _VERB_IT = re.compile(r"(?:read|open|play|show|send|close|quit|find|save|get|put|copy|do|make|take|give|tell|turn|try|"
                       r"keep|leave|delete|move|text|email|check|fix|run|start|stop|let|help|call|bring|pull|push) "
                       r"(?:it|me|him|them|us)")
+_APP_VERBS = frozenset("open launch start quit close".split())
+_MAKERS = frozenset("google microsoft apple adobe".split())     # "open google krome"
 _DICT_PATH = "/usr/share/dict/words"
 _DICT: frozenset[str] | None = None
 
@@ -592,6 +594,8 @@ def _english() -> frozenset[str]:
 
 def _sounds_like(said: str, term: str, cutoff: float) -> bool:
     k = sound_key(said)
+    if said[:1] == "k" and term[:1] == "c" and term[:2] not in ("ce", "ci", "cy"):
+        said = "c" + said[1:]       # a k where the name has a hard c: "krome" is chrome, "kalender" calendar
     return (len(k) >= 2 and k == sound_key(term) and said[0] == term[0]
             and difflib.SequenceMatcher(None, said, term).ratio() >= cutoff)
 
@@ -608,6 +612,10 @@ def sound_alike_terms(text: str, apps: list[str] | tuple[str, ...] = ()) -> str:
         key = re.sub(r"[^a-z0-9]", "", a.lower())
         if len(key) >= 4 and key not in names:
             names[key] = a
+    for alias, app in APP_ALIASES.items():
+        # "open google krome": the one-word name an app is said by (chrome), put back as said
+        if " " not in alias and len(alias) >= 5 and app in apps:
+            names.setdefault(alias, alias)
     if not names:
         return text
     toks = list(re.finditer(r"[A-Za-z]+", text))
@@ -631,7 +639,11 @@ def sound_alike_terms(text: str, apps: list[str] | tuple[str, ...] = ()) -> str:
                 if n > 1 and " ".join(span) != names[joined].lower():
                     hit = (n, names[joined])         # "you tube" -> YouTube, "face time" -> FaceTime
                 break
-            if n == 1 and (not english or joined in english or len(joined) < 4):
+            # an English word only as the one word after open / launch / quit / close at the end ("launch krome": the
+            # word list has "krome"), since there it can only be the app
+            app_slot = n == 1 and i == len(toks) - 1 and i > 0 and text[toks[i - 1].end():toks[i].start()] == " " and \
+                (words[i - 1] in _APP_VERBS or (i > 1 and words[i - 1] in _MAKERS and words[i - 2] in _APP_VERBS))
+            if n == 1 and (not english or (joined in english and not app_slot) or len(joined) < 4):
                 continue
             cands = [canon for key, canon in names.items() if _sounds_like(joined, key, 0.75 if n > 1 else 0.8)]
             if len(cands) == 1:
