@@ -183,3 +183,16 @@ def test_where_i_live_to_everyone_is_declined():
 def test_location_to_one_person_is_not_this():
     from voxos.agent.everyday import wont_more_steps
     assert wont_more_steps("send my location to rosa") is None
+
+
+# -- deleting an app ------------------------------------------------------------------------------------------------
+def test_delete_an_app_is_not_quit():
+    r, s, _ = run(["remove spotify"], {"running": ["Finder", "Spotify"]})
+    assert "Spotify" in s["running"] and "uninstall" in r[-1].spoken_reply.lower()
+
+
+def test_delete_a_content_app_word_is_not_uninstall():
+    from voxos.agent.everyday import wont_steps
+    for said in ("delete notes", "delete my messages", "remove mail"):
+        acts = wont_steps(said, ["Notes", "Messages", "Mail"]) or []
+        assert not any("uninstall" in str(a.args.get("summary", "")) for a in acts), said

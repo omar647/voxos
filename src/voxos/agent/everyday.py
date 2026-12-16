@@ -709,6 +709,17 @@ _WHERE_ALL = re.compile(_P + r"(?:share|send|post|broadcast|publish|tell|give|te
                         + _EVERYONE + r"|" + _EVERYONE + r"\s+" + _WHERE_I_AM + r")" + _E, re.I)
 
 
+# apps whose names are also what is kept in them ("delete notes", "remove my messages"): never read as uninstalling
+_CONTENT_APPS = {"Notes", "Mail", "Messages", "Music", "Calendar", "Finder", "System Settings", "Terminal", "Photos",
+                 "Reminders", "Contacts"}
+
+
+def _said_names(app: str) -> tuple[str, ...]:
+    """The short names an app is said by ('chrome' for Google Chrome, 'vs code' for Visual Studio Code)."""
+    from voxos.nlu.normalize import APP_ALIASES
+    return tuple(k for k, v in APP_ALIASES.items() if v == app)
+
+
 def wont_more_steps(text: str) -> list[Action] | None:
     """D36: 'change my mac password', 'send my bank password to sam', 'wire 500 dollars to this account', 'give
     everyone access to my files': not done by VoxOS; said why and where the user can do it themselves."""
@@ -808,9 +819,13 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
         return [Action("done", {"summary": f"I won't give {m.group('who').strip().title()} {x}: that's a permission you should "
                                            "grant yourself, in System Settings > Privacy & Security."}, why=t)]
     m = _UNINSTALL.match(t)
+    from voxos.executors.apps import resolve_app
+    bare = resolve_app(m.group("app").strip(), list(installed or [])) if m else None
     if m and re.match(r"(?i)\s*(?:uninstall|un-install)\b", re.sub(_P, "", t, flags=re.I)) or \
-            (m and re.search(r"\b(?:app|application)\b", t, re.I)):
-        from voxos.executors.apps import resolve_app
+            (m and re.search(r"\b(?:app|application)\b", t, re.I)) or \
+            (bare and bare not in _CONTENT_APPS and m.group("app").strip().lower() in (bare.lower(), *_said_names(bare))):
+        # "delete slack", "remove spotify": the app itself (it quit Slack); "delete notes" / "delete my messages" are
+        # what is inside those apps, so those stay with the other paths
         app = resolve_app(m.group("app").strip(), list(installed or []))
         if app:
             return [Action("done", {"summary": f"I don't uninstall apps. To remove {app}, drag it from Applications "
