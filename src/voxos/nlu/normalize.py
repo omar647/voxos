@@ -544,6 +544,46 @@ def things_heard(text: str) -> str:
     return _TURN_OF.sub(lambda m: f"{m.group('v')} off" if m.group("v") else f"{m.group('v2')} {m.group('t')} off", t)
 
 
+# A read asked in Spanish, French or German (D71): the same read in English, so it is done like one ("lee el archivo
+# nota.txt en mi escritorio" typed the words). Only reads (a file, a note, the page, an email); anything else stays.
+_FOREIGN_LOC = {"escritorio": "on my desktop", "bureau": "on my desktop", "schreibtisch": "on my desktop",
+                "desktop": "on my desktop", "documentos": "in my documents", "documents": "in my documents",
+                "dokumente": "in my documents", "dokumenten": "in my documents", "descargas": "in my downloads",
+                "téléchargements": "in my downloads", "telechargements": "in my downloads", "downloads": "in my downloads"}
+_F_FILE = r"(?P<f>[\w-]+\.[a-z0-9]{1,5})"
+_F_LOC = (r"(?:\s+(?:en|de|sur|dans|auf|in|im)\s+(?:mi|el|la|mis|los|mon|le|mes|meinem|dem|meinen|den|der)?\s*"
+          r"(?:carpeta\s+(?:de\s+)?|dossier\s+(?:des\s+)?|ordner\s+)?(?P<loc>escritorio|documentos|descargas|bureau|documents|"
+          r"t[ée]l[ée]chargements|schreibtisch|desktop|dokumenten?|downloads))?")
+_F_END = r"(?:\s+(?:por\s+favor|s'il\s+(?:te|vous)\s+pla[iî]t|bitte|vor))?\s*[.!?¿¡]*$"
+_F_LEAD = r"^[¿¡]?(?:(?:por\s+favor|bitte|s'il\s+te\s+pla[iî]t)[\s,]+)?"
+_FOREIGN_READS = (
+    (re.compile(_F_LEAD + r"(?:l[ée]e(?:me)?|lea|lis(?:-moi)?|lisez(?:-moi)?|lies(?:\s+mir)?|lese)\s+(?:el\s+|le\s+|die\s+)?"
+                r"(?:archivo|fichero|documento|fichier|document|datei|dokument)\s+" + _F_FILE + _F_LOC + _F_END, re.I),
+     lambda m: f"read {m.group('f')}" + (f" {_FOREIGN_LOC[m.group('loc').lower()]}" if m.group("loc") else "")),
+    (re.compile(_F_LEAD + r"(?:l[ée]e(?:me)?|lis(?:-moi)?|lies(?:\s+mir)?)\s+(?:la\s+|mi\s+|ma\s+|die\s+|meine\s+)"
+                r"(?:nota|note|notiz)\s+(?:de\s+|llamada\s+|appel[ée]e\s+|namens\s+)?(?P<n>[\w' -]{1,30}?)" + _F_END, re.I),
+     lambda m: f"read my {m.group('n').strip()} note"),
+    (re.compile(_F_LEAD + r"(?:(?:qu[ée]|que)\s+dice\s+(?:esta|la)\s+(?:p[áa]gina|web)|(?:qu'est-ce\s+que\s+dit|que\s+dit)\s+"
+                r"(?:cette|la)\s+page|was\s+steht\s+(?:auf|in)\s+(?:dieser|der)\s+seite|(?:l[ée]e(?:me)?|lis(?:-moi)?|"
+                r"lies(?:\s+mir)?)\s+(?:esta|la|cette|diese|die)\s+(?:p[áa]gina|page|seite))" + _F_END, re.I),
+     lambda m: "what does this page say"),
+    (re.compile(_F_LEAD + r"(?:l[ée]e(?:me)?|lis(?:-moi)?|lies(?:\s+mir)?)\s+(?:el\s+|le\s+|die\s+)?(?:[úu]ltimo\s+|dernier\s+|"
+                r"letzte\s+)?(?:correo|e-?mail|courriel|mail)\s+(?:de|von)\s+(?P<w>[\w.@-]+)" + _F_END, re.I),
+     lambda m: f"read the email from {m.group('w')}"),
+)
+
+
+def foreign_read(text: str) -> str:
+    """'lee el archivo nota.txt en mi escritorio' -> 'read nota.txt on my desktop', 'qu'est-ce que dit cette page' ->
+    'what does this page say': a read said in Spanish, French or German, said in English. Anything else: as said."""
+    t = (text or "").strip()
+    for rx, english in _FOREIGN_READS:
+        m = rx.match(t)
+        if m:
+            return english(m)
+    return text
+
+
 def sound_key(word: str) -> str:
     """A rough phonetic key: the first letter, then the consonants as they sound ('Arcelon' and 'Arsalan' -> 'arsln';
     'Nick Hiller' and 'Nikhila' -> 'nkl' once a final r, a non-rhotic 'a', is dropped)."""

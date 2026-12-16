@@ -40,7 +40,8 @@ from voxos.agent.rules import SITES as _SITES, Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
-from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, hesitations_off, looks_like_request,
+from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, foreign_read, hesitations_off,
+                                 looks_like_request,
                                  things_heard,
                                  notes_one_by_one, polite_off, remember_as_note, sound_alike_terms)
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
@@ -1753,6 +1754,9 @@ class Agent:
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+        # "lee el archivo nota.txt en mi escritorio": that read, said in English (D71), before the turn is judged
+        # read-only or not
+        text = foreign_read(text) if text else text
         if self.guard is not None:
             self.guard.start_turn(text)
             carried = getattr(self, "_carried_untrusted", None)
