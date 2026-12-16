@@ -1267,7 +1267,8 @@ _NOTE_FROM_MAIL = re.compile(
     rf"(?:e-?mail|mail|message))\s+{_NOTE_TO}$", re.I)
 _VALUE_KINDS = (("code", r"\b(?:tracking|order|confirmation|reference|booking|flight|reservation|invoice)\s+(?:number|code|id|no|#)"),
                 ("time", r"\btime\b|\bwhen\b"), ("day", r"\b(?:date|day|deadline)\b"),
-                ("link", r"\b(?:link|url|website)\b"), ("phone number", r"\bphone\b|\bnumber\b"))
+                ("link", r"\b(?:link|url|website)\b"), ("address", r"(?<!mail )(?<!web )(?<!ip )\b(?:street\s+|home\s+|postal\s+)?address\b"),
+                ("phone number", r"\bphone\b|\bnumber\b"))
 _VALUE_RE = {
     "time": re.compile(r"\b\d{1,2}:\d{2}\s*(?:[ap]\.?m\.?)?|\b\d{1,2}\s*[ap]\.?m\.?(?![a-z])|\bnoon\b|\bmidnight\b|"
                        r"(?<=\bat )\d{1,2}\b", re.I),
@@ -1276,6 +1277,9 @@ _VALUE_RE = {
                       r"\btomorrow\b|\btoday\b", re.I),
     "link": re.compile(r"\bhttps?://\S+|\b(?:[\w-]+\.)+[a-z]{2,}(?:/\S*)?", re.I),
     "phone number": re.compile(r"\+?\d[\d\s().-]{6,}\d"),
+    # "put the address from this page in a note": a street address ("12 Elm Street", "221B Baker St.")
+    "address": re.compile(r"\b\d{1,5}[A-Za-z]?\s+(?:[A-Z][\w'-]*\s+){1,4}(?:Street|St|Avenue|Ave|Road|Rd|Lane|Ln|Drive|Dr|"
+                          r"Boulevard|Blvd|Way|Court|Ct|Place|Pl|Square|Sq|Terrace|Close|Parkway|Pkwy|Highway|Hwy)\b\.?"),
     "code": re.compile(r"(?<![\w-])(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}(?![\w-])|(?<![\w-])\d{6,}(?![\w-])"),
 }
 # "make a note called package with the tracking number on this page", "save the order number from this page to a
