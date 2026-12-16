@@ -120,3 +120,11 @@ def test_more_after_a_brightness_set():
 def test_keep_going_after_brightness_down():
     _, s, _ = run(["turn the brightness down", "keep going"])
     assert s["settings"]["brightness"] < 50
+
+
+# -- how many of the thing bought -----------------------------------------------------------------------------------
+def test_quantity_of_things_bought():
+    from voxos.executors.forms import match_fields
+    assert match_fields("buy 5 candles for Mo Diaz", ["Name", "Quantity"]) == {"Name": "Mo Diaz", "Quantity": "5"}
+    assert match_fields("get two lamps, name Ida Fox", ["Name", "Qty"])["Qty"] == "2"
+    assert "Quantity" not in match_fields("order at 5 pm for Mo Diaz", ["Name", "Quantity"])
