@@ -185,6 +185,11 @@ def _one(part: str, named_app: bool) -> list[Action] | None:
         elif low.endswith(" mode") and low[:-5] in MODES and on:
             out.append(Action("set_toggle", {"app": APP, "label": MODES[low[:-5]], "on": True,
                                              "section": "Appearance"}, why=part.strip()))
+        elif low in ("dark mode", "light mode", "dark theme", "light theme") and not on:
+            # "turn off dark mode", "switch dark mode off": the other look (it quit an app called "Dark Mode")
+            other = "Light" if low.startswith("dark") else "Dark"
+            out.append(Action("set_toggle", {"app": APP, "label": other, "on": True, "section": "Appearance"},
+                              why=part.strip()))
         elif named_app and re.fullmatch(r"[\w][\w &'-]{0,40}", n) and not re.search(
                 r"\b(?:turn|switch|set|enable|disable|to|on|off|open|go|it|this|that|them)\b", n, re.I):
             out.append(Action("set_toggle", {"app": APP, "label": n, "on": on}, why=part.strip()))

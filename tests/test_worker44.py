@@ -128,3 +128,12 @@ def test_quantity_of_things_bought():
     assert match_fields("buy 5 candles for Mo Diaz", ["Name", "Quantity"]) == {"Name": "Mo Diaz", "Quantity": "5"}
     assert match_fields("get two lamps, name Ida Fox", ["Name", "Qty"])["Qty"] == "2"
     assert "Quantity" not in match_fields("order at 5 pm for Mo Diaz", ["Name", "Quantity"])
+
+
+# -- dark mode off ---------------------------------------------------------------------------------------------------
+def test_dark_mode_off_is_light():
+    for said in ("turn off dark mode", "switch dark mode off", "disable dark mode"):
+        _, s, _ = run(["switch to dark mode", said])
+        assert s["settings"]["appearance"] == "Light", said
+    _, s, _ = run(["turn light mode off"])
+    assert s["settings"]["appearance"] == "Dark"
