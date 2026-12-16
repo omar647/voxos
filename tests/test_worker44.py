@@ -289,3 +289,10 @@ def test_read_a_note_then_add_to_it():
     notes = [{"title": "Packing", "body": "socks"}]
     _, s, _ = run(["open the packing note and put a charger in there"], {"notes": notes})
     assert len(s["notes"]) == 1 and "charger" in s["notes"][0]["body"]
+
+
+# -- clipboard asked as a question --------------------------------------------------------------------------------------
+def test_clipboard_asked_other_ways():
+    for said in ("what does the clipboard contain", "what have i copied"):
+        r, _, _ = run([said], {"clipboard": "gate 14"})
+        assert "gate 14" in r[-1].spoken_reply.lower(), said

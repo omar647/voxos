@@ -233,7 +233,11 @@ _FACT_CMD = (
 _CLIP = r"(?:what(?:'s|\s+is|s)\s+(?:on|in)\s+(?:my|the)\s+clipboard|(?:my|the)\s+clipboard(?:'s\s+contents)?)"
 _CLIP_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|tell|show|give)(?:\s+me)?\s+)?" + _CLIP +
                         r"(?:\s+(?:to\s+me|out\s+loud|right\s+now|now))*\s*[?.!]*$|"
-                        r"^(?:check|read|see)\s+" + _CLIP + r"\s*[?.!]*$", re.I)
+                        r"^(?:check|read|see)\s+" + _CLIP + r"\s*[?.!]*$|"
+                        # "what does my clipboard say", "what have i copied", "what did i just copy"
+                        r"^what\s+(?:does|did)\s+(?:my|the)\s+clipboard\s+(?:say|contain|have(?:\s+(?:on|in)\s+it)?)\s*[?.!]*$|"
+                        r"^what\s+(?:have\s+i(?:\s+got)?|did\s+i(?:\s+just)?)\s+cop(?:ied|y)(?:\s+(?:to\s+the\s+clipboard|"
+                        r"just\s+now|last))?\s*[?.!]*$", re.I)
 _CLIP_NOTE = re.compile(r"^(?:paste|put|save|copy|dump)\s+" + _CLIP + r"\s+(?:in|into|to|as)\s+(?:a\s+)?(?:new\s+)?note\s+"
                         r"(?P<rest>(?:called|named|titled)\s+.+)$", re.I)
 _CLIP_SEND = re.compile(r"^(?P<v>text|message|email|e-?mail|send)\s+(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+" + _CLIP +
