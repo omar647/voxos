@@ -540,6 +540,11 @@ _OR_ACTUALLY = re.compile(r"\s*,?\s+or\s*,?\s*(?:(?:hmm+|um+|uh+|er+m?|well)\s*,
                           r"better(?:\s+yet)?|rather|make\s+(?:it|that))\b\s*,?\s*", re.I)
 
 
+_TLDS = {"com", "org", "net", "io", "ai", "dev", "app", "co", "edu", "gov", "tv", "me", "uk", "us", "ca", "de", "fr",
+         "info", "news", "es", "it", "nl", "au", "in", "jp"}
+_SAID_ADDRESS = re.compile(r"\b[a-z0-9-]+(?:\s+dot\s+[a-z0-9-]+)*\s+dot\s+(?P<tld>[a-z]{2,4})\b", re.I)
+
+
 def apply_correction(text: str) -> str:
     """What was meant after a spoken correction, said literally: "quit slack I mean spotify" -> "quit spotify" (the
     correction replaces as many words at the end as it has), "open safari, never mind, open notes" -> "open notes"
@@ -562,6 +567,13 @@ def apply_correction(text: str) -> str:
     ms = list(_CORRECTION.finditer(text or ""))
     if not ms:
         return text
+    if re.search(r"\bdot\s+\w", text[ms[-1].end():], re.I):
+        # "go to espn dot com, i mean bbc dot co dot uk": an address said with "dot" is one word here (five words
+        # were read as talk, not a fix, and both sites were opened)
+        joined = _SAID_ADDRESS.sub(lambda a: a.group(0) if a.group("tld").lower() not in _TLDS else
+                                   re.sub(r"\s+dot\s+", ".", a.group(0), flags=re.I).lower(), text)
+        if joined != text and _CORRECTION.search(joined):
+            return apply_correction(joined)
     m = ms[-1]
     before, after = text[:m.start()].strip(" ,.;"), text[m.end():].strip(" ,.;")
     if not after:

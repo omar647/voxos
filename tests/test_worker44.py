@@ -313,3 +313,10 @@ def test_intensifier_said_twice_stays():
 def test_some_kind_of_music_plays():
     _, s, _ = run(["play some classical on spotify"])
     assert "Spotify" in s["running"] and s["media"]["playing"] is True
+
+
+# -- an address said with "dot", fixed ------------------------------------------------------------------------------
+def test_spoken_address_fixed_with_i_mean():
+    _, s, _ = run(["head to espn dot com, i mean sky dot co dot uk"], {"running": ["Safari"]})
+    urls = [t["url"] for t in s["browser"]["tabs"]] + [b for t in s["browser"]["tabs"] for b in t["back"]]
+    assert any("sky.co.uk" in u for u in urls) and not any("espn.com" in u for u in urls)
