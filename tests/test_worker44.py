@@ -214,3 +214,9 @@ def test_remark_and_i_want_you_to():
 def test_remark_and_could_you_text_then_more():
     _, s, _ = run(["i'm leaving the office and could you text rosa that i'm on my way and then mute"])
     assert sent(s) and "Rosa" in sent(s)[0][0] and "way" in sent(s)[0][1] and s["muted"] is True
+
+
+# -- "i just want" a switch ----------------------------------------------------------------------------------------------
+def test_i_just_want_a_switch():
+    _, s, _ = run(["honestly i just want bluetooth off"])
+    assert s["settings"]["bluetooth"] is False

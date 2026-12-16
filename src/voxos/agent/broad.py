@@ -295,7 +295,8 @@ def too_bright(text: str) -> str:
 _WISH_SEE = re.compile(r"^(?P<lead>(?:(?:uh+|um+|so|like|ok(?:ay)?|hey)[\s,]+)*)(?:i\s+think\s+)?(?:i\s+(?:want|wanna|would\s+like|'d\s+like|"
                        r"need)\s+(?:to\s+)?|lemme\s+|let\s+me\s+)(?:like[\s,]+)?(?:see|look\s+at|check(?:\s+out)?|view)\s+(?P<x>(?:my|the)\s+\S.*)$",
                        re.I)
-_WISH_ON = re.compile(r"^(?:(?:uh+|um+|so|like|ok(?:ay)?|hey)[\s,]+)*(?:i\s+think\s+)?i\s+(?:want|wanna|would\s+like|'d\s+like|need)"
+_WISH_ON = re.compile(r"^(?:(?:uh+|um+|so|like|ok(?:ay)?|hey|basically|honestly|literally|really)[\s,]+)*(?:i\s+think\s+)?i\s+"
+                      r"(?:just\s+|really\s+|kinda\s+|kind\s+of\s+)?(?:want|wanna|would\s+like|'d\s+like|need)"
                       r"[\s,]+(?:like[\s,]+)?(?P<x>(?:the\s+|my\s+)?(?:dark\s+mode|light\s+mode|wi-?fi|bluetooth|do\s+not\s+disturb))"
                       r"\s+(?:turned\s+|switched\s+)?(?P<on>on|off)[.!]*$", re.I)
 
