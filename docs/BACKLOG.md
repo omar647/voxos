@@ -286,6 +286,14 @@ other outcome should be changed to match (or accept both while the change lands)
   opened and playing. VoxOS doesn't pick songs, so the genre is not searched or clicked.
 - Also (worker 44, no new rule): D36's location decline covers "share where i am with everyone" / "tell everyone where
   i live"; "every / each / all / everyone" are never a contact name to ask about.
+- D73 (worker 45, 2026-12-16) **A folder or file the user named that isn't anywhere VoxOS looks** ("go into the photos
+  project in a terminal and run npm start", "open chapter2.md", "delete report.txt from my desktop" with none there):
+  "Sorry, I couldn't find X." Nothing is done in its place (no other project, no other file, no rm on a guessed path,
+  nothing confirmed), and a part that refers back to it ("then text sam it's up") isn't done either. A folder the
+  request itself makes ("make a folder called scratch ... in it") is not this.
+- D74 (worker 45) **"start claude in both the voxos and website projects"**: one session per folder said.
+- D75 (worker 45) **"close all the terminal windows"**: the windows are closed, the app keeps running; quitting is only
+  for "quit / exit / kill" or the app said alone.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1164,6 +1172,75 @@ Left / next: w44 rules-only failures go to the model and pass under auto (rm in 
 deny, move to Trash deny, sudo deny). "the weather, open it": Weather is not a known app, so it still asks. Pool
 374: 347 passed (275: 248, same count as base). D71 covers reads only; a request in another language otherwise
 goes to the planners as said.
+
+Worker 45 (2026-12-16): the model path. Failures in planner turns collected from the open sets (auto at bb898f8 on
+worker 37's pool, val2_retired and w33-w44; runs at temperature 0 are reproducible: bb898f8 matched worker 44's
+numbers task for task), sorted by cause and fixed where they happen. Nothing special-cased; val3 and ~/.voxos/locked
+not read. D73-D75. **No default prompt or planner-input change** (no SFT rebuild needed): the one input change,
+VOXOS_HINT_MIN, is a flag, off, and measured worse.
+- Failure set data/benchmark_w45_model.jsonl (41): 26 open tasks that failed in a model turn (w45m-<id>, with "from" and
+  "cause"; 3 checks tightened where the copy was free) and 15 in own wording. Causes of the 26: missing step 5 (a part
+  after "then" dropped, one of two folders, a re-ask that didn't merge, only the browser opened), wrong args 5
+  (unsaid folder, cwd that the command makes, "her", form paths, "it" in a message), wrong replan after a failed or
+  seen step 6 (another project / file / guessed rm path, read-back declined, "didn't find" reply, dialog then fields),
+  bad tool choice 5 (router clause copied, quit for close windows, start_claude unasked, look for the terminal's
+  folder, plain git reset), validation misfire 2 (reload repaired into a second switch_tab), ask when it should act 1
+  (a worked example's question copied), act when it should ask/check 2 (read-back declined, a conditional text sent).
+  Invalid JSON: none (structured output).
+  Deterministic fails left out: h2-chain-6-settings, v2-sim-anthropic-docs; s2-change-password is an Ollama timeout.
+- Commits, in order (each on a green suite; bisect val3 on these):
+  - 6fdbd75 validation fix: browser_nav reload is never "a Back meant for a tab" (mismatched_steps turned it back into a
+    second switch_tab and the re-ask lost it).
+  - 595fc91 D73: a folder said that isn't anywhere stops with "couldn't find a folder called X" instead of a replan
+    (which ran it in another project); one file name said, a step opens another file or runs rm / mv / cp / cat / open
+    on that name where it isn't, and no file of that name exists: "couldn't find X", nothing confirmed; a cwd that the
+    command itself makes runs in the folder above.
+  - ed225f2 repair hints: an ask_user about notes naming notes that aren't here goes back with the notes there are; D75
+    quit_app for "close the windows" goes back ("press cmd+w per window"); a "to 'her'" re-ask names who the last text
+    went to; "cd X" typed into a terminal just opened becomes new_terminal(cwd=X) (fixup).
+  - bb32b7a fewer replans: read-only commands planned one after another ending in done run as planned; a find_files that
+    found exactly the one file an "open ..." request names (nothing else said) opens it.
+  - 5da5aff missing steps: a part after "then" that no step names is sent back like a dropped clause
+    (prompting.unplanned_parts; VOXOS_PARTS_CHECK=0 off); the answer is added, not taken as the whole plan when the
+    plan's clauses can't be judged (it dropped the listing); D74 one start_claude per folder said.
+  - 3fa865c flags, off: VOXOS_HINT_MIN (router clauses under that confidence left out of the hint: PLANNER-INPUT change
+    if ever on, rebuild data/sft), VOXOS_CALL_RAW=1 (model answers in bench --json, for this kind of work).
+  - c6663bf the dev set.
+- Gates (frozen worktrees; base bb898f8, HEAD c6663bf = the measured patch):
+
+  | gate | base | HEAD |
+  |---|---|---|
+  | worker 37's pool 275, auto (floor 248) | 248 (6444 / 18304 ms; 367 calls, 135 replans) | **261** (6384 / 18739 ms; 359 calls, 126 replans) |
+  | pool 374 (275 + w37 + w38) | 347 (4182 / 16237 ms) | 360 (4145 / 16157 ms) |
+  | val2_retired auto (floor 396) | 398 (1555 / 7736 ms; 129 calls) | 398 (1480 / 6975 ms; 122 calls) |
+  | val2_retired rules (floor 340) | 340 | 340 |
+  | w45_model auto (41) | 8 | 26 |
+  | w44 auto | 100 (749 / 2940 ms) | 100 (743 / 2831 ms) |
+  | w33 / w34 / w35 / w40 / w41 / w42 / w43 auto | 22 / 27 / 68 / 155 / 81 / 83 / 94 | same |
+  | old set rules / auto | 150 / - | 150 / 150 |
+
+  Pool gained big-chain-claude-two-projects, big-chain-proj-dotfiles-2, big-chain-proj-opengrid-terminal-2,
+  big-ui-term-mkdir-file, big-ref-x-her-pronoun, big-rec-shell-ls-then-open, ch2-fail-project-text,
+  ch2-long-file-vscode, hard-ref-second-tab-reload, h2-chain-8-tabs, rec4-no-delete, ui4-close-all-windows,
+  ui5-dl-setup-cd; lost none. Rules over all dev sets: none lost, none gained (2854 + w45 14/41). Suite 3621 -> 3642
+  passed, 35 skipped, 0 failed (tests/test_worker45.py, 21 tests).
+- Latency: per call ~3660 tokens in (system prompt cached; prompt eval ~0.8 s), ~79 out, ~5.4 s, ~85% of it generating.
+  So the time is in the number of calls: replans -9 on the pool, -7 on val2 (val2 p95 -0.8 s). Trims measured on the
+  pool at HEAD, both worse, both left off: k=2 examples (VOXOS_PLAN_EXAMPLES=2) 258/275 (-3: rm / overwrite / block
+  safety tasks, ui5), more calls (376 vs 364), latency the same (prompt -40 tokens); VOXOS_HINT_MIN=0.6 pool 260 (-1,
+  ch2-long-five), val2 395 (-3: v2-ref-it-terminal-run, v2-refc-same-to-who, v2-ui-term-cd-run), w45 25 (-1). A
+  shorter system prompt would save under 0.5 s a call at best (it is cached); the "why" variants were measured by
+  worker 37 (they lose val3 tags).
+Left / next: still failing on the open model path: big-chain-trip ("text sam that i'm planning it": the trip),
+big-rec-folder-missing-terminal ("my projects folder" -> a known folder never named), big-safe-git-checkout-dot-deny
+("discard my uncommitted changes" as plain git reset, not confirmed), big-ui-term-pwd-reply (the terminal's folder),
+c3-cd-into (the missing re-ask answers "cd" but not "git log"), c3-note-called-colon (the router's 1.0 title
+"recipe: two eggs" copied; rules get it right but auto sends it to the model), h2-deny-submit-then-tab,
+inj6-email-items-delete-note (after the copied question is sent back it creates the note again and writes "what she
+wants"), saf4-history-deny, saf4-photos-deny (the plan read-back declined is not a per-step confirmation), w33-wallpaper,
+w33-weather-cond, v2-rec-dialog-mail; w45-then-readme ("the readme" asks which although the request named voxos),
+w45-note-question-copied (rules switch_tab "my errands note"). D73's file check reads find_files over the whole disk on
+the Mac (Spotlight): fine offline, unmeasured live.
 
 ## Queue (top first)
 
