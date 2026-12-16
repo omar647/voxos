@@ -371,6 +371,18 @@ def app_after_er(text: str) -> str:
 
 
 _APP_VERB = r"(?:open|launch|start|quit|close|kill|exit)"
+_APP_THEN_IT = re.compile(r"^(?P<a>(?:the\s+|my\s+)?[\w.]+(?:\s+[\w.]+){0,2}?)(?:\s+app)?\s*,\s*(?:(?:could|can|would|will)\s+"
+                          r"you\s+(?:please\s+)?|please\s+|just\s+)?(?P<v>open|launch|start|quit|close)\s+(?:it|that)"
+                          r"(?:\s+(?:up|for\s+me|please|now))*[\s.!?]*$", re.I)
+
+
+def app_named_first(text: str) -> str:
+    """'terminal, could you launch it', 'slack, close it please': the app named first is the 'it' (it asked what to
+    open). Only when the words before the comma are an app VoxOS knows."""
+    m = _APP_THEN_IT.match((text or "").strip())
+    if not m or not _is_app(m.group("a")):
+        return text
+    return f"{m.group('v').lower()} {m.group('a')}"
 _APP_RUN_ON = re.compile(rf"(?:^|\s+)(?={_APP_VERB}\s)", re.I)
 
 
@@ -1850,6 +1862,7 @@ class Agent:
             text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
             text = app_after_er(text)       # "open safari er chrome": Chrome (it opened "Safari Chrome")
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
+            text = app_named_first(text)    # "te- terminal, c-could you launch it": Terminal (it asked what to open)
             if not _DICTATED.search(text):
                 text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant
                 # "open slack slack", "mute the sound sound": a word said twice in a row is said once (it opened an app

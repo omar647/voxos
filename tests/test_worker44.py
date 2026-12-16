@@ -372,3 +372,17 @@ def test_quantity_at_the_start_of_the_form_words():
     from voxos.executors.forms import match_fields
     assert match_fields("3 lamps for Ida Fox", ["Name", "Quantity"])["Quantity"] == "3"
     assert "Quantity" not in match_fields("5 pm for Ida Fox", ["Name", "Quantity"])
+
+
+# -- the app named first, then "it" ---------------------------------------------------------------------------------
+def test_app_named_before_the_request():
+    _, s, _ = run(["n-notes, can you open it for me"])
+    assert s["frontmost"] == "Notes"
+    _, s, _ = run(["slack, just quit it"], {"running": ["Slack"]})
+    assert "Slack" not in s["running"]
+
+
+def test_words_before_that_are_not_an_app_still_ask():
+    from voxos.agent.loop import app_named_first
+    assert app_named_first("the thing we talked about, open it") == "the thing we talked about, open it"
+    assert app_named_first("my report, could you open it") == "my report, could you open it"
