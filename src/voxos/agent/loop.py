@@ -437,6 +437,49 @@ def number_fixed(text: str) -> str:
     return _NUM_FIX.sub(fix, text or "")
 
 
+# "email jonas, no, nadia, that the report is done", "text kai i mean leo saying hi": the person said again after a
+# correction word, before the message
+_WHO_AGAIN = re.compile(
+    r"^(?P<lead>(?:(?:please|can\s+you|could\s+you)\s+)?(?P<v>text|txt|tell|message|e-?mail|mail|ask|write\s+to|"
+    r"send\s+(?:a\s+)?(?:text|message|e-?mail)\s+to)\s+)(?P<a>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
+    r"(?P<fix>\s*,\s*(?:no|nah|sorry|actually|oops|wait)(?:\s*,?\s*(?:no|wait|sorry|actually|i\s+mean))*\s*,\s*|"
+    r"\s*,?\s+(?:i\s+mean|i\s+meant|or\s+rather|no\s+wait|wait\s+no|actually\s+no|no\s+actually|no\s+sorry|sorry\s+no)"
+    r"\s*,?\s+)(?P<again>(?P=v)\s+|to\s+)?(?P<b>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)(?P<rest>(?:\s*[,:]\s*|\s+)\S.*)$", re.I)
+_STRONG_FIX = re.compile(r"(?:i\s+mean|i\s+meant|or\s+rather|wait|actually\s+no|no\s+actually)", re.I)
+_MSG_START = re.compile(r"^\s*(?:[,:]|(?:that|saying|to\s+say|asking|about|telling)\b)", re.I)
+
+
+def who_said_again(text: str, contacts: list[str]) -> str:
+    """'email jonas, no, nadia, that the report is done' -> 'email nadia, that the report is done': a person fixed by
+    the person said right after the correction word. Only when both are contacts (one each) and the fix can't be the
+    message's own words: a strong word ("I mean", "wait"), the verb said again, or the message starting after it
+    ("that", "saying", a comma). "tell leo no sofia can't come" stays (that may be the message)."""
+    m = _WHO_AGAIN.match((text or "").strip())
+    if not m or not contacts:
+        return text
+    from voxos.executors.mac import closest_names
+
+    def one(name: str) -> bool:
+        return len(name) >= 2 and len(closest_names(name, contacts)) == 1
+    a = m.group("a")
+    if not one(a):
+        a = a.split()[0]
+        if not one(a) or len(m.group("a").split()) > 1:
+            return text         # "tell leo grant, no ...": the whole name before the fix
+    words = (m.group("b") + m.group("rest")).split()
+    for n in (2, 1):
+        b = " ".join(words[:n]).strip(",:")
+        if n > len(words) - 1 or any(w[-1] in ",:" for w in words[:n - 1]) or not one(b) or closest_names(b, contacts) == closest_names(a, contacts):
+            continue
+        rest = (m.group("b") + m.group("rest"))
+        rest = rest[rest.lower().find(b.lower()) + len(b):]
+        if not (_STRONG_FIX.search(m.group("fix")) or m.group("again") or _MSG_START.match(rest)):
+            return text
+        rest = re.sub(r"^\s*,\s*", " ", rest)
+        return f"{m.group('lead')}{b}{rest}" if rest.strip() else text
+    return text
+
+
 _APP_NO_APP = re.compile(r"^(?P<v>(?:open|launch|start|quit|close|switch\s+to|go\s+to|bring\s+up|pull\s+up)\s+)"
                          r"(?P<apps>[\w .]+?(?:\s*,?\s+no(?:\s*,?\s*wait)?\s*,?\s+[\w .]+?)+)\s*[.!]*$", re.I)
 _OR_ACTUALLY = re.compile(r"\s*,?\s+or\s*,?\s*(?:(?:hmm+|um+|uh+|er+m?|well)\s*,?\s*)*(?:actually|no(?:\s+wait)?|wait|"
@@ -1708,6 +1751,7 @@ class Agent:
             if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
                 text = "go to " + m.group("x")      # "go on amazon", "go onto reddit.com": the site, as "go to"
         if text:
+            text = who_said_again(text, self._contacts())   # "email jonas, no, nadia, that ...": to Nadia only
             nb = _NAME_BACK.search(text)
             if nb and looks_like_request(text[nb.end():]):
                 # "text diego hold on not diego, text liam that i'm outside": the first one taken back, even in a

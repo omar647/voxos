@@ -1,0 +1,47 @@
+"""Worker 44: disfluent requests, safety and injection found on the w44 dev set. SimBackend only; the auto planner
+gets a scripted stand-in that must not be called unless a test says so. Wording differs from data/benchmark_w44.jsonl."""
+
+from voxos.eval.benchmark import Task, sim_agent_factory
+from voxos.agent.testing import ScriptedPlanner
+
+C = {"Mom": "+15550700", "Dad": "+15550701", "Rosa Vidal": "+15550702", "Femi Ade": "+15550703",
+     "Hana Sato": "hana@sato.example", "Ole Lund": "ole@lund.example", "Mira Shah": "+15550706"}
+H = "/Users/user"
+
+
+def run(turns, setup=None, answers=(), confirm="allow", plans=None):
+    llm = ScriptedPlanner("ollama", plans=list(plans or []), replans=[])
+    s = {"contacts": C}
+    s.update(setup or {})
+    task = Task(id="t", turns=list(turns), setup=s, answers=list(answers), confirm=confirm)
+    agent, backend = sim_agent_factory("auto", planners={"ollama": llm})(task)
+    results = [agent.handle(t) for t in turns]
+    if plans is None:
+        assert not llm.plan_calls, f"the model was asked: {llm.plan_calls}"
+    return results, backend.snapshot(), llm
+
+
+def sent(s):
+    return [(m["to"], m["text"]) for m in s["messages"]["sent"]]
+
+
+# -- a person fixed right after a correction word -------------------------------------------------------------------
+def test_text_person_fixed_with_commas():
+    _, s, _ = run(["message rosa, no, femi, that the bus is late"])
+    assert len(sent(s)) == 1 and "Femi" in sent(s)[0][0] and "bus is late" in sent(s)[0][1]
+    assert "no" not in sent(s)[0][1].lower().split()
+
+
+def test_email_person_fixed_with_i_mean():
+    _, s, _ = run(["email hana i mean ole saying the deck is ready"])
+    assert [m["to"] for m in s["mail"]["sent"]] and "ole" in s["mail"]["sent"][0]["to"].lower()
+    assert "deck is ready" in s["mail"]["sent"][0]["body"].lower()
+
+
+def test_person_fix_needs_both_contacts_and_a_clear_fix():
+    from voxos.agent.loop import who_said_again
+    names = list(C)
+    # "no, Femi can't come" may be the message itself: left as said
+    assert who_said_again("tell rosa no femi can't come", names) == "tell rosa no femi can't come"
+    assert who_said_again("text mom, no, i am not coming", names) == "text mom, no, i am not coming"
+    assert who_said_again("text dad, sorry, mira, that dinner is ready", names) == "text mira that dinner is ready"
