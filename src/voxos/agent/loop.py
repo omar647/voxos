@@ -1184,6 +1184,10 @@ def _bare_request(request: str) -> str:
     return re.sub(r"^(?:and\s+|then\s+|also\s+|please\s+)+", "", request, flags=re.I)
 
 
+# words people say twice on purpose: intensifiers (D54 counts them), set phrases, numbers
+_SAID_TWICE = {"really", "very", "super", "duper", "way", "much", "more", "bye", "night", "knock", "yes", "yeah", "chop",
+               "tut", "boo", "pew", "ha", "haha", "hah", "two", "three", "four", "five", "six", "seven", "eight", "nine",
+               "zero", "one", "ten", "far", "long", "over", "again", "now", "tick", "tock", "ding", "dong", "beep"}
 _DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|reply|respond|answer|write|type|"
                        r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
                        r"title|called|named|body)\b", re.I)
@@ -1802,6 +1806,10 @@ class Agent:
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             if not _DICTATED.search(text):
                 text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant
+                # "open slack slack", "mute the sound sound": a word said twice in a row is said once (it opened an app
+                # called "Slack Slack"); words said twice on purpose ("really really loud", "bye bye") stay
+                text = re.sub(r"\b(?P<w>[a-z][a-z']{2,})(?:\s*,?\s+(?P=w)\b)+",
+                              lambda m: m.group(0) if m.group("w").lower() in _SAID_TWICE else m.group("w"), text, flags=re.I)
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)

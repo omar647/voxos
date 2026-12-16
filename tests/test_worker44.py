@@ -296,3 +296,14 @@ def test_clipboard_asked_other_ways():
     for said in ("what does the clipboard contain", "what have i copied"):
         r, _, _ = run([said], {"clipboard": "gate 14"})
         assert "gate 14" in r[-1].spoken_reply.lower(), said
+
+
+# -- a word said twice in a row -----------------------------------------------------------------------------------------
+def test_app_name_said_twice():
+    _, s, _ = run(["launch spotify spotify"])
+    assert s["frontmost"] == "Spotify"
+
+
+def test_intensifier_said_twice_stays():
+    _, s, _ = run(["make it really really quiet"])
+    assert s["volume"] == 20
