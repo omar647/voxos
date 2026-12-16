@@ -191,6 +191,19 @@ def test_wallpaper_opens_the_pane():
     assert pane_steps("set my wallpaper to beach.jpg") is None     # a picture said: not this
 
 
+# -- VOXOS_REPLAN_TODO (off by default) -------------------------------------------------------------------------------
+def test_replan_todo_names_the_parts_left():
+    from voxos import cli
+    from voxos.agent.ollama import OllamaPlanner
+    from voxos.core.types import StepResult
+    router = cli.make_router().parse("open terminal and then search for flights to rome")
+    hist = [StepResult(A("open_app", {"name": "Terminal"}), True, output="opened Terminal")]
+    todo = OllamaPlanner._todo(router, hist)
+    assert "flights to rome" in todo and "open terminal" not in todo
+    done = hist + [StepResult(A("web_search", {"query": "flights to rome"}), True, output="searched")]
+    assert OllamaPlanner._todo(router, done) == ""
+
+
 # -- a text planned with the words that name it ("quick message") -----------------------------------------------------
 def test_text_with_no_words_of_its_own_asks_what_to_say():
     r, s, llm = run(["fire off a short text to priya"], answers=["tell her i'll be there at noon"],
