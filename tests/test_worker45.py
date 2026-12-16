@@ -102,6 +102,46 @@ def test_found_file_not_opened_for_a_question():
     assert llm.plan_calls and not s["opened"]
 
 
+# -- a part said after "then" that no step names -----------------------------------------------------------------------
+def test_unplanned_part_after_then():
+    from voxos.agent.prompting import unplanned_parts
+    u = "cd into the api repo in a terminal and list everything, then print the changelog"
+    assert unplanned_parts(u, [A("new_terminal", {"cwd": f"{H}/code/api", "command": "ls"})]) == ["print the changelog"]
+    assert unplanned_parts(u, [A("new_terminal", {"cwd": f"{H}/code/api", "command": "ls && cat CHANGELOG.md"})]) == []
+    # verbs and pronouns alone aren't checked; nor a request with no "then"
+    assert unplanned_parts("look up rome hotels then tell me what it says", [A("web_search", {"query": "rome hotels"})]) == []
+    assert unplanned_parts("open notes and make a list", [A("open_app", {"name": "Notes"})]) == []
+    # a folder listed by its path: "folder" doesn't have to be in the step
+    assert unplanned_parts("make a.txt in documents, then list the folder",
+                           [A("run_shell", {"command": "touch ~/Documents/a.txt"}),
+                            A("run_shell", {"command": "ls ~/Documents"})]) == []
+
+
+def test_dropped_part_is_sent_back_once():
+    from voxos.agent.ollama import OllamaPlanner
+    from voxos.core.types import Clause, RouterResult
+    u = "go into the api repo in a terminal and list everything, then print the changelog"
+    router = RouterResult(u, (Clause(u.split(", then")[0], "complex", 0.99, ()),
+                              Clause("then print the changelog", "media_previous", 0.4, ())), 1.0)
+    miss = OllamaPlanner._missing(router, [A("new_terminal", {"cwd": f"{H}/code/api", "command": "ls"})], None)
+    assert miss == ["print the changelog"]
+    # a plan that stops to look first isn't checked yet
+    assert OllamaPlanner._missing(router, [A("run_shell", {"command": "ls"})], None) == []
+
+
+# -- the same step for each folder said ---------------------------------------------------------------------------------
+def test_claude_in_each_folder_said():
+    from voxos.agent.prompting import each_folder_named
+    from voxos.core.types import Clause, RouterResult, Span
+    u = "start claude in the api and website projects"
+    router = RouterResult(u, (Clause(u, "start_claude", 1.0, (Span("path", "api", 0, 0), Span("path", "website", 0, 0))),),
+                          1.0)
+    out = each_folder_named(router, [A("start_claude", {"path": f"{H}/code/api"})])
+    assert [a.args["path"] for a in out] == [f"{H}/code/api", f"{H}/code/website"]
+    both = [A("start_claude", {"path": f"{H}/code/api"}), A("start_claude", {"path": f"{H}/code/website"})]
+    assert each_folder_named(router, both) == both
+
+
 # -- a text to "her" sent back with who the last text went to -----------------------------------------------------------
 def test_reference_reask_names_the_last_recipient():
     from types import SimpleNamespace
@@ -162,6 +202,18 @@ def test_close_windows_is_not_quit():
     assert llm.plan_calls and "Terminal" in s["running"]
     from voxos.agent.loop import Agent
     assert Agent._quit_for_windows(A("quit_app", {"name": "Safari"}), "quit safari and close its windows") is None
+
+
+def test_answer_for_a_missing_part_is_added_not_swapped_in():
+    from voxos.agent.ollama import OllamaPlanner
+    from voxos.core.types import Clause, RouterResult
+    u = "go into the api repo in a terminal and list everything, then print the changelog"
+    router = RouterResult(u, (Clause(u.split(", then")[0], "complex", 0.99, ()),
+                              Clause("then print the changelog", "media_previous", 0.4, ())), 1.0)
+    first = [A("new_terminal", {"cwd": f"{H}/code/api", "command": "ls"})]
+    extra = [A("run_shell", {"command": "cat CHANGELOG.md", "cwd": f"{H}/code/api"})]
+    merged = OllamaPlanner._merge_missing(router, first, extra, ["print the changelog"], None)
+    assert [a.tool for a in merged] == ["new_terminal", "run_shell"]
 
 
 # -- "cd" typed into a terminal just opened ---------------------------------------------------------------------------

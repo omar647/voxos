@@ -19,9 +19,9 @@ from typing import Any
 
 import httpx
 
-from voxos.agent.prompting import (reload_said, SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
-                                   _uncovered, mismatched_steps, one_volume, repair_mismatched, repairable, router_hint,
-                                   tool_schemas, uncovered_clauses, validate_action)
+from voxos.agent.prompting import (each_folder_named, reload_said, SAFETY_RULES, WORKING_RULES, PlannerError, describe_tools, format_history, insert_at,
+                                   _COVER_TOOLS, _uncovered, mismatched_steps, one_volume, repair_mismatched, repairable, router_hint,
+                                   tool_schemas, uncovered_clauses, unplanned_parts, validate_action)
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Plan, RouterResult, StepResult
 
@@ -173,6 +173,10 @@ def compact_system_prompt(tools: list[dict] | None, no_why: bool = False) -> str
 
 
 PROMPTS = ("default", "compact")
+
+# a part said after "then" that no step of the plan names (worker 45): sent back like a dropped clause.
+# VOXOS_PARTS_CHECK=0 turns it off for measuring
+PARTS_CHECK = os.environ.get("VOXOS_PARTS_CHECK", "1") != "0"
 
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.S)
 
@@ -538,7 +542,10 @@ class OllamaPlanner:
                               and not ends_done):
             return []       # (a plan that runs a command and says it is done is finished with it: checked)
         ran = [s.action for s in (history or []) if s.ok and not s.skipped]
-        return uncovered_clauses(router, ran + real)
+        miss = uncovered_clauses(router, ran + real)
+        if PARTS_CHECK and real:
+            miss += [p for p in unplanned_parts(router.text, ran + real, router) if p not in miss]
+        return miss
 
     @classmethod
     def _merge_missing(cls, router, actions: list[Action], extra: list[Action], missing: list[str],
@@ -550,7 +557,11 @@ class OllamaPlanner:
         extra = [a for a in extra if a.tool != "done"]
         if not extra:
             return actions
-        covered = [c.text for c in router.clauses if c.text not in uncovered_clauses(router, real)]
+        # (only clauses the coverage check can judge: a "complex" clause, or a part said after "then" that the router
+        # wasn't sure of, counts as covered by any plan, and took the answer for the missing part alone as the whole
+        # plan: "list the files, then show the readme" lost the listing)
+        judged = [c for c in router.clauses if c.intent in _COVER_TOOLS and c.confidence >= 0.9]
+        covered = [c.text for c in judged if c.text not in uncovered_clauses(router, real)]
         if covered and not set(covered) & set(uncovered_clauses(router, extra)):
             return fixup(extra) + tail                     # the whole plan again
         have = {_sig(a) for a in real}
@@ -736,6 +747,8 @@ class OllamaPlanner:
             except PlannerError:
                 pass
         actions = repair_mismatched(utterance, actions)
+        if history is None:
+            actions = each_folder_named(router, actions)
         actions = [a if a.why else Action(a.tool, a.args, why=utterance[:200], id=a.id) for a in actions]
         actions = actions[: self.max_actions]
         if done and not any(a.tool == "done" for a in actions):

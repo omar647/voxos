@@ -481,6 +481,87 @@ def uncovered_clauses(router: RouterResult | None, actions: list[Action], min_co
     return _uncovered(router.clauses, actions, min_conf)
 
 
+# parts said one after another with "then": "go into dotfiles in the terminal and list the files, then show the readme"
+_THEN_PART = re.compile(r"\s*,?\s+(?:and\s+)?then\s+|\s*;\s*", re.I)
+# words that don't name the thing a part is about (verbs of asking, pronouns, fillers, amounts)
+_PART_FILLER = set("""
+the a an to of in on at into onto for from with by and or but then also too as so up down out off over back again
+my me i you your it its it's that this these those them they there here what which who whose how when where why
+is are be was were been do does did done have has had will would could should can may might must shall
+please just now right quick quickly real really bit little lot more less some any all every each both one two first
+last next other same new old
+show open go run list make create start put tell read say check get find see let know give take bring pull use
+want need like try keep set turn switch close quit stop look type write send copy move save add remove delete
+says said saying tells told shows showed shown reads opened running ran does doing gets got thing things stuff
+folder folders file files directory dir contents content
+""".split())
+
+
+def unplanned_parts(utterance: str, actions: list[Action], router: RouterResult | None = None,
+                    min_conf: float = 0.9) -> list[str]:
+    """Parts of a request said after "then" that no action mentions a word of ("..., then show the readme" with no
+    step about a readme). Only parts the router wasn't sure of (a part it was sure of is checked by its clause), and
+    only by their naming words: a part of verbs and pronouns alone ("then tell me what it says") isn't checked."""
+    parts = [p.strip(" ,.") for p in _THEN_PART.split(utterance or "") if p and p.strip(" ,.")]
+    if len(parts) < 2:
+        return []
+    have = set()
+    for a in actions:
+        if a.tool != "done":
+            have |= set(re.findall(r"[a-z0-9]+", _action_text(a).lower()))
+    stems = {w[:5] for w in have if len(w) >= 5}
+    sure = [c.text.lower() for c in (router.clauses if router is not None else ()) if c.confidence >= min_conf]
+    out = []
+    for p in parts[1:]:
+        low = p.lower()
+        if any(low in s or s in low for s in sure if len(s) > 3):
+            continue
+        want = {w for w in re.findall(r"[a-z][a-z0-9]+", low) if w not in _PART_FILLER and len(w) > 2}
+        if not want or any(w in have or (len(w) >= 5 and w[:5] in stems) for w in want):
+            continue
+        out.append(p)
+    return out
+
+
+_EACH_TOOL = {"start_claude": ("start_claude", "path"), "new_terminal": ("new_terminal", "cwd")}
+
+
+def each_folder_named(router: RouterResult | None, actions: list[Action]) -> list[Action]:
+    """'start claude sessions in both the voxos and website projects' planned as one session: the same step again for
+    each folder the router heard that no step names, the folder put in place of the one the step has (the 7B
+    started one session and stopped). Only when a step for one of the folders is there to copy."""
+    if router is None:
+        return actions
+    out = list(actions)
+    for c in router.clauses:
+        if c.intent not in _EACH_TOOL or c.confidence < 0.9:
+            continue
+        tool, key = _EACH_TOOL[c.intent]
+        vals = []
+        for sp in c.slots:
+            v = str(sp.value or "").strip()
+            if sp.label == "path" and v and v.lower() not in ("both", "all", "each", "every", "them") and v not in vals:
+                vals.append(v)
+        if len(vals) < 2:
+            continue
+        fitting = [a for a in out if a.tool == tool and str((a.args or {}).get(key) or "")]
+        hit = {v: next((a for a in fitting if _words(v) <= _words(str(a.args.get(key)))), None) for v in vals}
+        have = [(v, a) for v, a in hit.items() if a is not None]
+        if not have or len(have) == len(vals):
+            continue
+        v0, model = have[0]
+        at = out.index(model) + 1
+        for v in vals:
+            if hit[v] is not None:
+                continue
+            path = re.sub(re.escape(v0) + r"(?=[^/]*$)", v, str(model.args[key]), count=1, flags=re.I)
+            if path == str(model.args[key]):
+                continue
+            out.insert(at, Action(tool, {**model.args, key: path}, why=model.why))
+            at += 1
+    return out
+
+
 def insert_at(router: RouterResult, actions: list[Action], clause: str, min_conf: float = 0.9) -> int:
     """Where the steps of a missing clause go in a plan: after the actions that carry out the clauses said before
     it (the fewest leading actions that cover them), so the request still runs in the order said."""
