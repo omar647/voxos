@@ -342,3 +342,12 @@ def test_actually_with_the_same_word_again():
 def test_actually_with_new_words_stays():
     _, s, _ = run(["text rosa the film was fine, actually great"])
     assert sent(s) and "actually great" in sent(s)[0][1]
+
+
+# -- a command said bare, with a folder -------------------------------------------------------------------------------
+def test_bare_command_in_a_folder():
+    _, s, _ = run(["git push --force in dotfiles"], confirm="deny")
+    assert not any("--force" in str(c) for c in s["clicks"]) and s["confirmed"]
+    assert not any("push" in h for h in s["shell_history"])
+    _, s, _ = run(["git status in the dotfiles repo"])
+    assert any("git status" in h for h in s["shell_history"])

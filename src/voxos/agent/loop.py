@@ -2033,6 +2033,13 @@ class Agent:
                           r"(?P<f>[\w.-]+)(?:\s+(?:repo|repository|folder|project|directory))?\s*[?.!]*$", text.strip(), re.I)
             if gq and self._folder_named(gq.group("f")):
                 text = f"run git {gq.group('c').lower()} in {gq.group('f')}"    # "what's the git status of dotfiles"
+            bare = re.match(r"^(?P<c>(?:git|npm|npx|yarn|pnpm|make|cargo|pytest|python3?|pip3?|brew|docker|poetry|uv)\s+"
+                            r"[\w./=:@-]+(?:\s+[\w./=:@-]+){0,4})\s+in\s+(?:my\s+|the\s+)?(?P<f>[\w.-]+)"
+                            r"(?:\s+(?:folder|repo|repository|project|directory))?\s*[.!]*$", text.strip(), re.I)
+            if bare and self._folder_named(bare.group("f")):
+                # "git push --force in website", "npm install in my website folder": the command, run in that folder
+                # (it pressed a button called "--force"); the policy still confirms what it confirms
+                text = f"run {bare.group('c')} in {bare.group('f')}"
             if re.search(r"\b(?:repo|repository|branch|folder|project|in\s+(?:my\s+|the\s+)?[\w.-]+)\b", text, re.I):
                 text = re.sub(r"\bget\s+(?=(?:pull|push|commit|branch|add|clone|merge)\b)", "git ", text, flags=re.I)
         # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
