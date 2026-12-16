@@ -60,3 +60,30 @@ def test_hyphenated_words_stay():
     for w in ("send an e-mail", "re-read the file", "an x-ray", "a u-turn"):
         assert hesitations_off(w) == w
     assert hesitations_off("ch-ch-check my mail") == "check my mail"
+
+
+# -- switches misheard ----------------------------------------------------------------------------------------------
+def test_dork_mode_and_turn_of():
+    _, s, _ = run(["put the mac in dork mode"])
+    assert s["settings"]["appearance"] == "Dark"
+    _, s, _ = run(["flip of the bluetooth"])
+    assert s["settings"]["bluetooth"] is False
+    _, s, _ = run(["switch the wi fi of please"])
+    assert s["settings"]["wifi"] is False
+
+
+def test_misheard_switch_words_only():
+    from voxos.nlu.normalize import things_heard
+    assert things_heard("the turn of the century") == "the turn of the century"
+    assert things_heard("a turn of events") == "a turn of events"
+    assert things_heard("turn the bright ness down") == "turn the brightness down"
+
+
+def test_dictated_words_keep_misheard_names():
+    _, s, _ = run(["text femi i'm in dork mode today"])
+    assert sent(s) and "dork mode" in sent(s)[0][1]
+
+
+def test_it_with_a_mode_is_the_mac():
+    _, s, _ = run(["could you switch it into light mode"])
+    assert s["settings"]["appearance"] == "Light" and not s["asked"]

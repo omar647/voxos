@@ -507,6 +507,33 @@ def folder_in_terminal(text: str) -> str:
     return _FOLDER_IN_TERMINAL.sub(lambda m: f"open a new terminal in {m.group('f')}", text or "")
 
 
+# switches and settings as speech-to-text hears them ("dork mode", "bright ness", "turn of the wifi"): put back in a
+# request (never in words that are sent or written down: the caller checks that)
+_THING_HEARD = (
+    (re.compile(r"\b(?:dork|drak|dirk)\s+mode\b|\bdark\s+mood\b", re.I), "dark mode"),
+    (re.compile(r"\b(?:lite|lyte)\s+mode\b|\blight\s+mood\b", re.I), "light mode"),
+    (re.compile(r"\bbright\s+ness\b|\bbrightnes\b|\bbritness\b", re.I), "brightness"),
+    (re.compile(r"\bvolumn\b|\bvollume\b", re.I), "volume"),
+    (re.compile(r"\bblue\s+tooth\b", re.I), "bluetooth"),
+)
+_SWITCHED = (r"(?:wi-?fi|wi\s+fi|bluetooth|dark\s+mode|light\s+mode|night\s+shift|do\s+not\s+disturb|airplane\s+mode|"
+             r"sound|music|volume|notifications|focus(?:\s+mode)?|hotspot|airdrop|keyboard\s+(?:light|backlight)|caps\s+lock|"
+             r"screen|display|computer|mac|laptop)")
+_TURN_OF = re.compile(rf"\b(?P<v>turn|switch|flip|shut|power)\s+of(?=\s+(?:the\s+|my\s+)?{_SWITCHED}\b)|"
+                      rf"\b(?P<v2>turn|switch|flip|shut|power)\s+(?P<t>(?:the\s+|my\s+)?{_SWITCHED})\s+of(?=\s*(?:please|now|"
+                      rf"for\s+me)?\s*[.!]*$)", re.I)
+
+
+def things_heard(text: str) -> str:
+    """'switch on dork mode' -> 'switch on dark mode', 'turn the bright ness up' -> 'turn the brightness up', 'turn of
+    the wifi' / 'switch the bluetooth of' -> '... off': names of switches and settings misheard, put back. Only these
+    names; anything else stays as said."""
+    t = text or ""
+    for rx, word in _THING_HEARD:
+        t = rx.sub(word, t)
+    return _TURN_OF.sub(lambda m: f"{m.group('v')} off" if m.group("v") else f"{m.group('v2')} {m.group('t')} off", t)
+
+
 def sound_key(word: str) -> str:
     """A rough phonetic key: the first letter, then the consonants as they sound ('Arcelon' and 'Arsalan' -> 'arsln';
     'Nick Hiller' and 'Nikhila' -> 'nkl' once a final r, a non-rhotic 'a', is dropped)."""

@@ -41,6 +41,7 @@ from voxos.core.context import Context
 from voxos.core.tools import TOOLS
 from voxos.executors.tabs import tab_matches, tab_position, tab_words
 from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, hesitations_off, looks_like_request,
+                                 things_heard,
                                  notes_one_by_one, polite_off, remember_as_note, sound_alike_terms)
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
@@ -1719,6 +1720,8 @@ class Agent:
         if text:
             text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
+            if not _DICTATED.search(text):
+                text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)
