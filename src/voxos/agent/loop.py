@@ -2726,6 +2726,25 @@ class Agent:
                         # time, a model call each). A step that then fails is planned again with the output known;
                         # a plan that ends on a look still shows the planner what it saw
                         continue
+                    if _KEEP_GOING and action.tool == "find_files" and \
+                            not any(a.tool not in ("done", "say", "wait") for a in rest):
+                        opened = self._open_the_one_found(action, step, text)
+                        if opened is not None:
+                            # "open budget.xlsx": the search found that one file, so it is opened (asking again only
+                            # returned open_file on it, a model call)
+                            steps.append(opened)
+                            self._emit("step", opened)
+                            if opened.ok:
+                                done_summary, finished = "", True
+                            else:
+                                need_replan = True
+                            break
+                    if _KEEP_GOING and self._reads_on(action, step, rest) and \
+                            not self._looked_before_acting(action, text, steps, refused):
+                        # "print the working directory and the git remotes": pwd, git remote -v, done. Each command
+                        # only reads and the planner said the plan is done, so the next one doesn't wait on what
+                        # this one printed (asking again returned the next command, then "done": 2 calls)
+                        continue
                     need_replan = True
                     break
             real = [a for a in plan.actions if a.tool != "done"]
@@ -4472,6 +4491,33 @@ class Agent:
             return plan, name
         return None, pname
 
+    _OPEN_ONE = re.compile(r"^\W*(?:(?:please|can\s+you|could\s+you|hey|ok(?:ay)?|now)[\s,]+)*(?:open|pull\s+up|bring\s+up|"
+                           r"show\s+me)\s+(?P<what>[^,;]+?)[\s.!?]*$", re.I)
+
+    def _open_the_one_found(self, action: Action, step: StepResult, text: str) -> StepResult | None:
+        """The plan searched for the file an "open ..." request names and stopped to see the result: when the search
+        found exactly one file and its name has every word searched for, that file is opened (the step run), else
+        None. Only a request that is just the open (nothing after it), never a folder said."""
+        m = self._OPEN_ONE.match(strip_wake(text or "").strip())
+        if not m or re.search(r"\b(?:and|then|folder|directory|dir|app)\b", m.group("what"), re.I):
+            return None
+        hits = step.output if step.ok and isinstance(step.output, (list, tuple)) else []
+        if len(hits) != 1:
+            return None
+        hit = str(hits[0]).rstrip("/")
+        q = set(re.findall(r"[a-z0-9]+", str((action.args or {}).get("query") or "").lower()))
+        name = set(re.findall(r"[a-z0-9]+", os.path.basename(hit).lower()))
+        said = set(re.findall(r"[a-z0-9]+", m.group("what").lower()))
+        tied = q & said or any(n.startswith(w) for n in name for w in said if len(w) >= 4)
+        if not q or not q <= name or not tied:
+            return None
+        try:
+            if self.registry.backend.resolve_dir(hit):
+                return None                 # a folder: not what an "open the file" request named
+        except Exception:
+            pass
+        return self._execute(Action("open_file", {"path": hit}, why=f"the one file found for {m.group('what')!r}"))
+
     def _ask_about_other_notes(self, action: Action) -> str | None:
         """A question about notes that names notes that aren't here, or says a note that is here isn't: copied from a
         worked example ('There's no note called "shopping". Which one: "Groceries", "Work stuff" ...?' asked with a
@@ -4546,6 +4592,18 @@ class Agent:
         if any(os.path.basename(str(h).rstrip("/")).lower() == name for h in hits):
             return None                 # it is somewhere: the step's own failure (or the replan) puts it right
         return name
+
+    def _reads_on(self, action: Action, step: StepResult, rest: list[Action]) -> bool:
+        """A read-only command that worked, followed only by more read-only commands and the planner's done: the
+        rest runs as planned, the reply says what each printed."""
+        from voxos.learn.guard import _reads_only
+        if action.tool != "run_shell" or not rest or rest[-1].tool != "done" or not _reads_only(action):
+            return False
+        if not isinstance(step.output, dict) or step.output.get("exit_code") != 0 or self._output_flagged(step):
+            return False
+        more = [a for a in rest if a.tool != "done"]
+        return bool(more) and all(a.tool == "run_shell" and _reads_only(a) and
+                                  not re.search(r"[{}<>]", str((a.args or {}).get("command") or "")) for a in more)
 
     def _said_folder_missing(self, step: StepResult, text: str) -> str | None:
         """The folder name a terminal / Claude / shell step failed on with no such folder anywhere, when that name is

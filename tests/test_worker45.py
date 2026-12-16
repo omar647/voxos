@@ -54,6 +54,54 @@ def test_cwd_that_the_command_makes_runs_in_the_folder_above():
     assert not llm.replan_calls
 
 
+# -- read-only commands one after another ----------------------------------------------------------------------------
+def test_read_only_commands_run_on_without_replans():
+    r, s, llm = run(["in the dotfiles repo show me the branch and the remotes"],
+                    plans=[[A("run_shell", {"command": "git branch --show-current", "cwd": f"{H}/code/dotfiles"}),
+                            A("run_shell", {"command": "git remote -v", "cwd": f"{H}/code/dotfiles"}),
+                            A("done", {"summary": ""})]],
+                    replans=[[A("run_shell", {"command": "git remote -v", "cwd": f"{H}/code/dotfiles"})],
+                             [A("done", {"summary": ""})]])
+    assert llm.plan_calls and not llm.replan_calls
+    assert sum("git" in h for h in s["shell_history"]) == 2
+
+
+def test_read_only_command_then_a_change_still_replans():
+    # ls, then a delete: the delete waits on what the listing showed (the planner is asked again)
+    r, s, llm = run(["clear out the old logs in downloads"],
+                    setup={"files": {f"{H}/Downloads/a.log": "x"}},
+                    plans=[[A("run_shell", {"command": "ls ~/Downloads"}), A("done", {"summary": ""})]],
+                    replans=[[A("done", {"summary": ""})]])
+    assert llm.replan_calls
+
+
+# -- a search that found the one file an "open" request names ---------------------------------------------------------
+def test_one_file_found_is_opened_without_replanning():
+    r, s, llm = run(["open the slides for the quarterly review"],
+                    setup={"files": {f"{H}/Documents/quarterly-deck.key": "x", f"{H}/Documents/notes.txt": "y"}},
+                    plans=[[A("find_files", {"query": "quarterly"})]],
+                    replans=[[A("open_file", {"path": f"{H}/Documents/quarterly-deck.key"})]], mode="ollama")
+    assert llm.plan_calls
+    assert not llm.replan_calls
+    assert s["opened"] == [f"{H}/Documents/quarterly-deck.key"]
+
+
+def test_two_files_found_still_replans():
+    r, s, llm = run(["open the slides for the quarterly review"],
+                    setup={"files": {f"{H}/Documents/quarterly-deck.key": "x", f"{H}/Desktop/quarterly-deck.pdf": "y"}},
+                    plans=[[A("find_files", {"query": "quarterly"})]],
+                    replans=[[A("ask_user", {"question": "Which one?"})]], mode="ollama")
+    assert llm.replan_calls
+
+
+def test_found_file_not_opened_for_a_question():
+    r, s, llm = run(["is there a file called quarterly on my desktop"],
+                    setup={"files": {f"{H}/Desktop/quarterly-deck.key": "x"}},
+                    plans=[[A("find_files", {"query": "quarterly"})]],
+                    replans=[[A("done", {"summary": ""})]], mode="ollama")
+    assert llm.plan_calls and not s["opened"]
+
+
 # -- a text to "her" sent back with who the last text went to -----------------------------------------------------------
 def test_reference_reask_names_the_last_recipient():
     from types import SimpleNamespace
