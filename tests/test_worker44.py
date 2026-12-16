@@ -386,3 +386,13 @@ def test_words_before_that_are_not_an_app_still_ask():
     from voxos.agent.loop import app_named_first
     assert app_named_first("the thing we talked about, open it") == "the thing we talked about, open it"
     assert app_named_first("my report, could you open it") == "my report, could you open it"
+
+
+# -- a word said twice inside a spoken web address ------------------------------------------------------------------
+def test_doubled_word_in_a_spoken_address_stays():
+    _, s, _ = run(["go to bye bye bugs dot org"])
+    assert any("byebyebugs.org" in t["url"] for t in s["browser"]["tabs"])
+    _, s, _ = run(["go to tick tock clocks dot com"])
+    assert any("ticktockclocks.com" in t["url"] for t in s["browser"]["tabs"])
+    _, s, _ = run(["go to pop pop shop dot com"])
+    assert any("poppopshop.com" in t["url"] for t in s["browser"]["tabs"])

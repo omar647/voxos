@@ -1867,8 +1867,11 @@ class Agent:
                 text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant
                 # "open slack slack", "mute the sound sound": a word said twice in a row is said once (it opened an app
                 # called "Slack Slack"); words said twice on purpose ("really really loud", "bye bye") stay
+                # a web address said in words keeps them all ("duck duck go dot com" is duckduckgo.com)
                 text = re.sub(r"\b(?P<w>[a-z][a-z']{2,})(?:\s*,?\s+(?P=w)\b)+",
-                              lambda m: m.group(0) if m.group("w").lower() in _SAID_TWICE else m.group("w"), text, flags=re.I)
+                              lambda m: m.group(0) if m.group("w").lower() in _SAID_TWICE or
+                              re.match(r"(?:\s+[a-z0-9-]+){0,3}\s+dot\s+[a-z]", m.string[m.end():], re.I)
+                              else m.group("w"), text, flags=re.I)
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)
