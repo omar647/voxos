@@ -1453,7 +1453,7 @@ class RulePlanner:
                     # "open notes.txt in documents": that file, in that home folder (heard as a file search)
                     return [A("open_file", path=f"~/{opened.group('d').capitalize()}/{opened.group('f')}")]
                 raise Escalate("not a request to find a file")    # "change my wallpaper" was a file search
-            if re.search(r"\b(?:e-?mails?|mail|inbox|messages|texts|notes|calendar|contacts|tabs|history|bookmarks)\b(?![.\w])",
+            if re.search(r"\b(?:e-?mails?|mail|inbox|messages|texts|notes|calendar|contacts|tabs|history|bookmarks)\b(?!\.\w)",
                          c.text, re.I):
                 raise Escalate("a search inside an app, not for a file")   # "search my email for invoices"
             # "find my w2 form": the file's own words (w2_2025.pdf has no "form" in its name)

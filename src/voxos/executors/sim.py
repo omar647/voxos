@@ -2256,12 +2256,14 @@ class SimBackend:
     def _sh_open(self, args, stdin, ctx):
         if len(args) >= 2 and args[0] == "-a":
             app = self._known(args[1])
-            for a in args[2:]:
+            # "open -a Safari https://x.com", "open -a Notes --args": a page or a flag, not a path on the disk
+            paths = [a for a in args[2:] if not a.startswith("-") and not re.match(r"[a-z][\w+.-]*://", a, re.I)]
+            for a in paths:
                 p = self._abs(a, ctx.cwd)
                 if not self._exists(p):
                     return 1, "", f"The file {p} does not exist.\n"
             self.open_app(app)
-            for a in args[2:]:
+            for a in paths:
                 # "open -a 'Visual Studio Code' ~/code/voxos": that folder (or file) opened in that app
                 p = self._abs(a, ctx.cwd)
                 if KIND.get(app) == "vscode":

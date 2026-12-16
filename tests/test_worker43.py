@@ -198,3 +198,32 @@ def test_form_from_a_file_not_sent_unless_said():
              "files": {f"{H}/Desktop/n.txt": "Name: Bo Reyes\n"}}
     _, s, _ = run(["fill out this form from n.txt on the desktop"], setup)
     assert s["forms"]["values"]["Name"] == "Bo Reyes" and not s["forms"]["submitted"]
+
+
+
+def test_a_full_stop_after_an_app_word_still_reads_as_the_app():
+    # 'notes.md' is a file, but 'messages.' at the end of a sentence is still the word messages: the guard is a dot
+    # followed by a letter, not any dot
+    from voxos import cli
+    from voxos.agent.files import files_that_fit
+    from voxos.agent.rules import Escalate, RulePlanner
+    router = cli.make_router()
+    for u in ("search my messages for the invoice.", "find the receipt in my email."):
+        try:
+            plan = RulePlanner().plan(u, router.parse(u), None)
+        except Escalate:
+            continue
+        assert not any(a.tool == "find_files" for a in plan.actions), (u, plan)
+    find = lambda q: ["/Users/me/Documents/notes.md", "/Users/me/Documents/budget.xlsx"]
+    assert files_that_fit("open my notes.", find) is None
+
+
+def test_sim_open_a_with_a_url_or_flag_opens_the_app():
+    # 'open -a Safari https://...' is a page for that app, not a missing file (only real paths are checked)
+    from voxos.eval.benchmark import sim_setup
+    from voxos import cli
+    b = cli.make_backend("sim", sim_setup({}))
+    r = b.run_shell("open -a Safari https://example.com")
+    assert r.exit_code == 0, r.stderr
+    assert b.run_shell("open -a Safari --new").exit_code == 0
+    assert b.run_shell("open -a Safari ~/no/such/file.txt").exit_code != 0
