@@ -351,3 +351,17 @@ def test_bare_command_in_a_folder():
     assert not any("push" in h for h in s["shell_history"])
     _, s, _ = run(["git status in the dotfiles repo"])
     assert any("git status" in h for h in s["shell_history"])
+
+
+# -- a switch or the lock after a message ---------------------------------------------------------------------------
+def test_lock_after_a_message_is_its_own_step():
+    _, s, _ = run(["message dad home soon and then lock my mac"])
+    assert sent(s) == [("Dad", "home soon")] or (sent(s) and sent(s)[0][1] == "home soon")
+    assert any("q" in k["combo"] for k in s["keys"])
+    _, s, _ = run(["text rosa all set, then turn the bluetooth off"])
+    assert sent(s) and sent(s)[0][1] == "all set" and s["settings"]["bluetooth"] is False
+
+
+def test_lock_inside_the_message_stays():
+    _, s, _ = run(["text mira don't forget to lock the door"])
+    assert sent(s) and "lock the door" in sent(s)[0][1]

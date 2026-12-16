@@ -924,6 +924,9 @@ _DEVICE_TAIL = re.compile(
     r"(?:,\s*|\s+)(?:and\s+)?then\s+(?:please\s+)?(?P<tail>"
     r"(?:turn|set|put)\s+(?:the\s+|my\s+)?(?:volume|sound|music)\b.*|(?:turn\s+(?:the\s+)?(?:volume|sound|music)|"
     r"volume)\s+(?:up|down)\b.*|(?:mute|unmute)(?:\s+(?:the\s+)?(?:sound|volume|audio|mac|computer))?|"
+    r"lock\s+(?:the\s+|my\s+)?(?:screen|mac|computer|laptop)|"
+    r"turn\s+(?:on|off)\s+(?:the\s+|my\s+)?(?:wi-?fi|bluetooth|do\s+not\s+disturb)|"
+    r"turn\s+(?:the\s+|my\s+)?(?:wi-?fi|bluetooth|do\s+not\s+disturb)\s+(?:on|off)|"
     r"take\s+a\s+screenshot\b.*|(?:search|google)\s+for\s+.+|look\s+up\s+.+\s+on\s+the\s+web|"
     r"go\s+to\s+[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b.*|(?:play|pause)\s+(?:some\s+|the\s+)?music\b.*|"
     r"(?P<verb>open|launch|quit|close)\s+(?P<app>[\w .-]+?))\s*[.!]?$", re.I)
