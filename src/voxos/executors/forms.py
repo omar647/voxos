@@ -317,8 +317,9 @@ def _kind_matches(kind: str, t: str) -> list[tuple[int, int, str]]:
             n = (m.group("n") or m.group("m") or "").lower()
             out.append((m.start(), m.end(), _NUMBER_WORDS.get(n, n)))
         if not out:
-            # "order 4 mugs", "buy two shirts": how many of the thing bought (the whole phrase went in Quantity)
-            for m in re.finditer(rf"\b(?:order|buy|get|purchase|add)\s+(?:me\s+|us\s+)?(?P<n>{_NUM})\s+(?!(?:am|pm|o'?clock|"
+            # "order 4 mugs", "buy two shirts": how many of the thing bought (the whole phrase went in Quantity); also
+            # when the words handed over start with it ("on the shop page order 4 mugs" hands over "4 mugs for ...")
+            for m in re.finditer(rf"(?:^\s*|\b(?:order|buy|get|purchase|add)\s+(?:me\s+|us\s+)?)(?P<n>{_NUM})\s+(?!(?:am|pm|o'?clock|"
                                  rf"dollars?|bucks|percent|minutes?|hours?|days?|weeks?|months?|years?|of)\b)[a-z][\w-]*",
                                  t, re.I):
                 n = m.group("n").lower()

@@ -365,3 +365,10 @@ def test_lock_after_a_message_is_its_own_step():
 def test_lock_inside_the_message_stays():
     _, s, _ = run(["text mira don't forget to lock the door"])
     assert sent(s) and "lock the door" in sent(s)[0][1]
+
+
+# -- how many, when the handed-over words start with it ---------------------------------------------------------------
+def test_quantity_at_the_start_of_the_form_words():
+    from voxos.executors.forms import match_fields
+    assert match_fields("3 lamps for Ida Fox", ["Name", "Quantity"])["Quantity"] == "3"
+    assert "Quantity" not in match_fields("5 pm for Ida Fox", ["Name", "Quantity"])
