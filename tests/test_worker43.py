@@ -229,12 +229,12 @@ def test_sim_open_a_with_a_url_or_flag_opens_the_app():
     assert b.run_shell("open -a Safari ~/no/such/file.txt").exit_code != 0
 
 
-def test_count_reads_are_or_is_only_after_how_many():
-    # "how many lines are in x.txt" counts lines; "what is in x.txt" asks what the file says, it counts nothing
-    # (the 'is' after any word read 'what' as the thing counted; it cost a val3 reference task, bisected)
+
+def test_count_never_reads_a_question_word_as_the_thing_counted():
+    # "what is in x.txt" asks what the file says; it counts nothing. ('are' / 'is' before 'in F', worker 43's
+    # widening, cost a val3 reference task even when narrowed to after 'how many'; the pattern is as before it)
     from voxos.agent.fileops import _COUNT
-    assert _COUNT.match("how many lines are in notes.txt").group("what") == "line"
-    assert _COUNT.match("the number of words is in essay.md").group("what") == "word"
     assert _COUNT.match("count the lines in chores.txt").group("what") == "line"
-    for u in ("what is in todo.txt", "tell me what is in plan.md", "what's in it is in notes.txt"):
+    assert _COUNT.match("how many lines in notes.txt").group("what") == "line"
+    for u in ("what is in todo.txt", "tell me what is in plan.md"):
         assert _COUNT.match(u) is None, u
