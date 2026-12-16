@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Iterable
 
@@ -86,13 +87,24 @@ def describe_tools(tools: Iterable[dict] | None = None) -> str:
     return "\n".join(lines)
 
 
-def router_hint(router: RouterResult | None) -> str:
+# VOXOS_HINT_MIN (worker 45, off by default): router clauses below this confidence are left out of the planner's hint.
+# The 7B copied them as steps ("new note called recipe: two eggs, one cup of flour" -> a web search for "flour" from a
+# 0.56 web_search clause). A planner-input change: data/sft must be rebuilt if it becomes the default.
+HINT_MIN = float(os.environ.get("VOXOS_HINT_MIN", "0") or 0)
+
+
+def router_hint(router: RouterResult | None, min_conf: float | None = None) -> str:
     if router is None or not router.clauses:
         return ""
+    floor = HINT_MIN if min_conf is None else min_conf
     parts = []
     for c in router.clauses:
+        if floor and c.confidence < floor:
+            continue
         slots = ", ".join(f"{s.label}={s.value!r}" for s in c.slots)
         parts.append(f"  - \"{c.text}\" -> {c.intent} ({c.confidence:.2f}){' ' + slots if slots else ''}")
+    if not parts:
+        return ""
     return "The local intent model split the request into (hints, may be wrong):\n" + "\n".join(parts)
 
 

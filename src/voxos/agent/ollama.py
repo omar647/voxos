@@ -177,6 +177,8 @@ PROMPTS = ("default", "compact")
 # a part said after "then" that no step of the plan names (worker 45): sent back like a dropped clause.
 # VOXOS_PARTS_CHECK=0 turns it off for measuring
 PARTS_CHECK = os.environ.get("VOXOS_PARTS_CHECK", "1") != "0"
+# VOXOS_CALL_RAW=1: each recorded model call keeps the first 600 characters of its answer (profiling, bench --json)
+_CALL_RAW = os.environ.get("VOXOS_CALL_RAW", "0") == "1"
 
 _FENCE = re.compile(r"```(?:json|JSON)?\s*(.*?)```", re.S)
 
@@ -656,7 +658,8 @@ class OllamaPlanner:
                            "prompt_ms": (data.get("prompt_eval_duration") or 0) * ns,
                            "eval_ms": (data.get("eval_duration") or 0) * ns,
                            "chars": sum(len(m.get("content") or "") for m in messages),
-                           **({"cause": getattr(self, "replan_cause", None)} if self._why == "replan" else {})})
+                           **({"cause": getattr(self, "replan_cause", None)} if self._why == "replan" else {}),
+                           **({"raw": content[:600]} if _CALL_RAW else {})})
         return content
 
     def _post_within(self, url: str, body: dict, deadline: float):

@@ -75,6 +75,21 @@ def test_read_only_command_then_a_change_still_replans():
     assert llm.replan_calls
 
 
+# -- the router's unsure clauses left out of the hint (VOXOS_HINT_MIN) ------------------------------------------------
+def test_router_hint_floor():
+    from voxos.agent.prompting import router_hint
+    from voxos.core.types import Clause, RouterResult, Span
+    r = RouterResult("new note called soup: leeks, two potatoes",
+                     (Clause("new note called soup: leeks", "create_note", 1.0, (Span("title", "soup: leeks", 0, 0),)),
+                      Clause("two potatoes", "web_search", 0.5, (Span("query", "potatoes", 0, 0),))), 1.0)
+    full = router_hint(r)
+    assert "web_search" in full and "create_note" in full           # default: unchanged
+    cut = router_hint(r, min_conf=0.6)
+    assert "web_search" not in cut and "create_note" in cut
+    only_low = RouterResult("x", (Clause("x", "web_search", 0.3, ()),), 1.0)
+    assert router_hint(only_low, min_conf=0.6) == ""
+
+
 # -- a search that found the one file an "open" request names ---------------------------------------------------------
 def test_one_file_found_is_opened_without_replanning():
     r, s, llm = run(["open the slides for the quarterly review"],
