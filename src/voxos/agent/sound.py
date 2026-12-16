@@ -210,6 +210,15 @@ def song_steps(text: str, installed=None, last_app: str | None = None) -> list[A
         song = song[:there.start()]     # "open spotify" / "play midnight city on it": in that app
     if re.search(r"\band\b|\bthen\b|,", song, re.I) or re.match(r"(?:the\s+|some\s+|my\s+)?(?:music|songs?|tunes)\b", song, re.I):
         return None                      # "play music and skip two songs": more than a song's name
+    if re.match(r"(?:some|a\s+bit\s+of|a\s+little)\s+\w", song, re.I) and not m.group("artist"):
+        # "put on some jazz (on spotify)": a kind of music, not a song called "some jazz"; VoxOS can't pick music by
+        # its kind, so the music app plays what it has (D72)
+        app = "Spotify" if (m.group("app") or "").lower() == "spotify" else "Music"
+        if installed and app not in installed:
+            return None
+        why = (text or "").strip()
+        return [Action("open_app", {"name": app}, why=why), Action("wait", {"seconds": 1.0}, why="let it open"),
+                Action("media", {"action": "play"}, why=why)]
     named = re.fullmatch(r"(?:the\s+)?(?P<a>spotify|apple\s+music|itunes)(?:\s+app)?", song, re.I)
     if named and not m.group("artist") and not m.group("app"):
         # "play spotify": that app opened and playing (it looked for a song called Spotify in Music)

@@ -307,3 +307,9 @@ def test_app_name_said_twice():
 def test_intensifier_said_twice_stays():
     _, s, _ = run(["make it really really quiet"])
     assert s["volume"] == 20
+
+
+# -- a kind of music -------------------------------------------------------------------------------------------------
+def test_some_kind_of_music_plays():
+    _, s, _ = run(["play some classical on spotify"])
+    assert "Spotify" in s["running"] and s["media"]["playing"] is True
