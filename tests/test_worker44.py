@@ -152,3 +152,21 @@ def test_switch_way_fixed_after_actually():
 def test_switch_way_in_a_message_stays():
     _, s, _ = run(["text femi the lights are off, actually on"])
     assert sent(s) and "off" in sent(s)[0][1]
+
+
+# -- talk at the end, filler before a number --------------------------------------------------------------------------
+def test_by_like_a_number_is_a_step():
+    _, s, _ = run(["drop the volume by like twenty"])
+    assert s["volume"] == 30
+
+
+def test_you_know_at_the_end():
+    _, s, _ = run(["raise the volume by 10 you know what i mean"])
+    assert s["volume"] == 60
+    _, s, _ = run(["set the volume to 45 or so"])
+    assert s["volume"] == 45
+
+
+def test_by_like_in_a_message_stays():
+    _, s, _ = run(["text femi i'll be there by like 6"])
+    assert sent(s) and "like 6" in sent(s)[0][1]

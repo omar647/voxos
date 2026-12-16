@@ -1152,7 +1152,9 @@ _DICTATED = re.compile(r"\b(?:text|texting|message|messaging|tell|ask|e-?mail|re
                        r"note|jot|remember|say|saying|says|said|dictate|remind|draft|compose|post|tweet|"
                        r"title|called|named|body)\b", re.I)
 _HEDGE_END = re.compile(r"(?:[\s,]+(?:i\s+guess|i\s+suppose|i\s+think|i\s+reckon|if\s+that'?s\s+(?:ok|okay|alright|fine)|"
-                        r"while\s+you'?re\s+at\s+it|whilst\s+you'?re\s+at\s+it|or\s+whatever|or\s+something))+"
+                        r"while\s+you'?re\s+at\s+it|whilst\s+you'?re\s+at\s+it|or\s+whatever|or\s+something|"
+                        # "turn the volume up by 20 you know (what i mean)", "... by ten or so": talk at the end
+                        r"you\s+know(?:\s+what\s+i\s+mean)?|or\s+so))+"
                         r"[\s.!?]*$", re.I)
 _STRETCHED_PLEASE = re.compile(r"\b(?:p+l+e+a+s+e+|p+l+e+e+a*s+e*|p+l+[zs]+|p+l+e+a+s+e*|p+u+h*l+e+a+s+e+)\b", re.I)
 _STRETCHED_THANKS = re.compile(r"\bt+h+a+n+k+s+\b", re.I)
@@ -1776,6 +1778,10 @@ class Agent:
                 # "wifi off and bluetooth off too i guess", "kill wifi, and bluetooth while you're at it": a hedge
                 # at the end is talk, not part of the last request (it quit an app called "Too")
                 text = _HEDGE_END.sub("", text).strip() or text
+                # "lower the volume by like ten": the number, without the filler (it set the volume to 10)
+                text = re.sub(r"\b(?P<p>by|to|at)\s+like\s+(?=\d|(?:one|two|three|four|five|six|seven|eight|nine|ten|"
+                              r"fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a\s+hundred|half)\b)",
+                              r"\g<p> ", text, flags=re.I)
                 text = re.sub(r"\s+as\s+well\s*[.!]*$", " too", text, flags=re.I)  # "pull up calendar as well"
                 why = _REASON_END.search(text)
                 if why and looks_like_request(text[:why.start()]):
