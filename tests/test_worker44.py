@@ -237,3 +237,11 @@ def test_app_name_heard_with_k():
     assert s["frontmost"] == "Google Chrome"
     _, s, _ = run(["start google krome"])
     assert s["frontmost"] == "Google Chrome"
+
+
+# -- play an app ------------------------------------------------------------------------------------------------------
+def test_play_spotify_opens_it_and_plays():
+    _, s, _ = run(["play apple music"])
+    assert "Music" in s["running"] and s["media"]["playing"] is True
+    _, s, _ = run(["play spotify"])
+    assert "Spotify" in s["running"] and s["media"]["playing"] is True
