@@ -356,6 +356,20 @@ def verb_for_each(text: str) -> str:
     return ", then ".join(out) if changed else text
 
 
+_APP_ER_APP = re.compile(r"^(?P<v>(?:(?:please|can\s+you|could\s+you)\s+)?(?:open|launch|start|quit|close|kill|switch\s+to|"
+                         r"bring\s+up|pull\s+up)\s+)(?P<a>(?:the\s+)?[\w.]+(?:\s+[\w.]+)?)\s*,?\s+(?:e+r+m*|u+h+|u+m+|uhm+)\s*,?\s+"
+                         r"(?P<b>(?:the\s+)?[\w.]+(?:\s+[\w.]+)?)\s*[.!]*$", re.I)
+
+
+def app_after_er(text: str) -> str:
+    """'open safari er chrome', 'quit music, uh, spotify': one app, then after a hesitation another: the second is
+    what was meant (the hesitation went and "Safari Chrome" was opened). Only when both are apps VoxOS knows."""
+    m = _APP_ER_APP.match((text or "").strip())
+    if not m or not _is_app(m.group("a")) or not _is_app(m.group("b")):
+        return text
+    return m.group("v") + m.group("b")
+
+
 _APP_VERB = r"(?:open|launch|start|quit|close|kill|exit)"
 _APP_RUN_ON = re.compile(rf"(?:^|\s+)(?={_APP_VERB}\s)", re.I)
 
@@ -1815,6 +1829,7 @@ class Agent:
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
             text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
+            text = app_after_er(text)       # "open safari er chrome": Chrome (it opened "Safari Chrome")
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
             if not _DICTATED.search(text):
                 text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant

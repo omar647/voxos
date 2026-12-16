@@ -320,3 +320,14 @@ def test_spoken_address_fixed_with_i_mean():
     _, s, _ = run(["head to espn dot com, i mean sky dot co dot uk"], {"running": ["Safari"]})
     urls = [t["url"] for t in s["browser"]["tabs"]] + [b for t in s["browser"]["tabs"] for b in t["back"]]
     assert any("sky.co.uk" in u for u in urls) and not any("espn.com" in u for u in urls)
+
+
+# -- one app, a hesitation, another -----------------------------------------------------------------------------------
+def test_app_after_a_hesitation():
+    _, s, _ = run(["launch notes uh slack"])
+    assert s["frontmost"] == "Slack" and "Notes" not in s["running"]
+
+
+def test_two_words_after_er_that_are_not_apps_stay():
+    from voxos.agent.loop import app_after_er
+    assert app_after_er("open the door er window") == "open the door er window"
