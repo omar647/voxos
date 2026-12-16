@@ -137,3 +137,18 @@ def test_dark_mode_off_is_light():
         assert s["settings"]["appearance"] == "Light", said
     _, s, _ = run(["turn light mode off"])
     assert s["settings"]["appearance"] == "Dark"
+
+
+# -- on / off fixed right after a correction word -------------------------------------------------------------------
+def test_switch_way_fixed_after_actually():
+    _, s, _ = run(["switch bluetooth off, actually on"])
+    assert s["settings"]["bluetooth"] is True
+    _, s, _ = run(["turn dark mode on, sorry, off"])
+    assert s["settings"]["appearance"] == "Light"
+    _, s, _ = run(["turn the wifi off no wait on"])
+    assert s["settings"]["wifi"] is True
+
+
+def test_switch_way_in_a_message_stays():
+    _, s, _ = run(["text femi the lights are off, actually on"])
+    assert sent(s) and "off" in sent(s)[0][1]

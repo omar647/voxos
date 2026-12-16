@@ -447,6 +447,22 @@ _NUM_FIX = re.compile(rf"\b(?P<a>{_NUM_SAID})(?:[\s,]+|\.\s+)(?:(?:oh|wait|um|uh
                       rf"(?P<b>{_NUM_SAID})(?:[\s,]+(?:actually|instead))?(?=[\s,.!?]|$)", re.I)
 
 
+# "turn wifi off, actually on", "dark mode on, no, off": the switch's way said again after a correction word
+_PARTICLE_FIX = re.compile(r"^(?P<head>.*?\b)(?P<a>on|off)(?:\s*(?:,|\.\.\.|\u2026)\s*|\s+)(?:(?:um+|uh+|oh)[\s,]+)*"
+                           r"(?:no|nah|actually|sorry|wait|i\s+mean|i\s+meant|or\s+rather)(?:\s*,?\s*(?:no|wait|actually|"
+                           r"sorry|i\s+mean))*\s*,?\s*(?:turn\s+it\s+|switch\s+it\s+|make\s+(?:it|that)\s+)?(?P<b>on|off)"
+                           r"\s*[.!]*$", re.I)
+
+
+def particle_fixed(text: str) -> str:
+    """'turn the wifi off, actually on' -> 'turn the wifi on': on / off fixed by the other one said right after a
+    correction word (it was turned off, or nothing was done). Only at the end, and only on for off or off for on."""
+    m = _PARTICLE_FIX.match((text or "").strip())
+    if not m or m.group("a").lower() == m.group("b").lower() or not m.group("head").strip():
+        return text
+    return f"{m.group('head')}{m.group('b')}"
+
+
 def number_fixed(text: str) -> str:
     """'brightness to thirty, um, no, seventy' -> 'brightness to seventy': a number fixed by the number said right
     after it ("no" / "sorry" / "actually" / "I mean" between them). "two no one ..." stays ("no one" is words)."""
@@ -1744,6 +1760,8 @@ class Agent:
             # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
             # number said right after it is that number, wherever it was said (D29)
             text = number_fixed(text)
+            if not _DICTATED.search(text):
+                text = particle_fixed(text)     # "turn wifi off, actually on": on (it was turned off)
             # "open the voxos folder in terminal": a terminal in that folder, before anything reads "in terminal"
             # as an app to click in
             text = folder_in_terminal(text)
