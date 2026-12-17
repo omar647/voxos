@@ -197,6 +197,12 @@ _FORM_THEN_SUBMIT = re.compile(r"[\s,]*(?:\band\s+|\bthen\s+|\band\s+then\s+)*(?
                                r"place\s+the\s+order|register\s+me|continue|save|proceed|finish)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
 
 
+# "donate 20 dollars", "order 3 of them", "buy two": the form's button word and the one number it takes
+_AMOUNT_SAID = re.compile(r"^(?:(?:please|just|ok(?:ay)?|and|now|i\s+want\s+to|i'?d\s+like\s+to|let'?s)\s+)*(?P<v>[a-z]+)\s+"
+                          r"(?:me\s+)?(?:\$\s?)?(?P<n>\d+(?:\.\d{1,2})?)(?:\s+(?:dollars?|bucks|euros?|pounds?|usd|"
+                          r"of\s+(?:them|those|these|it)|items?|pieces?|units?|tickets?|copies))?(?:\s+please)?[.!]*$", re.I)
+
+
 def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Action] | None:
     """The steps for a web form request (see above), or None. page_labels() gives the field labels of the page
     in front (a browser), [] if there is none; with no address said, the request is for that page's form."""
@@ -237,6 +243,16 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
             # "actually leave the company empty and submit it": the hold-like "leave ... empty" names a field
             rest = t
         got = match_fields(rest, labels, verbs)
+        amount = _AMOUNT_SAID.match(rest)
+        button_words = {w.lower() for b in (page_buttons() if page_buttons is not None else []) or []
+                        if len(str(b).split()) <= 3 for w in re.findall(r"[A-Za-z]+", str(b))}
+        if not got and not cleared and amount and len(labels) == 1 and \
+                amount.group("v").lower() in button_words - {"the", "a", "an", "now", "my", "to", "it"}:
+            # "donate 20 dollars" on a page whose one field takes the amount and whose button says Donate, "order 3 of
+            # them" with Quantity and Place order: that number in the field, and the form's button (the policy confirms
+            # buttons that spend money or send the form, D14)
+            return [Action("fill_form", {"fields": f"{labels[0]}: {amount.group('n')}"}, why=why),
+                    Action("press_keys", {"keys": "return"}, why="send the form")]
         if not got and not cleared:
             return None
         # the words are about this form: a fill verb, a value only a form takes, or one of the form's own labels

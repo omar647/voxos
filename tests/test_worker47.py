@@ -144,6 +144,20 @@ def test_shell_syntax_said_alone_is_a_command_never_an_app():
     assert "won't" in r[-1].spoken_reply
 
 
+# -- "donate 20 dollars" / "order 3 of them" on a form with one field and that button --------------------------------------
+def test_amount_said_with_the_forms_button_word():
+    setup = {"tabs": [{"url": "https://fund.example/give"}],
+             "web_forms": {"fund.example/give": {"fields": ["Amount"], "submit": "Donate now"}}}
+    r, s, _ = run(["donate 15 dollars"], setup=setup, confirm="deny")
+    assert s["volume"] == 50 and s["confirmed"] and not s["forms"]["submitted"]
+    setup = {"tabs": [{"url": "https://shop.example/buy"}],
+             "web_forms": {"shop.example/buy": {"fields": ["Quantity"], "submit": "Buy"}}}
+    r, s, _ = run(["buy 4 of them"], setup=setup)
+    assert s["forms"]["submitted"] and s["forms"]["submitted"][-1]["values"]["Quantity"] == "4"
+    r, s, _ = run(["donate 15 dollars"], setup=setup)            # no Donate button here: not this
+    assert not s["forms"]["submitted"]
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):
