@@ -731,7 +731,15 @@ def _compose(mode: str, to: str, sep: str, punct: str, body: str) -> str:
             g = _role_gender(to)
             if g:
                 return objects_to_you(body, {g})
-        return out
+        if out != body or sep == "that":
+            return out
+    if re.match(r"^(?:i|i'll|i'm|i've|i'd|i\s+will|i\s+am|we|we'll|we're|we've)\b", body, re.I) and \
+            not re.search(r"\b(?:he|she|he's|she's|he'll|she'll|he'd|she'd)\b", body, re.I):
+        # "text sara i'll call her later": said about the person being texted, like "tell sara ..." (decision D7):
+        # "her" is Sara only when that is known (a role word or recorded pronouns); otherwise kept as said
+        g = _role_gender(to)
+        if g:
+            return objects_to_you(body, {g})
     return body
 
 

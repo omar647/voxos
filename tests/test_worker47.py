@@ -48,6 +48,19 @@ def test_question_after_a_greeting_gets_a_question_mark():
     assert s["messages"]["sent"][-1]["text"].endswith("start?")
 
 
+# -- D7 for a plain "text X ..." --------------------------------------------------------------------------------------
+def test_plain_text_pronoun_is_the_recipient_only_when_known():
+    pr = {"Nora Diaz": "she/her", "Omar Haddad": "he/him"}
+    r, s, _ = run(["text nora i'll pick her up at six"], setup={"contact_pronouns": pr})
+    assert s["messages"]["sent"][-1]["text"].lower().startswith("i'll pick you up")
+    r, s, _ = run(["text omar i'll pick her up at six"], setup={"contact_pronouns": pr})
+    assert "pick her up" in s["messages"]["sent"][-1]["text"]           # Omar is he/him: "her" is someone else
+    r, s, _ = run(["text nora i'll pick her up at six"])                 # nothing recorded: as said
+    assert "pick her up" in s["messages"]["sent"][-1]["text"]
+    r, s, _ = run(["text mom i saw him at the store"])
+    assert "saw him" in s["messages"]["sent"][-1]["text"]
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):
