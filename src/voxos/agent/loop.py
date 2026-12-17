@@ -2223,10 +2223,19 @@ class Agent:
                 # "what time did he say" after an email was read, "what did I just send her": answered from it
                 return self._finish(tr, None, [], [], said, True, t0, timings)
         if text and forced is None:
-            said = self._how_many_open(text)
+            said = self._how_many_open(text) or self._notes_listed(text)
             if said is not None:
-                # "how many tabs are open", "how many notes do I have": counted, and said
+                # "how many tabs are open", "how many notes do I have": counted, and said; "what notes do I have":
+                # their titles, in order (what "the second one" means next)
                 return self._finish(tr, None, [], [], said, True, t0, timings)
+            nth = self._NTH_NOTE.match(text.strip().rstrip(".!"))
+            listed = getattr(self.context, "listed_notes", None)
+            if nth and listed and listed[0] == len(getattr(self.context, "history", None) or []) - 1:
+                # "add call the vet to the second one" right after the notes were listed: that note
+                k = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}[nth.group("n").lower()]
+                titles = listed[1]
+                if -len(titles) <= k < len(titles):
+                    text = f"add {nth.group('x').strip()} to my {titles[k]} note"
         if text and forced is None:
             after = self._after_list_or_read(tr, text, t0, timings)
             if after is not None:
@@ -6931,6 +6940,26 @@ class Agent:
                            r"terminal\s+windows|terminals)\s+(?:are\s+(?:there\s+)?(?:open|up)|do\s+i\s+have(?:\s+open)?|"
                            r"have\s+i\s+got(?:\s+open)?|are\s+there|i\s+have(?:\s+open)?|(?:are\s+)?open(?:\s+right\s+now)?)"
                            r"(?:\s+(?:right\s+now|now|in\s+(?:safari|chrome|notes)))?\s*\??$", re.I)
+
+    _NOTES_LIST = re.compile(r"^(?:(?:so|and|ok(?:ay)?|hey|um|uh)[\s,]+)*(?:what|which)\s+notes\s+(?:do\s+i\s+have|are\s+there|have\s+i\s+got)|"
+                             r"^(?:(?:so|and|ok(?:ay)?|hey|um|uh|please|can\s+you|could\s+you)[\s,]+)*(?:list|name|tell\s+me)\s+(?:all\s+)?"
+                             r"my\s+notes|^what\s+are\s+my\s+notes(?:\s+called)?", re.I)
+    _NTH_NOTE = re.compile(r"^(?:(?:and|now|ok(?:ay)?|then)[\s,]+)*(?:add|put|write|append)\s+(?P<x>.+?)\s+(?:to|in|into|on)\s+the\s+"
+                           r"(?P<n>first|second|third|fourth|fifth|last)\s+(?:one|note)(?:\s+please)?$", re.I)
+
+    def _notes_listed(self, text: str) -> str | None:
+        """'what notes do I have': the notes' titles said, in order (nothing opened or changed)."""
+        if not self._NOTES_LIST.match((text or "").strip().rstrip("?.!")):
+            return None
+        try:
+            titles = [str(x) for x in (self.registry.backend.note_titles() or [])]
+        except Exception:
+            return None
+        self.context.listed_notes = (len(getattr(self.context, "history", None) or []), titles)
+        if not titles:
+            return "You don't have any notes."
+        said = titles[0] if len(titles) == 1 else ", ".join(titles[:-1]) + " and " + titles[-1]
+        return f"You have {len(titles)} note{'s' if len(titles) != 1 else ''}: {said}."
 
     def _how_many_open(self, text: str) -> str | None:
         """'how many tabs are open', 'how many notes do I have', 'how many terminal windows are open': counted from

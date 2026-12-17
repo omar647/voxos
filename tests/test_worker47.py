@@ -275,6 +275,16 @@ def test_login_with_a_password_fills_the_rest_only():
     assert s["forms"]["submitted"] and s["forms"]["submitted"][-1]["values"].get("Street") == "9 Pine Lane"
 
 
+# -- "what notes do I have", then "the second one" -------------------------------------------------------------------------
+def test_notes_listed_then_picked_by_order():
+    notes = [{"title": "gym", "body": "legs"}, {"title": "books", "body": "dune"}, {"title": "gifts", "body": "mug"}]
+    r, s, _ = run(["which notes do i have", "add hyperion to the second one"], setup={"notes": notes})
+    assert "gym, books and gifts" in r[0].spoken_reply
+    assert "hyperion" in next(n for n in s["notes"] if n["title"] == "books")["body"]
+    r, s, _ = run(["add hyperion to the second one"], setup={"notes": notes})     # nothing listed: not this
+    assert "hyperion" not in next(n for n in s["notes"] if n["title"] == "books")["body"]
+
+
 # -- "reply X and send it" with an email open ----------------------------------------------------------------------------
 def test_bare_reply_words_with_an_email_open():
     setup = {"inbox": [{"from": "pia@example.com", "subject": "Lunch?", "body": "Free on friday?"}]}
