@@ -246,3 +246,9 @@ def test_a_folder_opened_is_where_there_points():
     c = Context()
     c.observe(A("open_file", {"path": f"{H}/Documents/report.pdf"}))
     assert c.last_folder is None
+
+
+# -- a site to search with nothing to search for: asked ------------------------------------------------------------------------
+def test_bare_site_search_asks_what():
+    r, s, _ = run(["search youtube"], answers=["lofi beats"])
+    assert s["asked"] and "youtube" in s["browser"]["tabs"][-1]["url"] and "lofi" in s["browser"]["tabs"][-1]["url"]

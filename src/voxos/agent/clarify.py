@@ -54,6 +54,9 @@ _BARE_ASKS = (
                 rf"(?:google|look\s+up|search(?:\s+up)?)\s+something(?:\s+(?:up|online))?(?:\s+for\s+me)?|look\s+something\s+up(?:\s+online)?|"
                 rf"do\s+an?\s+(?:web\s+|google\s+|internet\s+)?search|search\s+for\s+something|"
                 rf"open\s+a\s+(?:web\s+)?search){_POLITE_END}$", re.I), "What should I search for?", "search for {x}"),
+    # "search amazon", "look on youtube": a site to search, nothing to search for said
+    (re.compile(rf"^{_LEAD}(?:search|look\s+on|search\s+on|do\s+a\s+search\s+on)\s+(?P<site>amazon|youtube|ebay|wikipedia|"
+                rf"reddit|github|etsy|spotify){_POLITE_END}$", re.I), "What should I search for?", "search {site} for {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:a\s+)?(?:message|text|imessage)(?:\s+to\s+someone)?{_POLITE_END}$|"
                 rf"^{_LEAD}(?:text|message)(?:\s+someone)?{_POLITE_END}$", re.I), "Who should I text?", "text {x}"),
     (re.compile(rf"^{_LEAD}(?:send|write)\s+(?:an\s+)?e-?mail(?:\s+to\s+someone)?{_POLITE_END}$|"
