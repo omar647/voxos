@@ -387,3 +387,10 @@ def test_note_with_the_next_meeting():
     r, s, _ = run(["jot down when my next meeting is in a note"])
     notes = [n for n in s["notes"] if n["title"] == "Next meeting"]
     assert notes and "Standup" in notes[0]["body"] and "Calendar" in s["running"]
+
+
+# -- "<words>... i mean <the whole request>": only the request said over is what was asked -------------------------------
+def test_request_said_over_after_i_mean():
+    setup = {"inbox": [{"from": "pia@example.com", "subject": "Trip", "body": "Train leaves at nine."}]}
+    r, s, _ = run(["lies mir die mail von pia vor... i mean read me pia's email"], setup=setup)
+    assert "Train leaves at nine" in r[0].spoken_reply

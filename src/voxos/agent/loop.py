@@ -72,6 +72,12 @@ _VERB_APP = re.compile(r"^(?P<v>(?:open|launch|start|quit|close|switch\s+to|go\s
                        r"(?:the\s+)?(?P<obj>.+?)(?:\s+app)?$", re.I)
 
 
+# "leggimi l'email di lucia... i mean read me lucia's email": a pause, "I mean", and the whole request said over
+_SAID_AGAIN = re.compile(r"^(?P<a>\S.*?)(?:\s*(?:\.{2,}|\u2026)\s*|\s*[,;-]\s*)(?:(?:no|sorry|oops|um+|uh+)[\s,]+)*"
+                         r"(?:i\s+mean|i\s+meant|or\s+rather)[\s,]+(?P<b>(?:read|open|show|play|tell|find|search|check|"
+                         r"what|close|quit|go\s+to|turn|set)\b.+)$", re.I)
+
+
 _WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
                       r"(?:(?:to|text|tell)\s+)?(?P<rest>\S.*)$", re.I)
 _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\s,]+)*(?:run|type|enter|do)\s+(?P<cmd>.+?)"
@@ -1917,6 +1923,12 @@ class Agent:
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
         # "lee el archivo nota.txt en mi escritorio": that read, said in English (D71), before the turn is judged
         # read-only or not
+        again = _SAID_AGAIN.match(text.strip()) if text else None
+        if again and looks_like_request(again.group("b")) and len(again.group("b").split()) >= 3 and \
+                not re.search(r"\b(?:it|that|this|them|him|her|instead|too)\b", again.group("b"), re.I):
+            # "leggimi l'email di lucia... i mean read me lucia's email": the request said over, whole; only it is
+            # what was asked (the read wasn't judged a read, and the email went unsaid)
+            text = again.group("b").strip()
         text = foreign_read(text) if text else text
         if self.guard is not None:
             self.guard.start_turn(text)
