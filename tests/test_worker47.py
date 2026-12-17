@@ -248,6 +248,14 @@ def test_a_folder_opened_is_where_there_points():
     assert c.last_folder is None
 
 
+# -- the answer to "Another what?" is the thing to open ----------------------------------------------------------------------
+def test_another_what_answered_with_a_thing():
+    r, s, _ = run(["one more"], answers=["a terminal"])
+    assert s["asked"] and len(s["terminal"]["windows"]) == 1
+    r, s, _ = run(["another one"], answers=["never mind"])
+    assert not s["terminal"]["windows"] and not s["browser"]["tabs"]
+
+
 # -- a site to search with nothing to search for: asked ------------------------------------------------------------------------
 def test_bare_site_search_asks_what():
     r, s, _ = run(["search youtube"], answers=["lofi beats"])

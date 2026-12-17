@@ -152,7 +152,18 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
         return Question(f"What should I {verb}?", gone, f"Okay, I didn't {verb} anything.",
                         why="'everything' with nothing said before it")
     if _MORE_OF.match(t):
-        return Question("Another what?", lambda answer: _clean(answer) if looks_like_request(_clean(answer)) else None,
+        def another(answer: str) -> str | None:
+            a = _clean(answer)
+            if not a:
+                return None
+            if looks_like_request(a):
+                return a
+            # "a terminal window", "another tab": the thing named, a new one of it opened
+            noun = re.sub(r"^(?:an?|another|one\s+more|a\s+new|new|the)\s+", "", a, flags=re.I).strip(" .!")
+            if not noun or len(noun.split()) > 4 or re.match(r"(?i)(?:no|nothing|never\s*mind|forget\s+it|cancel)\b", noun):
+                return None
+            return f"open a new {noun}"
+        return Question("Another what?", another,
                         "Okay, I didn't do anything, since I don't know what you meant.",
                         why="'another one' with nothing said before it")
     for rx, q, put in _BARE_ASKS:
