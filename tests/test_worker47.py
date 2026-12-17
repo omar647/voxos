@@ -291,6 +291,16 @@ def test_login_with_a_password_fills_the_rest_only():
     assert s["forms"]["submitted"] and s["forms"]["submitted"][-1]["values"].get("Street") == "9 Pine Lane"
 
 
+# -- an address whose street word comes before the name -------------------------------------------------------------------
+def test_address_with_the_street_word_first_is_split():
+    setup = {"tabs": [{"url": "https://ship.example/to"}],
+             "web_forms": {"ship.example/to": {"fields": ["Street", "City", "Postcode"], "submit": "Next"}}}
+    r, s, _ = run(["put in my address, 8 via roma, milano, 20121"], setup=setup)
+    v = s["forms"]["values"]
+    assert "8 via roma" in v.get("Street", "").lower() and "milano" in v.get("City", "").lower() and \
+        "20121" in v.get("Postcode", "")
+
+
 # -- "what notes do I have", then "the second one" -------------------------------------------------------------------------
 def test_notes_listed_then_picked_by_order():
     notes = [{"title": "gym", "body": "legs"}, {"title": "books", "body": "dune"}, {"title": "gifts", "body": "mug"}]

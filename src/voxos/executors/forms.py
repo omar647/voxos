@@ -88,7 +88,10 @@ _ZIP = re.compile(r"(?<![\w@.-])\d{5}(?:-\d{4})?(?![\w@.-])", re.I)
 _STREET = (r"(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|way|court|ct|place|pl|terrace|parkway|"
            r"pkwy|circle|cir|highway|hwy|square|sq)")
 _ADDRESS = re.compile(r"(?<![\w@])\d+[a-z]?\s+(?:[a-z][\w'-]*\s+){0,3}" + _STREET +
-                      r"\b\.?(?:,?\s*(?:apt|apartment|unit|suite|#)\.?\s*\w+)?", re.I)
+                      r"\b\.?(?:,?\s*(?:apt|apartment|unit|suite|#)\.?\s*\w+)?|"
+                      # "12 rue cler", "8 via roma", "3 calle mayor": the street's word before its name
+                      r"(?<![\w@])\d+[a-z]?,?\s+(?:rue|via|calle|avenida|avinguda|boulevard|bd|chemin|piazza|strada|"
+                      r"carrer|rua|plaza|largo)\s+[a-z][\w'-]*(?:\s+(?!and\b|then\b|put\b)[a-z][\w'-]*){0,3}", re.I)
 _COUNT_NOUNS = r"(?:guests?|people|persons?|adults?|kids|children|tickets?|seats?|of\s+us|attendees|rooms?|nights?)"
 _REQUEST_VERB = re.compile(r"^(?:(?:please|can\s+you|could\s+you|i\s+want\s+to|i'd\s+like\s+to|i\s+need\s+to|go\s+ahead\s+and|"
                            r"just|also|now|and|then|ok(?:ay)?|so)\s+)*(?:fill|sign|register|book|file|open|submit|send|go|"
