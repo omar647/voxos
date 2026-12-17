@@ -111,7 +111,7 @@ _CLAUDE_THERE = re.compile(
 
 
 _GIT_REPO = re.compile(r"^(?:git\s+)?(?P<force>force[\s-]+)?(?P<v>push|pull|fetch)\s+(?:(?:in|for|from|on)\s+)?"
-                       r"(?:(?:the\s+)?(?:latest|changes|code|commits)\s+(?:in|for|to|from|of|on)\s+)?"
+                       r"(?:(?:the\s+|my\s+|our\s+)?(?:latest\s+)?(?:latest|changes|code|commits|work)\s+(?:in|for|to|from|of|on)\s+)?"
                        r"(?P<f>(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)?(?:\s+(?:repo|repository|project|folder))?)"
                        r"(?:\s+(?:to|from|up\s+to)\s+(?:github|gitlab|origin|the\s+remote|remote))?"
                        r"(?P<force2>\s+(?:with\s+force|forcefully|by\s+force|--force))?$", re.I)

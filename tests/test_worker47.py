@@ -82,6 +82,17 @@ def test_line_count_includes_a_last_line_without_newline():
     assert "2" in r[-1].spoken_reply
 
 
+# -- "push my changes in X" is git push in that folder (confirmed) ------------------------------------------------------
+def test_push_my_changes_in_a_folder_is_git_push():
+    from voxos.agent.terminal import terminal_steps
+    f = [f"{H}/code/voxos", f"{H}/code/website"]
+    for said in ("push my changes in website", "pull our latest changes from website", "push my commits in website"):
+        got = terminal_steps(said, f, False)
+        assert got and got[0].args["cwd"] == f"{H}/code/website", said
+    r, s, _ = run(["push my work in website"], confirm="deny")
+    assert s["confirmed"] and not any("push" in h for h in s["shell_history"])
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):
