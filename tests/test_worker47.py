@@ -273,3 +273,12 @@ def test_login_with_a_password_fills_the_rest_only():
              "web_forms": {"ship.example/to": {"fields": ["Name", "Street"], "submit": "Save"}}}
     r, s, _ = run(["fill in name Ada Lee, street 9 Pine Lane and save it"], setup=setup)    # "Pine" isn't a pin
     assert s["forms"]["submitted"] and s["forms"]["submitted"][-1]["values"].get("Street") == "9 Pine Lane"
+
+
+# -- "reply X and send it" with an email open ----------------------------------------------------------------------------
+def test_bare_reply_words_with_an_email_open():
+    setup = {"inbox": [{"from": "pia@example.com", "subject": "Lunch?", "body": "Free on friday?"}]}
+    r, s, _ = run(["open the email from pia", "reply friday works and send it"], setup=setup)
+    assert s["mail"]["sent"] and "friday works" in s["mail"]["sent"][-1]["body"].lower()
+    r, s, _ = run(["open the email from pia", "reply friday works"], setup=setup)
+    assert not s["mail"]["sent"]                                     # no "send": left as a draft (D5)

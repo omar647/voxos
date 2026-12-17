@@ -368,11 +368,18 @@ _REPLY = re.compile(
     r"(?P<send>\s*,?\s*(?:and|then|and then)\s+send\s+(?:it|that|the\s+reply)?)?[.!]*$", re.I)
 
 
+# "reply tacos sounds great and send it" with an email open: the words right after "reply" (D41 for a Mail reply)
+_REPLY_BARE = re.compile(
+    r"^(?:(?:ok(?:ay)?|now|so|then|please|and)[\s,]+)*(?:reply|write\s+back)\s+(?!(?:to|back|all|with|saying|that|it|"
+    r"him|her|them|me|later|now|please)\b)(?P<body>\S.+?)"
+    r"(?P<send>\s*,?\s*(?:and|then|and then)\s+send\s+(?:it|that|the\s+reply)?)?[.!]*$", re.I)
+
+
 def reply_steps(text: str, mail_in_use: bool) -> list[Action] | None:
     """Reply to the email that is open in Mail, with the user's words; Send (confirmed) only when they said send."""
     if not mail_in_use:
         return None
-    m = _REPLY.match((text or "").strip())
+    m = _REPLY.match((text or "").strip()) or _REPLY_BARE.match((text or "").strip())
     if not m:
         return None
     body = _clean(m.group("body"))
