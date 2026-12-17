@@ -582,7 +582,30 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
         d = posixpath.join(where, m.group("d"))
         return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && mv " + " ".join(_q(s) for s in srcs) + f" {_q(d)}/",
                                      "cwd": where}, why=why)]
+    m = _KIND_INTO_NEW.match(t)
+    if m:
+        # "put all the pngs on my desktop into a folder called screenshots": every file of that kind there, moved
+        # into the new folder beside them (none there: None, the planners take it)
+        where = fs.folder(m.group("where"))
+        ext = "." + m.group("k").lower().replace("jpeg", "jpg")
+        if not where:
+            return None
+        srcs = [p for p in fs.files_in(where, ext) if p.lower().endswith(ext) or
+                (ext == ".jpg" and p.lower().endswith(".jpeg"))]
+        if not srcs or len(srcs) > 200:
+            return None
+        d = posixpath.join(where, m.group("d").strip())
+        verb = "cp" if m.group("verb").lower() == "copy" else "mv"
+        return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && {verb} " + " ".join(_q(s) for s in srcs) +
+                                     f" {_q(d)}/", "cwd": where}, why=why)]
     return None
+
+
+_KIND_INTO_NEW = re.compile(
+    r"^(?P<verb>move|put|copy|stick|drag|gather|collect)\s+(?:up\s+)?(?:all\s+(?:of\s+)?(?:the\s+|my\s+)?|every\s+|the\s+|my\s+)?"
+    r"\.?(?P<k>png|jpe?g|gif|heic|pdf|dmg|zip|txt|csv|mp3|mp4|mov|docx?|xlsx?|pptx?|svg|webp)s?(?:\s+files)?\s+"
+    r"(?:in|on|from|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)\s+(?:in|into|to|inside)\s+"
+    r"(?:a|one)\s+(?:new\s+)?folder\s+(?:called|named)\s+(?P<d>[\w.' -]+?)$", re.I)
 
 
 # "write the words hello world into greet.txt on the desktop", "put buy milk in todo.txt in my documents", "create

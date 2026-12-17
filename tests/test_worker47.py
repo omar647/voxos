@@ -326,3 +326,12 @@ def test_click_on_that_is_the_dialog_on_screen():
              "dialogs": [{"app": "Mail", "title": "Delete mailbox?", "buttons": ["Cancel", "Delete"]}]}
     r, s, _ = run(["hit cancel on that"], setup=setup)
     assert any(d["button"] == "Cancel" for d in s["dialogs"]["answered"])
+
+
+# -- "put all the pngs on my desktop into a folder called X": that kind, moved into the new folder ------------------------
+def test_files_of_a_kind_into_a_new_folder():
+    setup = {"files": {"/Users/user/Desktop/a.png": "1", "/Users/user/Desktop/b.png": "2", "/Users/user/Desktop/t.txt": "t"}}
+    r, s, _ = run(["put all the pngs on my desktop into a folder called shots"], setup=setup)
+    f = s["files"]
+    assert "/Users/user/Desktop/shots/a.png" in f and "/Users/user/Desktop/shots/b.png" in f
+    assert "/Users/user/Desktop/a.png" not in f and "/Users/user/Desktop/t.txt" in f
