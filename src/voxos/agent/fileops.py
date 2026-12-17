@@ -325,7 +325,7 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
             return None
         what = m.group("what").lower()
         if what in ("line", "row"):
-            cmd = f"wc -l < {_q(path)}"
+            cmd = f"grep -c '' {_q(path)}"     # every line, the last one too when it has no newline (wc -l skips it)
         elif what == "word":
             cmd = f"wc -w < {_q(path)}"
         elif what in ("character", "char", "letter"):

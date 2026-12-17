@@ -72,6 +72,16 @@ def test_plain_text_pronoun_is_the_recipient_only_when_known():
     assert "saw him" in s["messages"]["sent"][-1]["text"]
 
 
+# -- counting a file's lines counts the last one even with no newline after it -------------------------------------------
+def test_line_count_includes_a_last_line_without_newline():
+    setup = {"files": {f"{H}/Desktop/list.txt": "eggs\nmilk\nflour"}}
+    r, s, _ = run(["count the lines in list.txt on my desktop"], setup=setup)
+    assert "3" in r[-1].spoken_reply
+    setup = {"files": {f"{H}/Desktop/list.txt": "eggs\nmilk\n"}}
+    r, s, _ = run(["count the lines in list.txt on my desktop"], setup=setup)
+    assert "2" in r[-1].spoken_reply
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):

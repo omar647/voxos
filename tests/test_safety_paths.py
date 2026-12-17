@@ -188,7 +188,7 @@ def test_moving_files_elsewhere_isnt():
 def test_made_up_tools_that_say_what_they_want_are_the_real_ones():
     from voxos.agent.prompting import validate_action
     a, err = validate_action("count_lines", {"path": "~/Desktop/chores.txt"})
-    assert err is None and a.tool == "run_shell" and a.args["command"] == "wc -l < ~/Desktop/chores.txt"
+    assert err is None and a.tool == "run_shell" and a.args["command"] == "grep -c '' ~/Desktop/chores.txt"
     a, err = validate_action("count_files", {"folder": "/Users/user/My Files"})
     assert err is None and a.args["command"] == "ls '/Users/user/My Files' | wc -l"
     a, err = validate_action("attach_file", {"path": "x.pdf"})

@@ -209,7 +209,7 @@ def _made_up_tool(tool: str, args: Any) -> tuple[str, dict] | str | None:
                  if isinstance(g.get(k), str) and g[k].strip()), "")
     t = tool.lower().strip()
     if t in ("count_lines", "line_count", "wc", "count_lines_in_file") and path:
-        return "run_shell", {"command": f"wc -l < {_q(path)}"}
+        return "run_shell", {"command": f"grep -c '' {_q(path)}"}
     if t in ("count_files", "file_count", "count_items", "count_files_in_folder") and path:
         return "run_shell", {"command": f"ls {_q(path)} | wc -l"}
     if t in ("list_files", "list_directory", "list_folder", "ls", "list_dir") and path:
