@@ -318,3 +318,11 @@ def test_bare_reply_words_with_an_email_open():
     assert s["mail"]["sent"] and "friday works" in s["mail"]["sent"][-1]["body"].lower()
     r, s, _ = run(["open the email from pia", "reply friday works"], setup=setup)
     assert not s["mail"]["sent"]                                     # no "send": left as a draft (D5)
+
+
+# -- "hit cancel on that": the button on screen, not a tab called "that" ------------------------------------------------
+def test_click_on_that_is_the_dialog_on_screen():
+    setup = {"running": ["Mail"], "frontmost": "Mail",
+             "dialogs": [{"app": "Mail", "title": "Delete mailbox?", "buttons": ["Cancel", "Delete"]}]}
+    r, s, _ = run(["hit cancel on that"], setup=setup)
+    assert any(d["button"] == "Cancel" for d in s["dialogs"]["answered"])

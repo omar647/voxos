@@ -139,6 +139,9 @@ def click_steps(text: str, installed: Iterable[str], sites: dict[str, str]) -> l
         elif re.fullmatch(r"(?:the\s+)?(?:menu\s*bar|status\s+bar|dock|desktop|screen|sidebar|toolbar|top\s+bar|"
                           r"corner|top\s+right|top\s+left|bottom\s+right|bottom\s+left)", place, re.I):
             pass                    # "click the wifi icon in the menu bar": a place on the screen, not a tab
+        elif re.fullmatch(r"(?:that|this|it|there|here|(?:the|that|this)\s+(?:dialog|pop-?up|alert|prompt|window|"
+                          r"box|message|sheet|thing|one))", place, re.I):
+            pass                    # "hit cancel on that": what is on screen now, not a tab called "that"
         else:
             steps.append(Action("switch_tab", {"query": place}, why=why))
     for i, t in enumerate(targets):
