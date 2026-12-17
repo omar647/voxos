@@ -262,6 +262,16 @@ def test_bare_site_search_asks_what():
     assert s["asked"] and "youtube" in s["browser"]["tabs"][-1]["url"] and "lofi" in s["browser"]["tabs"][-1]["url"]
 
 
+# -- drafts: "the email draft" with no one in To, "the email I was writing to X" --------------------------------------------
+def test_email_draft_without_recipient_asks_who():
+    setup = {"mail_drafts": [{"to": "", "subject": "Agenda", "body": "Points for monday."}]}
+    r, s, _ = run(["send the email draft"], setup=setup, answers=["pia"])
+    assert s["asked"] and s["mail"]["sent"] and "pia" in s["mail"]["sent"][-1]["to"].lower()
+    setup = {"mail_drafts": [{"to": "pia@example.com", "subject": "Agenda", "body": "Points."}]}
+    r, s, _ = run(["send the email i was writing to pia"], setup=setup, confirm="deny")
+    assert s["confirmed"] and not s["mail"]["sent"]
+
+
 # -- a password said with a login: the rest filled, the password never typed, the form not sent ---------------------------
 def test_login_with_a_password_fills_the_rest_only():
     setup = {"tabs": [{"url": "https://app.example/signin"}],

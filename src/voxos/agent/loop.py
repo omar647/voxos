@@ -6630,6 +6630,8 @@ class Agent:
         m = _action_re(verbs).match(" " + t + " ")
         if m and not (" " + t + " ")[m.end():].strip(" ,.!") and submit and len(t.split()) <= 6:
             if any(v.strip() for v in fields.values()):
+                if any(lab.lower() == "to" and not v.strip() for lab, v in fields.items()):
+                    return None     # "send the email draft" with no one in To: who it goes to is asked (_mail_steps)
                 step = press()
                 return [step] if step else None          # "send it" with the draft filled in
             return None

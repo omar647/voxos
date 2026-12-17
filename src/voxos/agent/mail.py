@@ -279,7 +279,8 @@ def forward_email_steps(text: str, fits: Callable[[str], int],
 
 
 _SEND_DRAFT = re.compile(r"^(?:send|send\s+off|send\s+out)\s+(?:the|that|my|this)\s+(?:(?P<subj>[\w' -]+?)\s+)?"
-                         r"(?:(?:e-?mail\s+)?draft(?:\s+e-?mail)?|(?<=\s)e-?mail)(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
+                         r"(?:(?:e-?mail\s+)?draft(?:\s+e-?mail)?|(?<=\s)e-?mail)"
+                         r"(?:\s+i\s+(?:was\s+writing|was\s+working\s+on|wrote|started|drafted|began))?(?:\s+(?:to|for)\s+(?P<to>[\w.@+-]+(?:\s+[\w.@+-]+)?))?"
                          r"(?:\s+(?:about|on|re)\s+(?P<about>[\w' -]+?))?"
                          r"(?P<tail>\s*,?\s*(?:that'?s\s+(?:sitting\s+)?in\s+mail|that'?s\s+open|i\s+have\s+open|"
                          r"i'?ve\s+got\s+open|(?:that'?s\s+)?in\s+(?:my\s+)?drafts|(?:that'?s\s+)?(?:sitting\s+)?in\s+mail|"
@@ -312,7 +313,7 @@ def send_draft_steps(text: str, drafts: list[dict], address_of: Callable[[str], 
         pool = [d for d in pool if addr.lower() in d.get("to", "").lower() or
                 who.lower().split()[0] in d.get("to", "").lower()]
     words = " ".join(x for x in (m.group("subj"), m.group("about")) if x)
-    words = re.sub(r"\b(?:the|a|an|new|last|latest)\b", " ", words, flags=re.I).split()
+    words = re.sub(r"\b(?:the|a|an|new|last|latest|e-?mail|draft)\b", " ", words, flags=re.I).split()   # "the email draft"
     if words:
         pool = [d for d in pool if all(w.lower() in (d.get("subject", "") + " " + d.get("to", "")).lower()
                                        for w in words)]
