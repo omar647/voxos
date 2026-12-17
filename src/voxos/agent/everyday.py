@@ -501,7 +501,7 @@ _SHORTCUTS = (
     (re.compile(_P + r"(?:open|make|start)\s+(?:a|another)\s+new\s+window" + _E, re.I), "cmd+n"),
     (re.compile(_P + r"(?:switch|go|flip)\s+(?:back\s+)?to\s+the\s+(?:last|previous|other)\s+app" + _E, re.I), "cmd+tab"),
     # a browser's own (worker 34): only with a browser in front (see _BROWSER_ONLY)
-    (re.compile(_P + r"(?:bookmark\s+(?:this|the|that)(?:\s+(?:page|site|tab|website|article|one))?|add\s+(?:this|the)\s+(?:page|site|"
+    (re.compile(_P + r"(?:bookmark\s+(?:it|(?:this|the|that)(?:\s+(?:page|site|tab|website|article|one))?)|add\s+(?:this|the)\s+(?:page|site|"
                 r"tab|website)\s+to\s+(?:my\s+)?(?:bookmarks|favou?rites))" + _E, re.I), "cmd+d"),
     (re.compile(_P + r"(?:show|open|bring\s+up|pull\s+up)\s+(?:me\s+)?(?:all\s+)?(?:my\s+|the\s+)?bookmarks(?:\s+manager)?" + _E, re.I),
      "cmd+option+b"),

@@ -337,10 +337,35 @@ def test_files_of_a_kind_into_a_new_folder():
     assert "/Users/user/Desktop/a.png" not in f and "/Users/user/Desktop/t.txt" in f
 
 
+# -- "open a terminal in X and <a request>": the terminal, then that request (it was dropped) -----------------------------
+def test_terminal_in_a_folder_then_another_request():
+    setup = {"files": {f"{H}/Documents/thesis/part2.md": "a\nb\nc\nd\n"}}
+    r, s, _ = run(["open a terminal in thesis and then count the lines in part2.md"], setup=setup)
+    assert s["terminal"]["windows"] and s["terminal"]["windows"][0]["cwd"].endswith("/thesis")
+    assert "4" in r[0].spoken_reply
+    r, s, _ = run(["open a terminal in thesis and run ls"], setup=setup)
+    assert s["terminal"]["windows"][0]["commands"] == ["ls"]
+
+
+# -- "X in one tab and Y in another": two tabs ----------------------------------------------------------------------------
+def test_one_tab_and_another():
+    r, s, _ = run(["pull up wikipedia in one tab and then search github for voxos in the other one"])
+    urls = [t["url"] for t in s["browser"]["tabs"]]
+    assert len(urls) == 2 and "wikipedia" in urls[0] and "github.com/search" in urls[1] and "other" not in urls[1]
+
+
 # -- "make the screen brighter and <more>": the brightness and the rest (the rest was dropped) ----------------------------
 def test_brighter_and_something_else():
     r, s, _ = run(["brighten the screen and make the sound louder"], setup={"volume": 40})
     assert s["volume"] > 40 and "brightness" in r[0].spoken_reply.lower()
+
+
+# -- a folder made with no place said, right after Finder was sent to one: made there -------------------------------------
+def test_new_folder_where_finder_was_sent():
+    r, s, _ = run(["open finder and go to my documents, then create a folder named drafts two"])
+    assert f"{H}/Documents/drafts two" in s["dirs"]
+    r, s, _ = run(["make a new folder called drafts two"])        # Finder wasn't sent anywhere: no place to guess
+    assert f"{H}/Documents/drafts two" not in s["dirs"] and f"{H}/drafts two" not in s["dirs"]
 
 
 # -- a site opened "in chrome": that browser --------------------------------------------------------------------------------
@@ -349,3 +374,9 @@ def test_site_in_the_browser_named():
     assert "Google Chrome" in s["running"] and "Safari" not in s["running"]
     r, s, _ = run(["pull up reddit in chrome"], setup={"installed": ["Safari", "Finder", "Notes"]})
     assert "reddit" in s["browser"]["tabs"][-1]["url"]          # no Chrome: the default browser opens it
+
+
+# -- "go to X and bookmark it": the page, then its shortcut (it was dropped) -------------------------------------------------
+def test_page_then_bookmark_it():
+    r, s, _ = run(["pull up wikipedia.org and then bookmark it"])
+    assert any(k["combo"] == "cmd+d" for k in s["keys"]) and "wikipedia" in s["browser"]["tabs"][-1]["url"]

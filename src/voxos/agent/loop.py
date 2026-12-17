@@ -1591,6 +1591,31 @@ _EMBEDDED_Q = re.compile(r"^(?:if|whether)\s+(?:it(?:'s|\s+is|\s+will|'ll)?|ther
                          r"their|it|its|this|that)\b.*?\b(?:is|are|was|were|says?|said|starts?|ends?|costs?|will\s+be)[.!]*$",
                          re.I)
 
+# "make a new folder called old stuff", no place said: where Finder is, when it was just sent to a folder
+_MKDIR_HERE = re.compile(r"^(?:(?:and|then|now|so)[\s,]+)*(?P<x>(?:make|create|add)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?folder\s+"
+                         r"(?:called|named)\s+[\w.' -]+?)\s*(?:here|there|in\s+(?:it|here|there))?\s*[.!]*$", re.I)
+# "..., go to docs.python.org and bookmark it": a page opened, then a shortcut for what is now in front
+_THEN_SHORTCUT = re.compile(r"^(?P<a>(?:.*?\b)?(?:go\s+to|open|pull\s+up|load|bring\s+up)\s+\S.*?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|"
+                            r"\s+and\s+(?:then\s+)?|\s+then\s+)(?P<b>(?:bookmark|save|print|reload|refresh|zoom)\b[\w ]*?)"
+                            r"\s*[.!]*$", re.I)
+_THEN_NOTE_IT = re.compile(r"^(?P<a>\S.+?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)"
+                           r"(?P<b>(?:make|create|start|write|save|put|keep|note)\b.+)$", re.I)
+_THEN_MKDIR = re.compile(r"^(?P<a>\S.+?)\s*(?:,\s*(?:and\s+)?(?:then\s+)?|\s+and\s+(?:then\s+)?|\s+then\s+)"
+                         r"(?P<b>(?:make|create|add)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?folder\s+(?:called|named)\s+"
+                         r"[\w.' -]+?)\s*[.!]*$", re.I)
+# "open youtube in one tab and google otters in another": each part a page of its own
+_ONE_TAB_ANOTHER = re.compile(r"^(?P<a>\S.+?)\s+in\s+(?:one|a|the\s+first)\s+tab\s*,?\s+(?:and\s+(?:then\s+)?|then\s+)"
+                              r"(?P<b>\S.+?)\s+in\s+(?:another|a\s+second|the\s+other|a\s+different|a\s+new|"
+                              r"the\s+second|the\s+next)(?:\s+(?:one|tab))?\s*[.!]*$", re.I)
+# "open a terminal in thesis and count the lines in chapter1.md": a terminal in a folder, then a request of its own
+_TERMINAL_IN_AND = re.compile(
+    r"^(?P<a>(?:open|start|launch|bring\s+up|pop\s+open|fire\s+up|get)\s+(?:up\s+)?(?:me\s+)?(?:a|the|another)?\s*"
+    r"(?:new\s+)?(?:terminal|shell)(?:\s+window)?\s+(?:in|at|inside|for|into)\s+(?:my\s+|the\s+|our\s+)?(?P<f>[\w.-]+)"
+    r"(?:\s+(?:folder|project|repo|directory))?)\s*,?\s+(?:and\s+then|and|then)\s+(?P<b>\S.+)$", re.I)
+# what goes into that terminal itself ("... and run ls", "... and type npm test"): the terminal path keeps it whole
+_TERMINAL_TYPED = re.compile(r"^(?:run|type|execute|exec|do|cd|enter|start|launch|go\s+to|switch\s+to|in\s+it)\b", re.I)
+
+
 class Agent:
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
@@ -2295,6 +2320,38 @@ class Agent:
                 # next step starts (it was "clip and then open safari", and Safari never opened)
                 return self._run_parts(tr, [tail.group("a"), tail.group("b")], t0, token, timings)
             text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
+            tabs = _ONE_TAB_ANOTHER.match(text.strip())
+            if tabs and looks_like_request(tabs.group("a")):
+                # "open youtube in one tab and google otters in another": two pages, the second in a tab of its own
+                # (it searched youtube for "otters in another")
+                return self._run_parts(tr, [tabs.group("a"), tabs.group("b") + " in a new tab"], t0, token, timings)
+            keyed = _THEN_SHORTCUT.match(text.strip())
+            if keyed and looks_like_request(keyed.group("a")):
+                from voxos.agent.everyday import shortcut_steps
+                if shortcut_steps(keyed.group("b"), "Safari") is not None:
+                    # "open safari, go to docs.python.org and bookmark it": the page opened, then its shortcut in
+                    # the app now in front (the rules opened the page and dropped "bookmark it")
+                    return self._run_parts(tr, [keyed.group("a"), keyed.group("b")], t0, token, timings)
+            noted = _THEN_NOTE_IT.match(text.strip())
+            if noted and self._NOTE_IT.match(noted.group("b")) and \
+                    page_read_steps(noted.group("a"), "Safari") is not None:
+                # "read this recipe and make a note with the ingredients": the page read, then what it says kept
+                return self._run_parts(tr, [noted.group("a"), noted.group("b")], t0, token, timings)
+            made = _THEN_MKDIR.match(text.strip())
+            if made and re.search(r"\bfinder\b", made.group("a"), re.I) and looks_like_request(made.group("a")):
+                # "open finder, go to downloads, and make a new folder called old stuff": Finder sent there first,
+                # then the folder made where it is (the rules can't take the folder part whole)
+                return self._run_parts(tr, [made.group("a"), made.group("b")], t0, token, timings)
+            term = _TERMINAL_IN_AND.match(text.strip())
+            if term and self._folder_named(term.group("f")) and (looks_like_request(term.group("b")) or re.match(
+                    r"(?:count|read|show|list|tell|check|print|find|search|email|text|send|copy|move|rename|delete|"
+                    r"make|create|write|add|open|close|quit|play|take)\b", term.group("b"), re.I)):
+                from voxos.agent.terminal import KNOWN_PROGRAMS
+                first_word = term.group("b").split()[0].lower()
+                if first_word not in KNOWN_PROGRAMS and not _TERMINAL_TYPED.match(term.group("b")):
+                    # "open a terminal in thesis and count the lines in chapter1.md": the terminal, then the request
+                    # after it (the rules opened the terminal and dropped the rest); "... and run ls" stays one
+                    return self._run_parts(tr, [term.group("a"), term.group("b")], t0, token, timings)
             flow = self._follow_readme(tr, text, t0, token, timings) or \
                 self._follow_text(tr, text, t0, token, timings) or \
                 self._terminal_said(tr, text, t0, token, timings) or \
@@ -5621,6 +5678,20 @@ class Agent:
             return None
         return parts
 
+    def _finder_folder(self) -> str | None:
+        """The folder Finder was just made to show ("open finder and go to downloads"), while Finder is in front."""
+        if self.context.frontmost != "Finder":
+            return None
+        shown = [a for a in (getattr(self.context, "last_actions", None) or []) if a.tool == "open_file"]
+        path = str((shown[-1].args or {}).get("path") or "") if shown else ""
+        if not path or re.search(r"\.[A-Za-z0-9]{1,5}$", path):
+            return None
+        bk = getattr(self.registry, "backend", None)
+        try:
+            return bk.resolve_dir(path) if bk is not None and hasattr(bk, "resolve_dir") else None
+        except Exception:
+            return None
+
     def _everyday_steps(self, text: str, bk, tabs: list[dict]) -> list | None:
         """Everyday requests with one literal answer (agent/everyday.py)."""
         from voxos.agent import everyday as ev
@@ -5946,8 +6017,12 @@ class Agent:
             installed = []
         from voxos.agent.fileops import Files, file_steps
         bk = getattr(self.registry, "backend", None)
+        shown = self._finder_folder()
+        if shown and _MKDIR_HERE.match(text.strip()):
+            # "open finder, go to downloads, and make a new folder called old stuff": made in the folder Finder shows
+            text = _MKDIR_HERE.match(text.strip()).group("x") + " in there"
         moved = file_steps(text, Files(folders, getattr(bk, "resolve_dir", None), getattr(bk, "find_files", None),
-                                       getattr(bk, "path_exists", None)), self.context.last("file"),
+                                       getattr(bk, "path_exists", None), here=shown), self.context.last("file"),
                            self._made_dir(), list(getattr(self.context, "last_list", None) or []))
         from voxos.agent.fileops import Which
         if isinstance(moved, Which):
