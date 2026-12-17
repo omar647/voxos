@@ -380,3 +380,10 @@ def test_site_in_the_browser_named():
 def test_page_then_bookmark_it():
     r, s, _ = run(["pull up wikipedia.org and then bookmark it"])
     assert any(k["combo"] == "cmd+d" for k in s["keys"]) and "wikipedia" in s["browser"]["tabs"][-1]["url"]
+
+
+# -- a note of what the calendar says about the next meeting -----------------------------------------------------------------
+def test_note_with_the_next_meeting():
+    r, s, _ = run(["jot down when my next meeting is in a note"])
+    notes = [n for n in s["notes"] if n["title"] == "Next meeting"]
+    assert notes and "Standup" in notes[0]["body"] and "Calendar" in s["running"]

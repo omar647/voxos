@@ -5455,7 +5455,33 @@ class Agent:
         cal = broad.calendar_message_said(said)
         if cal is not None and "Calendar" in self._installed():
             return self._calendar_message(tr, said, cal, t0, token, timings)
+        noted = broad.calendar_note_said(said)
+        if noted is not None and "Calendar" in self._installed():
+            return self._calendar_note(tr, said, noted, t0, token, timings)
         return None
+
+    def _calendar_note(self, tr, text: str, cal: tuple, t0: float, token, timings) -> TurnResult:
+        """'make a note with my next meeting in it': Calendar read, and what it says about that one is the note.
+        Nothing in the calendar that fits: said, no note made."""
+        from voxos.agent.broad import calendar_answer, calendar_rows
+        kind, what, which = cal
+        read = self._run_actions(tr, [Action("open_app", {"name": "Calendar"}, why="read the calendar"),
+                                      Action("wait", {"seconds": 0.5}, why="let it open"),
+                                      Action("read_ui", {"app": "Calendar"}, why=text)], t0, token, timings)
+        out = next((str(s.output) for s in reversed(read.steps) if s.ok and s.action.tool == "read_ui"), "")
+        words = calendar_answer(calendar_rows(out), kind, what, which) if read.success else None
+        if not words:
+            why = "that didn't work" if not read.success else f"I couldn't find your {which} {what} in Calendar"
+            return self._finish(tr, None, read.plans, read.steps, f"So I didn't make the note, since {why}.", False,
+                                t0, timings)
+        for st in read.steps:
+            self.context.observe_step(st)
+        title = f"{which.capitalize()} {what}"
+        st = self._execute(Action("create_note", {"title": title, "body": words}, why=text))
+        self._emit("step", st)
+        plan = Plan([st.action], "rules", text, notes="calendar note")
+        reply = f"Made a note called {title}: {words}" if st.ok else make_reply([st])
+        return self._finish(tr, None, read.plans + [plan], read.steps + [st], reply, st.ok, t0, timings)
 
     def _close_everything(self, tr, t0: float, token, timings) -> TurnResult:
         """'close everything': apps or windows? One question naming the apps (D39); "quit" / "the apps" / "yes" quits

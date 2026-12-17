@@ -207,6 +207,29 @@ def calendar_message_said(text: str) -> tuple[str, str, str, str] | None:
     return m.group("who"), kind, what, which
 
 
+def _cal_item(n: str) -> str:
+    return (rf"(?P<q{n}>(?:(?:when|what\s+time|what)\s+)?(?:my|our)\s+(?P<next{n}>next|first|last)\s+(?P<what{n}>meeting|"
+            rf"appointment|event|call|class)(?:\s+(?:is|starts|will\s+be))?)")
+
+
+_CAL_NOTE = re.compile(_P + r"(?:(?:make|create|start|write|add|take)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s+(?:with|of|about|"
+                       r"saying|that\s+says|containing|listing)\s+" + _cal_item("1") + r"(?:\s+in\s+it)?|"
+                       r"(?:put|save|write|jot|add|note)\s+(?:down\s+)?" + _cal_item("2") +
+                       r"(?:\s+down)?(?:\s+(?:in|into|to|as)\s+(?:a\s+)?(?:new\s+)?note)?)" + _E, re.I)
+
+
+def calendar_note_said(text: str) -> tuple[str, str, str] | None:
+    """'make a note with my next meeting in it', 'jot down when my next meeting is in a note' -> (kind, what, which):
+    the calendar read, and what it says about that one is the note (D33's read, kept instead of sent)."""
+    m = _CAL_NOTE.match((text or "").strip())
+    if not m or (re.match(r"(?:put|save|write|jot|add)\b", text.strip(), re.I) and "note" not in text.lower()):
+        return None
+    n = "1" if m.group("q1") else "2"
+    q = m.group("q" + n)
+    kind = "when" if re.match(r"when|what\s+time", q, re.I) else "what"
+    return kind, m.group("what" + n).lower(), m.group("next" + n).lower()
+
+
 def calendar_rows(read_output: str) -> list[tuple[str, str]]:
     """The events Calendar shows (read_ui): (title, when)."""
     return [(r.group("t"), r.group("v") or "") for r in _ROW.finditer(read_output or "")]
