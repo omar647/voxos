@@ -226,6 +226,17 @@ def test_named_folder_missing_as_a_cwd_stops_with_couldnt_find():
     assert f"{H}/Documents/receipts" not in s["dirs"]
 
 
+# -- names speech-to-text split or misspelled --------------------------------------------------------------------------------
+def test_misheard_setting_and_app_names_put_back():
+    from voxos.nlu.normalize import sound_alike_terms, things_heard
+    assert things_heard("switch the why fi back on") == "switch the wifi back on"
+    assert things_heard("brite ness up") == "brightness up"
+    assert sound_alike_terms("launch spotty fie", ["Spotify", "Safari"]) == "launch Spotify"
+    assert sound_alike_terms("open the spot light", ["Spotify", "Safari"]) == "open the spot light"
+    r, s, _ = run(["turn the why fi off"])
+    assert s["settings"]["wifi"] is False
+
+
 # -- a folder just opened is "there" ----------------------------------------------------------------------------------------
 def test_a_folder_opened_is_where_there_points():
     r, s, _ = run(["open the voxos folder", "start a terminal there"])

@@ -522,7 +522,8 @@ def folder_in_terminal(text: str) -> str:
 _THING_HEARD = (
     (re.compile(r"\b(?:dork|drak|dirk)\s+mode\b|\bdark\s+mood\b", re.I), "dark mode"),
     (re.compile(r"\b(?:lite|lyte)\s+mode\b|\blight\s+mood\b", re.I), "light mode"),
-    (re.compile(r"\bbright\s+ness\b|\bbrightnes\b|\bbritness\b", re.I), "brightness"),
+    (re.compile(r"\bbright\s+ness\b|\bbrightnes\b|\bbritness\b|\bbrite\s*ness\b", re.I), "brightness"),
+    (re.compile(r"\b(?:why|wy|whi|wai)[\s-]?fi\b", re.I), "wifi"),
     (re.compile(r"\bvolumn\b|\bvollume\b", re.I), "volume"),
     (re.compile(r"\bblue\s+tooth\b", re.I), "bluetooth"),
 )
@@ -634,6 +635,8 @@ def _english() -> frozenset[str]:
 
 def _sounds_like(said: str, term: str, cutoff: float) -> bool:
     k = sound_key(said)
+    if cutoff < 0.8 and len(k) >= 4:
+        cutoff = min(cutoff, 0.6)   # "spotty fie": words run together whose consonants are the name's, letter for letter
     if said[:1] == "k" and term[:1] == "c" and term[:2] not in ("ce", "ci", "cy"):
         said = "c" + said[1:]       # a k where the name has a hard c: "krome" is chrome, "kalender" calendar
     return (len(k) >= 2 and k == sound_key(term) and said[0] == term[0]
