@@ -219,6 +219,17 @@ class Context:
                     self.last_read = re.sub(r"(?<=[.!?])\s+", "\n", shown[1])   # "text jordan what it says" next
                     who, _, subject = str(shown[0]).partition(" \u2014 ")
                     self.last_read_from, self.last_read_title = who.strip() or None, subject.strip() or None
+            if t == "read_ui" and str(a.get("app") or "") in ("Safari", "Google Chrome", "Firefox", "Arc",
+                                                               "Brave Browser", "Microsoft Edge") and output:
+                # "read this recipe", then "make a note with the ingredients": the page's text, its lines that are
+                # instructions to me left out
+                from voxos.agent.reply import _TREE_ITEM
+                from voxos.executors.safety import detect_injection
+                lines = [x.strip() for label, _v in _TREE_ITEM.findall(str(output))
+                         for x in re.split(r"\\n|\n", label) if x.strip() and not detect_injection(x)]
+                if lines:
+                    self.last_read = "\n".join(dict.fromkeys(lines))
+                    self.last_read_from, self.last_read_title = None, None
             if t == "read_ui" and str(a.get("app") or "") == "Notes":
                 from voxos.agent.reply import note_shown
                 shown = note_shown(output)

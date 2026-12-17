@@ -270,7 +270,9 @@ def clipboard_flow(text: str) -> str | None:
 
 # "what does this page say", "read this page to me", "summarize the page i'm on": the page in front read, and the
 # reply says what it shows (lines that look like instructions left out)
-_PG = r"(?:this|the)\s+(?:web\s*page|webpage|page|website|site|web\s*site|article|tab)(?:\s+(?:i'?m\s+on|in\s+front|that'?s\s+open))?"
+# (a recipe, a post, a review: what a page is, said by what it is; "the gist of this": the page in front)
+_PG = r"(?:(?:this|the)\s+(?:web\s*page|webpage|page|website|site|web\s*site|article|tab|recipe|(?:blog\s+)?post|blog|" \
+      r"story|news\s+story|review|thread|guide|tutorial)(?:\s+(?:i'?m\s+on|in\s+front|that'?s\s+open))?|this(?=\s*[?.!]*$))"
 _ALOUD = r"(?:\s+(?:out\s+loud|aloud|out))?"
 _PAGE_READ = re.compile(r"^(?:(?:can|could)\s+you\s+|please\s+)?(?:what\s+does\s+" + _PG + r"\s+(?:say|tell\s+me|show|have\s+on\s+it)|"
                         r"(?:read|summari[sz]e|describe)" + _ALOUD + r"(?:\s+me)?\s+" + _PG + _ALOUD + r"(?:\s+(?:to|for)\s+me)?" +
@@ -414,8 +416,10 @@ def note_read_steps(text: str, titles: list[str] | None) -> list[Action] | None:
     return shown + [Action("read_ui", {"app": "Notes"}, why=why)]
 
 
-def page_read_steps(text: str, browser: str | None) -> list[Action] | None:
+def page_read_steps(text: str, browser: str | None, front: str | None = None) -> list[Action] | None:
     if browser and _PAGE_READ.match((text or "").strip()):
+        if re.search(r"\bthis\s*[?.!]*$", text.strip(), re.I) and front != browser:
+            return None             # "summarize this" with the browser behind: "this" is what is in front
         return [Action("read_ui", {"app": browser}, why=text.strip())]
     return None
 

@@ -1490,6 +1490,9 @@ class RulePlanner:
                                          r"warning|message\s+box|box|window)", said_app.strip(), re.I):
                 said_app = None             # "what does the dialog say": the dialog of the app in front, not an app
             app = self._app(said_app, ctx, required=False, default_last=True)
+            if said_app and app and app not in (self.installed or DEFAULT_APPS) and app not in DEFAULT_APPS and \
+                    ctx.frontmost in BROWSERS and re.search(rf"\b(?:this|the|that)\s+{re.escape(said_app)}\b", c.text, re.I):
+                return [A("read_ui", app=ctx.frontmost)]     # "read this recipe": the page in front, not an app
             if said_app and app and app not in (self.installed or DEFAULT_APPS) and app not in DEFAULT_APPS:
                 # "kill whatever is running on port 3000": "whatever" isn't an app to read (read_ui 'Whatever' failed)
                 raise Escalate(f"{said_app!r} isn't an app")

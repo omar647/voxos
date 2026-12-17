@@ -3030,7 +3030,10 @@ class Agent:
     _COPY_IT = re.compile(_LEAD_ASK + r"(?:copy|put)\s+(?:that|it|this|what\s+it\s+says)(?:\s+(?:to|on|in)\s+(?:the|my)\s+"
                           r"clipboard)?(?:\s+for\s+me)?$", re.I)
     _NOTE_IT = re.compile(_LEAD_ASK + r"(?:(?:save|put|keep|store|turn)\s+(?:that|it|this|what\s+it\s+says)\s+(?:as|in|into)\s+"
-                          r"a\s+(?:new\s+)?note|make\s+a\s+note\s+(?:of|from)\s+(?:that|it|this)|note\s+(?:that|it)\s+down)"
+                          r"a\s+(?:new\s+)?note|make\s+a\s+note\s+(?:of|from)\s+(?:that|it|this)|note\s+(?:that|it)\s+down|"
+                          # "make a note with the ingredients" right after the page was read: what it says
+                          r"(?:make|create|start|write)\s+(?:me\s+)?a\s+(?:new\s+)?note\s+(?:with|of|listing|containing)\s+"
+                          r"(?:the|all\s+the)\s+(?:ingredients|items|steps|list|details|instructions|points))"
                           r"(?:\s+(?:too|as\s+well|also))?$", re.I)
     _CLOSE_OTHERS = re.compile(_LEAD_ASK + r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs|close\s+(?:all\s+(?:the\s+)?)?"
                                r"(?:tabs|everything|every\s+tab)\s+(?:except|but|other\s+than|apart\s+from)\s+"
@@ -3101,7 +3104,9 @@ class Agent:
             return self._finish(tr, None, [plan], steps, "Copied it." if st.ok else make_reply(steps), st.ok, t0,
                                 timings)
         if self._NOTE_IT.match(t) and read:
-            title = (getattr(ctx, "last_read_title", None) or "").strip() or " ".join(str(read).split()[:4])
+            named = re.search(r"\bnote\s+(?:with|of|listing|containing)\s+(?:the|all\s+the)\s+(\w+)$", t, re.I)
+            title = (getattr(ctx, "last_read_title", None) or "").strip() or \
+                (named.group(1).capitalize() if named else " ".join(str(read).split()[:4]))
             st = run(Action("create_note", {"title": title, "body": str(read).strip()}, why=t))
             plan = Plan([s.action for s in steps], "rules", text, notes="note of what was read")
             return self._finish(tr, None, [plan], steps, f"Made a note called {title}." if st.ok else make_reply(steps),
@@ -5957,7 +5962,7 @@ class Agent:
         front = self.context.frontmost or (bk.frontmost_app() if bk is not None and hasattr(bk, "frontmost_app")
                                            else None)
         browser = front if front in _BROWSERS else (tabs[0].get("browser") if tabs else None)
-        page = page_read_steps(text, browser)
+        page = page_read_steps(text, browser, front)
         if page is None and "Mail" in self._installed():
             try:
                 msgs = list(bk.mail_messages()) if bk is not None and hasattr(bk, "mail_messages") and \
