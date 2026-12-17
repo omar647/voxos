@@ -262,6 +262,12 @@ def test_bare_site_search_asks_what():
     assert s["asked"] and "youtube" in s["browser"]["tabs"][-1]["url"] and "lofi" in s["browser"]["tabs"][-1]["url"]
 
 
+# -- "shoot a quick message over to X": what to say is asked ------------------------------------------------------------------
+def test_quick_message_over_to_asks_what_to_say():
+    r, s, _ = run(["drop a quick text over to nora"], answers=["tell her I'm on my way"])
+    assert s["asked"] and s["messages"]["sent"][-1]["text"].lower().startswith("i'm on my way")
+
+
 # -- drafts: "the email draft" with no one in To, "the email I was writing to X" --------------------------------------------
 def test_email_draft_without_recipient_asks_who():
     setup = {"mail_drafts": [{"to": "", "subject": "Agenda", "body": "Points for monday."}]}

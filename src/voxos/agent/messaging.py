@@ -852,6 +852,10 @@ def _parse_message(text: str, contacts: list[str] | None = None,
             re.search(r"\be-?mails?\b|^\S+(?:\s+back)?\s+to\s+(?:it|that|this)\b", t, re.I):
         return None                             # "reply to bob's lunch email saying ...", "reply to it: ...": an email
     t = re.sub(r"^((?:text|txt|message|reply\s+to|write)\s+[\w'-]+)\s+back\b", r"\1", t, flags=re.I)   # "text sam back"
+    # "shoot a quick message over to jonas", "drop a line to mom": a text to them, its words not said yet (asked)
+    t = re.sub(r"^(?:send|shoot|drop|fire\s+off|fire)\s+(?:a|an)\s+(?:quick\s+|short\s+|little\s+|brief\s+)?"
+               r"(?:text|message|imessage|line|note)\s+(?:over\s+)?to\s+(?P<to>[\w'-]+(?:\s+[\w'-]+)?)$", r"text \g<to>", t,
+               flags=re.I)
     t = re.sub(r"^(?:post|put|write|drop)\s+(?:a\s+message\s+|something\s+)?(?:in|to|on|into)\s+(?=(?:the|my|our)\s+[\w' -]+?\s+"
                r"(?:group|chat))", "text ", t, flags=re.I)                    # "post in the roommates group that ..."
     t = re.sub(r"^((?:text|txt|message|tell|ping|send\s+a\s+(?:text|message)\s+to)\s+)(?:everyone|everybody|all(?:\s+of\s+them)?)"
