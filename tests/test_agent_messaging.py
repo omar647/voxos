@@ -17,7 +17,7 @@ from voxos.executors.sim import SimBackend
     ("Text Arsalan saying I'm running late", ("Arsalan", "I'm running late")),
     ("message mom I'm on my way", ("mom", "I'm on my way")),
     ("Text John Smith see you at 8.", ("John Smith", "see you at 8")),
-    ("Text John Hey are you free", ("John", "Hey are you free")),
+    ("Text John Hey are you free", ("John", "Hey are you free?")),   # D3: a question after a greeting
     ("send a text to Sara: dinner is ready", ("Sara", "dinner is ready")),
     ("Send Sara a message that dinner is ready", ("Sara", "dinner is ready")),
     ("iMessage dad, call me when you can", ("dad", "call me when you can")),

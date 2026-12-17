@@ -37,6 +37,17 @@ def test_a_message_with_a_comma_detail_is_still_sent():
     assert len(s["messages"]["sent"]) == 1
 
 
+# -- a dictated question after a greeting gets its question mark (D3) --------------------------------------------------
+def test_question_after_a_greeting_gets_a_question_mark():
+    from voxos.agent.messaging import question_mark
+    assert question_mark("hey are you still at the office") == "hey are you still at the office?"
+    assert question_mark("yo where did you park") == "yo where did you park?"
+    assert question_mark("hey do the dishes") == "hey do the dishes"
+    assert question_mark("hey there") == "hey there"
+    r, s, _ = run(["text omar hi when does the movie start"])
+    assert s["messages"]["sent"][-1]["text"].endswith("start?")
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):

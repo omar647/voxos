@@ -766,10 +766,17 @@ _Q_SUBJECT = {"you", "u", "ya", "i", "we", "they", "he", "she", "it", "there", "
 _PERSONAL = {"you", "u", "ya", "i", "we", "they", "he", "she", "y'all", "yall"}
 
 
+# a greeting or filler said before a dictated question ("hey are you up", "yo where are you"): skipped when looking
+# for the question word
+_GREETING_LEAD = {"hey", "hi", "hello", "yo", "oh", "so", "ok", "okay", "um", "uh", "btw", "quick", "question"}
+
+
 def is_spoken_question(msg: str) -> bool:
     """'will you be home', 'what time is dinner', 'are we still on': dictated words that are plainly a question.
     Not 'when you get home call me', 'do the dishes', 'have fun', 'what a day'."""
     toks = re.findall(r"[\w']+", msg or "")
+    while len(toks) > 2 and toks[0].lower() in _GREETING_LEAD:
+        toks = toks[1:]                                  # "hey what time is the game": the greeting first
     if len(toks) < 2:
         return False
     first, second = toks[0].lower(), toks[1]
