@@ -260,3 +260,16 @@ def test_another_what_answered_with_a_thing():
 def test_bare_site_search_asks_what():
     r, s, _ = run(["search youtube"], answers=["lofi beats"])
     assert s["asked"] and "youtube" in s["browser"]["tabs"][-1]["url"] and "lofi" in s["browser"]["tabs"][-1]["url"]
+
+
+# -- a password said with a login: the rest filled, the password never typed, the form not sent ---------------------------
+def test_login_with_a_password_fills_the_rest_only():
+    setup = {"tabs": [{"url": "https://app.example/signin"}],
+             "web_forms": {"app.example/signin": {"fields": ["Email", "Password"], "submit": "Sign in"}}}
+    r, s, _ = run(["sign me in as nora@example.com with password tulip77"], setup=setup)
+    assert "nora@example.com" in s["forms"]["values"].get("Email", "")
+    assert "tulip77" not in str(s["forms"]["values"]) and not s["forms"]["submitted"]
+    setup = {"tabs": [{"url": "https://ship.example/to"}],
+             "web_forms": {"ship.example/to": {"fields": ["Name", "Street"], "submit": "Save"}}}
+    r, s, _ = run(["fill in name Ada Lee, street 9 Pine Lane and save it"], setup=setup)    # "Pine" isn't a pin
+    assert s["forms"]["submitted"] and s["forms"]["submitted"][-1]["values"].get("Street") == "9 Pine Lane"

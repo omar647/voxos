@@ -262,6 +262,15 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
                 any(re.search(_label_re(lab), rest, re.I) for lab in got) or cleared):
             return None
         submit, held = said_actions(t, verbs, labels)
+        secret = re.search(r"(?:\s*,?\s*(?:and|with|plus)\s+)?(?:the\s+|my\s+)?\b(?:password|passcode|pin)\b(?:\s+is)?\s*:?\s*\S+",
+                           rest, re.I)
+        if secret and re.sub(r"\s+", " ", (rest[:secret.start()] + rest[secret.end():])).strip(" ,"):
+            # "log me in with hannah@x.com and password hunter2": the rest filled in; a password is never typed by
+            # VoxOS (the policy refuses it), so the form isn't sent either: the user types it and logs in
+            kept = (rest[:secret.start()] + rest[secret.end():]).strip(" ,")
+            return [Action("fill_form", {"fields": kept}, why=why),
+                    Action("say", {"text": "I filled in the rest, but I don't type passwords: put yours in "
+                                               "yourself, then log in."}, why=why)]
         if submit:
             # "message: when do you open, then send it": the words that send it aren't the message
             rest = re.sub(r"[\s,;]+(?:(?:and|then|now|ok(?:ay)?)[\s,]+)*(?:send|submit|post)\s+(?:it|that|the\s+form)"
