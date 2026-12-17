@@ -971,7 +971,8 @@ _DELETE_NOTE = re.compile(r"^(?:delete|trash|remove|erase|bin|get\s+rid\s+of|thr
                           r"(?P<all>(?:all\s+(?:of\s+)?(?:my|the)\s+notes|every\s+note|all\s+notes)"
                           r"(?:\s+(?:except|but|other\s+than|apart\s+from|besides)\s+(?:(?:the|my)\s+)?(?P<keep>[\w' -]+?)"
                           r"(?:\s+(?:one|note))?)?)|"
-                          r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note)"
+                          r"(?:the|my|that|this)\s+(?:(?P<t>[\w' -]+?)\s+)?note|(?P<t2>it|that)(?=\s+note)\s+note|"
+                          r"(?:the|my)\s+note\s+(?:called|named|titled)\s+(?P<t3>[\w' -]+?))"
                           r"(?:\s+(?:from|in)\s+notes)?(?:[\s,]+(?:please|pls|thanks|thank you))*$", re.I)
 # words that are sent or written down follow these: they are kept as said
 _REFERS_BACK = re.compile(r"\b(?:it|its|it's|them|those|there|the\s+same|what\s+(?:you|it|they)\s+(?:found|says?|said|"
@@ -6416,7 +6417,7 @@ class Agent:
                                                        "didn't delete anything."}, why=why)]
                 picked = [x for x in picked if x not in keep]
         else:
-            said = (m.group("t") or "").strip()
+            said = (m.group("t") or m.group("t3") or "").strip().strip("\"'")
             if not said or re.fullmatch(r"(?:that|this|it|the\s+last)", said, re.I):
                 said = self.context.last_note or ""
             from voxos.executors.named import notes_that_fit

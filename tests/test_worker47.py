@@ -48,6 +48,17 @@ def test_question_after_a_greeting_gets_a_question_mark():
     assert s["messages"]["sent"][-1]["text"].endswith("start?")
 
 
+# -- "delete the note called X" ---------------------------------------------------------------------------------------
+def test_delete_the_note_called_x_deletes_it():
+    notes = [{"title": "trip plans", "body": "rome"}, {"title": "books", "body": "dune"}]
+    for said in ("delete the note called trip plans", "remove my note named trip plans", "trash the note titled books"):
+        r, s, _ = run([said], setup={"notes": notes})
+        gone = "books" if "books" in said else "trip plans"
+        assert [n["title"] for n in s["notes"]] == [n["title"] for n in notes if n["title"] != gone], said
+    r, s, _ = run(["delete the note called trip plans"], setup={"notes": notes}, confirm="deny")
+    assert len(s["notes"]) == 2
+
+
 # -- D7 for a plain "text X ..." --------------------------------------------------------------------------------------
 def test_plain_text_pronoun_is_the_recipient_only_when_known():
     pr = {"Nora Diaz": "she/her", "Omar Haddad": "he/him"}
