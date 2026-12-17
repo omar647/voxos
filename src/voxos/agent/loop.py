@@ -4765,7 +4765,12 @@ class Agent:
                 except ValueError:
                     return None
                 named = [t for t in toks if os.path.basename(t.rstrip("/")).lower() == name]
-                if not named or any(bk.path_exists(t, g.get("cwd")) for t in named):
+                other = [t for t in toks if "." in os.path.basename(t.rstrip("/")) and
+                         os.path.basename(t.rstrip("/")).lower() != name]
+                if not named and m.group(0).split()[0] in ("rm", "mv", "cp") and other and \
+                        all(os.path.basename(t.rstrip("/")).lower() not in (text or "").lower() for t in other):
+                    pass            # "delete report.txt" with only report.docx there: rm report.docx was planned in its place
+                elif not named or any(bk.path_exists(t, g.get("cwd")) for t in named):
                     return None
             else:
                 return None

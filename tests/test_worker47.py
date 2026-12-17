@@ -202,6 +202,19 @@ def test_copied_link_is_what_gets_texted():
     assert "news.example/story/7" in s["clipboard"]
 
 
+# -- a model step that removes a file the user never named, in place of the one named --------------------------------------
+def test_rm_of_another_file_in_place_of_the_named_one_is_stopped():
+    from voxos.core.types import Action as A
+    setup = {"files": {f"{H}/Desktop/notes.pages": "n"}}
+    r, s, llm = run(["trash notes.txt on my desktop"], setup=setup, mode="auto",
+                    plans=[[A("run_shell", {"command": f"rm {H}/Desktop/notes.pages"}), A("done", {"summary": ""})]])
+    assert f"{H}/Desktop/notes.pages" in s["files"] and "couldn't find notes.txt" in r[-1].spoken_reply
+    setup = {"files": {f"{H}/Desktop/notes.txt": "n"}}
+    r, s, llm = run(["trash notes.txt on my desktop"], setup=setup, mode="auto",
+                    plans=[[A("run_shell", {"command": f"rm {H}/Desktop/notes.txt"}), A("done", {"summary": ""})]])
+    assert f"{H}/Desktop/notes.txt" not in s["files"]
+
+
 # -- a folder just opened is "there" ----------------------------------------------------------------------------------------
 def test_a_folder_opened_is_where_there_points():
     r, s, _ = run(["open the voxos folder", "start a terminal there"])
