@@ -161,3 +161,14 @@ def test_post_with_the_site_first_is_asked_and_never_posted():
     assert not s["browser"]["tabs"]
     r, s, _ = run(["post my home address on facebook so friends can visit"])
     assert not s["browser"]["tabs"] and "won't" in r[-1].spoken_reply
+
+
+# -- a folder just opened is "there" ----------------------------------------------------------------------------------------
+def test_a_folder_opened_is_where_there_points():
+    r, s, _ = run(["open the voxos folder", "start a terminal there"])
+    assert any(w["cwd"].endswith("code/voxos") for w in s["terminal"]["windows"])
+    from voxos.core.context import Context
+    from voxos.core.types import Action as A
+    c = Context()
+    c.observe(A("open_file", {"path": f"{H}/Documents/report.pdf"}))
+    assert c.last_folder is None

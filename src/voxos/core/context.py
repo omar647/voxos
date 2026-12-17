@@ -304,6 +304,9 @@ class Context:
                 if t == "find_files":
                     self.last_list = list(paths)
         elif t == "open_file":
+            path = str(a.get("path") or "").rstrip("/")
+            if path and "." not in os.path.basename(path) and (path.startswith(("/", "~")) or "/" in path):
+                self.push("folder", path)       # "open the dotfiles folder" / "open a terminal there": that folder
             self.push("file", a.get("path"))
         elif t == "rename_note":
             old, new = str(a.get("title") or ""), str(a.get("new_title") or "")
