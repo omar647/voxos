@@ -39,22 +39,38 @@ def _tok(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s.lower())
 
 
-def file_open_steps(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = ()) -> \
-        list[Action] | None:
-    hits = files_that_fit(text, find, not_files)
+def file_open_steps(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = (),
+                    folder_of: Callable[[str], str | None] | None = None) -> list[Action] | None:
+    hits = files_that_fit(text, find, not_files, folder_of)
     if hits is None or len(hits) != 1:
         return None
     return [Action("open_file", {"path": hits[0]}, why=(text or "").strip())]
 
 
-def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = ()) -> \
-        list[str] | None:
-    """The files 'open my resume' / 'open the budget spreadsheet' can mean (sorted), or None when it isn't that."""
+def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_files: Iterable[str] = (),
+                   folder_of: Callable[[str], str | None] | None = None) -> list[str] | None:
+    """The files 'open my resume' / 'open the budget spreadsheet' can mean (sorted), or None when it isn't that.
+    folder_of: the known folder a name means ("website" -> ~/code/website), for 'open the readme in website'."""
     m = _OPEN.match((text or "").strip())
     if not m or find is None:
         return None
     what = m.group("what").strip()
     low = re.sub(r"^(?:the|my|a)\s+", "", what.lower())
+    inside = None
+    said_in = re.search(r"\s+(?:in|inside|from|of)\s+(?:my\s+|the\s+|our\s+)?(?P<f>[\w.-]+)"
+                        r"(?:\s+(?:folder|project|repo|repository|directory))?$", low)
+    if said_in and folder_of is not None and said_in.group("f") not in ("downloads", "desktop", "documents", "pictures",
+                                                                         "music", "movies"):
+        try:
+            inside = folder_of(said_in.group("f"))
+        except Exception:
+            inside = None
+        if inside:
+            # "open the readme in website", "open the readme in my thesis folder": a file in that known folder (the
+            # folder's name is where it is, not a word of the file's name)
+            low = low[:said_in.start()].strip()
+            if not low or re.search(r"\b(?:folder|directory|terminal|tab|app|window)\b", low):
+                return None
     filey = re.search(r"\s(?:file|document|doc)$", low)    # "my notes file": a file, not the Notes app
     if low in {x.lower() for x in not_files} or re.search(r"\b(?:and|then|tab|tabs|app|website|site|page|terminal|"
                                                           r"window" + ("" if filey else r"|note|notes|email|mail") +
@@ -94,6 +110,11 @@ def files_that_fit(text: str, find: Callable[[str], Iterable[str]] | None, not_f
         return None
     if where:
         pool = [p for p in pool if os.path.dirname(p.rstrip("/")).endswith("/" + where)]
+    if inside:
+        top = inside.rstrip("/")
+        pool = [p for p in pool if p.startswith(top + "/")]
+        direct = [p for p in pool if os.path.dirname(p.rstrip("/")) == top]
+        pool = direct or pool       # the one right in that folder before one deeper inside it
     hits = []
     for p in pool:
         base = os.path.basename(p.rstrip("/")).lower()

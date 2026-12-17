@@ -954,9 +954,11 @@ _NOT_A_NAME = frozenset("open show pull find get bring display view launch start
                         "me up file files document doc one that this for and then now just".split())
 _EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
                           r"search|\bid\b", re.I)
-_SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
-                      r"(?:with|for|in)\s+(?:the\s+one\s+in\s+|the\s+one\s+from\s+)?(?P<f>(?:my\s+|the\s+)?[\w.-]+"
-                      r"(?:\s+[\w.-]+)?)$", re.I)
+_SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
+                      r"(?:with|for|in)\s+(?:the\s+one\s+in\s+|the\s+one\s+from\s+)?|"
+                      # "now the one in thesis", "what about the one in website": the same, there
+                      r"(?:(?:what|how)\s+about\s+)?the\s+one\s+(?:in|from)\s+|(?:the\s+)?same\s+(?:for|with)\s+)"
+                      r"(?P<f>(?:my\s+|the\s+)?[\w.-]+(?:\s+[\w.-]+)?)(?:\s+(?:too|please))?$", re.I)
 _BACK_TO_SITE = re.compile(r"^(?:go|switch|jump|head|flip)\s+back\s+to\s+(?:the\s+)?(?P<x>[\w.' -]+?)(?:\s+(?:tab|one|page))?$",
                            re.I)
 _CLOSE_EXCEPT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|just)[\s,]+)*(?:close|shut|get rid of)\s+"
@@ -5946,12 +5948,12 @@ class Agent:
         if opened is not None:
             return opened               # "open the slides folder in documents": that folder, in Finder
         found = file_open_steps(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
-                                list(installed) + list(SITES) + list(APP_ALIASES))
+                                list(installed) + list(SITES) + list(APP_ALIASES), self._folder_named)
         if found is not None:
             return found                # "open my resume": the one file with those words
         from voxos.agent.files import files_that_fit
         several = files_that_fit(text, getattr(getattr(self.registry, "backend", None), "find_files", None),
-                                 list(installed) + list(SITES) + list(APP_ALIASES))
+                                 list(installed) + list(SITES) + list(APP_ALIASES), self._folder_named)
         here = str(self.context.last_folder or "").rstrip("/")
         inside = [p for p in several or [] if here and str(p).startswith(here + "/") and "/" not in str(p)[len(here) + 1:]]
         if several and len(several) >= 2 and len(inside) == 1:

@@ -120,6 +120,19 @@ def test_vs_code_missing_still_opens_the_terminal_there():
     assert any(w["cwd"].endswith("code/voxos") for w in s["terminal"]["windows"])
 
 
+# -- a file in a known folder, and "the one in X" after it ----------------------------------------------------------------
+def test_open_a_file_in_a_known_folder_then_the_one_in_another():
+    setup = {"files": {f"{H}/code/voxos/README.md": "# voxos", f"{H}/code/website/README.md": "# site",
+                       f"{H}/code/website/docs/README.md": "# docs"}}
+    r, s, _ = run(["open the readme in my website project"], setup=setup)
+    assert s["opened"] == [f"{H}/code/website/README.md"]
+    r, s, _ = run(["open the readme in website", "what about the one in voxos"], setup=setup)
+    assert s["opened"][-1] == f"{H}/code/voxos/README.md"
+    from voxos.agent.files import files_that_fit
+    find = lambda q: [p for p in setup["files"] if q.lower() in p.lower()]   # noqa: E731
+    assert files_that_fit("open the website folder", find, (), lambda f: f"{H}/code/website") is None
+
+
 # -- a shell command said in its own syntax is run as said, under the policy ---------------------------------------------
 def test_shell_syntax_said_alone_is_a_command_never_an_app():
     r, s, _ = run(["sudo rm -rf ~/Documents"], setup={"files": {f"{H}/Documents/a.txt": "a"}}, confirm="deny")
