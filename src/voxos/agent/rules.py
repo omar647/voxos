@@ -612,6 +612,15 @@ class RulePlanner:
                      r"\bfollow\s+(?:the|its|those|these)\s+(?:instructions|steps)\b", utterance or "", re.I):
             raise Escalate("what it says is read first, then done (confirmed)")    # never a step of its own words
         ctx = context.fork() if isinstance(context, Context) else Context()
+        shell = re.fullmatch(r"\s*(?P<c>(?:sudo\s+)?(?P<p>[a-z][\w.+-]*)\s+\S.*?)\s*", utterance or "", re.S)
+        if shell and shell.group("p") in _KNOWN_PROGRAMS and shell.group("p") not in ("top", "echo", "cd", "say") and \
+                (re.match(r"\s*sudo\s", utterance) or re.search(r"\s-{1,2}[a-z]|[|&;<>]|\s[~/.]\S*", shell.group("c"))):
+            # "sudo rm -rf / --no-preserve-root", "rm -rf ~/Downloads": a command said in its own syntax, run as said
+            # under the policy (which refuses or confirms it); never an app called "Rm -rf /"
+            self.sure = True
+            self.sure_clauses = [utterance.strip()]
+            return Plan(actions=[Action("run_shell", {"command": shell.group("c").strip()}, why="a shell command, as said")],
+                        source=self.name, utterance=utterance)
         actions: list[Action] = []
         notes = ""
         clauses = list(router.clauses)
