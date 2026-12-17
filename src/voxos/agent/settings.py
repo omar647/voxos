@@ -156,6 +156,8 @@ def brightness_steps(text: str) -> list[Action] | None:
         m = _DIM.match(t)
         value = "-15" if (m.group("bit") or m.group("bit2")) else "-25"
     elif _BRIGHTER.search(t):
+        if re.match(r"\s*(?:,|and\b|then\b|also\b|plus\b)\s*\S", t[_BRIGHTER.search(t).end():], re.I):
+            return None             # "make the screen brighter and the sound louder": more than the brightness
         value = "+25"
     if value is None:
         return None

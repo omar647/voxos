@@ -335,3 +335,9 @@ def test_files_of_a_kind_into_a_new_folder():
     f = s["files"]
     assert "/Users/user/Desktop/shots/a.png" in f and "/Users/user/Desktop/shots/b.png" in f
     assert "/Users/user/Desktop/a.png" not in f and "/Users/user/Desktop/t.txt" in f
+
+
+# -- "make the screen brighter and <more>": the brightness and the rest (the rest was dropped) ----------------------------
+def test_brighter_and_something_else():
+    r, s, _ = run(["brighten the screen and make the sound louder"], setup={"volume": 40})
+    assert s["volume"] > 40 and "brightness" in r[0].spoken_reply.lower()
