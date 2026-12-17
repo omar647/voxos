@@ -713,6 +713,19 @@ class RulePlanner:
                     self.sure = True
                     self.sure_clauses.append(clause.text)
                     continue
+            from voxos.agent.settings import brightness_steps
+            bright = brightness_steps(re.sub(r"^\W*(?:(?:and|then|now|also)\b[\s,]*)+", "", clause.text.strip(), flags=re.I))
+            if bright and clause.intent in ("volume_set", "volume_up", "volume_down", "mute", "unmute"):
+                # "brightness down to 30, volume to 20": the router heard the brightness as the volume, and under
+                # auto the 7B set the volume to 30; the words name the brightness, said exactly
+                opened_settings = any(x.tool == "open_app" and x.args.get("name") == "System Settings" for x in actions)
+                for a in bright:
+                    if not (a.tool in ("open_app", "wait") and opened_settings):
+                        actions.append(a)
+                        ctx.observe(a)
+                self.sure = True
+                self.sure_clauses.append(clause.text)
+                continue
             said_note = notify_said(clause.text)
             if said_note:
                 # a notification with those words, as a part or the whole request (it was made a note)

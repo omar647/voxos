@@ -416,3 +416,11 @@ def test_page_read_by_what_it_is_then_noted():
     assert "leeks" in note["body"] and "email" not in note["body"].lower()
     r, s, _ = run(["give me the gist of this"], setup={**setup, "frontmost": "Finder"})   # the page isn't in front
     assert "leeks" not in r[0].spoken_reply
+
+
+# -- a brightness part the router heard as the volume: the brightness, surely (auto took the 7B's volume) ------------------
+def test_brightness_part_heard_as_volume_is_sure():
+    from voxos.core.types import Action as A
+    r, s, llm = run(["brightness down to 40, volume to 15, and dark mode off"], mode="auto",
+                    plans=[[A("set_volume", {"level": 40}), A("set_volume", {"level": 15}), A("done", {"summary": ""})]] * 3)
+    assert s["volume"] == 15 and s["settings"]["brightness"] == 40
