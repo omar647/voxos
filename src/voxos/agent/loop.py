@@ -1100,6 +1100,16 @@ def _flow_value(steps: list, ref: str) -> str | None:
             continue
         out, tool = st.output, st.action.tool
         lines: list[str] = []
+        copied = re.fullmatch(r"\s*printf\s+%s\s+(?P<x>.+?)\s*\|\s*pbcopy\s*", str((st.action.args or {}).get("command") or "")) \
+            if tool == "run_shell" else None
+        if copied and isinstance(out, dict) and out.get("exit_code") == 0:
+            # "copy the link to this page and text it to theo": what was put on the clipboard
+            import shlex
+            try:
+                words = " ".join(shlex.split(copied.group("x")))
+            except ValueError:
+                words = copied.group("x")
+            return words or None
         if tool == "run_shell" and isinstance(out, dict) and out.get("exit_code") == 0:
             lines = [x.strip() for x in str(out.get("stdout") or "").splitlines() if x.strip()]
             if re.match(r"^\s*df\s+-h\b", str((st.action.args or {}).get("command") or "")):

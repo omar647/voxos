@@ -194,6 +194,14 @@ def test_the_message_sent_is_put_in_a_note():
     assert "fridge" in s["messages"]["sent"][-1]["text"]
 
 
+# -- what was copied is what "it" passes on --------------------------------------------------------------------------------
+def test_copied_link_is_what_gets_texted():
+    setup = {"tabs": [{"url": "https://news.example/story/7", "title": "Story"}]}
+    r, s, _ = run(["copy the url of this page and send it to nora"], setup=setup)
+    assert s["messages"]["sent"] and "news.example/story/7" in s["messages"]["sent"][-1]["text"]
+    assert "news.example/story/7" in s["clipboard"]
+
+
 # -- a folder just opened is "there" ----------------------------------------------------------------------------------------
 def test_a_folder_opened_is_where_there_points():
     r, s, _ = run(["open the voxos folder", "start a terminal there"])
