@@ -125,7 +125,13 @@ def _head_swapped(last: str, x: str) -> str | None:
 # "open the website folder in vs code", "load my voxos project into visual studio code"
 _IN_CODE = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|load|pull\s+up|bring\s+up|launch|put)\s+"
                       r"(?:up\s+)?(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
-                      r"\s+(?:in|into|with|using|up\s+in)\s+(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)(?:\s+please)?$", re.I)
+                      r"\s+(?:in|into|with|using|up\s+in)\s+(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)"
+                      r"(?:\s+(?:too|as\s+well|also))?(?:\s+please)?$", re.I)
+# "open vs code with the website folder in it", "launch visual studio code on my voxos project": the editor said first
+_CODE_WITH = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|launch|start|pull\s+up|bring\s+up|"
+                        r"fire\s+up)\s+(?:up\s+)?(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)\s+(?:with|on|in|at|to)\s+"
+                        r"(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
+                        r"(?:\s+(?:in\s+it|open|opened|loaded))?(?:\s+please)?$", re.I)
 
 # "and the other one?", "what about the other note", "read the other one"
 _OTHER_ONE = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:what|how)\s+about\s+|(?:read|show|open)\s+(?:me\s+)?)?"
@@ -4878,6 +4884,14 @@ class Agent:
     def _run_parts_carried(self, tr, parts: list[str], t0: float, token, timings) -> TurnResult:
         results = []
         for k, piece in enumerate(parts):
+            there = re.search(r"\b(?:in\s+)?(?:there|that\s+folder|the\s+same\s+folder)\b", piece, re.I) if results else None
+            named = re.search(r"\b(?:the|my)\s+([\w.-]+)\s+(?:folder|project|repo|repository|directory)\b", parts[k - 1],
+                              re.I) if there else None
+            folder = self._folder_named(named.group(1)) if named else None
+            if folder and str(self.context.last_folder or "").rstrip("/") != folder.rstrip("/"):
+                # "open the website folder in vs code and then open a terminal there" with VS Code missing: "there" is
+                # the folder that part named (it is there, even though nothing was opened in it)
+                piece = piece[:there.start()] + f"in {os.path.basename(folder)}" + piece[there.end():]
             if results and not results[-1].success and _REFERS_BACK.search(piece):
                 # "open budget.xlsx, then email it to priya" and the file isn't there: the next part is about what
                 # that one would have done, so it isn't done either (an unrelated part still is)
@@ -5964,9 +5978,17 @@ class Agent:
                     self._ask_later(several, lambda j: Action("open_file", {"path": several[j]}, why="the one picked"))
                 return [Action("done", {"summary": "Okay, I didn't open any of them."}, why=text.strip())]
             return [Action("open_file", {"path": several[k]}, why=f"the one the user picked: {answer}")]
-        m = _IN_CODE.match(text.strip().rstrip(".!"))
+        m = _IN_CODE.match(text.strip().rstrip(".!")) or _CODE_WITH.match(text.strip().rstrip(".!"))
+        if m and "Visual Studio Code" not in installed and self._folder_named(m.group("f")):
+            # VS Code isn't on this Mac: said, nothing opened in its place (a part after it that only names the
+            # folder, "open a terminal there", is still done: _run_parts)
+            return [Action("done", {"summary": f"Visual Studio Code isn't installed, so I couldn't open "
+                                               f"{os.path.basename(self._folder_named(m.group('f')))} in it."},
+                           why=text.strip())]
         if m and "Visual Studio Code" in installed:
-            folder = self._folder_named(m.group("f"))
+            said = m.group("f")
+            folder = self.context.last_folder if re.fullmatch(r"(?i)that|this|it|same", said) and \
+                self.context.last_folder else self._folder_named(said)
             if folder:
                 # "open the website folder in vs code", "load my voxos project into visual studio code"
                 return [Action("run_shell", {"command": f"open -a 'Visual Studio Code' {shlex.quote(folder)}"},

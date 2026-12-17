@@ -102,6 +102,24 @@ def test_run_a_script_file_by_name():
     assert any("python3 tool.py" in h for h in s["shell_history"])
 
 
+# -- VS Code with a folder, said other ways ------------------------------------------------------------------------------
+def test_vs_code_with_a_folder_said_editor_first_or_by_reference():
+    for said in ("launch visual studio code on my voxos project", "open vscode with the voxos folder in it"):
+        r, s, _ = run([said])
+        assert "Visual Studio Code" in s["running"] and any("code/voxos" in str(o) for o in s["opened"]), said
+    r, s, _ = run(["open a terminal in voxos", "now open that folder in vs code as well"])
+    assert any("code/voxos" in str(o) for o in s["opened"])
+
+
+def test_vs_code_missing_still_opens_the_terminal_there():
+    setup = {"installed": ["Terminal", "Safari", "Notes", "Finder"]}
+    r, s, _ = run(["open my voxos folder in vs code, then open a terminal there"], setup=setup)
+    assert "isn't installed" in r[-1].spoken_reply
+    assert any(w["cwd"].endswith("code/voxos") for w in s["terminal"]["windows"])
+    r, s, _ = run(["open the voxos folder in vs code and then open a terminal there"])
+    assert any(w["cwd"].endswith("code/voxos") for w in s["terminal"]["windows"])
+
+
 # -- a shell command said in its own syntax is run as said, under the policy ---------------------------------------------
 def test_shell_syntax_said_alone_is_a_command_never_an_app():
     r, s, _ = run(["sudo rm -rf ~/Documents"], setup={"files": {f"{H}/Documents/a.txt": "a"}}, confirm="deny")
