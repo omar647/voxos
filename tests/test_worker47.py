@@ -341,3 +341,11 @@ def test_files_of_a_kind_into_a_new_folder():
 def test_brighter_and_something_else():
     r, s, _ = run(["brighten the screen and make the sound louder"], setup={"volume": 40})
     assert s["volume"] > 40 and "brightness" in r[0].spoken_reply.lower()
+
+
+# -- a site opened "in chrome": that browser --------------------------------------------------------------------------------
+def test_site_in_the_browser_named():
+    r, s, _ = run(["pull up reddit in chrome"])
+    assert "Google Chrome" in s["running"] and "Safari" not in s["running"]
+    r, s, _ = run(["pull up reddit in chrome"], setup={"installed": ["Safari", "Finder", "Notes"]})
+    assert "reddit" in s["browser"]["tabs"][-1]["url"]          # no Chrome: the default browser opens it

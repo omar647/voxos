@@ -897,7 +897,7 @@ class RulePlanner:
         if site:
             name = re.sub(r"\s+", " ", site.group("x").lower())
             if name in SITES and name not in APP_ALIASES:
-                return [A("open_url", url=SITES[name])]     # "go to stack overflow", "the github homepage"
+                return [A("open_url", url=SITES[name], browser=self._site_browser(c.text))]     # "go to stack overflow", "the github homepage"
         renamed = _RENAME_NOTE.match(c.text.strip())
         if renamed and (renamed.group("t") or ctx.last_note):
             # "rename the groceries note to shopping", "no, call it shopping" right after making it
@@ -974,7 +974,8 @@ class RulePlanner:
             if words in SITES and words not in APP_ALIASES and words != site:
                 site = words                    # "open youtube music": the site said, not the app Music
             if site in SITES and site not in APP_ALIASES:
-                return [A("open_url", url=SITES[site])]
+                # "open github in chrome": the site, in the browser named for it (it opened in Safari)
+                return [A("open_url", url=SITES[site], browser=self._site_browser(c.text))]
             if site in ("browser", "web browser", "internet", "the internet", "a browser"):
                 return [A("open_app", name=self.default_browser)]
             web = _NAMED_SITE.search(re.sub(r"^\W*(?:(?:and|then|also|now|please)\s+)+", "", c.text.strip(), flags=re.I))
@@ -985,10 +986,10 @@ class RulePlanner:
                     # "open the anthropic documentation site": looked up as said, no address made up
                     return [A("web_search", query=f"{x} documentation")]
                 # "open the anthropic website": a site, never an app called Anthropic
-                return [A("open_url", url=normalize_url(x))]
+                return [A("open_url", url=normalize_url(x), browser=self._site_browser(c.text))]
             if re.fullmatch(r"(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?", site) and \
                     not looks_like_file(site) and not any(site == a.lower() for a in (self.installed or DEFAULT_APPS)):
-                return [A("open_url", url=normalize_url(site))]     # "open news.example/signup": an address
+                return [A("open_url", url=normalize_url(site), browser=self._site_browser(c.text))]     # "open news.example/signup": an address
             name = self._app(app_phrase, ctx, required=True)
             where = re.search(r"\b(?:in|on|using|with)\s+(?:the\s+|my\s+)?(safari|google chrome|chrome|firefox|browser)\b",
                               c.text, re.I)
@@ -1521,6 +1522,11 @@ class RulePlanner:
         raise Escalate(f"intent {i!r} needs an LLM")
 
     # -- helpers ------------------------------------------------------------------------------------------------
+    def _site_browser(self, text: str) -> str | None:
+        """'open github in chrome': Chrome, when it is installed (not installed: the default browser opens it)."""
+        b = _said_browser(text)
+        return b if b and (not self.installed or b in self.installed) else None
+
     def _thin(self, app: str) -> bool:
         if self.screen_probe is None:
             return False
