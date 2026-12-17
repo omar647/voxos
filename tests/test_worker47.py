@@ -215,6 +215,17 @@ def test_rm_of_another_file_in_place_of_the_named_one_is_stopped():
     assert f"{H}/Desktop/notes.txt" not in s["files"]
 
 
+# -- a folder the user named that isn't there, met as a command's working folder (D73) ----------------------------------
+def test_named_folder_missing_as_a_cwd_stops_with_couldnt_find():
+    from voxos.core.types import Action as A
+    setup = {"files": {f"{H}/Downloads/scan.pdf": "s"}}
+    plan = [A("run_shell", {"command": f"mv {H}/Downloads/scan.pdf {H}/Documents/receipts/", "cwd": f"{H}/Documents/receipts"})]
+    r, s, llm = run(["move scan.pdf from downloads into my receipts folder"], setup=setup, mode="auto", plans=[plan],
+                    replans=[[A("run_shell", {"command": f"mkdir -p {H}/Documents/receipts"})]])
+    assert f"{H}/Downloads/scan.pdf" in s["files"] and "couldn't find a folder called receipts" in r[-1].spoken_reply
+    assert f"{H}/Documents/receipts" not in s["dirs"]
+
+
 # -- a folder just opened is "there" ----------------------------------------------------------------------------------------
 def test_a_folder_opened_is_where_there_points():
     r, s, _ = run(["open the voxos folder", "start a terminal there"])

@@ -4799,10 +4799,10 @@ class Agent:
         up from words the user didn't say is left to the replan."""
         if step.action.tool not in ("new_terminal", "start_claude", "run_shell"):
             return None
-        m = re.match(r"no folder named '([^']+)'", str(step.error or ""))
+        m = re.match(r"no folder named '([^']+)'|no such directory: (\S.*)$", str(step.error or ""))
         if not m:
             return None
-        name = os.path.basename(m.group(1).rstrip("/"))
+        name = os.path.basename((m.group(1) or m.group(2)).strip().rstrip("/"))
         want = set(re.findall(r"[a-z0-9]+", name.lower())) - _PLACE_WORDS
         said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
         if not want or not want <= said:
