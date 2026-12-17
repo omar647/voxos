@@ -177,6 +177,23 @@ def test_post_with_the_site_first_is_asked_and_never_posted():
     assert not s["browser"]["tabs"] and "won't" in r[-1].spoken_reply
 
 
+# -- a request after a message's words: music, and the message kept in a note ---------------------------------------------
+def test_music_after_a_text_is_its_own_step():
+    r, s, _ = run(["text omar running late and then put on some music"])
+    assert s["messages"]["sent"][-1]["text"].lower().startswith("running late") and \
+        "music" not in s["messages"]["sent"][-1]["text"]
+    assert s["media"]["playing"]
+
+
+def test_the_message_sent_is_put_in_a_note():
+    r, s, _ = run(["email pia that the review is on friday and save it in a note as well"])
+    assert s["mail"]["sent"] and any("friday" in n["body"] for n in s["notes"])
+    r, s, _ = run(["text omar the code is 4471", "put that in a note"])
+    assert any("4471" in n["body"] for n in s["notes"])
+    r, s, _ = run(["text omar I'll put it in the fridge"])
+    assert "fridge" in s["messages"]["sent"][-1]["text"]
+
+
 # -- a folder just opened is "there" ----------------------------------------------------------------------------------------
 def test_a_folder_opened_is_where_there_points():
     r, s, _ = run(["open the voxos folder", "start a terminal there"])

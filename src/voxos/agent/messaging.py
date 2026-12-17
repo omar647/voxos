@@ -1123,12 +1123,16 @@ _PLAIN_TAIL = (r"(?:make|create|start)\s+(?:a\s+|another\s+)?(?:new\s+)?note\b|t
                r"(?:mute|unmute)\b(?!\s+(?:me|you|us|him|her|them)\b)|"
                r"(?:set|turn|put)\s+(?:the\s+|my\s+)?(?:volume|sound|brightness|wi-?fi|bluetooth|dark\s+mode|"
                r"light\s+mode)\b|turn\s+(?:on|off|up|down)\s+(?:the\s+|my\s+)?(?:volume|sound|brightness|wi-?fi|"
-               r"bluetooth|dark\s+mode|music)\b|open\s+(?:it|that|them)\b")
+               r"bluetooth|dark\s+mode|music)\b|open\s+(?:it|that|them)\b|"
+               # "email priya that ... and put it in a note too": what was sent, kept in a note as well
+               r"(?:put|save|add|write|jot)\s+(?:it|that|this)(?:\s+down)?\s+(?:in|into|to|as)\s+(?:a|my)\s+(?:new\s+)?"
+               r"note(?:\s+(?:too|as\s+well|also))?\s*[.!]?$")
 _STEP_TAIL = re.compile(
     rf"^(?:please\s+)?(?:{_PLAIN_TAIL}|"
     r"(?:e-?mail|text|txt|message|imessage)\s+(?!(?:me|you|us)\b)\S|send\s+(?:it|that|this|the\s+same)\b|"
     r"do\s+the\s+same\b|add\s+.+\s+to\s+(?:it|that|the\s+.+|my\s+.+)$|"
     r"(?:play|pause|resume)\s+(?:some\s+|the\s+|my\s+)?(?:music|song|track|playlist)\b|"
+    r"put\s+on\s+(?:some\s+|the\s+|my\s+)?(?:music|tunes|songs?|playlist|a\s+song)\b|"
     r"(?:skip|go)\s+to\s+the\s+next\s+(?:song|track)\b|(?:next|previous)\s+(?:song|track)\b|"
     r"(?:search|google)\s+(?:the\s+web\s+)?for\s+\S|look\s+up\s+\S|go\s+to\s+[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b|"
     r"(?:open|launch|start|quit|close)\s+(?:a\s+|the\s+|my\s+)?(?:new\s+)?(?:terminal|tab|window|claude)\b|"

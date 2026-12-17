@@ -2942,8 +2942,8 @@ class Agent:
     _COPY_IT = re.compile(_LEAD_ASK + r"(?:copy|put)\s+(?:that|it|this|what\s+it\s+says)(?:\s+(?:to|on|in)\s+(?:the|my)\s+"
                           r"clipboard)?(?:\s+for\s+me)?$", re.I)
     _NOTE_IT = re.compile(_LEAD_ASK + r"(?:(?:save|put|keep|store|turn)\s+(?:that|it|this|what\s+it\s+says)\s+(?:as|in|into)\s+"
-                          r"a\s+(?:new\s+)?note|make\s+a\s+note\s+(?:of|from)\s+(?:that|it|this)|note\s+(?:that|it)\s+down)$",
-                          re.I)
+                          r"a\s+(?:new\s+)?note|make\s+a\s+note\s+(?:of|from)\s+(?:that|it|this)|note\s+(?:that|it)\s+down)"
+                          r"(?:\s+(?:too|as\s+well|also))?$", re.I)
     _CLOSE_OTHERS = re.compile(_LEAD_ASK + r"close\s+(?:all\s+)?(?:the\s+)?other\s+tabs|close\s+(?:all\s+(?:the\s+)?)?"
                                r"(?:tabs|everything|every\s+tab)\s+(?:except|but|other\s+than|apart\s+from)\s+"
                                r"(?:the\s+)?(?P<keep>[\w.'-]+(?:\s+[\w.'-]+){0,4}?)(?:\s+(?:one|tab))?$", re.I)
@@ -3018,6 +3018,19 @@ class Agent:
             plan = Plan([s.action for s in steps], "rules", text, notes="note of what was read")
             return self._finish(tr, None, [plan], steps, f"Made a note called {title}." if st.ok else make_reply(steps),
                                 st.ok, t0, timings)
+        if self._NOTE_IT.match(t) and not read:
+            # "email priya that the meeting moved to 3 and put it in a note too": the words just sent, in a note
+            last = list(getattr(ctx, "last_actions", None) or [])
+            sent = [str(a.args.get("text") or "") for a in last if a.tool == "send_message"] + \
+                [str(a.args.get("value") or "") for a in last if a.tool == "set_field" and
+                 str(a.args.get("app") or "") == "Mail" and str(a.args.get("path") or "") == "Message Body"]
+            sent = [x for x in sent if x.strip()]
+            if len(sent) == 1:
+                title = " ".join(sent[0].split()[:4])
+                st = run(Action("create_note", {"title": title, "body": sent[0].strip()}, why=t))
+                plan = Plan([s.action for s in steps], "rules", text, notes="note of what was sent")
+                return self._finish(tr, None, [plan], steps, f"Made a note called {title}." if st.ok
+                                    else make_reply(steps), st.ok, t0, timings)
         if self._FOLDER_OF.match(t):
             f = next((e.value for e in sorted(getattr(ctx, "entities", []) or [], key=lambda e: -e.turn)
                       if e.kind == "file"), None)
