@@ -1329,6 +1329,14 @@ class RulePlanner:
             said = self._folder_said(cmd)
             if said and said[1] > 0:
                 cmd = cmd[:said[1]].strip()            # "npm test in website": the folder is where it runs
+            script = re.fullmatch(r"(?P<f>[\w-]+(?:\.[\w-]+)*\.(?P<x>sh|bash|zsh|py|rb|js|pl|command))"
+                                  r"(?:\s+(?:script|file|program))?", cmd.strip(), re.I)
+            if script:
+                # "run the install.sh script in my downloads": that file, by its interpreter (it ran "install.sh
+                # script" as a command); a program run from Downloads is confirmed by the policy (D21)
+                run_with = {"sh": "sh", "bash": "bash", "zsh": "zsh", "command": "sh", "py": "python3", "rb": "ruby",
+                            "js": "node", "pl": "perl"}[script.group("x").lower()]
+                cmd = f"{run_with} {script.group('f')}"
             that = re.compile(r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|my)\s+"
                               r"(?:terminal|shell)(?:\s+window)?\s*$", re.I)
             if that.search(cmd) or that.search(c.text):

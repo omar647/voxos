@@ -93,6 +93,15 @@ def test_push_my_changes_in_a_folder_is_git_push():
     assert s["confirmed"] and not any("push" in h for h in s["shell_history"])
 
 
+# -- "run the X.sh script": the file by its interpreter, never the words as a command -----------------------------------
+def test_run_a_script_file_by_name():
+    setup = {"files": {f"{H}/Downloads/setup.sh": "#!/bin/sh\necho hi", f"{H}/code/voxos/tool.py": "print(1)"}}
+    r, s, _ = run(["run the setup.sh script in my downloads"], setup=setup, confirm="deny")
+    assert s["confirmed"] and not s["shell_history"]
+    r, s, _ = run(["run tool.py in voxos"], setup=setup)
+    assert any("python3 tool.py" in h for h in s["shell_history"])
+
+
 # -- keys and tokens are secrets like passwords ---------------------------------------------------------------------------
 def test_keys_and_tokens_are_never_sent():
     for said in ("email my api keys to pia", "text omar my github token", "send my aws credentials to pia"):
