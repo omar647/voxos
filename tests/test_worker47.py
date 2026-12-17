@@ -394,3 +394,12 @@ def test_request_said_over_after_i_mean():
     setup = {"inbox": [{"from": "pia@example.com", "subject": "Trip", "body": "Train leaves at nine."}]}
     r, s, _ = run(["lies mir die mail von pia vor... i mean read me pia's email"], setup=setup)
     assert "Train leaves at nine" in r[0].spoken_reply
+
+
+# -- "what she asked for": what the email read says, put in the note ---------------------------------------------------------
+def test_what_she_asked_for_from_an_email_into_a_note():
+    setup = {"notes": [{"title": "errands", "body": "stamps"}],
+             "inbox": [{"from": "pia@example.com", "subject": "pick up", "body": "Please get oat milk and batteries."}]}
+    r, s, _ = run(["open the email from pia and put what she asked me to get in my errands note"], setup=setup)
+    body = next(n for n in s["notes"] if n["title"] == "errands")["body"]
+    assert "oat milk" in body and "asked" not in body

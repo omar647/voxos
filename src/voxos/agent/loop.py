@@ -1577,8 +1577,8 @@ def _pick_many(m: re.Match, items: list[str]) -> list[str]:
 
 # words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write
 _READ_REF = re.compile(
-    r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|needs?|says?|said|"
-    r"listed|mentioned)|(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|information|"
+    r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|asked\s+(?:me\s+)?for|"
+    r"asked\s+(?:me\s+)?to\s+(?:get|buy|grab|pick\s+up|bring)|needs?|says?|said|listed|mentioned|requested|wrote)|(?:the|all\s+the)\s+(?:ingredients|items|things|steps|list|details|info|information|"
     r"stuff|groceries|names|dates|times|numbers|summary|gist)(?:\s+(?:from|in|on)\s+(?:it|there|the\s+\w+)|\s+(?:she|he|"
     r"they)\s+(?:listed|mentioned|wants?|needs?|asked\s+for))?", re.I)
 # "open the email from my landlord and put what he needs in my errands note", "open priya's email and add the things
