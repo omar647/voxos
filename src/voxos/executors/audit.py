@@ -3,6 +3,11 @@
 One file per local day: <directory>/YYYY-MM-DD.jsonl (default directory: logs/audit). Each line:
     {"ts", "action": {"id", "tool", "args", "why"}, "risk", "reason", "decision", "ok", "error", "duration_ms"}
 decision is one of: allow, confirmed, declined, blocked, invalid, dry_run.
+
+Secrets are redacted before a line is written (core/privacy.redact: passwords after their label, keys, tokens, card
+numbers), and the files are readable by the user only (0600 in a 0700 folder). Optional keys: "capability" (what kind
+of thing the tool does, executors/capabilities.py) and "provenance" (where the text it acts on came from, when that
+was not the user: core/provenance.py).
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ import time
 from datetime import datetime
 from typing import Any, Callable, Iterator
 
+from voxos.core.privacy import append_private, redact, redact_obj
 from voxos.core.types import Action, Risk
 
 DECISIONS = ("allow", "confirmed", "declined", "blocked", "invalid", "dry_run")
@@ -30,24 +36,26 @@ class AuditLog:
         return os.path.join(self.directory, f"{day}.jsonl")
 
     def record(self, action: Action, risk: Risk | int | None, reason: str, decision: str, ok: bool | None,
-               error: str | None = None, duration_ms: float = 0.0, redact: tuple[str, ...] = ()) -> dict:
+               error: str | None = None, duration_ms: float = 0.0, redact: tuple[str, ...] = (),
+               extra: dict | None = None) -> dict:
         ts = self.clock()
-        args = {k: ("[redacted]" if k in redact else _jsonable(v)) for k, v in (action.args or {}).items()}
+        args = {k: ("[redacted]" if k in redact else redact_obj(_jsonable(v))) for k, v in (action.args or {}).items()}
         entry = {
             "ts": ts,
-            "action": {"id": action.id, "tool": action.tool, "args": args, "why": action.why},
+            "action": {"id": action.id, "tool": action.tool, "args": args, "why": _red(action.why)},
             "risk": None if risk is None else Risk(int(risk)).name,
-            "reason": reason,
+            "reason": _red(reason),
             "decision": decision,
             "ok": ok,
-            "error": error,
+            "error": _red(error),
             "duration_ms": round(float(duration_ms), 3),
         }
+        for k, v in (extra or {}).items():
+            if v is not None:
+                entry[k] = redact_obj(_jsonable(v))
         line = json.dumps(entry, ensure_ascii=False)
         with self._lock:
-            os.makedirs(self.directory, exist_ok=True)
-            with open(self.path_for(ts), "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            append_private(self.path_for(ts), line + "\n")
         return entry
 
     # -- reader
@@ -80,6 +88,10 @@ class AuditLog:
 
 def read_audit(directory: str | os.PathLike = "logs/audit", day: str | None = None) -> list[dict]:
     return AuditLog(directory).read(day)
+
+
+def _red(s: Any) -> Any:
+    return redact(s) if isinstance(s, str) else s
 
 
 def _jsonable(v: Any) -> Any:

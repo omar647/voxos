@@ -457,10 +457,10 @@ class Context:
         """Remember the referable state for the next one-shot command ("close tab" right after a search)."""
         import json
         import time as _t
-        from pathlib import Path
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-        Path(path).write_text(json.dumps({"at": now or _t.time(), "entities": [(e.kind, e.value) for e in self.entities],
-                                          "frontmost": self.frontmost, "last_utterance": self.last_utterance}))
+        from voxos.core.privacy import redact, redact_obj, write_private
+        write_private(path, json.dumps({"at": now or _t.time(),
+                                        "entities": redact_obj([(e.kind, e.value) for e in self.entities]),
+                                        "frontmost": self.frontmost, "last_utterance": redact(self.last_utterance)}))
 
     def load(self, path, max_age_s: float = 600, now: float | None = None) -> bool:
         """Restore what save() wrote if it is recent; True if anything was restored."""

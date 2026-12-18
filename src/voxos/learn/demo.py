@@ -308,11 +308,9 @@ class SkillLibrary:
 
     def save(self, skill: Skill) -> Path:
         self._skills[skill.name] = skill
-        self.dir.mkdir(parents=True, exist_ok=True)
+        from voxos.core.privacy import write_private
         p = self.dir / self._file(skill.name)
-        tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(skill.to_dict(), indent=1))
-        tmp.replace(p)
+        write_private(p, json.dumps(skill.to_dict(), indent=1))     # 0600: a skill holds what was typed
         return p
 
     def delete(self, name: str) -> bool:

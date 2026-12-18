@@ -8,6 +8,9 @@ logs/sessions/YYYY-MM-DD.jsonl, each line exactly:
    "actions": [{"tool", "args"}],     # executed actions that succeeded, in order (no "done"/"ask_user")
    "success": bool,
    "latency_ms": float}
+
+Secrets in the words or the actions (a password after its label, keys, tokens, card numbers) are redacted before
+the line is written (core/privacy.py), and the files are readable by the user only (0600 in a 0700 folder).
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ import threading
 from pathlib import Path
 from typing import Callable
 
+from voxos.core.privacy import append_private, redact_obj
 from voxos.core.types import RouterResult, TurnResult
 
 LOG_KEYS = ("utterance", "router", "plan_source", "actions", "success", "latency_ms")
@@ -40,6 +44,11 @@ def plan_source(tr: TurnResult) -> str:
 
 
 def turn_record(tr: TurnResult) -> dict:
+    """The session line for a turn, secrets redacted."""
+    return redact_obj(_record(tr))
+
+
+def _record(tr: TurnResult) -> dict:
     return {
         "utterance": tr.transcript.text,
         "router": router_dict(tr.router),
@@ -64,9 +73,7 @@ class SessionLog:
         rec = turn_record(tr)
         line = json.dumps(rec, ensure_ascii=False, default=str)
         with self._lock:
-            self.dir.mkdir(parents=True, exist_ok=True)
-            with self.path().open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            append_private(self.path(), line + "\n")
         return rec
 
     __call__ = write

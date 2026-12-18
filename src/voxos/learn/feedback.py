@@ -152,10 +152,9 @@ class LabelledSessionLog:
         rec["feedback"] = {"label": verdict.label, "weight": verdict.weight, "reason": verdict.reason}
         import json
         line = json.dumps(rec, ensure_ascii=False, default=str)
+        from voxos.core.privacy import append_private
         with self.inner._lock:
-            self.inner.dir.mkdir(parents=True, exist_ok=True)
-            with self.inner.path().open("a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            append_private(self.inner.path(), line + "\n")
         return rec
 
     def write(self, tr) -> dict | None:

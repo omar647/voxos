@@ -8,6 +8,7 @@ latency is acceptable is written to ~/.voxos/config.json, and `voxos listen` use
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import wave
@@ -72,7 +73,11 @@ def wer(ref: str, hyp: str) -> float:
 
 
 def save_wav(path: Path, audio: np.ndarray, sr: int = 16000) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    from voxos.core.privacy import FILE_MODE, private_dir
+    private_dir(path.parent)        # recordings of the user's voice: the user's only (0700 / 0600)
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, FILE_MODE)
+    os.close(fd)
+    os.chmod(str(path), FILE_MODE)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -133,8 +138,8 @@ def choose(results: list[dict], max_latency_s: float = MAX_LATENCY_S) -> str:
 def write_choice(model: str, path: Path = CONFIG) -> None:
     cfg = json.loads(path.read_text()) if path.exists() else {}
     cfg["stt_model"] = model
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=1) + "\n")
+    from voxos.core.privacy import write_private
+    write_private(path, json.dumps(cfg, indent=1) + "\n")
 
 
 def configured_model(default: str, path: Path = CONFIG) -> str:
