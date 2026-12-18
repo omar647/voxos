@@ -101,6 +101,16 @@ def test_search_query_is_every_word_said_after_for():
     assert any("amazon" in t["url"] and "shoes" in t["url"] for t in s["browser"]["tabs"])
 
 
+# -- "lower" / "up a bit" right after the brightness was set is the brightness, not the volume -------------------------
+def test_bare_direction_after_a_brightness_set_is_the_brightness():
+    r, s, _ = run(["set the brightness to 60", "lower"], setup={"volume": 50})
+    assert s["settings"]["brightness"] < 60 and s["volume"] == 50
+    r, s, _ = run(["set the brightness to 60", "turn it up a bit"], setup={"volume": 50})
+    assert s["settings"]["brightness"] > 60 and s["volume"] == 50
+    r, s, _ = run(["set the volume to 60", "lower"])
+    assert s["volume"] < 60
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

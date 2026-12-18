@@ -135,6 +135,11 @@ _BRIGHT_MORE = re.compile(r"^(?:(?:make\s+it|go|turn\s+it|get\s+it)\s+)?(?P<bit>
 _MORE_BARE = re.compile(r"^(?:(?P<bit>(?:just\s+)?(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|smidge|notch)|a\s+little)\s+|"
                         r"(?:even|some|a\s+lot|way|much)\s+)?more(?:\s+than\s+that)?(?:\s+please)?$|"
                         r"^(?P<on>keep\s+going|again|do\s+it\s+again|further)(?:\s+please)?$", re.I)
+# "lower" / "turn it up a bit" right after the brightness was set: that same thing, up or down (worker 53: "lower" had
+# turned the volume down)
+_LEVEL_WAY = re.compile(r"^(?:(?:turn|put|bring|set|make|take)\s+it\s+)?(?P<bit>(?:a\s+)?(?:little\s+|tiny\s+)?(?:bit|touch|tad|"
+                        r"notch)\s+)?(?P<d>lower|higher|less|down|up)(?:\s+(?:a\s+)?(?:little\s+)?(?:bit|touch|tad|notch))?"
+                        r"(?:\s+please)?$", re.I)
 # "run ls in the first one" / "in the other terminal" with several terminals open
 _RUN_IN_NTH = re.compile(r"^(?:run|type|do)\s+(?P<cmd>.+?)\s+in\s+the\s+(?P<n>first|1st|second|2nd|third|3rd|last|other|previous)"
                          r"(?:\s+(?:one|terminal|window|terminal\s+window|tab))?$", re.I)
@@ -775,6 +780,11 @@ def _more_followups(t: str, ctx, last, note: str | None, contacts: list[str] | N
     if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
         bit = "a bit " if m.group("bit") else ""
         return f"make the screen {bit}brighter" if m.group("d").lower() == "brighter" else f"dim the screen {bit}".strip()
+    m = _LEVEL_WAY.match(t)
+    if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
+        bit = "a bit " if m.group("bit") or re.search(r"\b(?:bit|touch|tad|notch)\b", t, re.I) else ""
+        return f"dim the screen {bit}".strip() if m.group("d").lower() in ("lower", "less", "down") \
+            else f"make the screen {bit}brighter"
     m = _MORE_BARE.match(t)
     if m and last is not None and last.tool == "set_field" and str((last.args or {}).get("path", "")).lower() == "brightness":
         # "brightness to 30", "a touch more": more of the brightness (it turned the volume up); after a step up or
