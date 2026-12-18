@@ -190,6 +190,52 @@ class StepRepairsMixin:
             return action
         return Action(action.tool, {**g, "cwd": parent}, why=action.why, id=action.id)
 
+    def _spaced_path_quoted(self, action: Action) -> Action:
+        """'rm /Users/user/Desktop/Screenshot 2026-01-15 at 09.30.00.png': a path with spaces the LLM left unquoted
+        splits into several arguments (rm would delete files called '2026-01-15' and 'at' if they were there). Words
+        that are only a real path together, none of them a path alone, are quoted as one (worker 53)."""
+        if action.tool not in ("run_shell", "new_terminal"):
+            return action
+        g = action.args or {}
+        cmd = str(g.get("command") or "")
+        if " " not in cmd or re.search(r"['\"\\$`]", cmd):
+            return action
+        try:
+            exists = self.registry.backend.path_exists
+        except Exception:
+            return action
+        cwd = str(g.get("cwd") or "")
+
+        def real(p: str) -> bool:
+            q = p if p.startswith("/") or not cwd else cwd.rstrip("/") + "/" + p
+            try:
+                return bool(exists(os.path.expanduser(q)))
+            except Exception:
+                return False
+        parts = cmd.split(" ")
+        out, i, changed = [], 0, False
+        while i < len(parts):
+            w = parts[i]
+            if not w or re.match(r"^(?:[|&;<>]|-)", w) or real(w):
+                out.append(w)
+                i += 1
+                continue
+            hit = None
+            for j in range(min(len(parts), i + 8), i + 1, -1):
+                seg = parts[i:j]
+                if any(re.match(r"^[|&;<>]", x) for x in seg[1:]):
+                    continue
+                if real(" ".join(seg)) and not any(real(x) for x in seg):
+                    hit = j
+                    break
+            if hit:
+                out.append("'" + " ".join(parts[i:hit]) + "'")
+                i, changed = hit, True
+            else:
+                out.append(w)
+                i += 1
+        return Action(action.tool, {**g, "command": " ".join(out)}, why=action.why, id=action.id) if changed else action
+
     _shown_in_terminal = staticmethod(_shown_in_terminal)
 
     def _files_not_app(self, action: Action) -> list[str]:

@@ -165,6 +165,14 @@ def test_play_the_next_one_skips_a_track():
     assert s["media"]["track_index"] == 1 and not s["asked"]
 
 
+# -- a model's command with an unquoted path that has spaces: quoted as the one path it is ----------------------------
+def test_unquoted_spaced_path_is_quoted_as_one_argument():
+    r, s, _ = run(["take a screenshot", "delete it"], mode="auto",
+                  plans=[[Action("run_shell", {"command": "rm /Users/user/Desktop/Screenshot 2026-01-15 at 09.30.00.png",
+                                               "cwd": "/Users/user/Desktop"})]])
+    assert not any(f.endswith(".png") for f in s["files"])
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

@@ -382,7 +382,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     action = self._screenshot_where_said(action, text)
                     if self._opens_shot_unasked(action, text, steps):
                         continue            # "save it to my documents" planned as opening a guessed screenshot file
-                    action = self._cwd_made_by_command(self._known_folder(action))
+                    action = self._spaced_path_quoted(self._cwd_made_by_command(self._known_folder(action)))
                     action = self._shown_in_terminal(action, text, steps)
                     action = self._options_named(action, steps)
                     action = self._email_words(action, steps)
