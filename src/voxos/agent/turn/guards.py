@@ -435,7 +435,8 @@ class StepGuardsMixin:
                 return None
             return "set_volume: the user didn't say up or down; ask_user what volume (one short question)"
         said = " ".join([text] + [str(s.output) for s in steps if s.action.tool == "ask_user" and s.ok])
-        if re.search(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|twenty|thirty|forty|fifty|sixty|"
+        if re.search(r"\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+                     r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|"
                      r"seventy|eighty|ninety|hundred|max\w*|min\w*|full|half|mute\w*|silen\w*|off|quiet\w*|low\w*|"
                      r"high\w*|loud\w*|soft\w*|bit|little|lot|up|down|all the way|percent|blast|crank\w*)\b", said, re.I):
             return None

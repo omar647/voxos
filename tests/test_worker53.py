@@ -153,6 +153,12 @@ def test_words_for_a_file_just_made_are_not_typed_blind():
     assert not any(a.tool == "type_text" for p in r[-1].plans for a in p.actions)
 
 
+# -- a level said as a teen number word ("fifteen") is a level the user said: the model's set_volume isn't questioned --
+def test_teen_number_word_is_a_said_volume_level():
+    r, s, _ = run(["um put it, put the volume at fifteen"], plans=[[Action("set_volume", {"level": 15})]], mode="auto")
+    assert s["volume"] == 15 and not s["asked"]
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
