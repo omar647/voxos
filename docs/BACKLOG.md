@@ -326,6 +326,11 @@ other outcome should be changed to match (or accept both while the change lands)
   the password is never typed, the form isn't sent, and the user is told to type it and log in.
 - D87 (worker 47) **"open a terminal in X and <another request>"**: the terminal, then the request as its own step;
   "... and run / type Y" still goes into that terminal.
+- D88 (supervisor, 2026-12-18, after an outside review: "improve the underlying model rather than continuously adding
+  special-case parsing rules") **The rules planner stops growing by phrasing.** New phrasing coverage goes to the model
+  (the fine-tuned planner, data/sft; the rules' plans become its training data). Rules changes from now on are limited to
+  safety and injection (declines, confirmations, guards), bugs in existing rules, and refactors. A worker who thinks a
+  new rule is unavoidable writes the case under "Model gaps" in its entry. Hidden-set gating is unchanged.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
