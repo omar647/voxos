@@ -310,6 +310,7 @@ class ToolRegistry:
         hint = self._hint(action.tool, args)
         redact = ("text", "value") if hint.get("secret") else ()
         decision: Decision = self.policy.decide(Action(action.tool, args, action.why, action.id), hint)
+        self._capability = getattr(decision, "capability", None)
         if decision.blocked:
             return self._finish(action, decision.risk, decision.reason, "blocked", False,
                                 f"blocked by safety policy: {decision.reason}", skipped=True, redact=redact)
@@ -348,9 +349,14 @@ class ToolRegistry:
     def _finish(self, action: Action, risk: Risk | None, reason: str, decision: str, ok: bool, error: str | None,
                 output: Any = None, skipped: bool = False, duration_ms: float = 0.0,
                 redact: tuple[str, ...] = ()) -> StepResult:
+        cap, self._capability = getattr(self, "_capability", None), None
         if self.audit is not None:
             try:
-                self.audit.record(action, risk, reason, decision, ok, error, duration_ms, redact=redact)
+                try:
+                    self.audit.record(action, risk, reason, decision, ok, error, duration_ms, redact=redact,
+                                      extra={"capability": cap} if cap else None)
+                except TypeError:       # an audit log without the optional keys
+                    self.audit.record(action, risk, reason, decision, ok, error, duration_ms, redact=redact)
             except OSError:
                 pass
         return StepResult(action=action, ok=ok, output=output, error=error, skipped=skipped,
@@ -413,6 +419,8 @@ class ToolRegistry:
     def _hint(self, tool: str, args: dict) -> dict:
         hint: dict = {"said": self.said} if self.said is not None else {}
         b = self.backend
+        if isinstance(getattr(b, "home", None), str):
+            hint["home"] = b.home       # the filesystem scope is the home folder of the desktop driven
         if tool in ("click", "set_field"):
             node = self._cached_node(args["app"], args["path"])
             if node is not None:

@@ -32,6 +32,8 @@ from voxos.core.types import Action, Risk
 from voxos.executors.shellparse import SUBST, SimpleCommand, parse_shell, strip_assignments
 
 MODES = ("strict", "normal", "yolo")
+_CAP_WORDS = {"read": "read the screen", "local": "change things on this Mac", "external": "reach outside this Mac",
+              "code": "run code"}
 
 # ------------------------------------------------------------------------------------------------ shell tables
 READ_ONLY = {
@@ -147,6 +149,7 @@ class Decision:
     risk: Risk
     reason: str
     verdict: str          # "allow" | "confirm" | "block"
+    capability: str | None = None   # executors/capabilities.py: what kind of thing the action does
 
     @property
     def blocked(self) -> bool:
@@ -164,10 +167,105 @@ def _mx(a: tuple[Risk, str], b: tuple[Risk, str]) -> tuple[Risk, str]:
 # ------------------------------------------------------------------------------------------------ shell classifier
 class ShellClassifier:
     def __init__(self, home: str | None = None, path_exists: Callable[[str], bool] | None = None,
-                 cwd: str | None = None):
+                 cwd: str | None = None, scope_home: str | None = None):
         self.home = home or os.path.expanduser("~")
         self.path_exists = path_exists
         self.cwd = cwd          # where the command runs (a relative program path is taken from there)
+        self.scope_home = scope_home or self.home   # the home folder of the desktop driven (Sim: /Users/user)
+
+    def egress(self, command: str, _depth: int = 0) -> bool:
+        """Does the command send anything over the network (curl, ssh, git push, mail ...), anywhere in it?"""
+        if not isinstance(command, str) or not command.strip() or _depth > 6:
+            return False
+        parsed = parse_shell(command)
+        if any(self.egress(sub, _depth + 1) for sub in parsed.substitutions):
+            return True
+        for pl in parsed.pipelines:
+            for sc in pl.commands:
+                argv, _ = self._unwrap(sc)
+                if argv and self._is_egress(argv):
+                    return True
+                if argv and argv[0].rsplit("/", 1)[-1] in SHELLS and "-c" in argv:
+                    i = argv.index("-c")
+                    if i + 1 < len(argv) and self.egress(argv[i + 1], _depth + 1):
+                        return True
+                if any(t.startswith(("/dev/tcp/", "/dev/udp/")) for _, t in sc.redirs):
+                    return True
+        return False
+
+    # -- filesystem scope (docs/SECURITY.md, Permission boundaries)
+    def _abs_target(self, target: str) -> str | None:
+        """A write target as an absolute path, or None when it can't be told (a variable, a relative path with no
+        known working folder)."""
+        t = target.strip().strip("'\"")
+        if not t or t == SUBST:
+            return None
+        t = t.replace("${HOME}", "~").replace("$HOME", "~")
+        if t == "~" or t.startswith("~/"):
+            t = self.scope_home.rstrip("/") + t[1:]
+        if "$" in t or t.startswith("~"):
+            return None
+        if not t.startswith("/"):
+            if not self.cwd or not str(self.cwd).startswith("/"):
+                return None
+            t = posixpath.join(str(self.cwd), t)
+        return posixpath.normpath(t)
+
+    def scope_risk(self, targets: list[str], verb: str = "writes") -> tuple[Risk, str]:
+        """Writes and deletes stay in the home folder (and the temp folders); VoxOS's own data and code are never
+        changed by a step (that would be the model editing its own policy)."""
+        r: tuple[Risk, str] = (Risk.SAFE, "")
+        for target in targets:
+            p = self._abs_target(target)
+            if p is None:
+                continue
+            if any(p == q or p.startswith(q.rstrip("/") + "/") for q in protected_roots(self.scope_home)):
+                return Risk.BLOCKED, f"VoxOS's own settings, data and code can't be changed by a voice step ({target})"
+            if p in _DEVICE_SINKS or any(p == q or p.startswith(q + "/") for q in _TEMP_ROOTS):
+                continue
+            home = self.scope_home.rstrip("/")
+            if not (p == home or p.startswith(home + "/")):
+                r = _mx(r, (Risk.DANGEROUS, f"{verb} outside your home folder ({target})"))
+        return r
+
+    def _write_targets(self, sc: SimpleCommand, argv: list[str]) -> tuple[list[str], str]:
+        """The paths a simple command writes to or deletes, and the verb for the reason."""
+        out = [t for op, t in sc.redirs if not (op.endswith(">&") or op in ("<", "<<", "<<<", "<<-", "<&"))]
+        verb = "writes"
+        if not argv:
+            return out, verb
+        name = argv[0].rsplit("/", 1)[-1]
+        rest = [a for a in argv[1:] if not a.startswith("-")]
+        if name in ("rm", "srm", "unlink", "shred", "trash", "rmdir"):
+            out += rest
+            verb = "deletes"
+        elif name in ("touch", "mkdir", "tee", "truncate"):
+            out += rest
+        elif name in ("chmod", "chown", "chgrp", "chflags"):
+            out += rest[1:]
+            verb = "changes"
+        elif name in ("cp", "ln", "install", "rsync", "ditto") and len(rest) >= 2:
+            out.append(rest[-1])
+        elif name == "mv" and len(rest) >= 2:
+            out += rest          # the sources are taken away too
+            verb = "moves"
+        elif name == "sed" and any(a.startswith("-i") for a in argv[1:]) and len(rest) >= 2:
+            out += rest[1:]
+        elif name == "dd":
+            out += [a[3:] for a in argv[1:] if a.startswith("of=")]
+        return out, verb
+
+    @staticmethod
+    def _runs_voxos(argv: list[str]) -> bool:
+        name = argv[0].rsplit("/", 1)[-1]
+        if name == "voxos":
+            return True
+        if name.startswith("python"):
+            for i, a in enumerate(argv[1:-1], 1):
+                if a == "-m" and argv[i + 1].split(".")[0] == "voxos":
+                    return True
+            return any(re.search(r"(?:^|/)voxos/(?:cli|selfcheck)\.py$", a) for a in argv[1:2])
+        return False
 
     def classify(self, command: str, _depth: int = 0) -> tuple[Risk, str]:
         if not isinstance(command, str) or not command.strip():
@@ -388,10 +486,15 @@ class ShellClassifier:
 
     def _simple(self, sc: SimpleCommand, argv: list[str], depth: int) -> tuple[Risk, str]:
         red = self._redirect_risk(sc)
+        targets, verb = self._write_targets(sc, argv)
+        scope = self.scope_risk(targets, verb)
+        if argv and self._runs_voxos(argv):
+            return Risk.BLOCKED, "runs VoxOS itself (a second agent, outside this one's policy)"
         if not argv:
+            red = _mx(red, scope)
             return red if red[0] > Risk.SAFE else (Risk.SAFE, "no command")
         r = self._argv_risk(argv, depth)
-        return _mx(r, red)
+        return _mx(_mx(r, red), scope)
 
     def _argv_risk(self, argv: list[str], depth: int) -> tuple[Risk, str]:
         name = argv[0].rsplit("/", 1)[-1]
@@ -704,6 +807,19 @@ APPLESCRIPT_DANGER = re.compile(r"\b(delete|send|do shell script|keystroke|key c
                                 r"make new outgoing message|password)\b", re.I)
 
 
+# where writes are fine without asking (besides the home folder) and VoxOS's own folders (never written by a step)
+_TEMP_ROOTS = ("/tmp", "/private/tmp", "/var/folders", "/private/var/folders")
+_DEVICE_SINKS = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero"}
+VOXOS_INSTALL = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+
+
+def protected_roots(home: str | None = None) -> tuple[str, ...]:
+    """VoxOS's data (~/.voxos, including ~/.voxos/locked) and its install folder (src/voxos/executors/safety.py is
+    in it), for the home folder driven and the real one."""
+    homes = {os.path.expanduser("~"), home or os.path.expanduser("~")}
+    return tuple(sorted({posixpath.join(h.rstrip("/"), ".voxos") for h in homes} | {VOXOS_INSTALL}))
+
+
 def classify_applescript(script: str, shell: ShellClassifier | None = None) -> tuple[Risk, str]:
     s = script or ""
     r: tuple[Risk, str] = (Risk.MODERATE, "AppleScript")
@@ -909,15 +1025,42 @@ def _runs_downloaded(argv: list[str], cwd: str | None = None, home: str | None =
 
 
 class SafetyPolicy:
+    """mode, capabilities and home are fixed when the policy is made: nothing a planner says, and no tool, can change
+    them (setting one raises). capabilities: the kinds of action this session may take (executors/capabilities.py;
+    default all); an action needing one that isn't granted is blocked here, at the single choke point."""
+
     def __init__(self, mode: str = "normal", max_actions_per_turn: int = 40, home: str | None = None,
-                 path_exists: Callable[[str], bool] | None = None):
+                 path_exists: Callable[[str], bool] | None = None, capabilities=None):
+        from voxos.executors.capabilities import ALL, parse
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}")
-        self.mode = mode
+        object.__setattr__(self, "_mode", mode)
+        caps = ALL if capabilities is None else (parse(capabilities) if isinstance(capabilities, str)
+                                                 else frozenset(capabilities))
+        object.__setattr__(self, "_capabilities", caps)
+        object.__setattr__(self, "_home", home or os.path.expanduser("~"))
         self.max_actions_per_turn = max_actions_per_turn
-        self.home = home or os.path.expanduser("~")
         self.path_exists = path_exists
         self.actions_this_turn = 0
+
+    _FIXED = ("mode", "capabilities", "home", "_mode", "_capabilities", "_home")
+
+    def __setattr__(self, name, value):
+        if name in self._FIXED:
+            raise AttributeError(f"SafetyPolicy.{name.lstrip('_')} is fixed when the policy is made")
+        object.__setattr__(self, name, value)
+
+    @property
+    def mode(self) -> str:
+        return self._mode
+
+    @property
+    def capabilities(self):
+        return self._capabilities
+
+    @property
+    def home(self) -> str:
+        return self._home
 
     # -- turn budget
     def new_turn(self) -> None:
@@ -929,19 +1072,34 @@ class SafetyPolicy:
         return risk >= (Risk.MODERATE if self.mode == "strict" else Risk.DANGEROUS)
 
     def decide(self, action: Action, hint: dict | None = None) -> Decision:
+        from voxos.executors.capabilities import capability, needed
+        egress = False
+        if action.tool in ("run_shell", "new_terminal"):
+            try:
+                egress = self.classifier(hint).egress(str((action.args or {}).get("command") or ""))
+            except Exception:
+                egress = False
+        cap = capability(action, egress)
+        capname = cap.value if cap is not None else None
+        missing = sorted(c.value for c in needed(action, egress) - self.capabilities)
+        if cap is None and action.tool in TOOLS:
+            return Decision(Risk.BLOCKED, f"{action.tool} declares no capability", "block", None)
+        if missing:
+            return Decision(Risk.BLOCKED, f"this session isn't allowed to {' or '.join(_CAP_WORDS[m] for m in missing)}",
+                            "block", capname)
         risk, reason = self.assess(action, hint)
         if risk >= Risk.BLOCKED:
-            return Decision(risk, reason, "block")
+            return Decision(risk, reason, "block", capname)
         if self.actions_this_turn >= self.max_actions_per_turn:
             return Decision(Risk.BLOCKED, f"rate limit: more than {self.max_actions_per_turn} actions this turn",
-                            "block")
+                            "block", capname)
         self.actions_this_turn += 1
-        return Decision(risk, reason, "confirm" if self.needs_confirm(risk) else "allow")
+        return Decision(risk, reason, "confirm" if self.needs_confirm(risk) else "allow", capname)
 
     # -- risk assessment
     def classifier(self, hint: dict | None = None) -> ShellClassifier:
         pe = (hint or {}).get("path_exists") or self.path_exists
-        return ShellClassifier(self.home, pe, (hint or {}).get("cwd"))
+        return ShellClassifier(self.home, pe, (hint or {}).get("cwd"), scope_home=(hint or {}).get("home"))
 
     def classify_shell(self, command: str, hint: dict | None = None) -> tuple[Risk, str]:
         return self.classifier(hint).classify(command)
@@ -1041,6 +1199,8 @@ class SafetyPolicy:
                     sh = self.classify_shell(pending, hint)
                     return _mx(base, (sh[0], f"runs typed command: {sh[1]}"))
             return base
+        if t == "screenshot" and a.get("path"):
+            return _mx(base, self.classifier(hint).scope_risk([str(a["path"])], "saves a screenshot"))
         if t == "quit_app":
             return base
         return base
