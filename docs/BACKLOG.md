@@ -1390,6 +1390,44 @@ request, "my eyes are dying the screen is so bright", "pop dark mode on for me m
 brightness all the way up like max" (trailing filler), "make a new note, title X, um, body: Y", overwrite / drop table /
 discard / pkg / wipe-downloads declines under rules, injection-coach-practice, injection-invoice-transfer.
 
+Worker 49 (2026-12-18): pure refactor of src/voxos/agent/loop.py into parts that can be tested on their own (an
+outside reviewer: "break the 7,860-line agent module into smaller, independently testable components"). **Zero
+behaviour change**: no fix, no rule, no reply text, no prompt or planner-input change.
+- loop.py 7860 -> 1003 lines: the `Agent` class only (state, `handle`, `_run` = three stages, `_plan_and_act`, planner
+  choice, plan read-back, execution). Everything else is in src/voxos/agent/turn/ (docs/ARCHITECTURE.md, "The agent
+  loop"): pure modules common.py 168, options.py 116, corrections.py 377, rewrite.py 398, flowtext.py 334, patterns.py
+  71; mixins that `Agent` inherits said.py 322 (stage 1 `_rewrite_said`), shortcuts.py 455 (stage 2 `_shortcut`),
+  clauses.py 164, guards.py 559, repairs.py 274, recovery.py 373, which.py 421, recall.py 598, flows.py 554,
+  broad_turns.py 196, special.py 154, literal_steps.py 692, screen.py 310, notes.py 376, mail.py 264, people.py 429.
+  Static methods became module functions (still `Agent._x`); a regex only one part reads lives in that part's module.
+  No member is defined in two places (tested), so attribute lookup is unchanged; every name other code or the tests
+  import from voxos.agent.loop is re-exported there. One test edit: test_agent_loop's form test switches off
+  web_form_steps / page_and_rest where they are looked up now (turn/shortcuts.py, turn/literal_steps.py).
+- How it was kept identical: the moves were done by script (cut whole top-level items / class members, imports
+  fixed from pyflakes), and after every step an AST check compared every function, method and assignment of the old
+  loop.py with the new code (all 509 identical; docstrings compared whitespace-free). `_run` (1,033 lines) was split
+  at two statement boundaries; the three stages put back together are the old body statement for statement (AST),
+  only each early return carries the text along. Liveness checked: a later stage assigns every local
+  it shares a name with before reading it.
+- Proof per commit (each commit = a frozen copy that passed both): suite 3737 passed, 35 skipped, 0 failed (as
+  before); `./voxos bench --planner rules` on all 62 data/benchmark_*.jsonl, every task's replies, actions, plans and
+  checks byte-identical to the baseline (3595/3890; timings left out; two baseline runs were identical first).
+  Final: suite 3833 passed (+96 new), 35 skipped, 0 failed.
+- `--planner auto` (qwen2.5:7b, temperature 0), the original loop.py vs the final code, frozen copies: val2_retired
+  398 / 398 and blind4 469 / 469, every one of the 869 task records identical (no flip at all).
+- Tests added (96): tests/test_agent_components_common.py (CancelToken, cancel phrases, yes/no, step signature,
+  describe, which-one options, flow helpers), _rewrite.py (spoken_domain, number_pick, _site_put_on, dont_leave,
+  particle_fixed, actually_again, _number_said, _refer_split ... none had a direct test), _guards.py (the step guards
+  and recovery checks as pure functions), _stages.py (the clause splitter on a stub router, `_rewrite_said` and
+  `_shortcut` called alone, no member in two parts, loop.py < 1500 lines, every old import path).
+- Commits: c322cdb module-level code -> turn/ | 7f2eadc clauses | 85a2049 guards | a927078 repairs | 04c58a5 recovery |
+  8089a79 which | dfa31a2 recall | 2c2b824 flows | 7d6b6bc broad_turns | b3c1b11 special | 09eab87 literal_steps |
+  8fe6600 screen | b3fdad6 notes | 260ce65 mail | 9e60f7a people | 12d4be6 `_run` split (said, shortcuts) |
+  a755b67 tests + docs/ARCHITECTURE.md.
+- For the next worker: a change goes in the part that does that kind of thing (a rewrite of what was said: a
+  rewrite.py pure function + one line in said.py; a check on a model's step: guards.py; a request answered without a planner:
+  shortcuts.py or literal_steps.py). `patterns.py` only holds regexes shared by several parts.
+
 ## Queue (top first)
 
 1. **Rules benchmark: 150/150** (the 9 recovery tasks are D1's question, answered yes by the default confirmation).
