@@ -299,14 +299,6 @@ _REOPEN_IT = re.compile(r"^(?:re-?open|bring\s+back|open|bring\s+up)\s+(?:it|tha
                         r"(?:\s+(?:again|back))?$|^(?:re-?open|bring\s+back)\s+(?:it|that)$", re.I)
 
 
-# buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
-# a step that found several things fitting the words (executors/registry.py words these)
-_SEVERAL_LABELS = re.compile(r"several (?:elements|text fields|switches) match .+? in .+?: (?P<opts>.+)$")
-
-
-_SEVERAL_ON_PAGE = re.compile(r"\d+ things on the page match .+?: (?P<opts>.+?)\. Which one\? I didn't click")
-
-
 # words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write
 _READ_REF = re.compile(
     r"(?:what|whatever|everything)\s+(?:she|he|they|it|the\s+\w+)\s+(?:wants?|asks?\s+for|asked\s+(?:me\s+)?for|"
