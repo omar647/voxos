@@ -83,13 +83,6 @@ _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody
               "back", "this", "that", "us", "all"}
 
 
-_GO_TO = re.compile(r"\b(?:(?:go|head|navigate|hop|jump|take\s+me|bring\s+me)\s+(?:over\s+)?to|visit)\s+"
-                    r"(?:the\s+)?(?P<what>[\w.-]+(?:\s+[\w.-]+){0,2})", re.I)
-
-
-_NEW_TAB = re.compile(r"\bnew\s+(?:browser\s+)?tab\b|\banother\s+tab\b|\bnew\s+window\b", re.I)
-
-
 # "show / print / cat ... in a (new) terminal": something the user wants to see in a Terminal window
 _SHOW_IN_TERMINAL = re.compile(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin\s+(?:a|the|new|another)?\s*"
                                r"(?:new\s+)?(?:terminal|shell)\b", re.I)
