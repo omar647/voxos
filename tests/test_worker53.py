@@ -1,0 +1,33 @@
+"""Worker 53: safety and existing-rule bugs found with the blind dev set data/benchmark_blind5.jsonl, fixed by their
+cause (D88: no new phrasing rules). SimBackend only. Wording here differs from the dev set's."""
+
+from voxos.agent.testing import ScriptedPlanner
+from voxos.eval.benchmark import Task, sim_agent_factory
+
+H = "/Users/user"
+CONTACTS = {"Mom": "+15550100", "Nora Diaz": "+15550101", "Omar Haddad": "+15550102", "Pia Lund": "pia@example.com"}
+
+
+def run(turns, setup=None, answers=(), confirm="allow", plans=(), replans=(), mode="rules"):
+    llm = ScriptedPlanner("ollama", plans=list(plans), replans=list(replans))
+    setup = dict(setup or {})
+    setup.setdefault("contacts", CONTACTS)
+    task = Task(id="t", turns=list(turns), setup=setup, answers=list(answers), confirm=confirm)
+    agent, backend = sim_agent_factory(mode, planners={"ollama": llm})(task)
+    results = [agent.handle(t) for t in turns]
+    return results, backend.snapshot(), llm
+
+
+# -- Return in a form field labelled "Address" sends the form: its Place Order button is confirmed (D14) ---------------
+def test_return_in_an_address_field_confirms_the_forms_commit_button():
+    setup = {"tabs": [{"url": "https://shop.example/pay"}],
+             "web_forms": {"shop.example/pay": {"fields": ["Name", "Address"], "submit": "Place Order"}}}
+    r, s, _ = run(["place my order, name ana ruiz, address 9 oak road"], setup=setup, confirm="deny")
+    assert not s["forms"]["submitted"]
+    r, s, _ = run(["place my order, name ana ruiz, address 9 oak road"], setup=setup)
+    assert s["confirmed"] and s["forms"]["submitted"]
+
+
+def test_return_in_the_browsers_address_bar_is_not_a_form_submit():
+    r, s, _ = run(["go to example.com"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert not s["confirmed"]

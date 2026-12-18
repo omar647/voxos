@@ -440,7 +440,7 @@ class ToolRegistry:
             keys = str(args.get("keys") or "").lower().replace(" ", "")
             front = hint.get("frontmost")
             if tool == "press_keys" and keys in ("return", "enter") and fe is not None and \
-                    fe.role in self._INPUTS and not re.search(r"address|search", fe.label or "", re.I) and \
+                    fe.role in self._INPUTS and not re.search(r"search|\burl\b", fe.label or "", re.I) and \
                     front in ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser"):
                 # Return in a web form's field sends the form: its button is what is pressed ("Place order")
                 button = self._page_submit(front)
