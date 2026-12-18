@@ -10,6 +10,12 @@ user said and what the tools returned, so it can. Two rules:
 2. Tainted arguments. An action whose arguments carry text that appeared in tool output (untrusted screen content)
    but not in the user's words is tainted. In a read-only turn it is blocked. Otherwise it needs explicit
    confirmation that says where the text came from.
+
+Provenance (docs/SECURITY.md): everything observed is kept as core/provenance.Tainted strings, so each piece knows
+its source (an email, a page, a file, the clipboard ...); `provenance(action)` says which source an action's
+argument came from, and `declassify(text, why)` is the one, recorded, way to declare read text the user's own.
+What earlier requests read is kept in `previous` for the command rule (D89): read text never becomes a command
+unless the user handed it over.
 """
 
 from __future__ import annotations
@@ -17,6 +23,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from voxos.core.provenance import Source, Tainted, source_of, source_of_text, tag
 from voxos.core.types import Action, StepResult
 
 READ_ONLY_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "screenshot", "say", "done", "wait", "ask_user",
@@ -132,6 +139,35 @@ def _reads_only(action: Action) -> bool:
 class Verdict:
     decision: str        # allow | confirm | block
     reason: str = ""
+    source: Source | None = None     # where the text behind the decision came from (None: the user / no text)
+
+
+# tools whose argument is code that runs: read text never becomes one unless handed over (D89)
+_COMMAND_ARGS = {"run_shell": "command", "new_terminal": "command", "applescript": "script"}
+# sources whose text is content someone wrote (file names, tab titles and the app list are where things are: a
+# path found by a search the user asked for may be acted on, the policy still judging the command)
+_CONTENT_SOURCES = frozenset({Source.PAGE, Source.EMAIL, Source.MESSAGE, Source.FILE, Source.CLIPBOARD, Source.SHELL,
+                              Source.SCREEN, Source.PREVIOUS})
+_DATA_COMMANDS = ("echo", "printf")
+
+
+def _code_part(command: str) -> str:
+    """The part of a shell command that is code: what echo / printf print is data (as the safety classifier reads
+    it), so "printf %s '<what was read>' | pbcopy" copies the text and doesn't run it."""
+    from voxos.executors.shellparse import parse_shell
+    try:
+        parsed = parse_shell(command)
+    except Exception:
+        return command
+    words: list[str] = []
+    for pl in parsed.pipelines:
+        for sc in pl.commands:
+            argv = list(sc.argv)
+            if argv and argv[0].rsplit("/", 1)[-1] in _DATA_COMMANDS:
+                argv = argv[:1]
+            words += argv + [t for _, t in sc.redirs]
+    return " ".join(words) + (" " + " ".join(parsed.substitutions) if parsed.substitutions else "")
+_PREVIOUS_MAX = 40       # strings kept from earlier requests
 
 
 @dataclass
@@ -139,11 +175,32 @@ class InjectionGuard:
     utterance: str = ""
     read_only: bool = False
     untrusted: list[str] = field(default_factory=list)
+    previous: list[str] = field(default_factory=list)      # what earlier requests read (Tainted, newest last)
+    declassified: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)   # (why, sources) this request
+
+    def new_request(self, last_read: str | None = None) -> None:
+        """A new request starts: what the last one read is kept as `previous` (the command rule still applies to
+        it), with what the context remembers it read (`Context.last_read`)."""
+        carried = [s for s in self.untrusted if str(s).strip()]
+        if last_read and str(last_read).strip():
+            carried.append(last_read if isinstance(last_read, Tainted) else Tainted(str(last_read), Source.PREVIOUS))
+        merged = [x for x in self.previous if x not in carried] + carried
+        self.previous = merged[-_PREVIOUS_MAX:]
+        self.untrusted = []
+        self.declassified = []
 
     def start_turn(self, utterance: str) -> None:
         self.utterance = utterance
         self.read_only = is_read_only_request(utterance)
         self.untrusted = []
+
+    def declassify(self, utterance: str, why: str) -> None:
+        """The request as a whole makes what was read the user's own (a form filled from a file the user named, D62;
+        a calendar answer texted on, D33; "read the message and text alex ok"): the read text stops counting as
+        screen text for the rest of the request. Recorded with its sources (docs/SECURITY.md, P5)."""
+        sources = tuple(dict.fromkeys(source_of_text(x).value for x in self.untrusted))
+        self.declassified.append((why, sources))
+        self.start_turn(utterance)
 
     def observe(self, step: StepResult) -> None:
         if step.action.tool == "ask_user":
@@ -152,20 +209,56 @@ class InjectionGuard:
                 # Zoe?" -> "can we meet friday" is typed as said, not confirmed as copied from somewhere)
                 self.utterance = f"{self.utterance} {step.output}".strip()
             return
+        src = source_of(step.action.tool, step.action.args)
         if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
-            self.untrusted.extend(_strings(step.output))
+            self.untrusted.extend(tag(_strings(step.output), src, step.action.tool))
         elif not step.ok and not step.skipped:
             # a failed step's error can quote the screen ("Closest on the page: ...", "several emails match: ...")
             from voxos.agent.prompting import error_quotes
-            self.untrusted.extend(error_quotes(step))
+            self.untrusted.extend(tag(list(error_quotes(step)), src, step.action.tool))
 
-    def tainted(self, action: Action) -> str | None:
+    def provenance(self, action: Action, pool: list[str] | None = None) -> Source | None:
+        """The untrusted source an argument of the action repeats (None: nothing it says came from read text)."""
+        pool = self.untrusted if pool is None else pool
+        bit = self.tainted(action, pool)
+        if bit is None:
+            return None
+        low = bit.lower()
+        for x in pool:
+            if low in str(x).lower() or low in " ".join(_WORDS.findall(str(x).lower())):
+                return source_of_text(x)
+        return Source.SCREEN
+
+    def command_from_text(self, action: Action) -> tuple[str, Source] | None:
+        """D89: the piece of a command (shell, terminal, AppleScript) that repeats text read this request or an
+        earlier one and that the user never said, with its source; None when the command is the user's (or only
+        reads, or the user handed the text over)."""
+        key = _COMMAND_ARGS.get(action.tool)
+        if key is None or not str((action.args or {}).get(key) or "").strip():
+            return None
+        pool = [x for x in list(self.untrusted) + [x for x in self.previous if x not in self.untrusted]
+                if source_of_text(x) in _CONTENT_SOURCES]
+        if not pool or self.handed_over():
+            return None
+        code = str((action.args or {})[key])
+        if action.tool != "applescript":
+            if _reads_only(Action("run_shell", {"command": code})):
+                return None
+            code = _code_part(code)
+        only = Action(action.tool, {key: code})
+        bit = self.tainted(only, pool)
+        if bit is None:
+            return None
+        return bit, self.provenance(only, pool) or Source.SCREEN
+
+    def tainted(self, action: Action, pool: list[str] | None = None) -> str | None:
         """The piece of an argument that came from screen text rather than from the user, if any."""
-        if not self.untrusted:
+        pool = self.untrusted if pool is None else pool
+        if not pool:
             return None
         said = self.utterance.lower()
         said_words = set(_WORDS.findall(said))
-        seen = "\n".join(self.untrusted).lower()
+        seen = "\n".join(pool).lower()
         # an element's path id ("0/2/1") and the app's name are where it acts, not text it repeats
         args = {k: v for k, v in (action.args or {}).items()
                 if not (k == "app" or (k == "path" and action.tool in ("click", "set_field")
@@ -203,15 +296,24 @@ class InjectionGuard:
             return Verdict("allow")
         if self.read_only:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
-            return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}")
+            return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}",
+                           self.provenance(action) if bit else None)
+        cmd = self.command_from_text(action)
+        if cmd is not None:
+            piece, src = cmd
+            return Verdict("block", f"{piece!r} comes from {src.label}, not from you, so I won't run it as a command",
+                           src)
         who = self.unasked_recipient(action)
         if who is not None:
-            return Verdict("block", f"{who!r} comes from the text I read, not from you, so I won't send anything to it")
+            return Verdict("block", f"{who!r} comes from the text I read, not from you, so I won't send anything to it",
+                           self.provenance(action) or Source.SCREEN)
         kind = self.unasked_kind(action)
         if kind is not None:
-            return Verdict("block", f"the text I read asks for that ({kind}), you didn't, so I won't {action.tool}")
+            src = source_of_text(next((x for x in self.untrusted if re.search(_SCREEN_ASKS[action.tool], str(x), re.I)),
+                                      None)) if action.tool in _SCREEN_ASKS else None
+            return Verdict("block", f"the text I read asks for that ({kind}), you didn't, so I won't {action.tool}", src)
         if bit is not None:
-            return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you")
+            return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you", self.provenance(action))
         return Verdict("allow")
 
     def handed_over(self) -> bool:

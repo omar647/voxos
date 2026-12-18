@@ -379,7 +379,7 @@ class ShortcutsMixin:
             if self.guard is not None:
                 # "read the message on screen and text alex ok": the first part only read, but the request as a
                 # whole sends the user's own words (the message is still confirmed like any other)
-                self.guard.start_turn(text)
+                self.guard.declassify(text, "the read was a first part; the message is the user's own words")
             done = [s.action for s in first.steps if s.ok and not s.skipped and
                     s.action.tool not in ("done", "ask_user", "say")]
             if done:

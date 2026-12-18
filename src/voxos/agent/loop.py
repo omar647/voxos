@@ -144,6 +144,9 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                 self._said = text           # the words as said ("... then a new tab with wikipedia")
                 if hasattr(self.registry, "said"):
                     self.registry.said = text   # D14: a Sign up / Submit the user named is pressed without asking
+                if self.guard is not None and hasattr(self.guard, "new_request"):
+                    # what the last request read stays untrusted for the command rule (D89, docs/SECURITY.md)
+                    self.guard.new_request(getattr(self.context, "last_read", None))
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
                 if result is None:
                     result = self._run(tr, text, t0, self._token)
@@ -900,6 +903,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
             v = g.check(action)
             if v.decision == "block":
                 self._emit("guard", v.reason)
+                self._audit_guard(action, "blocked", v)
                 return StepResult(action, False, error=f"blocked: {v.reason}", skipped=True)
             if v.decision == "confirm":
                 from voxos.core.types import Risk
@@ -907,12 +911,26 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     ok = bool(self.confirm(action, Risk.DANGEROUS, v.reason)) if self.confirm else False
                 except Exception:
                     ok = False
+                self._audit_guard(action, "confirmed" if ok else "declined", v)
                 if not ok:
                     return StepResult(action, False, error=f"declined: {v.reason}", skipped=True)
         step = self._execute_wrapped(action)
         if g is not None:
             g.observe(step)
         return step
+
+    def _audit_guard(self, action: Action, decision: str, verdict) -> None:
+        """The injection guard's decision in the audit log, with where the text came from (docs/SECURITY.md, P2)."""
+        audit = getattr(self.registry, "audit", None)
+        if audit is None:
+            return
+        src = getattr(verdict, "source", None)
+        try:
+            audit.record(action, None, f"guard: {verdict.reason}", decision, False if decision != "confirmed" else None,
+                         None if decision == "confirmed" else verdict.reason,
+                         extra={"provenance": getattr(src, "value", src), "stage": "guard"})
+        except Exception:
+            pass
 
     def _execute_wrapped(self, action: Action) -> StepResult:
         step = self._execute_raw(action)

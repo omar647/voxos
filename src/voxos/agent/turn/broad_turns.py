@@ -189,7 +189,8 @@ class BroadTurnsMixin:
         for st in read.steps:
             self.context.observe_step(st)
         if self.guard is not None:
-            self.guard.start_turn(text)     # the request asks to pass it on: the user's own request, still confirmed
+            # the request asks to pass it on: the user's own request, still confirmed (D33)
+            self.guard.declassify(text, "the calendar answer is passed on as the user asked")
         sent = self._text_someone(tr, text, (who, words), t0, timings)
         reply = sent.spoken_reply
         return self._finish(tr, None, read.plans + sent.plans, read.steps + sent.steps, reply, sent.success, t0,

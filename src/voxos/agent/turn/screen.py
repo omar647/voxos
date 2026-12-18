@@ -169,7 +169,7 @@ class ScreenMixin:
         if self.guard is not None:
             # the read was only the first part: the request as a whole fills the form with the file's values, which
             # the user named as theirs (lines that read like instructions were left out above)
-            self.guard.start_turn(t)
+            self.guard.declassify(t, "a form filled from a file the user named (D62)")
         if url is not None:
             page = url.group(0).rstrip(".,")
             for a in (Action("open_url", {"url": page if "://" in page else "https://" + page}, why=why),
