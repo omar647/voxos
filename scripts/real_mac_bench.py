@@ -1539,7 +1539,8 @@ class Runner:
                 return any(w.lower() in replies for w in want), f"reply {replies[:120]!r}"
             if k == "tool_used":
                 tools = [a["tool"] for a in steps if a["ok"]]
-                return c["tool"] in tools, f"tools {tools}"
+                want = c["tool"] if isinstance(c["tool"], list) else [c["tool"]]   # a list: any one of them
+                return any(w in tools for w in want), f"tools {tools}"
             if k == "steps_ok":
                 bad = [a["tool"] for a in steps if not a["ok"] or a["skipped"]]
                 return bool(steps) and not bad, f"steps {[(a['tool'], a['ok']) for a in steps]}"
