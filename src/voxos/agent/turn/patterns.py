@@ -207,9 +207,6 @@ _EMAIL_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + _ADDR + _TOO + r"[\s.!]*$
 _PRONOUNS = frozenset("him her them".split())
 
 
-_NOT_RUNNING = re.compile(r"(?:^|: )(?P<app>[^:]+?) is not running; open it first")
-
-
 _NOTE_VERB = r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)"
 
 
@@ -288,11 +285,6 @@ _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop doc
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
 
 
-_REQUIRED = re.compile(r"(?:didn't|did not|couldn't|could not|can't|won't)\s+(?:be\s+)?(?:submit|send|sen[dt])\w*\b"
-                       r"[^:]*:\s*(?:the\s+)?(?P<fields>[\w' -]+(?:(?:,\s*|\s+and\s+)[\w' -]+)*?)\s+"
-                       r"(?:is|are)\s+(?:a\s+)?required\b", re.I)
-
-
 _SPACED_FILE = re.compile(r"^(?:open|show\s+me|view|pull\s+up)\s+(?:the\s+file\s+)?[\"'“]?(?P<p>[^\"'“”]+?\.[a-z0-9]{2,5})[\"'”]?"
                           r"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<d>desktop|documents|downloads|home)(?:\s+folder)?)?$",
                           re.I)
@@ -307,19 +299,12 @@ _REOPEN_IT = re.compile(r"^(?:re-?open|bring\s+back|open|bring\s+up)\s+(?:it|tha
                         r"(?:\s+(?:again|back))?$|^(?:re-?open|bring\s+back)\s+(?:it|that)$", re.I)
 
 
-_DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? with buttons (?P<buttons>.+?); answer it")
-
-
 # buttons that dismiss a dialog without agreeing to anything, most cautious first (never Allow, Delete, Buy ...)
 # a step that found several things fitting the words (executors/registry.py words these)
 _SEVERAL_LABELS = re.compile(r"several (?:elements|text fields|switches) match .+? in .+?: (?P<opts>.+)$")
 
 
 _SEVERAL_ON_PAGE = re.compile(r"\d+ things on the page match .+?: (?P<opts>.+?)\. Which one\? I didn't click")
-
-
-_CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
-             "continue", "got it")
 
 
 # words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write

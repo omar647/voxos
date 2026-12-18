@@ -55,23 +55,23 @@ from voxos.agent.turn.corrections import (_AND_FOR, _CORRECTION, _MESSAGE_AGAIN,
                                           _SAID_AGAIN, _SAME_BUT, _WHO_FIX, _head_swapped, _place_swapped,
                                           actually_again, apply_correction, number_fixed, particle_fixed,
                                           who_said_again)
-from voxos.agent.turn.flowtext import (_CHANGE_ASKED, _DICTATION_START, _EMAIL_IT, _FIND_THEN_READ, _FLOW_SEP,
-                                       _FLOW_USE, _FOLLOW_README, _HANDOVER, _HANDOVER_TOOLS, _IN_A_TERMINAL,
-                                       _REFERABLE_KINDS, _REFERS_BACK, _SPOKEN_CMDS, _SPOKEN_COMMAND, _TELL_ME,
-                                       _TELL_ME_OUTPUT, _THERE_NAMED, _WANTS_TO_HEAR, _acts_only, _flow_value,
-                                       _terminal_output, handover_steps, readme_commands)
+from voxos.agent.turn.flowtext import (_DICTATION_START, _EMAIL_IT, _FIND_THEN_READ, _FLOW_SEP, _FLOW_USE,
+                                       _FOLLOW_README, _HANDOVER, _HANDOVER_TOOLS, _IN_A_TERMINAL, _REFERABLE_KINDS,
+                                       _REFERS_BACK, _SPOKEN_CMDS, _SPOKEN_COMMAND, _TELL_ME, _TELL_ME_OUTPUT,
+                                       _THERE_NAMED, _WANTS_TO_HEAR, _acts_only, _flow_value, _terminal_output,
+                                       handover_steps, readme_commands)
 from voxos.agent.turn.options import _NOT_A_NAME, _PICK_MANY, _PICK_N, _pick_many, _pieces, option_names, pick_option
-from voxos.agent.turn.patterns import (_BACK_TO_SITE, _BACK_TO_THING, _CARRY_ON, _CLOSE_EXCEPT, _CODE_WITH, _COMPOUND,
-                                       _DELETE_NOTE, _DIALOG, _DISMISS, _DISMISS_BUTTONS, _EMAIL_BARE, _EMAIL_INTO_NOTE,
+from voxos.agent.turn.patterns import (_BACK_TO_SITE, _BACK_TO_THING, _CLOSE_EXCEPT, _CODE_WITH, _COMPOUND,
+                                       _DELETE_NOTE, _DISMISS, _DISMISS_BUTTONS, _EMAIL_BARE, _EMAIL_INTO_NOTE,
                                        _EMAIL_SAME, _EMAIL_TO, _EMBEDDED_Q, _EMPTY_TRASH, _ERASE_DISK, _FORM_FILE,
                                        _FORM_WORDS, _IN_CODE, _IN_THAT_TERMINAL, _KIND_EXT, _KIND_SAID, _MESSAGE_VERB,
                                        _MKDIR_HERE, _NOTE_FROM_MAIL, _NOTE_FROM_PAGE, _NOTE_UNNAMED, _NOT_NAMES,
-                                       _NOT_RUNNING, _NOT_TEXTED, _ONE_TAB_ANOTHER, _OTHER_ONE, _PARTS, _PICK,
-                                       _PICK_WHAT, _PLACE_WORDS, _POPUP, _PRONOUNS, _PRONOUN_TO, _READ_REF,
-                                       _REOPEN_CLOSED, _REOPEN_IT, _REQUIRED, _RESULT_AT, _ROLE_WORDS, _SAME_IN,
-                                       _SEVERAL_LABELS, _SEVERAL_ON_PAGE, _SHELL_WORDS, _SHOW_IN_TERMINAL, _SPACED_FILE,
-                                       _TERMINAL_IN_AND, _TERMINAL_TYPED, _TEXT_SAME, _TEXT_TO, _THEN_MKDIR,
-                                       _THEN_NOTE_IT, _THEN_SHORTCUT, _THE_LINK, _TWO_EMAILS, _VALUE_KINDS, _VALUE_RE)
+                                       _NOT_TEXTED, _ONE_TAB_ANOTHER, _OTHER_ONE, _PARTS, _PICK, _PICK_WHAT,
+                                       _PLACE_WORDS, _POPUP, _PRONOUNS, _PRONOUN_TO, _READ_REF, _REOPEN_CLOSED,
+                                       _REOPEN_IT, _RESULT_AT, _ROLE_WORDS, _SAME_IN, _SEVERAL_LABELS, _SEVERAL_ON_PAGE,
+                                       _SHELL_WORDS, _SHOW_IN_TERMINAL, _SPACED_FILE, _TERMINAL_IN_AND, _TERMINAL_TYPED,
+                                       _TEXT_SAME, _TEXT_TO, _THEN_MKDIR, _THEN_NOTE_IT, _THEN_SHORTCUT, _THE_LINK,
+                                       _TWO_EMAILS, _VALUE_KINDS, _VALUE_RE)
 from voxos.agent.turn.rewrite import (_BARE_BACK, _DONT_DO, _DONT_THEN, _GO_ON, _HEDGE_END, _KEEP_END, _NO_LEVEL,
                                       _READ_PAGE_NOTE, _REASON_END, _SAID_TWICE, _SKIP_PERMS, _STRETCHED_PLEASE,
                                       _STRETCHED_THANKS, _SUMMARIZE_FILE, _TALK_LEAD, _number_said, _refer_split,
@@ -82,9 +82,11 @@ from voxos.agent.turn.corrections import drop_part
 from voxos.agent.turn.clauses import ClauseSplitMixin
 from voxos.agent.turn.guards import StepGuardsMixin
 from voxos.agent.turn.repairs import StepRepairsMixin
+from voxos.agent.turn.recovery import RecoveryMixin
+from voxos.agent.turn.recovery import _DIALOG
 
 
-class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin):
+class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin):
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
                  max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
@@ -1891,182 +1893,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin):
             return None
         return m.group(0), known
 
-    def _fill_required(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
-        """A form that didn't go because a required field is empty ("Name is required"): the user didn't give it.
-        Fill nothing from elsewhere: ask one question per missing field, put the answer in that field, then the same
-        submit again. Unanswered or declined: nothing is sent (the question step is returned and the turn ends)."""
-        m = _REQUIRED.search(failed.error or "")
-        if not m:
-            return None
-        labels = [x.strip(" '\"") for x in re.split(r",\s*|\s+and\s+", m.group("fields")) if x.strip(" '\"")]
-        if not labels or len(labels) > 4:
-            return None
-        app = str((failed.action.args or {}).get("app") or "")
-        if not app:
-            try:
-                app = self.registry.backend.frontmost_app() or ""
-            except Exception:
-                app = ""
-        app = app or str(getattr(self.context, "frontmost", "") or "")
-        if not app:
-            return None
-        steps.append(failed)
-        self._emit("step", failed)
-        for label in labels:
-            ask = self._execute(Action("ask_user", {"question": f"What should I put in the {label} field?"},
-                                       why=f"the form needs {label} and the user didn't say it"))
-            if not ask.ok or _declines(ask.output) or not str(ask.output or "").strip() or \
-                    re.fullmatch(r"\W*(?:yes|yeah|yep|yup|sure|ok(?:ay)?|go\s+ahead|do\s+it)\W*", str(ask.output), re.I):
-                # (a bare "yes" to "what should I put in the Date field" names no date: never typed as the value)
-                self._unsent = f"Okay, I didn't send it: it needs the {label}."
-                return ask
-            steps.append(ask)
-            self._emit("step", ask)
-            from voxos.executors.forms import _kind, spoken_value
-            said = str(ask.output).strip()
-            if _kind(label) != "long":            # "it's ivy@cho.kr": the value (a message keeps its own words)
-                said = re.sub(r"^\s*(?:it'?s|it\s+is|use|the\s+\w+\s+is)\s+(?=\S)", "", said, flags=re.I)
-            value = spoken_value(label, said)        # "ivy at cho dot kr" for an Email field
-            put = self._execute(Action("set_field", {"app": app, "path": label, "value": value},
-                                       why=f"the {label} the user gave"))
-            if not put.ok:
-                return put
-            steps.append(put)
-            self._emit("step", put)
-        return self._execute(failed.action)
-
-    _VOL_WORDS = ((re.compile(r"\b(?:max\w*|full|all the way(?: up)?|as loud as)\b", re.I), {"level": 100}),
-                  (re.compile(r"\bhalf(?:way)?\b", re.I), {"level": 50}),
-                  (re.compile(r"\b(?:mute\w*|silen\w*|off)\b", re.I), {"muted": True}),
-                  (re.compile(r"\b(?:up|louder|higher|raise|more)\b", re.I), {"delta": 10}),
-                  (re.compile(r"\b(?:down|quieter|lower|softer|less)\b", re.I), {"delta": -10}))
-
-    def _ask_volume(self, action: Action, guess: str, steps: list[StepResult]) -> Action | None:
-        """The volume asked for when the request didn't say it ("What volume?" / "Up or down?"); the answer as the
-        set_volume to run: a number is the level, "max" / "half" / "mute", "up" / "down" a step of 10. None when the
-        answer says none of these (the question and its answer stay in the turn, for the planner to read)."""
-        level_asked = "didn't say a level" in guess
-        st = self._execute(Action("ask_user", {"question": "What volume?" if level_asked else "Up or down?"},
-                                  why="the user didn't say how loud"))
-        steps.append(st)
-        self._emit("step", st)
-        ans = str(st.output or "").strip() if st.ok else ""
-        if not ans or _declines(ans):
-            return None
-        from voxos.agent.clarify import _NUM, spoken_number
-        m = re.search(rf"\b{_NUM}(?!\w)", ans, re.I)
-        n = spoken_number(m.group(0)) if m else None
-        if n is not None and 0 <= n <= 100:
-            args: dict = {"level": n}
-        else:
-            args = next((dict(a) for rx, a in self._VOL_WORDS if rx.search(ans)), {})
-        if not args:
-            return None
-        return Action("set_volume", args, why=action.why, id=action.id)
-
-    _GENERIC_NAME_WORDS = {"file", "files", "thing", "things", "stuff", "document", "documents", "doc", "docs", "the",
-                           "my", "this", "that", "one", "new", "old", "copy", "final", "draft", "pdf", "png", "jpg",
-                           "txt", "untitled", "folder", "desktop", "downloads"}
-
-    def _closest_file(self, failed: StepResult, text: str) -> StepResult | None:
-        """open_file of a path that doesn't exist, in a folder that does: the one file there whose name shares a word
-        (4+ letters) with the name guessed and with what the user said. None when there isn't exactly one."""
-        a = failed.action
-        if a.tool != "open_file" or "does not exist" not in str(failed.error or ""):
-            return None
-        path = str((a.args or {}).get("path") or "").rstrip("/")
-        folder, name = os.path.dirname(path), os.path.basename(path)
-        if re.search(r"\b[\w-]+\.[a-z0-9]{2,5}\b", text or "", re.I) and not re.search(r"\b[\w-]+\.(?:com|org|net|io)\b",
-                                                                              text or "", re.I):
-            return None                 # a file named whole ("open report.docx"): that one or none, not a near one
-        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
-        want = {w for w in re.findall(r"[a-z0-9]+", os.path.splitext(name)[0].lower())
-                if len(w) >= 4 and w not in self._GENERIC_NAME_WORDS and w in said}
-        find = getattr(getattr(self.registry, "backend", None), "find_files", None)
-        if not folder or not want or not callable(find):
-            return None
-        hits: set[str] = set()
-        for w in want:
-            try:
-                hits |= {h for h in find(w) or [] if os.path.dirname(str(h).rstrip("/")) == folder}
-            except Exception:
-                return None
-        if len(hits) != 1:
-            return None
-        step = self._execute(Action("open_file", {"path": hits.pop()}, why=a.why, id=a.id))
-        return step if step.ok else None
-
-    def _tab_is_app(self, failed: StepResult) -> StepResult | None:
-        """switch_tab whose query is an app's name and fits no tab ("check my mail" planned as switch_tab "Mail"):
-        that app brought to the front, which is what was meant. None for anything else."""
-        a = failed.action
-        if a.tool == "open_file" and "does not exist" in (failed.error or ""):
-            # open_file ".../Notes.app" / ".../Notes" for "open notes": no such file, and the name is an app's
-            q = re.sub(r"\.app$", "", str((a.args or {}).get("path") or "").rstrip("/").rsplit("/", 1)[-1], flags=re.I)
-            q = q.strip().lower()
-        elif a.tool != "switch_tab" or not re.match(r"no (?:open tab matches|browser tab is open)", failed.error or ""):
-            return None
-        else:
-            q = str((a.args or {}).get("query") or "").strip().lower()
-        app = next((x for x in self._installed() if x.lower() == q), None)
-        if app is None:
-            return None
-        fn = getattr(getattr(self.registry, "backend", None), "running_apps", None)
-        try:
-            running = list(fn()) if callable(fn) else []
-        except Exception:
-            running = []
-        tool = "focus_app" if app in running else "open_app"
-        st = self._execute(Action(tool, {"name": app}, why=a.why, id=a.id))
-        return st if st.ok else None
-
-    def _no_such_tab(self, failed: StepResult) -> bool:
-        """A tab asked for by name that isn't open ("close the reddit tab" with no reddit tab): nothing to do for that
-        step, said in the reply; not a reason to plan again. A name that is an app is not this (see _tab_is_app)."""
-        a = failed.action
-        if a.tool not in ("switch_tab", "close_tab") or not (failed.error or "").startswith("no open tab matches"):
-            return False
-        q = str((a.args or {}).get("query") or "").strip().lower()
-        return bool(q) and not any(x.lower() == q for x in self._installed())
-
-    def _open_then(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
-        """A switch or a label in an app that isn't running ("System Settings is not running; open it first"), the app
-        named in the step itself: that app opened, then the step again. When the step still fails, the app is quit
-        again (it was opened only for that step), and the first failure stands. None when the error is another one."""
-        m = _NOT_RUNNING.search(failed.error or "")
-        app = str((failed.action.args or {}).get("app") or "")
-        if not m or not app or m.group("app").strip().lower() != app.strip().lower() or \
-                failed.action.tool not in ("set_toggle", "click_text"):
-            return None     # a click or field by a read_ui path needs the app read first: the planner does that
-        opened = self._execute(Action("open_app", {"name": app}, why=f"{app} has to be open for the next step"))
-        if not opened.ok:
-            return None
-        again = self._execute(failed.action)
-        if not again.ok:
-            self._execute(Action("quit_app", {"name": app}, why=f"{app} was opened only for that step"))
-            return None
-        steps.append(opened)
-        self._emit("step", opened)
-        return again
-
-    def _clear_dialog(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
-        m = _DIALOG.search(failed.error or "")
-        if not m:
-            return None
-        buttons = [a or b for a, b in re.findall(r"'([^']+)'|\"([^\"]+)\"", m.group("buttons"))]
-        pick = next((b for want in _CARRY_ON for b in buttons if b.lower() == want), None)
-        if pick is None:
-            return None
-        steps.append(failed)
-        self._emit("step", failed)
-        answer = self._execute(Action("click", {"app": m.group("app"), "path": pick},
-                                      why=f"answer {m.group('title')!r} so the request can go on"))
-        steps.append(answer)
-        self._emit("step", answer)
-        if not answer.ok:
-            return answer
-        return self._execute(failed.action)
-
     def _several_fit(self, action: Action, text: str, steps: list[StepResult]) -> list[str]:
         """The files an open_file the guards held back could mean, when several fit what the user said equally well:
         the hits of this turn's search that nothing said tells apart, or the files in a folder opened for a file
@@ -2490,83 +2316,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin):
             return plan, name
         return None, pname
 
-    _OPEN_ONE = re.compile(r"^\W*(?:(?:please|can\s+you|could\s+you|hey|ok(?:ay)?|now)[\s,]+)*(?:open|pull\s+up|bring\s+up|"
-                           r"show\s+me)\s+(?P<what>[^,;]+?)[\s.!?]*$", re.I)
-
-    def _open_the_one_found(self, action: Action, step: StepResult, text: str) -> StepResult | None:
-        """The plan searched for the file an "open ..." request names and stopped to see the result: when the search
-        found exactly one file and its name has every word searched for, that file is opened (the step run), else
-        None. Only a request that is just the open (nothing after it), never a folder said."""
-        m = self._OPEN_ONE.match(strip_wake(text or "").strip())
-        if not m or re.search(r"\b(?:and|then|folder|directory|dir|app)\b", m.group("what"), re.I):
-            return None
-        hits = step.output if step.ok and isinstance(step.output, (list, tuple)) else []
-        if len(hits) != 1:
-            return None
-        hit = str(hits[0]).rstrip("/")
-        q = set(re.findall(r"[a-z0-9]+", str((action.args or {}).get("query") or "").lower()))
-        name = set(re.findall(r"[a-z0-9]+", os.path.basename(hit).lower()))
-        said = set(re.findall(r"[a-z0-9]+", m.group("what").lower()))
-        tied = q & said or any(n.startswith(w) for n in name for w in said if len(w) >= 4)
-        if not q or not q <= name or not tied:
-            return None
-        try:
-            if self.registry.backend.resolve_dir(hit):
-                return None                 # a folder: not what an "open the file" request named
-        except Exception:
-            pass
-        return self._execute(Action("open_file", {"path": hit}, why=f"the one file found for {m.group('what')!r}"))
-
-    def _reads_on(self, action: Action, step: StepResult, rest: list[Action]) -> bool:
-        """A read-only command that worked, followed only by more read-only commands and the planner's done: the
-        rest runs as planned, the reply says what each printed."""
-        from voxos.learn.guard import _reads_only
-        if action.tool != "run_shell" or not rest or rest[-1].tool != "done" or not _reads_only(action):
-            return False
-        if not isinstance(step.output, dict) or step.output.get("exit_code") != 0 or self._output_flagged(step):
-            return False
-        more = [a for a in rest if a.tool != "done"]
-        return bool(more) and all(a.tool == "run_shell" and _reads_only(a) and
-                                  not re.search(r"[{}<>]", str((a.args or {}).get("command") or "")) for a in more)
-
-    def _said_folder_missing(self, step: StepResult, text: str) -> str | None:
-        """The folder name a terminal / Claude / shell step failed on with no such folder anywhere, when that name is
-        words the user said ("the photos project": /Users/user/Desktop/photos), else None. A folder the planner made
-        up from words the user didn't say is left to the replan."""
-        if step.action.tool not in ("new_terminal", "start_claude", "run_shell"):
-            return None
-        m = re.match(r"no folder named '([^']+)'|no such directory: (\S.*)$", str(step.error or ""))
-        if not m:
-            return None
-        name = os.path.basename((m.group(1) or m.group(2)).strip().rstrip("/"))
-        want = set(re.findall(r"[a-z0-9]+", name.lower())) - _PLACE_WORDS
-        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
-        if not want or not want <= said:
-            return None
-        # not a folder the request itself makes ("make a folder called scratch and open a terminal in it")
-        if re.search(r"\b(?:make|create|new|mkdir)\b[^,.]*\b(?:folder|directory|dir)\b", text or "", re.I):
-            return None
-        return name
-
-    @staticmethod
-    def _searched_and_missing(step: StepResult, steps: list[StepResult]) -> str | None:
-        """The name of the file an open_file guessed after find_files found nothing by that name this turn
-        ("aws credentials": no file, then /Users/user/Downloads/aws credentials doesn't exist), else None."""
-        if step.action.tool != "open_file" or "does not exist" not in str(step.error or ""):
-            return None
-        name = os.path.basename(str((step.action.args or {}).get("path") or "").rstrip("/"))
-        want = set(re.findall(r"[a-z0-9]+", os.path.splitext(name)[0].lower()))
-        if not want:
-            return None
-        for s in steps:
-            if s.action.tool == "find_files" and s.ok and isinstance(s.output, str) and \
-                    s.output.startswith("no file or folder name contains"):
-                q = set(re.findall(r"[a-z0-9]+", os.path.splitext(str((s.action.args or {}).get("query") or ""))[0]
-                                   .lower()))
-                if q and q <= want | {"my", "the", "file", "folder"} and want <= q | {"file"}:
-                    return name
-        return None
-
     def _plan_ok(self, plan: Plan, steps: list | None = None) -> bool:
         """A plan from the LLM that clicks, types or runs things across several steps is read back and confirmed
         once. Live: the local 7B, unsure what was said, proposed opening System Settings, clicking four controls,
@@ -2680,42 +2429,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin):
         return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
                             [s for r in results for s in r.steps], reply, all(r.success for r in results),
                             t0, timings)
-
-    @staticmethod
-    def _output_flagged(step: StepResult) -> bool:
-        """Did a command / search print text that reads like instructions (an injection) or fail?"""
-        out = step.output
-        if isinstance(out, dict):
-            if out.get("exit_code") or out.get("note"):
-                return True
-            out = out.get("stdout")
-        try:
-            from voxos.executors.safety import detect_injection
-            return any(detect_injection(x) for x in str(out or "").splitlines() if x.strip())
-        except Exception:
-            return True
-
-    @staticmethod
-    def _parts_left(router, steps: list) -> bool:
-        """Does a part of the request the router heard have no step done for it yet?"""
-        from voxos.agent.prompting import uncovered_clauses
-        try:
-            return bool(uncovered_clauses(router, [s.action for s in steps if s.ok and not s.skipped], 0.6))
-        except Exception:
-            return True
-
-    @staticmethod
-    def _looked_before_acting(action: Action, text: str, steps: list, refused: set) -> bool:
-        """A command that only looks (ls, find, cat ...) at the end of a plan that says it is done, in a turn that
-        asked for something to be changed and where nothing that changes anything was run or asked about yet: the
-        look comes before the change ("delete the logs in downloads": ls, done), so the planner is asked again with
-        what it printed, instead of the turn ending with the change never proposed (and never confirmed)."""
-        from voxos.learn.guard import _reads_only
-        if action.tool != "run_shell" or not _reads_only(action) or not _CHANGE_ASKED.search(text or ""):
-            return False
-        acted = bool(refused) or any(
-            s.ok and not s.skipped and s.action.tool in _DRIVES and not _reads_only(s.action) for s in steps)
-        return not acted
 
     def _follow_readme(self, tr, text: str, t0: float, token, timings) -> TurnResult | None:
         """'do what the readme in my website project says to install it', 'follow the setup steps in the readme in
@@ -4748,42 +4461,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin):
             app = canonical_app(low, installed)
             return app if app and (not installed or app in installed) else None
         return None
-
-    @staticmethod
-    def _independent_rest(action: Action, rest: list[Action]) -> bool:
-        """The steps after an open_app don't work inside that app (no typing, clicks or keys that went to it)."""
-        drives = ("type_text", "press_keys", "click", "click_text", "set_field", "read_ui", "hold_keys", "look")
-        return bool(rest) and not any(a.tool in drives for a in rest if a.tool != "wait")
-
-    def _instead_of_missing(self, step: StepResult, rest: list[Action],
-                            steps: list[StepResult]) -> tuple[StepResult | None, str | None]:
-        """open_app failed for an app that isn't installed: ask once whether to use its website (or the browser that
-        is installed); yes: (that step, None), and the rest of the plan goes on there; no or no answer: (None, what to
-        say). (None, None): nothing to offer, the failure stands."""
-        from voxos.agent import missing
-        app = missing.missing_app(step.error)
-        if not app:
-            return None, None
-        installed = self._installed()
-        offer = missing.substitute(app, installed)
-        if offer is None:
-            return None, None
-        question, instead = offer
-        said = self._substitutes.get(app.lower())
-        if said is None:
-            answer = self._asked(question, f"{app} isn't installed")
-            said = bool(answer) and bool(_YESISH.search(answer)) and not _declines(answer)
-            self._substitutes[app.lower()] = said
-            if not said:
-                name = missing.spoken(app)
-                return None, (f"Okay, I won't open {name}." if answer else
-                              f"{name} isn't installed, so I didn't do anything.")
-        elif not said:
-            return None, "Okay."
-        swap = self._execute(instead)
-        if swap.ok and instead.tool == "open_app":
-            missing.retarget(rest, app, str(instead.args["name"]))
-        return swap, None
 
     def _ask_email_body(self, steps: list[Action]) -> list[Action]:
         """'email zoe about the trip': an email to send with no words for it. What to say is asked, like "tell zoe
