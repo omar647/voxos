@@ -95,10 +95,6 @@ _SHOW_IN_TERMINAL = re.compile(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin
                                r"(?:new\s+)?(?:terminal|shell)\b", re.I)
 
 
-_ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
-                     r"\bone of\b", re.I)
-
-
 _PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah|yep)[\s,]+)*(?P<v>open|show(?:\s+me)?|pull up|"
                    r"delete|remove|trash|get\s+rid\s+of)\s+"
                    r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|top|bottom)"
@@ -141,10 +137,6 @@ _KIND_EXT = {"pdf": ("pdf",), "photo": ("jpg", "jpeg", "png", "heic", "gif", "we
 
 _KIND_SAID = {"picture": "photo", "image": "photo", "pic": "photo", "screenshot": "photo", "doc": "document",
               "movie": "video", "archive": "zip", "audio file": "song", "slides": "presentation", "deck": "presentation"}
-
-
-_EMAIL_FIELD = re.compile(r"e-?mail|\bto\b|\bfrom\b|\bcc\b|\bbcc\b|address|login|user|account|recipient|contact|"
-                          r"search|\bid\b", re.I)
 
 
 _SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
@@ -335,14 +327,6 @@ _SEVERAL_ON_PAGE = re.compile(r"\d+ things on the page match .+?: (?P<opts>.+?)\
 
 _CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
              "continue", "got it")
-
-
-_FIELD_LABEL = re.compile(r"(?:^|[\n,;]\s*|\s)(To|Cc|Bcc|From|Subject|Body|Message|Name|Full name|Email|E-mail|Title|"
-                          r"Company|Phone|Address)\s*:", re.I)
-
-
-_ORDINALS = {"first", "second", "third", "fourth", "fifth", "last", "1st", "2nd", "3rd", "top", "newest", "latest",
-             "oldest"}
 
 
 # words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write
