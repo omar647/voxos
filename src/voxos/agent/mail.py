@@ -71,7 +71,8 @@ def spoken_addresses(text: str, always: bool = False) -> str:
 
 
 def _body_of(b: str, to: str) -> str:
-    b = b.strip().strip(" ,.").strip("\"'“”‘’")
+    # a period at the end is one the user said ("... checking in period": D18); the request's own was cut before
+    b = b.strip().strip(" ,").lstrip(".").strip("\"'“”‘’")
     m = re.match(r"^asking\s+(?P<q>(?:if|whether|when|what|where|why|how|who)\b.+)$", b, re.I)
     if m:
         from voxos.agent.messaging import _question

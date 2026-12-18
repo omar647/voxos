@@ -223,6 +223,13 @@ def test_group_chat_by_a_word_of_its_name():
     assert not s["messages"]["sent"]
 
 
+# -- a period said at the end of an email's words is written (D18) ----------------------------------------------------
+def test_email_body_keeps_a_spoken_final_period():
+    r, s, _ = run(["write an email to pia thanks comma see you monday period"])
+    body = (s["mail"]["drafts"] or s["mail"]["sent"])[-1]["body"]
+    assert body.endswith("see you monday.")
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
