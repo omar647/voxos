@@ -104,3 +104,46 @@ def test_brightness_complaints_and_a_repeated_max():
     assert s["settings"]["brightness"] == 100
     from voxos.agent.settings import brightness_steps
     assert brightness_steps("turn the brightness all the way down like max") is None
+
+
+# -- several of a thing counted in one request ------------------------------------------------------------------------
+def test_tabs_counted_with_their_sites():
+    r, s, _ = run(["open two tabs with reddit and wikipedia"])
+    urls = [t["url"] for t in s["browser"]["tabs"]]
+    assert any("reddit" in u for u in urls) and any("wikipedia" in u for u in urls)
+    from voxos.agent.rules import site_list_steps
+    assert site_list_steps("open three tabs: github and gmail") is None
+
+
+def test_notes_counted_in_a_list():
+    r, s, _ = run(["make four notes called red, green, blue and yellow"])
+    assert [n["title"] for n in s["notes"]] == ["red", "green", "blue", "yellow"]
+    from voxos.nlu.normalize import notes_one_by_one
+    assert notes_one_by_one("create two notes called a, b and c") == "create two notes called a, b and c"
+
+
+def test_note_title_and_body_said_as_fields():
+    r, s, _ = run(["create a note with the title packing and the body socks, charger and passport"])
+    assert s["notes"] == [{"title": "packing", "body": "socks, charger and passport"}] or \
+        (s["notes"][0]["title"] == "packing" and "passport" in s["notes"][0]["body"])
+    r, s, _ = run(["make a new note, title ideas, uh, body: a podcast about maps"])
+    assert s["notes"][0]["title"] == "ideas" and "podcast about maps" in s["notes"][0]["body"]
+
+
+def test_one_in_each_folder():
+    r, s, _ = run(["open a terminal in voxos and another one in website"])
+    assert sorted(w["cwd"] for w in s["terminal"]["windows"]) == [f"{H}/code/voxos", f"{H}/code/website"]
+    r, s, _ = run(["start claude in website and voxos"])
+    assert sorted(c["path"] for c in s["claude_sessions"]) == [f"{H}/code/voxos", f"{H}/code/website"]
+    from voxos.nlu.normalize import each_place
+    assert each_place("open a terminal in voxos and safari", lambda f: f == "voxos") == "open a terminal in voxos and safari"
+
+
+def test_added_words_go_to_the_note_just_named():
+    r, s, _ = run(["rename my note chores to house chores and add vacuum"], setup={"notes": [{"title": "chores", "body": "x"}]})
+    assert s["notes"][0]["title"] == "house chores" and "vacuum" in s["notes"][0]["body"]
+    r, s, _ = run(["make a note called packing and add socks"])
+    assert s["notes"] == [{"title": "packing", "body": "socks"}] or s["notes"][0]["body"] == "socks"
+    from voxos.nlu.normalize import note_then_add
+    assert note_then_add("rename my note a to b and add milk to groceries") == \
+        "rename my note a to b and add milk to groceries"

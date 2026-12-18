@@ -484,7 +484,20 @@ _NOTES = re.compile(
 _NTH = {"first": 0, "second": 1, "last": 1, "other": 1}
 
 
+# "create three notes called monday, tuesday and wednesday": three or more names in a list (as many as counted)
+_NOTES_LIST = re.compile(
+    r"^(?:make|create|start|add)\s+(?:(?P<n>two|three|four|five|[2-5])\s+)?(?:new\s+)?notes\s*,?\s+(?:called|named|titled)\s+"
+    r"(?P<l>[\w'-]+(?:\s+[\w'-]+)?(?:\s*,\s*[\w'-]+(?:\s+[\w'-]+)?)+\s*,?\s+and\s+[\w'-]+(?:\s+[\w'-]+)?)$", re.I)
+
+
 def notes_one_by_one(text: str) -> str:
+    lm = _NOTES_LIST.match((text or "").strip().rstrip(".!"))
+    if lm:
+        names = [x.strip() for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", lm.group("l")) if x.strip()]
+        n = lm.group("n")
+        if (n is None or len(names) == ({"two": 2, "three": 3, "four": 4, "five": 5}.get(n.lower()) or int(n))) and \
+                not any(re.search(r"\b(?:and|then|with|in|to)\b", x, re.I) for x in names):
+            return ", then ".join(f"make a note called {x}" for x in names)
     m = _NOTES.match((text or "").strip().rstrip(".!"))
     if not m:
         return text
@@ -496,6 +509,61 @@ def notes_one_by_one(text: str) -> str:
                      r"\s+(?:one|note)$", rest, re.I)
         out += f", then add {r.group('x')} to the {names[_NTH[r.group('o').lower()]]} note" if r else f", then {rest}"
     return out
+
+
+# "make a new note, title meeting notes, um, body: call the bank": the note's title and body said as fields
+_NOTE_FIELDS = re.compile(
+    r"^(?P<v>make|create|start|add|write)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s*[,:;-]?\s+(?:with\s+)?(?:the\s+|a\s+)?"
+    r"(?:title|heading|name)\s*[:,-]?\s+(?P<t>[\w' -]{1,40}?)\s*[,;.]?\s+(?:and\s+)?(?:(?:um+|uh+|er+m*)[\s,]+)*"
+    r"(?:with\s+)?(?:the\s+|a\s+)?(?:body|text|content)\s*[:,-]?\s+(?P<b>\S.*?)\s*[.!]*$", re.I)
+
+
+def note_fields(text: str) -> str:
+    """'make a new note, title X, body: Y' -> 'make a note called X: Y' (one note with that body)."""
+    m = _NOTE_FIELDS.match((text or "").strip())
+    if not m or re.search(r"\b(?:um+|uh+)\b", m.group("t"), re.I):
+        return text
+    return f"make a note called {m.group('t').strip()}: {m.group('b').strip()}"
+
+
+# "start claude in voxos and another one in website", "open a terminal in voxos and website": one of the thing in each
+# folder (the second part had been dropped: one terminal, or one Claude session, opened)
+_KIND_IN = r"(?P<head>(?:open|start|launch|spin\s+up|fire\s+up|run)\s+(?:up\s+)?(?:a\s+|an\s+)?(?:new\s+)?" \
+           r"(?:terminal(?:\s+window)?|claude(?:\s+code)?(?:\s+session)?|finder\s+window))\s+(?:in|for|at|inside)\s+"
+_PLACE = r"(?:the\s+|my\s+)?(?P<{n}>[\w.-]+)(?:\s+(?:folder|project|repo|directory))?"
+_ANOTHER_IN = re.compile(r"^" + _KIND_IN + _PLACE.format(n="a") + r"\s*,?\s+and\s+(?:then\s+)?(?:another(?:\s+one)?|one\s+more|"
+                         r"a\s+second(?:\s+one)?)\s+(?:in|for|at|inside)\s+" + _PLACE.format(n="b") + r"\s*[.!]*$", re.I)
+_BOTH_IN = re.compile(r"^" + _KIND_IN + _PLACE.format(n="a") + r"\s*,?\s+and\s+(?:(?:also\s+)?(?:in|for|at)\s+)?" +
+                      _PLACE.format(n="b") + r"\s*[.!]*$", re.I)
+
+
+def each_place(text: str, is_folder=None) -> str:
+    """'start claude in voxos and another one in website' -> 'start claude in voxos, then start claude in website'.
+    'X in A and B' only when both A and B are folders (is_folder)."""
+    t = (text or "").strip()
+    m = _ANOTHER_IN.match(t)
+    if not m and is_folder is not None:
+        m = _BOTH_IN.match(t)
+        if m and not (is_folder(m.group("a")) and is_folder(m.group("b"))):
+            m = None
+    if not m:
+        return text
+    head = m.group("head")
+    return f"{head} in {m.group('a')}, then {head} in {m.group('b')}"
+
+
+# "rename my note todo to weekend todo and add mow the lawn": what is added goes into that note ("to it" unsaid)
+_NOTE_THEN_ADD = re.compile(r"^(?P<head>(?:(?:please|can\s+you|could\s+you)\s+)?(?:rename|make|create|start|open)\s+(?:my\s+|a\s+|the\s+)?"
+                            r"(?:new\s+)?note\b[^,;]*?)\s*,?\s+and\s+(?:then\s+)?(?P<v>add|put|write|append|jot\s+down)\s+"
+                            r"(?P<x>[^,;]+?)\s*[.!]*$", re.I)
+
+
+def note_then_add(text: str) -> str:
+    m = _NOTE_THEN_ADD.match((text or "").strip())
+    if not m or re.search(r"\b(?:to|in|into|on|onto|inside|there|it|that|them)\b", m.group("x"), re.I) or \
+            re.search(r"\b(?:saying|says|with|that\s+reads)\b", m.group("head"), re.I):
+        return text
+    return f"{m.group('head')} and {m.group('v')} {m.group('x')} to it"
 
 
 def looks_like_request(text: str) -> bool:

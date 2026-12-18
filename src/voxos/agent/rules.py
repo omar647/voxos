@@ -1646,6 +1646,9 @@ _LIST_LEAD = r"^(?:(?:please|can you|could you|uh|um|so|now|ok(?:ay)?|and|then|a
 _OPEN_SITES = re.compile(_LIST_LEAD + r"(?:open(?:\s+up)?|pull\s+up|bring\s+up|load|go\s+to)\s+(?P<items>.+?)"
                          r"(?:\s+(?:in|as)\s+(?:separate|different|new|their\s+own|(?:a\s+)?few)\s+tabs|"
                          r"\s+each\s+in\s+(?:a\s+)?(?:new|its\s+own)\s+tab)?\s*[.!]*$", re.I)
+# "open three tabs: github, gmail and youtube": as many sites as the tabs counted
+_OPEN_N_SITES = re.compile(_LIST_LEAD + r"(?:open(?:\s+up)?|pull\s+up|give\s+me|make)\s+(?P<n>two|three|four|five|[2-5])\s+(?:new\s+)?"
+                           r"tabs(?:\s*[:,-]\s*|\s+(?:with|for|to)\s+)(?P<items>.+?)\s*[.!]*$", re.I)
 _CLOSE_SITES = re.compile(_LIST_LEAD + r"close\s+(?P<items>.+?)(?:\s+tabs?)?(?:\s+too)?\s*[.!]*$", re.I)
 _DOMAIN = re.compile(r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:/\S*)?$", re.I)
 
@@ -1667,13 +1670,16 @@ def site_list_steps(text: str, installed=None) -> list[Action] | None:
     (an app among them, or a word that is neither, leaves it to the planners)."""
     t = (text or "").strip()
     apps = {a.lower() for a in (installed or [])} | set(APP_ALIASES)
-    for pat, closing in ((_OPEN_SITES, False), (_CLOSE_SITES, True)):
+    for pat, closing in ((_OPEN_N_SITES, False), (_OPEN_SITES, False), (_CLOSE_SITES, True)):
         m = pat.match(t)
         if not m:
             continue
         items = [x for x in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", m.group("items")) if x.strip()]
         if len(items) < (1 if closing else 2):
             return None
+        if pat is _OPEN_N_SITES and len(items) != ({"two": 2, "three": 3, "four": 4, "five": 5}.get(m.group("n").lower())
+                                                   or int(m.group("n"))):
+            return None                 # "open three tabs: github and gmail": the count and the sites don't agree
         urls = []
         for x in items:
             bare = re.sub(r"^(?:the|my)\s+|\s+(?:website|site|page|one|tab)$", "", x.strip().lower())

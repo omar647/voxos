@@ -44,7 +44,8 @@ from voxos.executors.tabs import tab_matches, tab_position, tab_words
 from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, foreign_read, hesitations_off,
                                  looks_like_request,
                                  things_heard,
-                                 notes_one_by_one, polite_off, remember_as_note, sound_alike_terms)
+                                 each_place, note_fields, note_then_add, notes_one_by_one, polite_off, remember_as_note,
+                                 sound_alike_terms)
 from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult, Transcript, TurnResult
 
 _CANCEL = re.compile(
@@ -2056,6 +2057,7 @@ class Agent:
                           r"(?P<b>[\w' -]+?)\s+note)\s+(?:to|into)\s+(?P<new>\S.*)$",
                           lambda m: f"{m.group('lead')}rename my note {m.group('a') or m.group('b')} to {m.group('new')}",
                           text.strip(), flags=re.I)
+            text = note_then_add(text)      # "rename my note todo to x and add y": y added to that note
             put_in = re.match(r"^(?P<lead>.*?)\b(?P<v>make|create|start|write|open)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s+"
                               r"(?:called|titled|named)\s+(?P<t>[\w' -]{1,40}?)\s*,?\s+and\s+(?:then\s+)?(?:put|add|write|list|"
                               r"jot|stick)\s+(?P<b>[^.;]+?)\s+(?:in|into|on|to)\s+(?:it|there|the\s+note|that\s+note)\s*[.!]*$",
@@ -2068,6 +2070,10 @@ class Agent:
                 text = f"{keep}make a note called {put_in.group('t').strip()} that says {put_in.group('b').strip()}" if keep \
                     else f"make a note called {put_in.group('t').strip()}: {put_in.group('b').strip()}"   # one note (colon)
             text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
+            _known = list(getattr(self.planners.get("rules"), "folders", None) or []) or \
+                list(getattr(self.context, "known_folders", []) or [])
+            text = each_place(text, lambda f: bool(known_folder(f, _known)))   # "claude in voxos and another in website"
+            text = note_fields(text)        # "make a new note, title X, body: Y": one note, that title and body
             text = read_then_act(text)      # "read alex's last message and reply on my way": read, then the reply
             text = read_note_then_add(text)     # "read my todo note and add milk to it": that note, then added to
             from voxos.agent.broad import calendar_reworded
