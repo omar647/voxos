@@ -529,10 +529,37 @@ _APP_SHORTCUTS = (
                 r"(?:command|process|script|program|server|build|job|task)(?:\s+(?:that'?s\s+)?running)?(?:\s+in\s+"
                 r"(?:the\s+)?terminal)?" + _E + "|" + _P + r"(?:press|hit|send)\s+(?:control|ctrl)[\s+-]c" + _E, re.I),
      "ctrl+c", ("Terminal", "iTerm")),
+    # "next tab", "go to the previous tab": the browser's tab to the right / left (it wraps around, as the key does)
+    (re.compile(_P + r"(?:(?:go|switch|move|jump|flip|skip)\s+(?:over\s+)?to\s+the\s+)?next\s+tab(?:\s+over)?" + _E, re.I),
+     "ctrl+tab", _BROWSER_APPS),
+    (re.compile(_P + r"(?:(?:go|switch|move|jump|flip)\s+(?:back\s+)?(?:over\s+)?to\s+the\s+)?previous\s+tab" + _E, re.I),
+     "ctrl+shift+tab", _BROWSER_APPS),
 )
 _NEXT_APP = re.compile(_P + r"(?:switch|go|move|jump|flip)\s+(?:over\s+)?to\s+the\s+(?P<d>next|previous)\s+(?:app|application|"
                        r"program)" + _E + "|" + _P + r"(?P<d2>next|previous)\s+(?:app|application)" + _E, re.I)
 _BACK_N = re.compile(_P + r"go\s+(?P<d>back|forward)\s+(?P<n>two|three|four|five|[2-5])\s+(?:pages|times|steps)" + _E, re.I)
+
+
+_TERM_TAB = re.compile(_P + r"(?:open|make|start|add|create|get|give\s+me|spin\s+up)\s+(?:me\s+)?(?:a|another|one\s+more)\s+"
+                       r"(?:new\s+)?(?:terminal|shell)\s+tab" + _E + "|" + _P + r"(?:open|make|start|add|create)\s+(?:a|another)\s+"
+                       r"(?:new\s+)?tab\s+in\s+(?:the\s+)?terminal" + _E, re.I)
+
+
+def terminal_tab_steps(text: str, front: str | None, running: list[str] | None) -> list[Action] | None:
+    """'open another terminal tab': a new tab in Terminal (cmd+t), brought forward first when it isn't in front; with
+    Terminal not running, a new Terminal window (its first tab)."""
+    t = (text or "").strip()
+    if not _TERM_TAB.match(t):
+        return None
+    said = Action("done", {"summary": "Opened a new Terminal tab."}, why=t)
+    if front == "Terminal":
+        return [Action("press_keys", {"keys": "cmd+t"}, why=t), said]
+    if running is not None and "Terminal" in running:
+        return [Action("focus_app", {"name": "Terminal"}, why=t), Action("wait", {"seconds": 0.5}, why="let it come forward"),
+                Action("press_keys", {"keys": "cmd+t"}, why=t), said]
+    if running is None:
+        return None
+    return [Action("new_terminal", {}, why=t)]
 
 
 def app_shortcut_steps(text: str, front: str | None) -> list[Action] | None:

@@ -49,3 +49,23 @@ def test_copy_words_to_the_clipboard():
     for other in ("copy the link to my clipboard", "copy this to the clipboard", "copy my email address to my clipboard",
                   "copy the text of the note to my clipboard"):
         assert clipboard_steps(other) is None, other
+
+
+# -- tabs said by their order, a new Terminal tab ---------------------------------------------------------------------
+def test_next_and_previous_tab_in_the_browser():
+    tabs = [{"url": "https://a.example/"}, {"url": "https://b.example/"}, {"url": "https://c.example/"}]
+    r, s, _ = run(["go to the next tab"], setup={"tabs": tabs})
+    assert s["browser"]["active"] == 0                   # from the last tab it wraps, as ctrl+tab does
+    r, s, _ = run(["previous tab"], setup={"tabs": tabs})
+    assert s["browser"]["active"] == 1
+    from voxos.agent.everyday import app_shortcut_steps
+    assert app_shortcut_steps("next tab", "Finder") is None
+
+
+def test_another_terminal_tab():
+    r, s, _ = run(["open a new terminal tab"], setup={"running": ["Finder", "Terminal"], "frontmost": "Terminal"})
+    assert len(s["terminal"]["windows"]) == 2
+    r, s, _ = run(["make another terminal tab"], setup={"running": ["Terminal", "Finder"], "frontmost": "Finder"})
+    assert len(s["terminal"]["windows"]) == 2 and s["frontmost"] == "Terminal"
+    r, s, _ = run(["open a new terminal tab"], setup={"running": ["Finder"]})
+    assert len(s["terminal"]["windows"]) == 1

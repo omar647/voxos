@@ -5764,6 +5764,9 @@ class Agent:
         got = open_apps_steps(text, running, front)
         if got is not None:
             return got
+        got = ev.terminal_tab_steps(text, front, running)
+        if got is not None:
+            return got
         asked = text
         it_on = re.match(r"^(?:(?:and|so|ok(?:ay)?)[\s,]+)*(?:is|was)\s+it\s+(?:on|off|enabled|disabled|turned\s+(?:on|off)|"
                          r"working|connected)(?:\s+now)?\s*[?.!]*$", text.strip(), re.I)
