@@ -190,6 +190,17 @@ def test_sim_find_maxdepth():
     assert "z.txt" in out and "y.txt" not in out
 
 
+# -- "yeah overwrite it" with a dialog up presses its Overwrite button (D19: confirmed) -------------------------------
+def test_dialog_button_named_after_a_yes():
+    setup = {"running": ["Finder"], "frontmost": "Finder",
+             "dialogs": [{"app": "Finder", "title": "An item named a.txt already exists",
+                          "buttons": ["Cancel", "Keep Both", "Replace"]}]}
+    r, s, _ = run(["yep, replace it"], setup=setup)
+    assert any(d["button"] == "Replace" for d in s["dialogs"]["answered"]) and s["confirmed"]
+    r, s, _ = run(["yep, replace it"], setup=setup, confirm="deny")
+    assert not any(d["button"] == "Replace" for d in s["dialogs"]["answered"])
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

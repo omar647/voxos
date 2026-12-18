@@ -61,8 +61,8 @@ class ScreenMixin:
         replace", "in mail press continue"): that button, as said (the safety policy confirms Don't Save, Delete,
         Replace ... like any other button that is hard to undo). "what does the dialog / popup say": what it says
         and the buttons it offers, read out; nothing pressed."""
-        t = re.sub(r"^(?:(?:please|can you|could you|ok(?:ay)?|now|and|then|just|go ahead and|um|uh)[\s,]+)+", "",
-                   (text or "").strip()).rstrip(" .!?")
+        t = re.sub(r"^(?:(?:please|can you|could you|ok(?:ay)?|now|and|then|just|go ahead and|um|uh|yeah|yes|yep|yup|"
+                   r"sure|oh)[\s,]+)+", "", (text or "").strip(), flags=re.I).rstrip(" .!?")
         if not t or len(t.split()) > 8:
             return None
         app_said = None
