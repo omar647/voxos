@@ -2157,7 +2157,7 @@ class SimBackend:
         return self._copy_or_move("mv", args, ctx, move=True)
 
     def _sh_find(self, args, stdin, ctx):
-        roots, i, name, ftype = [], 0, None, None
+        roots, i, name, ftype, depth = [], 0, None, None, None
         while i < len(args) and not args[i].startswith("-"):
             roots.append(args[i])
             i += 1
@@ -2167,6 +2167,8 @@ class SimBackend:
                 i += 2
             elif args[i] == "-type" and i + 1 < len(args):
                 ftype, i = args[i + 1], i + 2
+            elif args[i] == "-maxdepth" and i + 1 < len(args) and args[i + 1].isdigit():
+                depth, i = int(args[i + 1]), i + 2
             else:
                 return 1, "", f"find: unsupported in sim: {args[i]}\n"
         out = []
@@ -2176,6 +2178,8 @@ class SimBackend:
                 return 1, "", f"find: {r}: No such file or directory\n"
             for p in sorted(set(self.files) | self.dirs):
                 if p != base and not p.startswith(base.rstrip("/") + "/"):
+                    continue
+                if depth is not None and p != base and p[len(base.rstrip("/")) + 1:].count("/") >= depth:
                     continue
                 if ftype == "f" and p not in self.files or ftype == "d" and not self._is_dir(p):
                     continue

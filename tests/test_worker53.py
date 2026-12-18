@@ -173,6 +173,23 @@ def test_unquoted_spaced_path_is_quoted_as_one_argument():
     assert not any(f.endswith(".png") for f in s["files"])
 
 
+# -- "count the files in X" counts its files, not its folders ---------------------------------------------------------
+def test_count_the_files_leaves_folders_out():
+    files = {"~/Documents/a.txt": "a", "~/Documents/b.txt": "b", "~/Documents/c.pdf": "c"}
+    r, s, _ = run(["how many files are in my documents"], setup={"files": files})
+    assert "3" in r[-1].spoken_reply and not s["confirmed"]       # the thesis folder isn't a file
+
+
+def test_sim_find_maxdepth():
+    from voxos.executors.sim import SimBackend
+    b = SimBackend()
+    b.files["/Users/user/Documents/x/y.txt"] = "y"
+    b.files["/Users/user/Documents/z.txt"] = "z"
+    b._mkdirs("/Users/user/Documents/x")
+    out = b.run_shell("find /Users/user/Documents -maxdepth 1 -type f").stdout
+    assert "z.txt" in out and "y.txt" not in out
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

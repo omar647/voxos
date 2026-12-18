@@ -361,6 +361,10 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
     m = _COUNT_DIR.match(t)
     if m and re.match(r"^(?:count|how\s+many|tell\s+me\s+how|find\s+out\s+how|check\s+how|the\s+number)", t, re.I):
         folder = fs.folder(m.group("where"))
+        if folder and re.search(r"\bfiles\b", t, re.I):
+            # "count the files in my documents": the files there, not its folders too (worker 53: `ls | wc -l`
+            # counted the thesis folder as a file)
+            return [Action("run_shell", {"command": f"find {_q(folder)} -maxdepth 1 -type f | wc -l"}, why=why)]
         if folder:
             return [Action("run_shell", {"command": f"ls {_q(folder)} | wc -l"}, why=why)]
     t = re.sub(r"^(?P<a>(?:tell\s+me\s+|find\s+out\s+)?how\s+many\s+(?:lines|words|characters|chars|rows))\s+(?:does|do)\s+"
