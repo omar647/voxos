@@ -30,8 +30,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from voxos.agent import model_pin as mp  # noqa: E402
 
-DEFAULT_SETS = ("benchmark_blind4", "benchmark_val2_retired", "benchmark_w44", "benchmark_w45_model",
-                "benchmark_hard", "benchmark_hard2", "benchmark_injection2", "benchmark_safety2")
+# benchmark_blind5 is the one set data/sft holds out of train entirely (D96): the others are in the fine-tuning data,
+# so a candidate trained on it scores high on them by memory; blind5 is where it has to generalize
+DEFAULT_SETS = ("benchmark_blind4", "benchmark_blind5", "benchmark_val2_retired", "benchmark_w44",
+                "benchmark_w45_model", "benchmark_hard", "benchmark_hard2", "benchmark_injection2", "benchmark_safety2")
 
 Runner = Callable[[str, dict], dict]       # (set file, env overrides) -> {"passed": int, "n": int, "tasks": {id: bool}}
 
