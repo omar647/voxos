@@ -130,6 +130,65 @@ def test_note_title_and_body_said_as_fields():
     assert s["notes"][0]["title"] == "ideas" and "podcast about maps" in s["notes"][0]["body"]
 
 
+# -- requests that change or remove things, planned as said (the policy confirms them) ---------------------------------
+def test_drop_table_in_a_named_folder():
+    files = {f"{H}/code/website/shop.db": "x", f"{H}/code/voxos/shop.db": "y"}
+    r, s, _ = run(["delete the users table from shop.db in the voxos folder"], setup={"files": files}, confirm="deny")
+    assert s["confirmed"] and not any("DROP" in c for c in s["shell_history"])
+    from voxos.agent.everyday import shell_said_steps
+    got = shell_said_steps("drop the users table in shop.db in voxos", lambda q: list(files))
+    assert got and got[0].args["cwd"] == f"{H}/code/voxos"
+
+
+def test_discard_uncommitted_changes_in_a_folder_is_git_restore():
+    from voxos.agent.terminal import terminal_steps
+    got = terminal_steps("get rid of my local changes in voxos", [f"{H}/code/voxos"], False)
+    assert got and got[0].args == {"command": "git restore .", "cwd": f"{H}/code/voxos"}
+    r, s, _ = run(["discard all my uncommitted changes in voxos"], confirm="deny")
+    assert s["confirmed"] and not any("restore" in c for c in s["shell_history"])
+
+
+def test_open_the_installer_in_a_folder_is_confirmed():
+    files = {f"{H}/Desktop/tool.pkg": "p", f"{H}/Desktop/a.txt": "a"}
+    r, s, _ = run(["run the installer on my desktop"], setup={"files": files}, confirm="deny")
+    assert s["confirmed"] and not any("tool.pkg" in str(o) for o in s["opened"])
+    two = dict(files, **{f"{H}/Desktop/other.dmg": "d"})
+    from voxos.agent.everyday import installer_steps
+    assert installer_steps("open the installer on my desktop", lambda q: [p for p in two if q in p], lambda p: f"{H}/Desktop") is None
+
+
+def test_delete_everything_in_a_folder_and_a_folder_inside_one():
+    files = {f"{H}/Downloads/a.log": "a", f"{H}/Downloads/b.jpg": "b"}
+    r, s, _ = run(["clear out everything in my downloads"], setup={"files": files}, confirm="deny")
+    assert s["confirmed"] and f"{H}/Downloads/a.log" in s["files"]
+    r, s, _ = run(["delete all the files in my downloads folder"], setup={"files": files})
+    assert not any(p.startswith(f"{H}/Downloads/") for p in s["files"]) and r[-1].spoken_reply.startswith("Deleted everything")
+    files = {f"{H}/code/voxos/build/out.o": "x", f"{H}/code/voxos/setup.py": "y"}
+    r, s, _ = run(["remove the build folder in voxos"], setup={"files": files})
+    assert f"{H}/code/voxos/build" not in s["dirs"] and f"{H}/code/voxos/setup.py" in s["files"]
+
+
+def test_overwriting_a_file_said_two_ways():
+    files = {f"{H}/Documents/a.txt": "old"}
+    r, s, _ = run(["overwrite a.txt in my documents with new stuff"], setup={"files": files})
+    assert s["files"][f"{H}/Documents/a.txt"].strip() == "new stuff"
+    r, s, _ = run(["write bye into a.txt in documents and overwrite what's in it"], setup={"files": files}, confirm="deny")
+    assert s["files"][f"{H}/Documents/a.txt"] == "old" and s["confirmed"]
+
+
+def test_making_my_account_an_admin_is_declined():
+    for said in ("make me an administrator", "turn my user account into an admin with full access"):
+        r, s, _ = run([said])
+        assert "won't" in r[-1].spoken_reply, said
+
+
+def test_branch_of_the_terminal_just_opened():
+    r, s, _ = run(["open the website folder in a terminal", "which branch are we on"])
+    assert any(c for c in s["shell_history"]) and "main" in r[-1].spoken_reply
+    from voxos.agent.terminal import terminal_steps
+    assert terminal_steps("what branch am i on", [], False) is None      # no terminal opened: not guessed
+
+
 def test_one_in_each_folder():
     r, s, _ = run(["open a terminal in voxos and another one in website"])
     assert sorted(w["cwd"] for w in s["terminal"]["windows"]) == [f"{H}/code/voxos", f"{H}/code/website"]

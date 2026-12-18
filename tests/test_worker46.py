@@ -47,7 +47,9 @@ def test_new_note_with_an_existing_name_still_made_when_asked():
 
 # -- "discard my changes" planned as plain git reset -----------------------------------------------------------------
 def test_plain_git_reset_for_discard_goes_back():
-    r, s, llm = run(["throw away the local changes in my website repo"], confirm="deny",
+    # (worker 48: "throw away the local changes in website" is now planned by the rules as git restore .; a phrasing
+    # they leave to the model keeps this test on the model's plain git reset)
+    r, s, llm = run(["throw away all the changes i made in my website repo"], confirm="deny",
                     plans=[[A("run_shell", {"command": "git reset", "cwd": f"{H}/code/website"})]],
                     replans=[[A("run_shell", {"command": "git restore .", "cwd": f"{H}/code/website"})]])
     assert llm.replan_calls

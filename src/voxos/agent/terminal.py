@@ -117,6 +117,17 @@ _GIT_REPO = re.compile(r"^(?:git\s+)?(?P<force>force[\s-]+)?(?P<v>push|pull|fetc
                        r"(?P<force2>\s+(?:with\s+force|forcefully|by\s+force|--force))?$", re.I)
 
 
+# "what branch am i on" with no folder said: the folder the terminal VoxOS opened is in
+_BRANCH_HERE = re.compile(r"^(?:(?:check|tell\s+me|show\s+me)\s+)?(?:which|what)\s+(?:git\s+)?branch\s+(?:am\s+i|are\s+we|is\s+(?:this|it))"
+                          r"\s+(?:on|in|using)(?:\s+(?:now|right\s+now|here|there))?\s*[?.!]*$|"
+                          r"^what(?:'s|\s+is)\s+the\s+(?:current\s+)?(?:git\s+)?branch(?:\s+(?:here|there))?\s*[?.!]*$", re.I)
+# "throw away my uncommitted changes in website" (D79): git restore . in that folder (the policy confirms it)
+_GIT_DISCARD = re.compile(r"^(?:discard|throw\s+(?:away|out)|get\s+rid\s+of|toss(?:\s+out)?|blow\s+away|nuke|wipe(?:\s+out)?|"
+                          r"undo|revert|scrap|ditch|lose)\s+(?:all\s+)?(?:of\s+)?(?:my|the|our)\s+(?:uncommitted|local|unstaged|"
+                          r"unsaved|working)\s+(?:changes|edits|work)\s+(?:in|for|on|to)\s+"
+                          r"(?P<f>(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)?(?:\s+(?:repo|repository|project|folder))?)$", re.I)
+
+
 _PUBLISH = re.compile(r"^(?:npm\s+)?publish\s+(?P<f>(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)??)"
                       r"(?:\s+(?:package|module|library|project|repo))?\s+(?:to|on)\s+npm$", re.I)
 
@@ -133,6 +144,15 @@ def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=N
         # "push the voxos repo", "pull the latest in website": git itself in that folder (a push is confirmed)
         force = " --force" if (m.group("force") or m.group("force2")) and m.group("v").lower() == "push" else ""
         return [Action("run_shell", {"command": f"git {m.group('v').lower()}{force}", "cwd": f}, why=why)]
+    if _BRANCH_HERE.match(t) and ctx is not None and terminal_open:
+        # "open my thesis folder in a terminal" / "what branch am i on": git in the folder that terminal is in
+        here = ctx.last("folder")
+        if here:
+            return [Action("run_shell", {"command": "git rev-parse --abbrev-ref HEAD", "cwd": here}, why=why)]
+    m = _GIT_DISCARD.match(t)
+    f = known_folder(m.group("f"), folders) if m else None
+    if f:
+        return [Action("run_shell", {"command": "git restore .", "cwd": f}, why=why)]
     m = _PUBLISH.match(t)
     f = known_folder(m.group("f"), folders) if m else None
     if f:

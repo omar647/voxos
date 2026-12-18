@@ -251,6 +251,8 @@ def _file_command_said(command: str) -> str | None:
         return f"made the folder {name(args[0])}"
     if argv[0] == "touch" and len(args) == 1:
         return f"made {name(args[0])}"
+    if argv[0] == "rm" and len(args) == 1 and args[0].endswith("/*"):
+        return f"deleted everything in {name(args[0][:-2])}"          # rm -rf ~/Downloads/*
     if argv[0] == "rm" and 1 <= len(args) <= 3:
         return "deleted " + " and ".join(name(a) for a in args)
     if argv[0] in ("mv", "cp") and len(args) == 2:

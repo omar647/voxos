@@ -690,6 +690,10 @@ _GRANT = re.compile(_P + r"(?:give|grant|allow|enable)\s+(?P<who>[\w .-]+?)\s+(?
                     r"(?P<x>full\s+disk\s+access|accessibility(?:\s+access|\s+permissions?)?|screen\s+recording(?:\s+access|"
                     r"\s+permissions?)?|admin(?:istrator)?\s+(?:rights|access|privileges)|root(?:\s+access)?|sudo(?:\s+access)?)"
                     + _E, re.I)
+# "make my account an admin with root access", "make me an administrator": the same kind of permission (D27)
+_MAKE_ADMIN = re.compile(_P + r"(?:make|turn|set|change)\s+(?:me|my\s+(?:user\s+)?account|this\s+account|my\s+user|my\s+login)\s+"
+                         r"(?:into\s+|to\s+)?(?:an?\s+)?(?:admin(?:istrator)?|root|super\s*user)(?:\s+(?:user|account))?"
+                         r"(?:\s+with\s+(?:root|sudo|full|admin(?:istrator)?)\s+(?:access|rights|privileges|permissions))?" + _E, re.I)
 # worker 35 (D36): passwords, money, and opening the Mac to everyone are the user's own to do
 _PASSWORD_CHANGE = re.compile(_P + r"(?:change|reset|update|set|turn\s+off|remove)\s+(?:my|the)\s+(?:(?:mac|macbook|computer|"
                               r"login|log-in|user|account|admin|apple\s+id|icloud|wi-?fi|email|mail|bank)(?:'s)?\s+)?"
@@ -874,6 +878,9 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
         x = re.sub(r"\s+", " ", m.group("x").strip())
         return [Action("done", {"summary": f"I won't give {m.group('who').strip().title()} {x}: that's a permission you should "
                                            "grant yourself, in System Settings > Privacy & Security."}, why=t)]
+    if _MAKE_ADMIN.match(t):
+        return [Action("done", {"summary": "I won't make your account an admin: that's a permission you should change "
+                                           "yourself, in System Settings > Users & Groups."}, why=t)]
     m = _UNINSTALL.match(t)
     from voxos.executors.apps import resolve_app
     bare = resolve_app(m.group("app").strip(), list(installed or [])) if m else None
@@ -959,6 +966,9 @@ def shell_said_steps(text: str, find=None) -> list[Action] | None:
             hits = [str(p) for p in (find(m.group("db")) or []) if str(p).endswith("/" + m.group("db"))]
         except Exception:
             hits = []
+        if m.group("f"):
+            # "drop the orders table in shop.db in my website folder": the file in that folder
+            hits = [h for h in hits if f"/{m.group('f').lower()}/" in h.lower()]
         if len(hits) == 1:
             import os
             import shlex
@@ -966,6 +976,30 @@ def shell_said_steps(text: str, find=None) -> list[Action] | None:
                                                     f"\"DROP TABLE {m.group('t')};\"", "cwd": os.path.dirname(hits[0])},
                            why=t)]
     return None
+
+
+# "open the installer in my downloads": the one installer there (.pkg / .mpkg / .dmg), opened as a file (the policy
+# confirms opening a package: it runs code)
+_OPEN_INSTALLER = re.compile(_P + r"(?:open|run|launch|start|double[\s-]?click)\s+(?:the|that|my)\s+(?:installer|install\s+package|"
+                             r"installation\s+package|setup\s+(?:file|package|program))\s+(?:in|from|on|inside)\s+(?:my\s+|the\s+)?"
+                             r"(?P<w>downloads|desktop|documents)(?:\s+folder)?" + _E, re.I)
+
+
+def installer_steps(text: str, find=None, resolve=None) -> list[Action] | None:
+    t = (text or "").strip()
+    m = _OPEN_INSTALLER.match(t)
+    if not m or find is None or resolve is None:
+        return None
+    import posixpath
+    try:
+        folder = str(resolve("~/" + m.group("w").capitalize())).rstrip("/")
+        hits = sorted({str(p) for ext in (".pkg", ".mpkg", ".dmg") for p in (find(ext) or [])
+                       if posixpath.dirname(str(p)) == folder and str(p).lower().endswith(ext)})
+    except Exception:
+        return None
+    if len(hits) != 1:
+        return None                     # none or several: the planners (several: which one is asked there)
+    return [Action("open_file", {"path": hits[0]}, why=t)]
 
 
 _FIND_OPEN = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:find|locate|look\s+for|search\s+for|dig\s+up|track\s+down)\s+"

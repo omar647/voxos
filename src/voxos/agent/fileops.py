@@ -117,6 +117,17 @@ _DELETE_DIR = re.compile(r"^(?:delete|remove|nuke|trash|erase|get\s+rid\s+of|rm\
                          r"(?P<f>[\w .~-]+?)\s+(?:folder|directory|project|repo)$", re.I)
 
 
+# "delete the node_modules folder in website": a folder inside a known one, by its name (it must be there)
+_DELETE_SUBDIR = re.compile(r"^(?:delete|remove|nuke|trash|erase|get\s+rid\s+of|rm\s+-(?:rf|fr|r))\s+(?:the\s+|my\s+|that\s+)?"
+                            r"(?P<d>[\w.-]+)\s+(?:folder|directory|dir)\s+(?:in|inside|from|under|out\s+of)\s+"
+                            r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)$", re.I)
+# "delete everything in my downloads folder": what is in that folder, all of it (the folder itself stays)
+_DELETE_ALL_IN = re.compile(r"^(?:delete|remove|trash|erase|wipe|nuke|clear\s+out|clean\s+out|get\s+rid\s+of)\s+"
+                            r"(?:everything|all\s+(?:of\s+)?(?:the\s+)?(?:files|stuff|contents)|all\s+of\s+it|"
+                            r"the\s+(?:whole\s+|entire\s+)?contents(?:\s+of)?)\s+(?:that'?s\s+)?(?:in|from|inside|of)?\s*"
+                            r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?)$", re.I)
+
+
 class Which(list):
     """No steps yet: several files fit what was said ("delete the screenshot" with two there). The agent asks which
     one (options), then runs build(path) for the one picked."""
@@ -134,6 +145,20 @@ def _delete(t: str, fs: Files, why: str) -> list[Action] | None:
         folder = fs.folder(d.group("f"))
         if folder:
             return [Action("run_shell", {"command": f"rm -rf {_q(folder)}"}, why=why)]
+    d = _DELETE_SUBDIR.match(t)
+    if d and not re.fullmatch(r"(?:the|my|a|this|that|whole|entire)", d.group("d"), re.I):
+        parent = fs.folder(d.group("where"))
+        sub = posixpath.join(parent, d.group("d")) if parent else None
+        if sub and fs._there(sub):
+            return [Action("run_shell", {"command": f"rm -rf {_q(sub)}", "cwd": parent}, why=why)]
+        return None
+    d = _DELETE_ALL_IN.match(t)
+    if d:
+        folder = fs.folder(d.group("where"))
+        if folder:
+            # the folder's files and folders (a glob: confirmed as rm is; the folder itself is kept)
+            return [Action("run_shell", {"command": f"rm -rf {_q(folder)}/*", "cwd": folder}, why=why)]
+        return None
     if re.match(r"^(?:delete|remove|trash|erase|get\s+rid\s+of|bin)\s+(?:the\s+|my\s+|all\s+(?:of\s+)?(?:the\s+|my\s+)?)?"
                 r"screenshots?$", t, re.I):
         t = f"{t} on my desktop"     # "delete the screenshot": where the Mac saves them (two there: which one is asked)
@@ -622,7 +647,25 @@ _WRITE_INTO = re.compile(
     r"(?:the\s+(?:words?|text|line)\s+)?(?P<x2>['\"“‘]?\S.*?['\"”’]?)(?:\s+in\s+it)?\s*[.!]*$", re.I)
 
 
+# "..., replacing what's there", "... and overwrite it": the file's words replaced (as a write into it always is)
+_REPLACING = re.compile(r"\s*,?\s*(?:and\s+)?(?:replac(?:e|ing)|overwrit(?:e|ing))\s+(?:what'?s\s+(?:there|in\s+(?:it|there))|"
+                        r"whatever'?s\s+(?:there|in\s+(?:it|there))|(?:all\s+)?(?:the|its)\s+(?:old\s+)?(?:contents?|text|words)|"
+                        r"it|everything(?:\s+in\s+it)?)\s*[.!]*$", re.I)
+# "overwrite config.txt in documents with debug=true", "replace the contents of todo.txt with buy milk"
+_OVERWRITE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:overwrite|replace\s+(?:the\s+|all\s+the\s+)?"
+                        r"(?:contents?|text)\s+(?:of|in))\s+(?:my\s+|the\s+)?"
+                        r"(?P<f>[\w.-]+\.(?:txt|md|csv|log|json|ya?ml|toml|ini|cfg|conf|html|py|js|sh|env))"
+                        r"(?:\s+(?:in|on|inside)\s+(?P<where>(?:my\s+|the\s+|our\s+)?[\w .~-]+?))?\s+with\s+"
+                        r"(?:the\s+(?:words?|text|line)\s+)?(?P<x>\S.*?)\s*[.!]*$", re.I)
+
+
 def write_steps(text: str, fs: Files) -> list[Action] | None:
+    t0 = (text or "").strip()
+    o = _OVERWRITE.match(t0)
+    if o:
+        text = f"write {o.group('x')} into {o.group('f')}" + (f" in {o.group('where')}" if o.group("where") else "")
+    elif _REPLACING.search(t0) and _WRITE_INTO.match(_REPLACING.sub("", t0)):
+        text = _REPLACING.sub("", t0)
     m = _WRITE_INTO.match((text or "").strip())
     if not m:
         return None
@@ -638,4 +681,4 @@ def write_steps(text: str, fs: Files) -> list[Action] | None:
     if not folder:
         return None
     path = posixpath.join(folder, name)
-    return [Action("run_shell", {"command": f"printf '%s\\n' {_q(x)} > {_q(path)}"}, why=(text or "").strip())]
+    return [Action("run_shell", {"command": f"printf '%s\\n' {_q(x)} > {_q(path)}"}, why=t0)]

@@ -5748,6 +5748,7 @@ class Agent:
         got = ev.calc_steps(text) or ev.lock_steps(text) or ev.power_steps(text) or ev.weather_steps(text) or \
             ev.shell_said_steps(text, getattr(bk, "find_files", None)) or \
             ev.find_open_steps(text, getattr(bk, "find_files", None)) or \
+            ev.installer_steps(text, getattr(bk, "find_files", None), getattr(bk, "resolve_dir", None)) or \
             ev.site_search_steps(text, self._installed()) or \
             ev.wont_steps(text, self._installed()) or ev.cant_steps(text, self._installed(), self._contacts())
         if got is not None:
