@@ -320,7 +320,7 @@ class ShortcutsMixin:
                 # "text ines, no wait, text kofi that ...": the message request said again replaces the first one
                 # (Ines got "no wait")
                 text = apply_correction(text)
-            cut = split_after_dictation(text, self._installed())
+            cut = split_after_dictation(text, self._installed(), self._contacts())
             if cut is not None:
                 # "email leo ... saying the check is in the mail, and then open slack": the words of a message end
                 # where the next step starts; each part done in order, what one did known to the next

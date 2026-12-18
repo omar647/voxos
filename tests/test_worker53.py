@@ -69,3 +69,18 @@ def test_last_list_item_after_and_stays_in_the_note():
     assert note["body"] == "dad, the neighbors, and the plumber" and s["media"]["track_index"] == 0
     r, s, _ = run(["make a note called chores with laundry, the dishes, and the trash"])
     assert s["notes"][-1]["body"] == "laundry, the dishes, and the trash"
+
+
+# -- a message, then "and" + a message to another contact or an item for a named note: two parts ---------------------
+def test_message_then_and_another_request_is_two_parts():
+    contacts = {**CONTACTS, "Pia Lund": "pia@example.com"}
+    r, s, _ = run(["text nora the train is late and email pia that I'll call later"], setup={"contacts": contacts})
+    assert [m["text"].lower() for m in s["messages"]["sent"]] == ["the train is late"]
+    assert s["mail"]["sent"] and "call later" in s["mail"]["sent"][-1]["body"]
+    r, s, _ = run(["tell omar lunch is at noon and add lunch at noon to my week note"],
+                  setup={"notes": [{"title": "week", "body": "mon"}]})
+    assert s["messages"]["sent"][-1]["text"].lower() == "lunch is at noon"
+    assert "lunch at noon" in next(n for n in s["notes"] if n["title"] == "week")["body"]
+    # a name that isn't a contact, or the same person, stays in the message
+    r, s, _ = run(["text nora I miss you and text zed later"])
+    assert len(s["messages"]["sent"]) <= 1 and not s["mail"]["sent"]

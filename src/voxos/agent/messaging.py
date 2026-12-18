@@ -1158,7 +1158,26 @@ def _plain_request(tail: str, installed: list[str] | None, bare_and: bool) -> bo
     return bool(m) and m.group("app").strip().lower() in {a.lower() for a in (installed or [])}
 
 
-def split_after_dictation(text: str, installed: list[str] | None = None) -> list[str] | None:
+# after a bare "and": a message to another contact ("text marcus I'm on my way and email ines that I'll be late") or
+# an item put in a note named by its name ("... and add dinner at 8 to my plans note"); a contact's name only (worker 53)
+_AND_OTHER_MESSAGE = re.compile(r"^(?:please\s+)?(?:e-?mail|text|txt|message|imessage)\s+(?P<to>[a-z][\w'-]*)\s+\S", re.I)
+_AND_NOTE_ADD = re.compile(r"^(?:please\s+)?(?:add|put|write)\s+\S.*\s+(?:to|in|into|on)\s+(?:my|the)\s+[\w' -]{1,30}?\s+"
+                           r"(?:note|list)\s*[.!]?$", re.I)
+
+
+def _and_other_request(head: str, tail: str, contacts: list[str] | None) -> bool:
+    if _AND_NOTE_ADD.match(tail) and not re.search(r"\b(?:note|list)\b", head, re.I):
+        return True
+    m = _AND_OTHER_MESSAGE.match(tail)
+    if not m or not _known_first(m.group("to"), contacts) or m.group("to").lower() in _NOT_A_NAME:
+        return False
+    first = re.match(r"^(?:(?:please|ok(?:ay)?|so|now|and|also)\s+)*(?:text|txt|message|imessage|tell|ask|e-?mail|mail|"
+                     r"send|remind)\s+(?P<to>[a-z][\w'-]*)", head, re.I)
+    return bool(first) and first.group("to").lower() != m.group("to").lower()
+
+
+def split_after_dictation(text: str, installed: list[str] | None = None,
+                          contacts: list[str] | None = None) -> list[str] | None:
     """['email leo ... saying the check is in the mail', 'open slack'] for a request said after dictated words, or
     None (module comment above). Only the first such step is cut; the rest is read again on its own."""
     t = (text or "").strip()
@@ -1172,7 +1191,7 @@ def split_after_dictation(text: str, installed: list[str] | None = None) -> list
         bare_and = "," not in sep and not re.search(r"\b(?:then|after|once|also)\b", sep, re.I)
         if bare_and and not re.search(r"\band\b", sep, re.I):
             continue
-        if _plain_request(tail, installed, bare_and):
+        if _plain_request(tail, installed, bare_and) or (bare_and and _and_other_request(head, tail, contacts)):
             return [head, tail]
     return None
 
