@@ -14,16 +14,6 @@ _IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
 
 
-# where one step of a chain ends and the next starts: a comma, "then", and the words that say "next step" ("after
-# that", "once that's done", "and finally"), so a part starts with its own verb
-_STEP_WORDS = (r"(?:then|after\s+that|afterwards|finally|lastly|once\s+(?:that'?s|that\s+is|it'?s|you'?re)\s+done|"
-               r"when\s+(?:that'?s|you'?re|it'?s)\s+done)")
-
-
-_PARTS = re.compile(rf"\s*,\s*(?:and\s+)?(?:(?:also\s+)?{_STEP_WORDS}\s*,?\s+)?|"
-                    rf"\s+(?:and\s+)?(?:then|after\s+that|finally|lastly)\s+|\s+once\s+that'?s\s+done\s*,?\s+", re.I)
-
-
 # "open the website folder in vs code", "load my voxos project into visual studio code"
 _IN_CODE = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|load|pull\s+up|bring\s+up|launch|put)\s+"
                       r"(?:up\s+)?(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
