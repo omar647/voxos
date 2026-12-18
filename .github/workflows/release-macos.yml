@@ -1,0 +1,83 @@
+# Builds the VoxOS menu-bar app and attaches it to a GitHub release when a tag like v1.2.0 is pushed.
+# Runs only on tag pushes (and by hand from the Actions tab, which builds without releasing).
+#
+# Signing and notarization are optional. Without the secrets below the app is ad-hoc signed: it runs, but
+# Gatekeeper warns on other Macs (right-click > Open, or System Settings > Privacy & Security > Open Anyway).
+# To ship a signed, notarized build, add these repository secrets:
+#   MACOS_CERT_P12_BASE64   base64 of a "Developer ID Application" certificate exported as .p12
+#   MACOS_CERT_PASSWORD     the .p12 password
+#   MACOS_DEVELOPER_ID      e.g. "Developer ID Application: Your Name (TEAMID)"
+#   NOTARY_APPLE_ID         Apple ID email used for notarization
+#   NOTARY_TEAM_ID          10-character team id
+#   NOTARY_PASSWORD         an app-specific password for that Apple ID (appleid.apple.com)
+name: release-macos
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15          # Apple silicon runner; the app targets macOS 14+
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # tags and history for the version and build number
+
+      - name: Toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode_16.4.app || true
+          swift --version
+
+      - name: Import signing certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          CERT: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(uuidgen)"
+          echo "$CERT" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+
+      - name: Test and build
+        working-directory: macos-app
+        env:
+          DEVELOPER_ID: ${{ secrets.MACOS_DEVELOPER_ID }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./scripts/build_app.sh
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoxOS-macOS
+          path: |
+            macos-app/dist/*.zip
+            macos-app/dist/*.dmg
+            macos-app/dist/*.sha256
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            macos-app/dist/*.zip
+            macos-app/dist/*.dmg
+            macos-app/dist/*.sha256
+          generate_release_notes: true
