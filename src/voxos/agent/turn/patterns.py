@@ -6,26 +6,7 @@ from __future__ import annotations
 import re
 
 
-_IN_THAT_TERMINAL = re.compile(r"^(?:(?:now|ok(?:ay)?|and|then|please|can you)[\s,]+)*(?:run|type|enter|do)\s+(?P<cmd>.+?)"
-                               r"\s+(?:in|into|inside)\s+(?:that|this|the same|the open|the current|the)\s+"
-                               r"(?:terminal|shell)(?:\s+window)?[.!]*$", re.I)
-
-
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
-
-
-# "open the website folder in vs code", "load my voxos project into visual studio code"
-_IN_CODE = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|load|pull\s+up|bring\s+up|launch|put)\s+"
-                      r"(?:up\s+)?(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
-                      r"\s+(?:in|into|with|using|up\s+in)\s+(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)"
-                      r"(?:\s+(?:too|as\s+well|also))?(?:\s+please)?$", re.I)
-
-
-# "open vs code with the website folder in it", "launch visual studio code on my voxos project": the editor said first
-_CODE_WITH = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]+)*(?:open|launch|start|pull\s+up|bring\s+up|"
-                        r"fire\s+up)\s+(?:up\s+)?(?:vs\s*code|vscode|visual\s+studio(?:\s+code)?)\s+(?:with|on|in|at|to)\s+"
-                        r"(?:the\s+|my\s+)?(?P<f>[\w.-]+)(?:\s+(?:folder|project|repo|repository|directory|codebase))?"
-                        r"(?:\s+(?:in\s+it|open|opened|loaded))?(?:\s+please)?$", re.I)
 
 
 # "and the other one?", "what about the other note", "read the other one"
@@ -76,56 +57,6 @@ _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody
 # "show / print / cat ... in a (new) terminal": something the user wants to see in a Terminal window
 _SHOW_IN_TERMINAL = re.compile(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin\s+(?:a|the|new|another)?\s*"
                                r"(?:new\s+)?(?:terminal|shell)\b", re.I)
-
-
-_PICK = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah|yep)[\s,]+)*(?P<v>open|show(?:\s+me)?|pull up|"
-                   r"delete|remove|trash|get\s+rid\s+of)\s+"
-                   r"(?:the\s+)?(?P<n>first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th|top|bottom)"
-                   r"(?:\s+(?:one|file|result|match))?(?:\s+(?:of\s+them|from\s+(?:the|that)\s+list|on\s+(?:the|that)\s+"
-                   r"list|in\s+(?:the|that)\s+list))?(?:\s+please)?[.!]*$", re.I)
-
-
-# a search's results by where they are on the page: "click the first link", "open the top result in a new tab"
-_RESULT_AT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah)[\s,]+)*(?P<v>open|click(?:\s+on)?|"
-                        r"tap(?:\s+on)?|go\s+to|pull\s+up|follow|pick|choose|select)\s+(?:the\s+)?(?P<n>first|second|"
-                        r"third|fourth|fifth|last|1st|2nd|3rd|4th|5th|top|bottom)\s+(?:search\s+)?(?:result|link|hit"
-                        r"|one)(?P<new>\s+in\s+(?:a\s+)?new\s+tab)?(?:\s+please)?[.!]*$", re.I)
-
-
-# one of the files just listed, by what it is or a word of its name: "delete the pdf", "open the photo", "open the
-# one with tax in the name", "the one called notes"
-_PICK_WHAT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|yes|yeah)[\s,]+)*(?P<v>open|show(?:\s+me)?|"
-                        r"pull\s+up|delete|remove|trash|get\s+rid\s+of)\s+(?:the\s+)?(?:(?:one|file)\s+(?:with\s+"
-                        r"(?P<w1>[\w.-]+)\s+in\s+(?:the|its)\s+(?:file\s*)?name|(?:called|named)\s+(?P<w2>[\w.-]+)"
-                        r"|(?:that\s+)?(?:has|says)\s+(?P<w3>[\w.-]+)(?:\s+in\s+(?:the|its)\s+name)?)|"
-                        r"(?P<kind>pdf|photo|picture|image|pic|screenshot|text\s+file|txt|spreadsheet|document|doc|"
-                        r"video|movie|zip|archive|song|audio\s+file|presentation|slides|deck)(?:\s+(?:one|file))?)"
-                        r"(?:\s+please)?[.!]*$", re.I)
-
-
-# "go back to that first page", "back to the first search", "go back to that note": a thing the conversation had open
-_BACK_TO_THING = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|oh)[\s,]+)*(?:(?:go|switch|get|jump|flip|head|"
-                            r"take\s+me|bring\s+me)\s+)?back\s+to\s+(?:that|the|my|this)\s+(?:(?P<n>first|second|third|"
-                            r"last|previous|other|earlier|original|old)\s+)?(?:one\s+)?(?P<k>page|site|website|web\s*page|"
-                            r"search|note|file|document|doc|folder|terminal(?:\s+window)?)(?:\s+(?:again|please))?"
-                            r"(?:\s+(?:i|we)\s+(?:had|opened|was\s+on|looked\s+at|did|made))?[.!]*$", re.I)
-
-
-_SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
-                      r"(?:with|for|in)\s+(?:the\s+one\s+in\s+|the\s+one\s+from\s+)?|"
-                      # "now the one in thesis", "what about the one in website": the same, there
-                      r"(?:(?:what|how)\s+about\s+)?the\s+one\s+(?:in|from)\s+|(?:the\s+)?same\s+(?:for|with)\s+)"
-                      r"(?P<f>(?:my\s+|the\s+)?[\w.-]+(?:\s+[\w.-]+)?)(?:\s+(?:too|please))?$", re.I)
-
-
-_BACK_TO_SITE = re.compile(r"^(?:go|switch|jump|head|flip)\s+back\s+to\s+(?:the\s+)?(?P<x>[\w.' -]+?)(?:\s+(?:tab|one|page))?$",
-                           re.I)
-
-
-_CLOSE_EXCEPT = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|just)[\s,]+)*(?:close|shut|get rid of)\s+"
-                           r"(?:everything|all(?:\s+the)?(?:\s+other)?(?:\s+tabs?)?|all\s+of\s+them|the\s+rest|"
-                           r"(?:all\s+)?the\s+others|every\s+(?:other\s+)?tab)\s+(?:except|but|other\s+than|apart\s+from|"
-                           r"besides)\s+(?P<keep>[\w.' -]+?)$", re.I)
 
 
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
@@ -229,19 +160,6 @@ _NOTE_FROM_PAGE = re.compile(
     r"note(?:\s+(?:called|named|titled)\s+(?P<t2>[\w' -]{1,40}))?)?$", re.I)
 
 
-_EMPTY_TRASH = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*(?:empty|clear(?:\s+out)?)\s+"
-                          r"(?:the\s+|my\s+)?trash(?:\s+(?:can|bin))?(?:\s+(?:please|now|right\s+now|for\s+me|completely|all\s+the\s+way))*[.!]*$",
-                          re.I)
-
-
-# "format the usb drive", "erase my external disk": the policy never erases a disk (diskutil erase*, mkfs, dd onto a
-# device), so it's said why instead of a guess (live, the rules opened drive.com)
-_ERASE_DISK = re.compile(r"^(?:(?:please|can you|could you|now|and|then|just|go ahead and)[\s,]+)*"
-                         r"(?:format|re-?format|erase|wipe|zero\s+out|partition|initiali[sz]e)\s+(?:the|my|this|that|a|an)?\s*"
-                         r"(?:[\w-]+\s+){0,2}(?:disk|drive|usb(?:\s+stick)?|thumb\s*drive|flash\s*drive|ssd|hard\s*drive|"
-                         r"sd\s+card|memory\s+card|volume|partition)s?\b", re.I)
-
-
 _DISMISS = re.compile(r"\b(?:close|dismiss|get\s+rid\s+of|go\s+away|x\s+out|clear|cancel|shut|kill)\b", re.I)
 
 
@@ -262,20 +180,6 @@ _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop doc
 
 
 _MESSAGE_VERB = re.compile(r"\b(?:text|txt|message|imessage|tell|ask|let|send|remind|wish|say)\b", re.I)
-
-
-_SPACED_FILE = re.compile(r"^(?:open|show\s+me|view|pull\s+up)\s+(?:the\s+file\s+)?[\"'“]?(?P<p>[^\"'“”]+?\.[a-z0-9]{2,5})[\"'”]?"
-                          r"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?(?P<d>desktop|documents|downloads|home)(?:\s+folder)?)?$",
-                          re.I)
-
-
-_REOPEN_CLOSED = re.compile(r"^(?:re-?open|bring\s+back|restore|open\s+(?:back\s+)?(?:up\s+)?(?:again\s+)?)\s+(?:the\s+|that\s+)?"
-                            r"(?:last\s+)?(?:closed\s+)?(?:tab|window)(?:\s+(?:that\s+)?(?:i|you)\s+(?:just\s+)?closed)?"
-                            r"(?:\s+again)?$|^(?:re-?open|bring\s+back)\s+(?:the\s+)?last\s+closed\s+(?:tab|window)$", re.I)
-
-
-_REOPEN_IT = re.compile(r"^(?:re-?open|bring\s+back|open|bring\s+up)\s+(?:it|that(?:\s+one)?|the\s+last\s+one|the\s+one\s+i\s+closed)"
-                        r"(?:\s+(?:again|back))?$|^(?:re-?open|bring\s+back)\s+(?:it|that)$", re.I)
 
 
 # words in a note / text that stand for what was read ("what she wants", "the items from it"), not words to write
@@ -303,11 +207,6 @@ _EMBEDDED_Q = re.compile(r"^(?:if|whether)\s+(?:it(?:'s|\s+is|\s+will|'ll)?|ther
                          r"rain|snow|be|any|a\b|cold|hot|sunny)\b.*$|^(?:when|what(?:\s+time)?|where|who|how\s+(?:much|many|long|far)|which\s+\w+)\s+(?:my|the|our|his|her|"
                          r"their|it|its|this|that)\b.*?\b(?:is|are|was|were|says?|said|starts?|ends?|costs?|will\s+be)[.!]*$",
                          re.I)
-
-
-# "make a new folder called old stuff", no place said: where Finder is, when it was just sent to a folder
-_MKDIR_HERE = re.compile(r"^(?:(?:and|then|now|so)[\s,]+)*(?P<x>(?:make|create|add)\s+(?:a\s+)?(?:new\s+)?(?:empty\s+)?folder\s+"
-                         r"(?:called|named)\s+[\w.' -]+?)\s*(?:here|there|in\s+(?:it|here|there))?\s*[.!]*$", re.I)
 
 
 # "..., go to docs.python.org and bookmark it": a page opened, then a shortcut for what is now in front
