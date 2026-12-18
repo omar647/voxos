@@ -248,10 +248,43 @@ _CLIP_SEND = re.compile(r"^(?P<v>text|message|email|e-?mail|send)\s+(?P<who>[\w.
                         r"(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s*[.!]*$", re.I)
 
 
+# "copy the words hello world to my clipboard", "put 'see you at 6' on the clipboard": those words, copied as said.
+# Without "the words / text / phrase" or quotes, only words that can't be a thing on screen ("copy this link", "copy
+# the file path", "copy my email address" are other requests)
+_CLIP_COPY = re.compile(r"^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:please\s+)?(?:copy|put|stick)\s+"
+                        r"(?:(?P<k>the\s+(?:words?|text|phrase|sentence|line)\s+)|(?P<q>[\"'“]))?(?P<x>.+?)[\"'”]?\s+"
+                        r"(?:to|onto|on|into|in)\s+(?:my|the)\s+clipboard(?:\s+(?:please|for\s+me|now))?\s*[.!]*$", re.I)
+_CLIP_THING = re.compile(r"^(?:of|from|on|in|it|this|that|these|those|the|my|a|an|his|her|their|our|your|what|which|"
+                         r"whatever|everything|all)\b|\b(?:link|url|address|page|file|path|folder|email|e-mail|note|message|"
+                         r"text|selection|screenshot|image|picture|output|result|answer|number)s?\b", re.I)
+
+
 def clipboard_steps(text: str) -> list[Action] | None:
     if _CLIP_READ.match((text or "").strip()):
         return [Action("run_shell", {"command": "pbpaste"}, why=text.strip())]
+    m = _CLIP_COPY.match((text or "").strip())
+    if m:
+        x = m.group("x").strip().strip("\"'“”")
+        if x and (m.group("k") or m.group("q") or not _CLIP_THING.search(x)) and not re.match(r"^(?:of|from)\b", x, re.I):
+            import shlex
+            return [Action("run_shell", {"command": f"printf %s {shlex.quote(x)} | pbcopy"}, why=text.strip())]
     return None
+
+
+# "say good morning everyone out loud": those words spoken (a read-back of something is "read it out loud")
+_SAY_ALOUD = re.compile(r"^(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)?(?:please\s+)?say\s+(?P<x>.+?)\s+"
+                        r"(?:out\s+loud|aloud)(?:\s+(?:please|for\s+me))?\s*[.!]*$", re.I)
+
+
+def say_aloud_steps(text: str) -> list[Action] | None:
+    m = _SAY_ALOUD.match((text or "").strip())
+    if not m:
+        return None
+    x = m.group("x").strip(" ,\"'")
+    if not x or re.match(r"^(?:it|that|this|them|what|which|whatever|the\s+(?:page|email|note|message|text|file|"
+                         r"clipboard|time|weather|answer|result))\b", x, re.I):
+        return None
+    return [Action("say", {"text": x}, why=text.strip()), Action("done", {"summary": f"Said: {x}"}, why=text.strip())]
 
 
 def clipboard_flow(text: str) -> str | None:

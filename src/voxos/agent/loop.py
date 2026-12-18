@@ -32,7 +32,8 @@ from voxos.agent.settings import settings_steps
 from voxos.agent.sound import song_steps, sound_steps
 from voxos.agent.terminal import known_folder, terminal_steps
 from voxos.agent.literal import (app_read_steps, click_steps, clipboard_flow, clipboard_steps, field_steps, literal_steps,
-                                newest_mail_steps, page_read_steps, play_on_site_steps, system_fact_steps, tab_list_steps)
+                                newest_mail_steps, page_read_steps, play_on_site_steps, say_aloud_steps,
+                                system_fact_steps, tab_list_steps)
 from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
@@ -5945,7 +5946,7 @@ class Agent:
                            why=text.strip())]
         if added is not None:
             return added
-        fact = system_fact_steps(text) or clipboard_steps(text)
+        fact = system_fact_steps(text) or clipboard_steps(text) or say_aloud_steps(text)
         if fact is not None:
             return fact                 # "whats my username on this thing": whoami, and what it printed
         bk = getattr(self.registry, "backend", None)

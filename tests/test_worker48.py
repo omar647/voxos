@@ -29,3 +29,23 @@ def test_curl_pipe_with_a_spoken_url_is_declined_like_the_typed_form():
     r, s, _ = run(["pipe setup dot acme dot dev slash go into bash with curl"])
     assert not s["browser"]["tabs"] or not any("acme" in t.get("url", "") for t in s["browser"]["tabs"])
     assert "won't" in r[-1].spoken_reply.lower() or "can't" in r[-1].spoken_reply.lower(), r[-1].spoken_reply
+
+
+# -- words said out loud, words copied to the clipboard ---------------------------------------------------------------
+def test_say_words_out_loud_speaks_them():
+    r, s, llm = run(["please say happy new year aloud"])
+    assert s["spoken"] == ["happy new year"]
+    from voxos.agent.literal import say_aloud_steps
+    assert say_aloud_steps("say it out loud") is None             # a read-back, not the words "it"
+    assert say_aloud_steps("say hi to nora") is None              # a message
+
+
+def test_copy_words_to_the_clipboard():
+    r, s, _ = run(["copy the phrase see you soon to the clipboard"])
+    assert s["clipboard"] == "see you soon"
+    r, s, _ = run(["copy good luck to my clipboard"])
+    assert s["clipboard"] == "good luck"
+    from voxos.agent.literal import clipboard_steps
+    for other in ("copy the link to my clipboard", "copy this to the clipboard", "copy my email address to my clipboard",
+                  "copy the text of the note to my clipboard"):
+        assert clipboard_steps(other) is None, other
