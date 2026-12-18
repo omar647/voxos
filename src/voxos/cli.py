@@ -4,7 +4,7 @@
   voxos say "<utterance>"    one shot
   voxos listen [--ptt]       voice loop (mic -> VAD -> Whisper -> agent -> say)
   voxos bench                run data/benchmark.jsonl on SimBackend, write docs/RESULTS.md
-  voxos doctor               check permissions, mic, Ollama, API key, router model
+  voxos doctor               check permissions, mic, Ollama, API key source, router model
   voxos selfcheck [--live]   walk through the Mac-only paths one by one (live: on this Mac, asks first)
 
 Common flags: --backend sim|mac (default sim), --planner auto|rules|ollama|claude, --policy strict|normal|yolo,
@@ -680,7 +680,35 @@ def cmd_bench(args) -> int:
     return 0
 
 
-def doctor_checks() -> list[tuple[str, bool, str]]:
+def api_key_check(args=None, env: dict | None = None, config: dict | None = None,
+                  run=None) -> tuple[str, bool, str]:
+    """Where the Claude key would come from (core/apikey.py order, the same flags): the source only, never the key."""
+    import subprocess
+    from voxos.core.apikey import resolve_api_key
+    kf, kc = getattr(args, "api_key_file", None), getattr(args, "api_key_keychain", None)
+    try:
+        res = resolve_api_key(kf, kc, env=env, config=config, run=run or subprocess.run)
+    except Exception as e:
+        return ("Claude API key", False, f"couldn't check: {type(e).__name__}")
+    if config is None:
+        from voxos.core.apikey import _config
+        config = _config()
+    where = {"file": f"from the key file {kf}" if kf else "from a key file",
+             "keychain": f"from the Keychain ({kc})" if kc else "from the Keychain",
+             "environment": "from the environment (ANTHROPIC_API_KEY)",
+             "config file": f"from the key file {config.get('anthropic_api_key_file')} (~/.voxos/config.json)",
+             "config keychain": f"from the Keychain ({config.get('anthropic_api_key_keychain')}) "
+                                "(~/.voxos/config.json)"}
+    ok = bool(res.source)
+    detail = where.get(res.source, res.source) if ok else \
+        "not set (Claude planner disabled; Ollama is used): --api-key-file, --api-key-keychain, ANTHROPIC_API_KEY " \
+        "or ~/.voxos/config.json"
+    if res.problem:
+        detail += f"; {res.problem}"
+    return ("Claude API key", ok, detail)
+
+
+def doctor_checks(args=None) -> list[tuple[str, bool, str]]:
     out: list[tuple[str, bool, str]] = []
     try:
         from ApplicationServices import AXIsProcessTrusted
@@ -704,8 +732,7 @@ def doctor_checks() -> list[tuple[str, bool, str]]:
                     ("" if want in names else f" (run: ollama pull {want})")))
     except Exception as e:
         out.append(("Ollama", False, f"not reachable ({type(e).__name__}); start with: ollama serve"))
-    key = bool(os.environ.get("ANTHROPIC_API_KEY"))
-    out.append(("ANTHROPIC_API_KEY", key, "set" if key else "not set (Claude planner disabled; Ollama is used)"))
+    out.append(api_key_check(args))
     try:
         import voxos.nlu.router  # noqa: F401
         from pathlib import Path
@@ -797,7 +824,7 @@ def cmd_selfcheck(args) -> int:
 def cmd_doctor(args) -> int:
     pr = Printer()
     bad = 0
-    for name, ok, detail in doctor_checks():
+    for name, ok, detail in doctor_checks(args):
         bad += not ok
         pr.p(f"{c('ok  ', 'green', pr.color) if ok else c('FAIL', 'red', pr.color)} {name}: {detail}")
     return 0 if bad == 0 else 1
@@ -869,7 +896,10 @@ def build_parser() -> argparse.ArgumentParser:
     sc.add_argument("--only", nargs="*", help="check keys: notes notes-fallback tabs nav form settings-read mail-read "
                                               "settings-appearance finder program")
     sc.add_argument("--each-step", action="store_true", help="also ask before every single action")
-    sub.add_parser("doctor", help="check the environment")
+    dr = sub.add_parser("doctor", help="check the environment")
+    dr.add_argument("--api-key-file", default=None, help="check this Claude key file too (as on text / say / listen)")
+    dr.add_argument("--api-key-keychain", default=None, metavar="SERVICE[:ACCOUNT]",
+                    help="check this Keychain item too (read only)")
     sub.add_parser("mic-test", help="read a few commands aloud; picks the most accurate speech model for your voice")
     rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")
     rt.add_argument("--force", action="store_true", help="train even with few new examples")

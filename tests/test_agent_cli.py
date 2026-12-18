@@ -119,13 +119,14 @@ def test_make_llm_planners_without_key(monkeypatch):
     assert cli.make_llm_planners("rules") == {}
 
 
-def test_doctor_checks_structure(monkeypatch):
+def test_doctor_checks_structure(monkeypatch, tmp_path):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))          # no ~/.voxos/config.json: no Keychain lookup
     checks = cli.doctor_checks()
     names = [n for n, _, _ in checks]
-    for want in ("Accessibility permission", "Microphone", "Ollama", "ANTHROPIC_API_KEY", "Router model"):
+    for want in ("Accessibility permission", "Microphone", "Ollama", "Claude API key", "Router model"):
         assert want in names
-    assert dict((n, ok) for n, ok, _ in checks)["ANTHROPIC_API_KEY"] is False
+    assert dict((n, ok) for n, ok, _ in checks)["Claude API key"] is False
 
 
 def test_color_helper():

@@ -117,3 +117,34 @@ def test_flags_on_every_session_command(cmd):
     extra = ["x"] if cmd == "say" else []
     a = cli.build_parser().parse_args([cmd, "--api-key-keychain", "svc:me", *extra])
     assert a.api_key_keychain == "svc:me"
+
+
+def test_doctor_says_where_the_key_comes_from_never_the_key(tmp_path, monkeypatch):
+    f = str(keyfile(tmp_path))
+    run = Run()
+    args = cli.build_parser().parse_args(["doctor", "--api-key-file", f])
+    name, ok, detail = cli.api_key_check(args, env={}, config={}, run=run)
+    assert (name, ok) == ("Claude API key", True) and f in detail and "sk-ant" not in detail and not run.calls
+    args = cli.build_parser().parse_args(["doctor", "--api-key-keychain", "svc:me"])
+    ok, detail = cli.api_key_check(args, env={}, config={}, run=run)[1:]
+    assert ok and "Keychain (svc:me)" in detail and "sk-ant" not in detail
+    assert run.calls == [[K.SECURITY, "find-generic-password", "-s", "svc", "-a", "me", "-w"]]
+    ok, detail = cli.api_key_check(None, env={"ANTHROPIC_API_KEY": "sk-ant-env-789"}, config={}, run=run)[1:]
+    assert ok and "environment (ANTHROPIC_API_KEY)" in detail and "sk-ant" not in detail
+    ok, detail = cli.api_key_check(None, env={}, config={"anthropic_api_key_file": f}, run=run)[1:]
+    assert ok and "config.json" in detail and "sk-ant" not in detail
+    ok, detail = cli.api_key_check(None, env={}, config={"anthropic_api_key_keychain": "voxos-anthropic"},
+                                   run=run)[1:]
+    assert ok and "Keychain (voxos-anthropic)" in detail and "config.json" in detail and "sk-ant" not in detail
+    ok, detail = cli.api_key_check(None, env={}, config={"anthropic_api_key_keychain": "x"}, run=Run(out="", code=44))[1:]
+    assert not ok and "not set" in detail and "no Keychain item" in detail
+
+
+def test_doctor_command_prints_the_source(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    f = str(keyfile(tmp_path))
+    monkeypatch.setattr(cli, "doctor_checks", lambda args=None: [cli.api_key_check(args, env={}, config={})])
+    cli.cmd_doctor(cli.build_parser().parse_args(["doctor", "--api-key-file", f]))
+    out = capsys.readouterr().out
+    assert "Claude API key: from the key file" in out and "sk-ant" not in out

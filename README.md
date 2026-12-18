@@ -178,7 +178,7 @@ Opt-in suites:
 ## Run it
 
 ```bash
-./voxos doctor                                   # permissions, mic, Ollama, model, Whisper
+./voxos doctor                                   # permissions, mic, Ollama, API key source, model, Whisper
 ./voxos selfcheck --live                         # check the Mac-only paths one by one (asks first; see below)
 ./voxos mic-test                                 # read 8 commands aloud; picks the speech model for your voice
 ./voxos text                                     # type requests (simulated desktop by default: safe)
