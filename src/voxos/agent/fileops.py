@@ -211,6 +211,21 @@ _MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:ca
                          r"(?:in|on)\s+(?P<where>(?:my\s+|the\s+)?[\w .~-]+?)\s*,?\s*(?:and\s+(?:then\s+)?)?move\s+"
                          r"(?P<files>.+?)\s+(?:in)?to\s+it$", re.I)
 
+# "make a new folder called 2026 taxes in documents and move w2.pdf from downloads there": the files from that other
+# folder moved into the new one
+_MKDIR_MOVE_FROM = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+(?P<d>[\w.' -]+?)\s+"
+                              r"(?:in|on|inside)\s+(?P<where>(?:my\s+|the\s+)?[\w.~-]+)\s*,?\s*(?:and\s+(?:then\s+)?)?"
+                              r"(?:move|put|drag|stick)\s+(?P<files>.+?)\s+(?:from|in|out\s+of)\s+"
+                              r"(?P<src>(?:my\s+|the\s+)?[\w.~-]+)\s+(?:there|in\s+there|in(?:to)?\s+it|to\s+it|"
+                              r"in(?:to)?\s+the\s+new\s+(?:folder|one))$", re.I)
+# "in website make a folder called assets and create logo.svg inside it": the folder, then the empty file in it
+_MKDIR_TOUCH = re.compile(r"^(?:in\s+(?P<w0>(?:my\s+|the\s+)?[\w.~-]+)(?:\s+folder)?\s*,?\s+)?(?:make|create)\s+(?:a\s+)?"
+                          r"(?:new\s+)?folder\s+(?:called|named)\s+(?P<d>[\w.-]+)(?:\s+(?:in|inside)\s+"
+                          r"(?P<w1>(?:my\s+|the\s+)?[\w.~-]+)(?:\s+folder)?)?\s*,?\s+(?:and\s+(?:then\s+)?)?"
+                          r"(?:create|make|add|touch|put)\s+(?:an?\s+)?(?:(?:new\s+|empty\s+)?file\s+(?:called\s+|named\s+)?)?"
+                          r"(?P<f>[\w-]+\.[a-z0-9]{1,5})\s+(?:inside(?:\s+(?:it|of\s+it|there))?|in\s+(?:it|there)|"
+                          r"in\s+the\s+new\s+folder)$", re.I)
+
 # "make a new folder on the desktop called receipts", "create a folder named taxes 2026 in my documents"
 _MKDIR = re.compile(r"^(?:make|create|add)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:empty\s+)?folder\s+(?:(?:called|named)\s+"
                     r"(?P<d1>[\w.' -]+?)\s+(?:in|on|inside)\s+(?P<w1>(?:my\s+|the\s+)?[\w.~-]+(?:\s+folder)?)|(?:in|on|inside)\s+"
@@ -282,6 +297,13 @@ _BRANCH = re.compile(
     r"(?P<p>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s+(?:is\s+)?(?:on|in|at|using)\s*[?.!]*$|"
     r"^(?:(?:check|find\s+out|tell\s+me|see|show\s+me|get)\s+)?(?:the\s+)?(?:current\s+)?(?:git\s+)?branch\s+(?:of|in|for)\s+"
     r"(?P<p2>(?:the\s+|my\s+)?[\w .-]+?)(?:\s+(?:project|repo|folder))?\s*[?.!]*$", re.I)
+# "how much is the invoice in my documents", "what's the total on the receipt on my desktop": a question about what a
+# document there says; the one text file named so in that folder is read (cat) and the reply says what it says
+_ASK_DOC = re.compile(
+    r"^(?:how\s+much\s+(?:is|was|does|do|did)|what(?:'s|\s+is|s|\s+was)\s+the\s+(?:total|amount(?:\s+due)?|balance|price|"
+    r"cost|due\s+date|date|deadline|sum)\s+(?:on|of|for|in))\s+(?:the\s+|my\s+|that\s+)(?P<doc>[\w-]+)\s+(?:in|on|from|inside)\s+"
+    r"(?P<where>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+folder)?)(?:\s+(?:for|cost|come\s+to|say|says|add\s+up\s+to))?"
+    r"\s*[?.!]*$", re.I)
 # "count the files in my downloads", "how many files are on my desktop": the folder's entries counted
 _COUNT_DIR = re.compile(
     r"^(?:(?:count|tell\s+me|find\s+out|check)\s+)?(?:how\s+many\s+|the\s+number\s+of\s+|up\s+)?(?:the\s+)?"
@@ -321,6 +343,13 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
         folder = fs.folder(m.group("where"))
         if folder:
             return [Action("run_shell", {"command": f"ls {_q(folder)}"}, why=why)]
+    m = _ASK_DOC.match(t)
+    if m:
+        folder = fs.folder(m.group("where"))
+        doc = m.group("doc").lower()
+        hits = [p for p in fs.files_in(folder, doc) if re.search(r"\.(?:txt|md|csv|log|json)$", p, re.I)] if folder else []
+        if len(hits) == 1:
+            return [Action("run_shell", {"command": f"cat {_q(hits[0])}"}, why=why)]
     m = _BRANCH.match(t)
     if m:
         folder = fs.folder(re.sub(r"\s+(?:project|repo)$", "", (m.group("p") or m.group("p2")).strip(), flags=re.I))
@@ -448,7 +477,7 @@ def _move_into(t: str, fs: Files, new_dir: str, listed: list[str] | None, why: s
 
 
 # "move them to documents", "copy those pdfs to my desktop": the files found or listed last, into a folder named
-_MOVE_LISTED = re.compile(r"^(?P<verb>move|put|copy|drag|stick)\s+(?:them|those|these|all\s+of\s+them|(?:all\s+)?"
+_MOVE_LISTED = re.compile(r"^(?P<verb>move|put|copy|drag|stick)\s+(?:them(?:\s+(?:all|both))?|those|these|(?:all|both)\s+of\s+them|(?:all\s+)?"
                           r"(?:of\s+)?(?:those|these|the)(?:\s+(?:two|three|four|five))?\s+(?:files|ones|pdfs|photos|images|"
                           r"documents|spreadsheets|pictures|videos))\s+(?:in|into|to|inside|over\s+to)\s+"
                           r"(?P<dst>(?:my\s+|the\s+)?[\w .~-]+?)$", re.I)
@@ -567,6 +596,25 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
             steps += [Action("wait", {"seconds": 0.5}, why="let Finder come forward"),
                       Action("press_keys", {"keys": "cmd+i"}, why="Get Info")]
         return steps
+    m = _MKDIR_TOUCH.match(t)
+    if m and bool(m.group("w0")) != bool(m.group("w1")):
+        where = fs.folder(m.group("w0") or m.group("w1"))
+        if not where:
+            return None
+        d = posixpath.join(where, m.group("d"))
+        return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && touch {_q(posixpath.join(d, m.group('f')))}",
+                                     "cwd": where}, why=why)]
+    m = _MKDIR_MOVE_FROM.match(t)
+    if m:
+        where, src_dir = fs.folder(m.group("where")), fs.folder(m.group("src"))
+        names = [n for n in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", m.group("files")) if n.strip()]
+        srcs = [fs.one(n.strip(), src_dir) for n in names] if where and src_dir else []
+        name = m.group("d").strip(" '")
+        if not srcs or any(x is None for x in srcs) or not name or "/" in name:
+            return None
+        d = posixpath.join(where, name)
+        return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && mv " + " ".join(_q(x) for x in srcs) + f" {_q(d)}/",
+                                     "cwd": where}, why=why)]
     m = _MKDIR.match(t)
     if m:
         where = fs.folder(m.group("w1") or m.group("w2"))
@@ -607,6 +655,19 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
         d = posixpath.join(where, m.group("d"))
         return [Action("run_shell", {"command": f"mkdir -p {_q(d)} && mv " + " ".join(_q(s) for s in srcs) + f" {_q(d)}/",
                                      "cwd": where}, why=why)]
+    m = _KIND_MOVE.match(t)
+    if m:
+        where, dst = fs.folder(m.group("w1") or m.group("w2")), fs.folder(m.group("dst"))
+        ext = "." + (m.group("k1") or m.group("k2")).lower().replace("jpeg", "jpg")
+        if not where or not dst or where.rstrip("/") == dst.rstrip("/"):
+            return None
+        srcs = [p for p in fs.files_in(where, ext) if p.lower().endswith(ext) or
+                (ext == ".jpg" and p.lower().endswith(".jpeg"))]
+        if not srcs or len(srcs) > 200:
+            return None
+        verb = "cp" if (m.group("v1") or m.group("v2")).lower() == "copy" else "mv"
+        return [Action("run_shell", {"command": f"{verb} " + " ".join(_q(x) for x in srcs) + f" {_q(dst.rstrip('/'))}/",
+                                     "cwd": where}, why=why)]
     m = _KIND_INTO_NEW.match(t)
     if m:
         # "put all the pngs on my desktop into a folder called screenshots": every file of that kind there, moved
@@ -626,6 +687,16 @@ def file_steps(text: str, fs: Files, last_file: str | None = None, new_dir: str 
     return None
 
 
+# "move all the pdfs in my downloads to documents", "find all the pdfs in my downloads and move them to documents":
+# every file of that kind there, moved (or copied) into a folder that is there
+_KINDS = r"(?:png|jpe?g|gif|heic|pdf|dmg|zip|txt|csv|mp3|mp4|mov|docx?|xlsx?|pptx?|svg|webp)"
+_KIND_MOVE = re.compile(
+    r"^(?:(?:find|grab|get|take|look\s+for)\s+(?:all\s+(?:of\s+)?)?(?:the\s+|my\s+)?\.?(?P<k1>" + _KINDS + r")s(?:\s+files)?\s+"
+    r"(?:in|on|from|inside)\s+(?P<w1>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+folder)?)\s*,?\s+and\s+(?:then\s+)?"
+    r"(?P<v1>move|copy|put)\s+(?:them|those)(?:\s+all)?\s+|"
+    r"(?P<v2>move|copy|put)\s+(?:all\s+(?:of\s+)?)?(?:the\s+|my\s+)?\.?(?P<k2>" + _KINDS + r")s(?:\s+files)?\s+"
+    r"(?:in|on|from|inside)\s+(?P<w2>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+folder)?)\s+)"
+    r"(?:in|into|to|over\s+to)\s+(?:the\s+)?(?P<dst>(?:my\s+|the\s+|our\s+)?[\w.~-]+(?:\s+folder)?)$", re.I)
 _KIND_INTO_NEW = re.compile(
     r"^(?P<verb>move|put|copy|stick|drag|gather|collect)\s+(?:up\s+)?(?:all\s+(?:of\s+)?(?:the\s+|my\s+)?|every\s+|the\s+|my\s+)?"
     r"\.?(?P<k>png|jpe?g|gif|heic|pdf|dmg|zip|txt|csv|mp3|mp4|mov|docx?|xlsx?|pptx?|svg|webp)s?(?:\s+files)?\s+"

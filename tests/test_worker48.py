@@ -182,11 +182,26 @@ def test_making_my_account_an_admin_is_declined():
         assert "won't" in r[-1].spoken_reply, said
 
 
+# -- follow-ups and chains the rules dropped or sent to the model -----------------------------------------------------
+def test_same_search_on_another_site_after_a_site_search():
+    r, s, _ = run(["search youtube for lofi beats", "now do the same search on amazon"])
+    assert any("amazon" in t["url"] and "lofi" in t["url"] for t in s["browser"]["tabs"])
+    from voxos.agent.everyday import searched_words
+    assert searched_words("https://www.youtube.com/results?search_query=lofi+beats") == "lofi beats"
+    assert searched_words("https://github.com/") == ""
+
+
 def test_branch_of_the_terminal_just_opened():
     r, s, _ = run(["open the website folder in a terminal", "which branch are we on"])
     assert any(c for c in s["shell_history"]) and "main" in r[-1].spoken_reply
     from voxos.agent.terminal import terminal_steps
     assert terminal_steps("what branch am i on", [], False) is None      # no terminal opened: not guessed
+
+
+def test_move_them_all_after_a_listing():
+    files = {f"{H}/Desktop/x.txt": "x", f"{H}/Desktop/y.txt": "y"}
+    r, s, _ = run(["what's on my desktop", "move them both to documents"], setup={"files": files})
+    assert f"{H}/Documents/x.txt" in s["files"] and f"{H}/Documents/y.txt" in s["files"]
 
 
 def test_one_in_each_folder():
@@ -198,6 +213,20 @@ def test_one_in_each_folder():
     assert each_place("open a terminal in voxos and safari", lambda f: f == "voxos") == "open a terminal in voxos and safari"
 
 
+def test_folder_requests_never_become_notes():
+    r, s, _ = run(["in voxos make a folder called docs and create index.md inside it"])
+    assert f"{H}/code/voxos/docs/index.md" in s["files"] and not s["notes"]
+    r, s, _ = run(["make a folder called stuff"])
+    assert not s["notes"]                                     # no place said: not a note (D85: the planners)
+
+
+def test_new_folder_then_files_moved_there_from_another():
+    files = {f"{H}/Downloads/lease.pdf": "l"}
+    r, s, _ = run(["make a new folder called home stuff in documents and move lease.pdf from downloads there"],
+                  setup={"files": files})
+    assert f"{H}/Documents/home stuff/lease.pdf" in s["files"] and f"{H}/Downloads/lease.pdf" not in s["files"]
+
+
 def test_added_words_go_to_the_note_just_named():
     r, s, _ = run(["rename my note chores to house chores and add vacuum"], setup={"notes": [{"title": "chores", "body": "x"}]})
     assert s["notes"][0]["title"] == "house chores" and "vacuum" in s["notes"][0]["body"]
@@ -206,3 +235,25 @@ def test_added_words_go_to_the_note_just_named():
     from voxos.nlu.normalize import note_then_add
     assert note_then_add("rename my note a to b and add milk to groceries") == \
         "rename my note a to b and add milk to groceries"
+
+
+def test_what_was_printed_put_in_an_untitled_note():
+    r, s, _ = run(["check my python version and save it in a note"])
+    assert len(s["notes"]) == 1 and "3.12" in s["notes"][0]["body"]
+
+
+def test_files_of_a_kind_moved_to_a_folder():
+    files = {f"{H}/Desktop/a.png": "a", f"{H}/Desktop/b.png": "b", f"{H}/Desktop/c.txt": "c"}
+    r, s, _ = run(["find all the pngs on my desktop and move them to pictures"], setup={"files": files})
+    assert f"{H}/Pictures/a.png" in s["files"] and f"{H}/Pictures/b.png" in s["files"] and f"{H}/Desktop/c.txt" in s["files"]
+    r, s, _ = run(["copy all the pngs on my desktop to documents"], setup={"files": files})
+    assert f"{H}/Documents/a.png" in s["files"] and f"{H}/Desktop/a.png" in s["files"]
+
+
+def test_questions_about_what_an_email_or_a_document_says():
+    inbox = [{"from": "dentist@clinic.example", "subject": "Appointment", "body": "Your cleaning is at 9 on Friday."}]
+    r, s, _ = run(["what time is my appointment according to dentist's email"], setup={"inbox": inbox})
+    assert "9" in r[-1].spoken_reply and not s["mail"]["sent"]
+    files = {f"{H}/Desktop/receipt.txt": "Total: $42.50\nThanks for shopping"}
+    r, s, _ = run(["what's the total on the receipt on my desktop"], setup={"files": files})
+    assert "42.50" in r[-1].spoken_reply

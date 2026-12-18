@@ -351,7 +351,10 @@ _MAIL_OF = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|check|look\s+at|s
                       r"mean|means)|what\s+does\s+(?P<l>[\w.'-]+)'s\s+e-?mail\s+(?:want|ask(?:\s+for)?|need|mean)|"
                       r"(?:open|check|look\s+at|go\s+to)\s+(?:mail|(?:my|the)\s+(?:e-?mail|inbox|mail))\s*,?\s+and\s+(?:then\s+)?"
                       r"(?:tell\s+me|let\s+me\s+know|read\s+me)\s+what\s+(?P<m>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:wants|said|says|"
-                      r"needs|is\s+asking(?:\s+for)?|asked(?:\s+for)?|asks(?:\s+for)?|wrote|sent(?:\s+me)?))"
+                      r"needs|is\s+asking(?:\s+for)?|asked(?:\s+for)?|asks(?:\s+for)?|wrote|sent(?:\s+me)?)|"
+                      # "when is practice according to coach's email": a question about what that email says
+                      r"(?:when|what|where|who|how|which|is|are|does|do|did)\b[\w\s',-]{2,60}?\s+(?:according\s+to|in|from)\s+"
+                      r"(?P<n>[\w.'-]+(?:\s+[\w.'-]+)?)'s\s+(?:latest\s+|last\s+|new\s+)?e-?mail)"
                       r"(?:\s+(?:to\s+me|out\s+loud|in\s+mail|please))?\s*[?.!]*$", re.I)
 
 
@@ -359,7 +362,7 @@ def sender_mail_steps(text: str, messages: list[dict] | None) -> list[Action] | 
     m = _MAIL_OF.match((text or "").strip())
     if not m or not messages:
         return None
-    who = next((m.group(k) for k in "abcefdghijklm" if m.group(k)), "") or ""
+    who = next((m.group(k) for k in "abcefdghijklmn" if m.group(k)), "") or ""
     who = re.sub(r"^(?:the|my|a|an)\s+|\s+(?:the|my)$", "", who.strip(), flags=re.I).strip()
     if not who or who.lower() in ("my", "the", "that", "this", "latest", "last", "newest", "new"):
         return None

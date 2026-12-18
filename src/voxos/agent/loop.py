@@ -1028,7 +1028,10 @@ _FLOW_USE = re.compile(
     rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+"
     rf"(?P<ref2>{_FLOW_REF})$|"
     rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot(?:\s+down)?|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
-    rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$", re.I)
+    rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$|"
+    # "... and put it in a note": a new note, named by its first words (as a note said with no title is)
+    rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot(?:\s+down)?|store|record)\s+(?P<ref4>{_FLOW_REF})\s+"
+    rf"(?:down\s+)?(?:in|into|as|on)\s+(?P<untitled>a\s+(?:new\s+)?note)$", re.I)
 # "... in a new terminal window and then tell me what it says": the window read after the command
 _TELL_ME_OUTPUT = re.compile(r"^(?P<head>.+?)\s*,?\s+(?:and\s+)?(?:then\s+)?(?:tell|read)\s+me\s+(?:what\s+(?:it|that)\s+"
                              r"(?:says|said|shows|printed|prints)|the\s+output|what\s+(?:came|comes)\s+out)"
@@ -5378,7 +5381,7 @@ class Agent:
                 continue
             if re.fullmatch(r"(?:me|us|myself)", (use.group("who") or use.group("who2") or "").strip(), re.I):
                 continue        # "... and tell me what it says": the reply says it, nothing is sent
-            ref = (use.group("ref") or use.group("ref2") or use.group("ref3") or "").lower()
+            ref = (use.group("ref") or use.group("ref2") or use.group("ref3") or use.group("ref4") or "").lower()
             em = _EMAIL_IT.search(t)
             if em and re.search(r"\bnote\b", head, re.I) and ("@" in em.group("to") or
                                                               self._emailable(em.group("to"), em.group(0))):
@@ -5425,6 +5428,8 @@ class Agent:
             verb = (use.group("v") or use.group("v2") or "").lower()
             who = (use.group("who") or use.group("who2") or "").strip()
             title = (use.group("title") or "").strip(" '\"")
+            if not title and use.group("untitled"):
+                title = " ".join(value.split()[:6]).rstrip(" ,.;:")
             if self.guard is not None:
                 # the request as a whole asks to pass it on: not a read-only turn, and the words passed on are the
                 # ones the user asked for (the message is still confirmed like any other)

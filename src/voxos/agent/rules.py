@@ -1403,6 +1403,9 @@ class RulePlanner:
             if re.match(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail|text|txt|message|tell|ask)\s+(?!(?:me|myself)\b)",
                         c.text.strip(), re.I) and not re.search(r"\bnotes?\b", c.text, re.I):
                 raise Escalate("a message, not a note")     # "email zoe about the trip" heard as a note
+            if re.search(r"\b(?:folder|directory)\s+(?:called|named|titled)\b", c.text, re.I) and \
+                    not re.search(r"\bnotes?\b", c.text, re.I):
+                raise Escalate("a folder, not a note")      # "make a folder called assets" heard as a note
             body = c.slot("text")
             found = re.search(rf"(?<![\w']){re.escape(body)}", c.text, re.I) if body else None
             at = found.start() if found else -1

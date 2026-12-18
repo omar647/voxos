@@ -31,6 +31,7 @@ _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|t
                    r"(?:give|get)\s+me\s+(?:the|a|an)\s+(?:quick\s+|short\s+|brief\s+)?(?:gist|summary|rundown|recap|overview|"
                    r"tl;?\s*dr|short\s+version|main\s+points?|highlights|key\s+points)|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"
+                   r"what time (?:is|are|was|does|do|did)|how much (?:is|was|does|do|did)|where(?:'s| is| are| was)|"
                    r"any (?:new |more )?(?:texts?|messages?|imessages?|e-?mails?)\b|when(?:'s| is| are| does| do| did| was)|whens|who(?:'s| is| sings| sang| sent| did| was)|"
                    r"do i have (?:anything|any|something|a|an|plans|meetings?|appointments?)|am i (?:free|busy|in|on|using)|"
                    r"is (?:my |the )?(?:wi-?\s?fi|bluetooth|dark mode|light mode|sound|mute)\b|what (?:song|track|tune)|"

@@ -429,16 +429,34 @@ _SAME_SEARCH_ON = re.compile(r"^(?:(?:ok(?:ay)?|now|and|so|then)[\s,]+)*(?:(?:do
                              re.I)
 
 
+def searched_words(url: str) -> str:
+    """The words a site search URL searched for ("youtube.com/results?search_query=mechanical+keyboards" ->
+    "mechanical keyboards"), or "" for a page that isn't a search."""
+    from urllib.parse import parse_qs, urlparse
+    try:
+        qs = parse_qs(urlparse(url).query)
+    except Exception:
+        return ""
+    for k in ("search_query", "q", "query", "k", "keywords", "search", "term", "p"):
+        if qs.get(k) and qs[k][0].strip():
+            return qs[k][0].strip()
+    return ""
+
+
 def same_search_on_steps(text: str, last: list[Action]) -> list[Action] | None:
     """'search for tacos' / 'now on youtube': the same words searched on that site (only a site with a known search)."""
     from voxos.agent.rules import SITES, site_search_url
     m = _SAME_SEARCH_ON.match((text or "").strip())
     real = [a for a in last if a.tool not in ("wait", "done", "say")]
-    if not m or not real or real[-1].tool != "web_search":
+    if not m or not real:
+        return None
+    query = str(real[-1].args.get("query") or "") if real[-1].tool == "web_search" else \
+        searched_words(str(real[-1].args.get("url") or "")) if real[-1].tool == "open_url" else ""
+    if not query:
         return None
     site = m.group("site").lower().strip()
     base = SITES.get(site) or SITES.get(re.sub(r"\.com$", "", site))
-    url = site_search_url(base, str(real[-1].args.get("query") or "")) if base else None
+    url = site_search_url(base, query) if base else None
     return [Action("open_url", {"url": url}, why=text.strip())] if url else None
 
 
