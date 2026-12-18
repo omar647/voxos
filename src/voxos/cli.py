@@ -188,6 +188,10 @@ def api_key_for(args) -> str | None:
     return res.key
 
 
+# the last planner check of this process (ok, reason): `listen --events jsonl` reports it to the app
+LAST_PLANNER_CHECK: tuple[bool, str] | None = None
+
+
 def check_planner(planners: dict, probe: bool = True) -> bool:
     """Before a session: the Ollama planner's model is there, is the pinned one, and answers with a valid plan.
     If not, it is left out (the rules plan, and Claude when configured) and the reason is said."""
@@ -196,6 +200,8 @@ def check_planner(planners: dict, probe: bool = True) -> bool:
     if p is None:
         return True
     res = verify_planner(p, getattr(p, "digest", None), probe=probe)
+    global LAST_PLANNER_CHECK
+    LAST_PLANNER_CHECK = (bool(res.ok), str(res.reason))
     if not res.ok:
         planners.pop("ollama", None)
         print(c(f"[planner check failed: {res.reason}. Using the rules planner"
@@ -459,32 +465,89 @@ def make_game_listener(game, log=print):
 
 
 def cmd_listen(args) -> int:
+    """The voice loop. With --events jsonl, stdout carries only schema events (voice/events.py, docs/EVENTS.md) and
+    every human-readable line goes to stderr; stdin takes commands. Without it, the output is as it always was."""
+    if getattr(args, "events", "text") != "jsonl":
+        return _listen(args, None)
+    from voxos.voice.events import EventWriter
+    events = EventWriter(sys.stdout, ptt=args.ptt)
+    real_stdout, sys.stdout = sys.stdout, sys.stderr     # a stray print() can't break the event stream
+    try:
+        return _listen(args, events)
+    finally:
+        sys.stdout = real_stdout
+
+
+def _listen(args, events) -> int:
     from voxos.voice.audio import MicStream
     from voxos.voice.session import VoiceSession
-    from voxos.voice.stt import MlxWhisperSTT
+    from voxos.voice.stt import MlxWhisperSTT  # noqa: F401
     from voxos.voice.tts import SayTTS
     from voxos.voice.vad import EnergyVAD
 
     pr = Printer()
+    stop = threading.Event()
+    reason: dict[str, Any] = {"why": None}
+
+    def end(why: str) -> None:
+        if reason["why"] is None:
+            reason["why"] = why
+        stop.set()
+
+    if events is not None:
+        events.hello(backend=args.backend, planner=args.planner, ptt=bool(args.ptt), wake=not args.no_wake,
+                     policy=args.policy)
+        events.loading("agent")
+    if getattr(args, "parent_pid", None):
+        from voxos.voice.events import watch_parent
+
+        def parent_gone() -> None:
+            end("parent gone")
+            # the loop stops within a frame; if a turn holds on, don't outlive the app for long
+            t = threading.Timer(5.0, lambda: os._exit(0))
+            t.daemon = True
+            t.start()
+            reason["timer"] = t
+        watch_parent(args.parent_pid, parent_gone, stop=stop)
+
     holder: dict[str, Any] = {}
     def agent_event(kind: str, payload: Any) -> None:
         if kind == "thinking" and "s" in holder and not args.no_ack:
             holder["s"].acknowledge()   # the turn waits on the model: "On it." instead of seconds of silence
         pr.event(kind, payload)
+        if events is not None:
+            events.agent(kind, payload)
 
-    agent, _ = make_agent(args, confirm=lambda *a: holder["s"].confirm(*a), ask=lambda q: holder["s"].ask(q),
-                          on_event=agent_event)
+    confirm: Callable[..., bool] = lambda *a: holder["s"].confirm(*a)
+    ask: Callable[[str], str | None] = lambda q: holder["s"].ask(q)
+    if events is not None:
+        confirm = events.wrap_confirm(confirm, VoiceSession.confirm_question)
+        ask = events.wrap_ask(ask)
+    if events is not None:
+        global LAST_PLANNER_CHECK
+        LAST_PLANNER_CHECK = None
+    agent, _ = make_agent(args, confirm=confirm, ask=ask, on_event=agent_event)
+    if events is not None:
+        chk = LAST_PLANNER_CHECK
+        if chk is not None:
+            events.planner_check(chk[0], chk[1], sorted(getattr(agent, "planners", {}) or {}))
     ptt = None
-    if args.ptt:
-        held = threading.Event()
+    held = threading.Event()
+    if args.ptt or events is not None:
+        from voxos.voice.events import Control
+
+        def said_ptt(on: bool) -> None:
+            pr.p(c("  [listening]" if on else "  [stopped]", "dim", pr.color))
+        ctl = Control(held if args.ptt else None, lambda: holder.get("s"), events, stop,
+                      exit_on_eof=events is not None, on_ptt=said_ptt, lenient=events is None, on_end=end)
 
         def keys() -> None:
-            pr.p("Push-to-talk: press Enter to start talking, Enter again to stop.")
-            for _ in sys.stdin:
-                held.clear() if held.is_set() else held.set()
-                pr.p(c("  [listening]" if held.is_set() else "  [stopped]", "dim", pr.color))
+            if args.ptt:
+                pr.p("Push-to-talk: press Enter to start talking, Enter again to stop.")
+            ctl.run(sys.stdin)
         threading.Thread(target=keys, daemon=True).start()
-        ptt = held.is_set
+        if args.ptt:
+            ptt = held.is_set
 
     def on_event(kind: str, payload: Any) -> None:
         if kind == "transcript" and payload.text:
@@ -496,12 +559,16 @@ def cmd_listen(args) -> int:
             pr.p(c(f"  (ignored {tr.text!r}: {why})", "dim", pr.color))
         elif kind in ("cancel", "queued", "error"):
             pr.p(c(f"  [{kind}] {payload or ''}", "yellow", pr.color))
+        if events is not None:
+            events.session(kind, payload)
 
     from voxos.voice.stt import DEFAULT_VOCAB
     folders = [os.path.basename(f.rstrip("/")) for f in agent.context.known_folders or []]
     names_fn = getattr(getattr(agent.registry, "backend", None), "contact_names", None)
     if callable(names_fn):
         pr.p("Reading contact names (to match misheard names)...")
+        if events is not None:
+            events.loading("contact names")
         names_fn()      # cached; a Whisper prompt can't hold hundreds of names, so names are matched afterwards
     from voxos.voice.mictest import configured_model
     stt_model = args.stt_model or configured_model("hybrid")
@@ -510,12 +577,16 @@ def cmd_listen(args) -> int:
     from voxos.voice.stt import make_stt
     stt = make_stt(stt_model, vocabulary=list(dict.fromkeys([*DEFAULT_VOCAB, *folders[:15]])))
     pr.p("Loading speech model...")
+    if events is not None:
+        events.loading("speech model")
     stt.warmup()
     ollama = getattr(agent, "planners", {}).get("ollama")
     if ollama is not None and hasattr(ollama, "warm"):
         # load the LLM now: a model load stalls speech recognition for its whole duration (8-30 s measured), so it
         # must not happen while someone is talking (docs/VOICE_E2E.md)
         pr.p(f"Loading {getattr(ollama, 'model', 'the Ollama model')}...")
+        if events is not None:
+            events.loading("planner model")
         ollama.warm()
     # Keep the speech models resident: on a busy 16 GB Mac, macOS compressed/paged their memory between utterances
     # and a transcription then took 3-36 s instead of 0.4 s (harness: 16/193 clips over 5 s before, 0 after).
@@ -540,14 +611,27 @@ def cmd_listen(args) -> int:
         agent.game.control = control_and_tune
     session.attach_backend(getattr(agent.registry, "backend", None))
     holder["s"] = session
-    stop = threading.Event()
     pr.p(c("Listening. Ctrl-C to quit." + ("" if args.no_wake else ' Start each request with "Vox", e.g. "Vox, open Safari".'),
            "bold", pr.color))
+    if events is not None:
+        events.ready()
     try:
         with MicStream() as mic:
             session.run(mic.frames(stop), stop)
     except KeyboardInterrupt:
+        end("interrupt")
         stop.set()
+    except Exception as e:
+        if events is None:
+            raise
+        events.emit("error", message=f"microphone: {e}")     # e.g. no microphone permission
+        end("error")
+    if reason.get("timer") is not None:
+        reason["timer"].cancel()        # the loop ended in time: return normally
+    if events is not None:
+        if reason["why"] is None:
+            session.wait_idle(2.0)
+        events.exit(reason["why"] or "ended")
     return 0
 
 
@@ -756,6 +840,12 @@ def build_parser() -> argparse.ArgumentParser:
                     help="keep listening while VoxOS talks so you can interrupt it (use headphones, or it hears itself)")
     li.add_argument("--no-vosk", action="store_true", help="game mode: use Whisper instead of streaming Vosk")
     li.add_argument("--voice", default=None, help="say -v voice")
+    li.add_argument("--events", choices=("text", "jsonl"), default="text",
+                    help="jsonl: one JSON event per line on stdout for a front end (docs/EVENTS.md); human-readable "
+                         "lines go to stderr. stdin takes commands: start, stop, confirm [id] yes|no, answer <text>, "
+                         "text <request>, cancel, quit; stdin closing ends the session")
+    li.add_argument("--parent-pid", type=int, default=None,
+                    help="exit when this process (the app that started voxos) is gone")
     li.add_argument("--no-ack", action="store_true",
                     help='don\'t say "On it." when a request goes to the LLM planner (a wait of seconds)')
     b = sub.add_parser("bench", parents=[common], help="run the benchmark on SimBackend")

@@ -283,12 +283,7 @@ class VoiceSession:
             self._answers.put(text)
             return
         if is_cancel_phrase(text):
-            self.tts.stop()
-            if self.agent_busy:
-                self.agent.cancel()
-                self._emit("cancel", text)
-                with self._pending.mutex:
-                    self._pending.queue.clear()
+            self.cancel_turn(text)
             return
         with self._lock:
             if self.agent_busy:
@@ -297,6 +292,33 @@ class VoiceSession:
                 return
             self.tts.stop()
             self._start(tr)
+
+    def cancel_turn(self, text: str = "cancel") -> bool:
+        """Stop speaking; cancel the running turn and drop queued requests (a spoken "stop", or the app's cancel)."""
+        self.tts.stop()
+        if not self.agent_busy:
+            return False
+        self.agent.cancel()
+        self._emit("cancel", text)
+        with self._pending.mutex:
+            self._pending.queue.clear()
+        return True
+
+    # -- from a front end (voxos listen --events jsonl; voice/events.py) ------------------------------------------
+    def typed(self, text: str) -> None:
+        """A request typed in the front end: handled like a heard one (no wake word; an answer while asking)."""
+        tr = Transcript(text.strip(), confidence=1.0)
+        self._emit("transcript", tr)
+        self.on_text(tr)
+
+    def answer(self, text: str) -> bool:
+        """The answer to the question or confirmation being asked, given in the front end instead of by voice. It is
+        the same answer a spoken one would be (confirm() reads "yes" / "no" the same way). False if nothing waits."""
+        if not self._asking.is_set():
+            return False
+        self._answers.put(text)
+        self.tts.stop()             # the question needn't finish playing
+        return True
 
     def _listen_game(self, frame: np.ndarray) -> list[str]:
         try:
@@ -374,15 +396,19 @@ class VoiceSession:
         finally:
             self._asking.clear()
 
-    def confirm(self, what: Any = None, *rest: Any) -> bool:
-        """Ask a yes/no confirmation for a risky action (accepts an Action, a prompt string, or both)."""
+    @staticmethod
+    def confirm_question(what: Any = None, *rest: Any) -> str:
+        """The question a confirmation asks ("Should I run shell: ...? <reason>.")."""
         desc = getattr(what, "why", None) or (str(what) if what is not None else "do that")
         tool = getattr(what, "tool", None)
         reason = next((str(r) for r in rest if isinstance(r, str) and r), "")
         if "base risk" in reason or (tool and reason.startswith(tool)):
             reason = ""         # internal policy wording ("type_text (base risk)") isn't worth saying out loud
-        q = f"Should I {tool.replace('_', ' ') + ': ' if tool else ''}{desc}?" + (f" {reason}." if reason else "")
-        prompt = q + " Say yes or no."
+        return f"Should I {tool.replace('_', ' ') + ': ' if tool else ''}{desc}?" + (f" {reason}." if reason else "")
+
+    def confirm(self, what: Any = None, *rest: Any) -> bool:
+        """Ask a yes/no confirmation for a risky action (accepts an Action, a prompt string, or both)."""
+        prompt = self.confirm_question(what, *rest) + " Say yes or no."
         for _ in range(2):          # an unclear answer ("Text.") gets one more try instead of counting as no
             ans = self.ask(prompt)
             if ans is None:
