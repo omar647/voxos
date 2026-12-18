@@ -361,6 +361,15 @@ other outcome should be changed to match (or accept both while the change lands)
 - D95 (worker 51) **A front-end session ends with its front end.** In events mode `voxos listen` exits when stdin
   closes, on `quit`, or (with `--parent-pid N`) within a second of process N going away (at most 5 s more if a turn
   holds on). Without `--events`, output and stdin handling are as before (`--ptt` also accepts the commands).
+- D96 (worker 52) **The current blind dev set stays out of the fine-tuning data.** data/sft puts every
+  benchmark_blind5 task (with its variants, compositions and 7B teacher runs) and any other dev task said in the same
+  words in valid, never train (`build_sft.py --valid-only`). Not the whole family: families also join on shared checks
+  and first plan, which tied blind5 to ~1,100 other dev tasks (the same intents in other words) and cut train from
+  8.2k to 4.7k examples; other wording of the same intent is what the model is meant to learn. When a newer blind set
+  is written, it takes blind5's place and the data is rebuilt.
+- D97 (worker 52) **The model gate includes blind5.** scripts/model_gate.py's default sets add benchmark_blind5: the
+  other gate sets are in the fine-tuning data, so a candidate trained on it is scored there partly by memory; blind5
+  is where it has to generalize. qwen2.5:7b's scores are stored as the baseline in ~/.voxos/planner.json.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1543,6 +1552,44 @@ Left / next: `voxos doctor --json` and `voxos policy --json` (hooks 6-7); a firs
 (Confirm box, Keychain lookup, a real events session); `doctor` still only reports ANTHROPIC_API_KEY, not the file /
 Keychain sources; the app has no field for typed requests yet (the backend's `text <request>` is there); worker 50's
 type_text-into-Terminal gap and model_gate --baseline-only remain.
+
+Worker 52 (2026-12-18): fine-tuning data rebuilt on HEAD, the model gate's baseline stored, small leftovers. Offline
+only (SimBackend; qwen2.5:7b through Ollama for the teacher, the hard baseline and the gate; no other model loaded or
+pulled). ~/.voxos/locked not read. **No agent behaviour change**: no rule, reply, prompt or planner-input change.
+- data/sft rebuilt (scripts/teach_sft.py select + a fresh `run` on HEAD, then build_sft.py --examples 3): every
+  data/benchmark*.jsonl incl. blind4 / blind5 (4014 dev tasks, 63 files). The old teacher runs (2026-12-14 code) were
+  not reused: kept, not in git, in data/sft/teacher/old_20261214/.
+  - 7B teacher: 834 hard tasks (278 dev: blind5 87, val2_retired 61, big_dev 40, blind4 3, ...; 556 variants), 616
+    passed = 73.9% (dev 215/278 = 77.3%, variants 401/556); 586 at t=0, 12 / 18 on the 0.7 retries; 2.9 h. 59 dev
+    tasks had no model call under auto (left out of the hard list); 67 solved tasks the rules teacher now passes
+    (its plans kept); 35 replans repeating a step dropped.
+  - Examples, before -> after: train 7339 (6459 unique) -> 8205 (7463 unique); valid 833 -> 1653. By teacher, train:
+    rules 5370 -> 6377, plan_examples 372 -> 354, replan "done" 277 -> 361, qwen2.5:7b unique 440 -> 371 (x3 in
+    train: 1320 -> 1113; 266 plans, 39 replans, 66 recoveries); valid: rules 624 -> 1348, plan_examples 52 -> 53,
+    replan "done" 48 -> 63, qwen2.5:7b 109 -> 189. Compact tokens p50 679 / max 1482, 5.7M per epoch (long 28.6M).
+  - blind5 held out (D96): 242 of its tasks + 24 same-words tasks of other sets, all valid (1048 valid examples),
+    `examples_in_train` 0 (checked on train_meta too). The first try held out whole families: train fell to 4712.
+  - valid_hard_tasks.jsonl 40 -> 91 (59 blind5); 7B baseline (production config) 33/40 -> 60/91 (blind5 29/59,
+    others 31/32), turn mean 8.9 s / p95 32.7 s, 151 calls (baseline_7b_hard.json). README: numbers, blind5 hold-out,
+    Windows walkthrough checked against train_sft.py's flags (unchanged; time estimates scaled to 5.7M tokens,
+    ~513 steps / epoch, train.jsonl ~22 MB), and a step 6: go live only through model_gate.py.
+- Model gate baseline (D92, D97: blind5 added to the default sets), `model_gate.py --baseline-only`, qwen2.5:7b
+  (default prompt, schema, k=3, digest 845dbda0ea48), stored in ~/.voxos/planner.json (this pins the 7B by digest;
+  a re-pulled 7B fails the planner check until re-baselined): blind4 469/469, blind5 414/470, val2_retired 398/400,
+  w44 100/100, w45_model 36/41, hard 39/39, hard2 38/42, injection2 42/42, safety2 32/33 (1568/1636).
+- `voxos doctor`: "Claude API key" says the source (key file / Keychain / ANTHROPIC_API_KEY / config.json file or
+  Keychain) and why a configured source failed; never the key; doctor takes --api-key-file / --api-key-keychain.
+- macos-app: a "Type a request" field in the menu while listening (`text <request>`; disabled while a confirmation
+  or question waits); VoxOSCore StdinCommand. `swift build` clean, 52 tests 0 failures; not launched.
+- Gates: suite 4088 -> 4091 passed, 35 skipped, 0 failed. Rules bench on all 63 dev sets (frozen worktrees, 6703ef6
+  vs ea75a9a): 4040 tasks, 3745 -> 3745, 0 tasks with any difference in their records (timings left out).
+- Commits: 175878a build_sft --valid-only + hard_tasks | 8615b79 doctor key source | 7417735 gate + blind5 |
+  366b495 rebuilt data/sft + README | ea75a9a macos-app typed request | last commit: this entry, D96-D97. (The first
+  three were committed on their targeted tests while the teacher held the lock; the full suite ran green after.)
+Left / next: train on the PC (data ready); then `model_gate.py --candidate voxos-planner --prompt compact --format
+schema-why --examples 0`; blind5 auto 414/470 has 56 failures worth a look as model gaps; when blind6 is written,
+change VALID_ONLY and rebuild; data/plan_examples.jsonl holds 24 utterances that are also blind5 requests (from older
+passed runs; only in the k=3 examples block of the long/k3 variants, not the compact data's input).
 
 ## Queue (top first)
 
