@@ -103,12 +103,16 @@ def make_llm_planners(mode: str = "auto", ollama_model: str | None = None) -> di
     if mode in ("auto", "ollama"):
         from voxos.agent.ollama import OllamaPlanner
         from voxos.agent.examples import ExampleLibrary
-        k = int(os.environ.get("VOXOS_PLAN_EXAMPLES", "3") or 0)     # worked examples per plan (0: none; val1 k=3 best)
-        planners["ollama"] = OllamaPlanner(model=ollama_model or os.environ.get("VOXOS_OLLAMA_MODEL", "qwen2.5:7b"),
+        from voxos.agent.model_pin import planner_settings
+        # explicit env first, then the pinned planner (~/.voxos/planner.json), then the defaults (agent/model_pin.py)
+        ps = planner_settings()
+        k = int(ps["examples"] or 0)     # worked examples per plan (0: none; val1 k=3 best)
+        planners["ollama"] = OllamaPlanner(model=ollama_model or ps["model"],
+                                           digest=None if ollama_model and ollama_model != ps["model"] else ps["digest"],
                                            examples=ExampleLibrary.load() if k > 0 else None, n_examples=k,
-                                           output_format=os.environ.get("VOXOS_OLLAMA_FORMAT", "schema"),
+                                           output_format=ps["output_format"],
                                            # "compact": the short prompt for a fine-tuned planner (data/sft)
-                                           prompt=os.environ.get("VOXOS_PROMPT", "default") or "default",
+                                           prompt=ps["prompt"] or "default",
                                            examples_mmr=float(os.environ["VOXOS_PLAN_MMR"])
                                            if os.environ.get("VOXOS_PLAN_MMR") else None)
     return planners
@@ -147,6 +151,9 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
         _auto_prune(getattr(args, "log_dir", "logs/sessions"), skills_dir)
     if logger is not None and getattr(args, "command", "") in ("text", "listen") and not getattr(args, "no_retrain", False):
         logger = _with_auto_retrain(logger, args)
+    if "ollama" in planners and getattr(args, "command", "") in ("text", "listen") and \
+            os.environ.get("VOXOS_PLANNER_CHECK", "1") != "0":
+        check_planner(planners)
     agent = Agent(router=make_router(), planners=planners, registry=registry, context=ctx, logger=logger,
                   mode=args.planner, max_steps=args.max_steps, confirm=confirm, ask=ask, on_event=on_event,
                   verifier=Verifier(backend), skills=SkillLibrary(skills_dir), replayer=Replayer(registry, backend),
@@ -158,6 +165,46 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
                 agent.router = r
         logger.auto.on_promote = swap
     return agent, backend
+
+
+def check_planner(planners: dict, probe: bool = True) -> bool:
+    """Before a session: the Ollama planner's model is there, is the pinned one, and answers with a valid plan.
+    If not, it is left out (the rules plan, and Claude when configured) and the reason is said."""
+    from voxos.agent.model_pin import verify_planner
+    p = planners.get("ollama")
+    if p is None:
+        return True
+    res = verify_planner(p, getattr(p, "digest", None), probe=probe)
+    if not res.ok:
+        planners.pop("ollama", None)
+        print(c(f"[planner check failed: {res.reason}. Using the rules planner"
+                f"{' and Claude' if 'claude' in planners else ''} until it is fixed.]", "yellow"), file=sys.stderr)
+    return res.ok
+
+
+def cmd_model(args) -> int:
+    """voxos model [status|check|rollback]: the pinned planner model (agent/model_pin.py)."""
+    from voxos.agent import model_pin as mp
+    pr = Printer()
+    if args.action == "status":
+        d = mp.load()
+        s = mp.planner_settings()
+        pr.p(json.dumps({"in_use": s, "pinned": d["current"], "earlier_pins": len(d["history"]),
+                         "pin_file": str(mp.pin_path())}, indent=2, default=str))
+        return 0
+    if args.action == "rollback":
+        back = mp.rollback()
+        if back is None:
+            pr.p("nothing pinned, nothing to roll back")
+            return 1
+        pr.p(f"planner rolled back to {back.model} ({back.digest or 'no digest'}; prompt {back.prompt}, "
+             f"format {back.output_format}, k={back.examples})")
+        return 0
+    planners = make_llm_planners("ollama")
+    p = planners.get("ollama")
+    res = mp.verify_planner(p, getattr(p, "digest", None), probe=not args.no_probe)
+    pr.p(f"{'ok' if res.ok else 'FAIL'} {p.model}: {res.reason}")
+    return 0 if res.ok else 1
 
 
 def _auto_prune(sessions_dir: str, skills_dir: str) -> None:
@@ -714,6 +761,10 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--hour", type=int, default=3)
     rt.add_argument("--min-new", type=int, default=50)
     rt.add_argument("--log-dir", default="logs/sessions")
+    md = sub.add_parser("model", help="the pinned planner model: status, check (installed, pinned digest, a test "
+                                      "request), rollback to the previous pin. Switch it with scripts/model_gate.py")
+    md.add_argument("action", nargs="?", choices=("status", "check", "rollback"), default="status")
+    md.add_argument("--no-probe", action="store_true", help="check: skip the test request (no model call)")
     pv = sub.add_parser("privacy", help="show what VoxOS keeps on disk, prune it to the retention policy, or clear it")
     pv.add_argument("action", nargs="?", choices=("show", "prune", "clear"), default="show")
     pv.add_argument("stores", nargs="*", help="clear: the stores to clear (sessions, audit, context, mic_test, ...)")
@@ -728,7 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
             "selfcheck": cmd_selfcheck,
             "mic-test": cmd_mic_test,
-            "retrain": cmd_retrain, "privacy": cmd_privacy}
+            "retrain": cmd_retrain, "privacy": cmd_privacy, "model": cmd_model}
 
 
 def main(argv: list[str] | None = None) -> int:

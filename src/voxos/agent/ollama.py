@@ -422,8 +422,10 @@ class OllamaPlanner:
     def __init__(self, model: str = "qwen2.5:7b", host: str = "http://localhost:11434",
                  client: httpx.Client | None = None, timeout: float = 45.0, num_ctx: int = 8192,
                  keep_alive: str = "15m", max_actions: int = 15, examples=None, n_examples: int = 0,
-                 output_format: str = "schema", examples_mmr: float | None = None, prompt: str = "default"):
+                 output_format: str = "schema", examples_mmr: float | None = None, prompt: str = "default",
+                 digest: str | None = None):
         self.model = model
+        self.digest = digest            # the pinned weights (agent/model_pin.py): another digest = not available
         if prompt not in PROMPTS:
             raise ValueError(f"unknown planner prompt {prompt!r} (one of {', '.join(PROMPTS)})")
         self.prompt = prompt            # "default" | "compact" (VOXOS_PROMPT; compact_system_prompt)
@@ -478,8 +480,13 @@ class OllamaPlanner:
         for i, allowed in enumerate(tries):
             try:
                 r = self.client.get(f"{self.host}/api/tags", timeout=allowed)
-                names = {m.get("name") for m in r.json().get("models", [])}
+                models = r.json().get("models", [])
+                names = {m.get("name") for m in models}
                 ok = r.status_code == 200 and (self.model in names or f"{self.model}:latest" in names)
+                if ok and self.digest:
+                    from voxos.agent.model_pin import digest_of, same_digest
+                    ok = same_digest(self.digest, digest_of(self.model, {str(m.get("name")): str(m.get("digest") or "")
+                                                                         for m in models}))
                 slow = False
                 break                       # an answer, yes or no, settles it
             except httpx.TimeoutException:
