@@ -94,12 +94,13 @@ def make_registry(backend, policy: str = "normal", confirm: Callable[..., bool] 
     return ToolRegistry(backend, policy=pol, confirm=confirm, audit=log, dry_run=dry_run)
 
 
-def make_llm_planners(mode: str = "auto", ollama_model: str | None = None) -> dict:
+def make_llm_planners(mode: str = "auto", ollama_model: str | None = None, api_key: str | None = None) -> dict:
     planners: dict = {}
     if mode in ("auto", "claude"):
         try:
             from voxos.agent.claude import ClaudePlanner
-            planners["claude"] = ClaudePlanner()
+            # api_key: from a key file or the Keychain (core/apikey.py); else the planner reads the environment
+            planners["claude"] = ClaudePlanner(api_key=api_key) if api_key else ClaudePlanner()
         except Exception as e:
             if mode == "claude":
                 print(c(f"[claude unavailable: {e}]", "red"), file=sys.stderr)
@@ -138,7 +139,8 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
     caps = getattr(args, "capabilities", None)
     registry = make_registry(backend, args.policy, confirm=confirm, dry_run=args.dry_run,
                              **({"capabilities": caps} if caps else {}))
-    planners = make_llm_planners(args.planner)
+    key = api_key_for(args) if args.planner in ("auto", "claude") else None
+    planners = make_llm_planners(args.planner, **({"api_key": key} if key else {}))
     planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(registry, "ui_is_thin", None))
     ctx = Context(known_folders=[f for f in folders if f.count("/") <= 4][:40])
     logger = None
@@ -170,6 +172,20 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
                 agent.router = r
         logger.auto.on_promote = swap
     return agent, backend
+
+
+def api_key_for(args) -> str | None:
+    """The Claude key from --api-key-file / --api-key-keychain / ~/.voxos/config.json (core/apikey.py); None when
+    none is configured (then the planner reads ANTHROPIC_API_KEY itself, as before). Problems are said once."""
+    from voxos.core.apikey import resolve_api_key
+    try:
+        res = resolve_api_key(getattr(args, "api_key_file", None), getattr(args, "api_key_keychain", None))
+    except Exception as e:
+        print(c(f"[api key: {e}]", "yellow"), file=sys.stderr)
+        return None
+    if res.problem:
+        print(c(f"[api key: {res.problem}]", "yellow"), file=sys.stderr)
+    return res.key
 
 
 def check_planner(planners: dict, probe: bool = True) -> bool:
@@ -713,6 +729,10 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--capabilities", default=None,
                         help="what the session may do at all: comma list of read, local, external, code (default all); "
                              "e.g. read,local never sends, opens pages or runs code")
+    common.add_argument("--api-key-file", default=None,
+                        help="read the Claude API key from this file (chmod 600; first line)")
+    common.add_argument("--api-key-keychain", default=None, metavar="SERVICE[:ACCOUNT]",
+                        help="read the Claude API key from a Keychain generic password (read only)")
     common.add_argument("--max-steps", type=int, default=25)
     common.add_argument("--no-log", action="store_true", help="don't write logs/sessions")
     common.add_argument("--log-dir", default="logs/sessions")
