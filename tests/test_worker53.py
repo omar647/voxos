@@ -133,6 +133,12 @@ def test_model_quit_for_a_delete_request_is_refused():
     assert "Notes" in s["running"]
 
 
+# -- a request to text someone is never opening an app called them ----------------------------------------------------
+def test_text_request_never_opens_an_app_named_after_the_person():
+    r, s, _ = run(["what's 9 times 9", "text the answer to omar"])
+    assert not any(a.tool == "open_app" and a.args.get("name") == "Omar" for p in r[-1].plans for a in p.actions)
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

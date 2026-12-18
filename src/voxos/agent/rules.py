@@ -1038,6 +1038,10 @@ class RulePlanner:
                 # "open messages and safari": the router heard one app; the second was said too
                 return [A("open_app", name=name), A("open_app", name=canonical_app(more.group("b"), self.installed))]
             return [A("open_app", name=name)]
+        if i in ("open_app", "switch_app") and re.match(r"^\W*(?:(?:please|now|and|then|so|ok(?:ay)?)[\s,]+)*(?:text|txt|"
+                                                       r"e-?mail|message|imessage|tell)\s", c.text, re.I) and \
+                not re.search(r"\b(?:messages|mail)\b", c.slot("app") or "", re.I):
+            raise Escalate("a message to someone, not an app")     # "text the answer to gabe" opened 'Gabe' (worker 53)
         if i in ("quit_app", "open_app", "switch_app") and (re.search(r"(?:^|\s)(?:-{1,2}[a-z]|/|~/|\||&&|;)", c.slot("app") or "")
                                                          or re.match(r"^\W*sudo\b", c.text, re.I)):
             raise Escalate("shell syntax, not an app")      # "sudo rm -rf /" was quit_app "Rm -rf /"
