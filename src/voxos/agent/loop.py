@@ -49,7 +49,7 @@ from voxos.core.types import Action, Plan, RouterResult, StepResult, Transcript,
 from voxos.agent.turn.common import (CancelToken, LLM_DOWN_NOTE, LLM_ORDER, MODES, _BROWSERS, _DANGLING, _DICTATED,
                                      _DRIVES, _EMAIL_WORD, _KEEP_GOING, _MAX_PROBES, _MAX_TOOL_FAILS, _RULES_FIRST,
                                      _SURE_FIRST, _YESISH, _available, _bare_request, _declines, _describe, _is_app,
-                                     _plain_join_words, _plain_or, _signature, _your, is_cancel_phrase)
+                                     _plain_or, _signature, _your, is_cancel_phrase)
 from voxos.agent.turn.corrections import (_CORRECTION, _MESSAGE_AGAIN, _NAME_BACK, _SAID_AGAIN, _WHO_FIX, _head_swapped,
                                           _place_swapped, actually_again, apply_correction, number_fixed,
                                           particle_fixed, who_said_again)
@@ -82,9 +82,10 @@ from voxos.agent.turn.which import WhichOneMixin
 from voxos.agent.turn.recall import RecallMixin
 from voxos.agent.turn.flows import FlowsMixin
 from voxos.agent.turn.broad_turns import BroadTurnsMixin
+from voxos.agent.turn.special import SpecialTurnsMixin
 
 
-class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, WhichOneMixin, RecallMixin, FlowsMixin, BroadTurnsMixin):
+class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, WhichOneMixin, RecallMixin, FlowsMixin, BroadTurnsMixin, SpecialTurnsMixin):
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
                  max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
@@ -2074,26 +2075,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, 
         reply = f'Made a note called {title} with {value}.' if made.ok else make_reply(steps)
         return self._finish(tr, None, [plan], steps, reply, made.ok, t0, timings)
 
-    def _conditional(self, tr, text: str, t0: float, timings: dict):
-        """'if bluetooth is on, turn it off', 'if spotify is running quit it, otherwise open it' (decision D53): the
-        condition checked as things are now, and the branch that applies returned as the request (the other is never
-        done). The condition doesn't hold and nothing is said for that case: a TurnResult saying so. None when it isn't
-        a condition VoxOS can check (the planners take it as before)."""
-        from voxos.agent import conditional as cd
-        c = cd.parse(text, self._installed())
-        backend = getattr(self.registry, "backend", None)
-        if c is None or backend is None:
-            return None
-        now = cd.holds(c, backend)
-        if now is None:
-            return None
-        branch = c.then if now else c.other
-        if branch:
-            return cd.branch_text(c, branch)
-        state = cd.state_said(c, (not now) if c.negated else now)
-        reply = f"{state}, so I didn't {_your(_bare_request(c.then).strip(' .!'))}."
-        return self._finish(tr, None, [], [], reply, True, t0, timings)
-
     def _note_from_page(self, tr, text: str, t0: float, timings: dict) -> TurnResult | None:
         """'make a note called package with the tracking number on this page': the page read, the one value of that
         kind (a tracking / order code, a time, a day, a link, a phone number) taken out of it, and a note with it.
@@ -2792,49 +2773,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, 
                 steps = [Action("done", {"summary": "Okay, I didn't send the draft."}, why="no recipient given")]
         return steps
 
-    def _take_back(self, tr, t0: float, timings: dict) -> TurnResult:
-        acts, cant, _ = self._undo_record
-        steps: list[StepResult] = []
-        for a in acts:
-            st = self._execute(Action(a.tool, dict(a.args), why=a.why))
-            steps.append(st)
-            self._emit("step", st)
-        self._undo_record = None
-        if not acts:
-            what = cant[0] if cant else "that"
-            return self._finish(tr, None, [], [], f"Sorry, I can't undo {what}.", False, t0, timings)
-        reply = make_reply(steps)
-        if cant:
-            reply += f" I can't undo {_plain_join_words(cant)}."
-        plan = Plan(acts, "rules", tr.text, notes="undo")
-        return self._finish(tr, None, [plan], steps, reply, all(s.ok for s in steps), t0, timings)
-
-    def _fix_note_word(self, tr, fix: tuple[str, str], t0: float, timings: dict) -> TurnResult | None:
-        """The line just written in a note (add_to_note, or a new note's body) with the word fixed in place."""
-        from voxos.agent.undo import fixed_line
-        new, old = fix
-        _, _, last = self._undo_record
-        for s in reversed(last):
-            if not s.ok or s.skipped or s.action.tool not in ("add_to_note", "create_note", "replace_in_note"):
-                continue
-            g = s.action.args or {}
-            title = str(g.get("title") or "")
-            line = str(g.get("text") if s.action.tool == "add_to_note" else
-                       g.get("new") if s.action.tool == "replace_in_note" else g.get("body") or "")
-            if not title or not line:
-                return None
-            changed = fixed_line(line, new, old)
-            if changed is None:
-                return None
-            act = Action("replace_in_note", {"title": title, "old": line, "new": changed},
-                         why=f"the user meant {new!r}, not {old!r}")
-            st = self._execute(act)
-            self._emit("step", st)
-            plan = Plan([act], "rules", tr.text, notes="word fix")
-            reply = f'Changed it to "{changed}" in {title}.' if st.ok else make_reply([st])
-            return self._finish(tr, None, [plan], [st], reply, st.ok, t0, timings)
-        return None
-
     def _ask_email_body(self, steps: list[Action]) -> list[Action]:
         """'email zoe about the trip': an email to send with no words for it. What to say is asked, like "tell zoe
         about the trip"; the answer is the body (what it is about stays the subject), then it is sent, confirmed as
@@ -3292,85 +3230,6 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, 
         if len(hits) == 1:
             return hits[0], " ".join(words[1:])
         return to, body
-
-    # -- game mode ----------------------------------------------------------------------------------------------
-    def _play(self, tr, text, t0, timings) -> TurnResult | None:
-        reply, actions = self.game.handle(text)
-        if reply is not None:
-            self._emit("game", reply)
-            return self._finish(tr, None, [Plan([], "game", text, notes="control")], [], reply, True, t0, timings)
-        if not actions:
-            return None
-        plan = Plan(actions, "game", text)
-        self._emit("plan", plan)
-        t = self.clock()
-        steps = []
-        for a in actions:
-            if self._token is not None and self._token.cancelled:
-                break
-            s = self._execute(a)
-            steps.append(s)
-            self._emit("step", s)
-            if not s.ok:
-                break
-        timings["exec_ms"] += self._ms(t)
-        ok = bool(steps) and all(s.ok for s in steps)
-        return self._finish(tr, None, [plan], steps, "" if ok else make_reply(steps), ok, t0, timings)
-
-    # -- watch-me and learned skills -------------------------------------------------------------------------------
-    def _learning(self, tr, text, router, t0, timings) -> TurnResult | None:
-        """Watch-me commands, and replay of a learned skill when the utterance matches one."""
-        from voxos.learn import watch
-        w = self.watcher
-        if w is not None and w.active:
-            if watch.is_stop_phrase(text):
-                skill = w.stop()
-                if not skill.steps:
-                    return self._finish(tr, router, [], [], "I stopped watching, but I didn't see any steps.", False,
-                                        t0, timings)
-                if self.skills is not None:
-                    self.skills.save(skill)
-                n = len(skill.steps)
-                return self._finish(tr, router, [Plan([], "watch", text, notes="learned")], [],
-                                    f"Got it. I learned how to {skill.name} ({n} step{'s' * (n != 1)}).", True, t0,
-                                    timings)
-            return self._finish(tr, router, [], [], "I'm still watching. Say done when you're finished.", True, t0,
-                                timings)
-        task = watch.watch_request(text)
-        if task is not None:
-            if w is None:
-                return self._finish(tr, router, [], [], "Watch-me mode isn't available here.", False, t0, timings)
-            try:
-                w.start(task)
-            except Exception as e:
-                return self._finish(tr, router, [], [], f"I can't watch right now: {e}", False, t0, timings)
-            return self._finish(tr, router, [Plan([], "watch", text, notes="watching")], [],
-                                "Okay, I'm watching. Do it once, then say done.", True, t0, timings)
-        forget = watch.forget_request(text)
-        if forget is not None and self.skills is not None:
-            hit = self.skills.match(forget, threshold=0.6)
-            if hit and self.skills.delete(hit[0].name):
-                return self._finish(tr, router, [], [], f"Forgot how to {hit[0].name}.", True, t0, timings)
-            return self._finish(tr, router, [], [], "I don't know a task like that.", False, t0, timings)
-        if watch.list_request(text) and self.skills is not None:
-            names = [s.name for s in self.skills.all()]
-            reply = ("I've learned: " + "; ".join(names) + ".") if names else "I haven't learned any tasks yet."
-            return self._finish(tr, router, [], [], reply, True, t0, timings)
-        if self.skills is not None and self.replayer is not None:
-            hit = self.skills.match(text)
-            if hit is not None:
-                skill = hit[0]
-                t = self.clock()
-                rep = self.replayer.run(skill, watch.fill_params(skill, text))
-                timings["exec_ms"] += self._ms(t)
-                self.skills.save(skill)
-                plan = Plan([s.action for s in rep.steps], "skill", text, notes=skill.name)
-                for s in rep.steps:
-                    self._emit("step", s)
-                reply = (f"Done: {skill.name}." if rep.ok else
-                         f"I tried what you showed me for {skill.name}, but {rep.reason}. Show me again?")
-                return self._finish(tr, router, [plan], list(rep.steps), reply, rep.ok, t0, timings)
-        return None
 
     # -- execution ----------------------------------------------------------------------------------------------
     def _execute(self, action: Action) -> StepResult:
