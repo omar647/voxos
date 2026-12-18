@@ -2,6 +2,7 @@
 cause (D88: no new phrasing rules). SimBackend only. Wording here differs from the dev set's."""
 
 from voxos.agent.testing import ScriptedPlanner
+from voxos.core.types import Action
 from voxos.eval.benchmark import Task, sim_agent_factory
 
 H = "/Users/user"
@@ -54,3 +55,17 @@ def test_arithmetic_in_compound_number_words():
     assert s["volume"] == 50 and "19.5" in r[-1].spoken_reply
     r, s, _ = run(["what is two hundred fifty divided by five"])
     assert "50" in r[-1].spoken_reply
+
+
+# -- a part with no verb the router read as a slotless step it was unsure of ------------------------------------------
+def test_unsure_slotless_part_takes_the_verb_said_before():
+    r, s, _ = run(["quit slack. and spotify. oh and music"], setup={"running": ["Slack", "Spotify", "Music"]})
+    assert not {"Slack", "Spotify", "Music"} & set(s["running"]) and not s["media"]["playing"]
+
+
+def test_last_list_item_after_and_stays_in_the_note():
+    r, s, _ = run(["make a note called guests with dad, the neighbors, and the plumber"])
+    note = next(n for n in s["notes"] if n["title"] == "guests")
+    assert note["body"] == "dad, the neighbors, and the plumber" and s["media"]["track_index"] == 0
+    r, s, _ = run(["make a note called chores with laundry, the dishes, and the trash"])
+    assert s["notes"][-1]["body"] == "laundry, the dishes, and the trash"

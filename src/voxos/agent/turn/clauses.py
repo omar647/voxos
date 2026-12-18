@@ -17,6 +17,10 @@ _SLOTLESS = frozenset({"volume_up", "volume_down", "mute", "media_play", "media_
                        "new_tab", "close_window", "screenshot"})
 
 
+# a note's words said after its title: "a note called call list with mom, the dentist"
+_NOTE_WITH = re.compile(r"\bnote\b.*?\b(?:with|saying|that\s+says|listing|containing)\s+(?P<body>\S.*)$", re.I)
+
+
 _OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.*?)\s*,?\s+(?:and then|and|then)\s+"
                        r"(?P<tail>\w.*)$", re.I)
 
@@ -102,13 +106,37 @@ class ClauseSplitMixin:
         changed = False
         for k in range(1, len(out)):
             c, prev = out[k], out[k - 1]
-            if c.intent not in ("complex", "unknown") or c.slots:
+            if prev is None:
+                continue
+            # a slotless intent the router was unsure of, on a part with no verb ("close spotify. and slack. oh and
+            # music": "oh and music" came back as play at 0.65) is a part with no verb of its own too (worker 53)
+            body = _NOTE_WITH.search(prev.text) if prev.intent == "create_note" else None
+            if body and (c.intent in ("complex", "unknown") or c.confidence < 0.8) and \
+                    re.search(r"(?:^|,)\s*and\s", c.text, re.I) and len(c.text.split()) <= 8 and \
+                    not looks_like_request(re.sub(r"^[\s,]*and\s+", "", c.text, flags=re.I)):
+                # "a note called call list with mom, the dentist, and the plumber": the rest of the list the note's
+                # words are (the router cut "and the plumber" off as a request of its own, unsure what) (worker 53)
+                joined = f"{prev.text.rstrip(' ,')}, {c.text.strip(' ,')}"
+                start = body.start("body")
+                slots = tuple(x for x in prev.slots if x.label != "text" and x.end <= start) + \
+                    (Span("text", joined[start:].strip(), start, len(joined)),)
+                out[k - 1] = Clause(joined, prev.intent, prev.confidence, slots)
+                out[k] = None
+                changed = True
+                continue
+            unsure = c.intent in _SLOTLESS and c.confidence < 0.8 and not c.slots
+            if (c.intent not in ("complex", "unknown") and not unsure) or c.slots:
                 continue
             bare = re.sub(r"^[\s,]*(?:(?:and|then|also|after\s+that|next)\s+)*", "", c.text, flags=re.I).strip(" ,.")
+            if unsure:
+                bare = re.sub(r"^(?:(?:oh|um+|uh+|and|also)[\s,]+)+", "", bare, flags=re.I).strip(" ,.")
             if not bare or looks_like_request(bare) or len(bare.split()) > 8 or \
                     re.match(r"^(?:thanks?|thank\s+you|please|cheers|ty|thx|appreciate\s+it|that'?s\s+all|bye)\b", bare, re.I):
                 continue
-            v = _LEAD_VERB.match(prev.text.strip())
+            j = k - 1
+            while unsure and j > 0 and out[j] is not None and not _LEAD_VERB.match(out[j].text.strip()):
+                j -= 1          # "close spotify. and slack. oh and music": the verb said at the start
+            v = _LEAD_VERB.match(out[j].text.strip()) if out[j] is not None else None
             if not v:
                 continue
             again = f"{v.group('v')} {bare}"
@@ -128,6 +156,9 @@ class ClauseSplitMixin:
                 said = re.sub(r"\s+(?:app|homepage|home\s+page|website|site|page)$", "", said)
                 if said not in known:
                     continue        # "..., and thank you" isn't an app to open
+            if unsure and more.clauses[0].intent != out[j].intent:
+                continue            # only the same kind of step as the part the verb came from
+            prev = out[j]
             out[k] = more.clauses[0]
             changed = True
             where = re.search(r"\s+(?:in|inside)\s+(?:the\s+|my\s+)?[\w.-]+(?:\s+[\w.-]+)?\s+(?:folder|project|repo|directory)$",
@@ -140,7 +171,7 @@ class ClauseSplitMixin:
                     both = None
                 if both is not None and len(both.clauses) == 1 and both.clauses[0].intent == prev.intent:
                     out[k - 1] = both.clauses[0]
-        return out, changed
+        return [c for c in out if c is not None], changed
 
     def _note_run_on(self, c: Clause) -> list | None:
         """"make a note called q3 with the body revenue up, email it to alice@example.com": a note's words run to
