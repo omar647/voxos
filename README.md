@@ -243,3 +243,7 @@ downloads on the first `listen`.
   Recording permission.
 - **The router only knows the phrasings its grammar and your usage have taught it.** Everything else goes to the
   LLM, which is slower, rather than failing.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

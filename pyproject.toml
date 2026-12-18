@@ -3,6 +3,8 @@ name = "voxos"
 version = "0.1.0"
 description = "A voice-native control layer for macOS: speak naturally, it plans and drives your apps."
 requires-python = ">=3.12"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
   "numpy>=2.0",
   "mlx>=0.20",
