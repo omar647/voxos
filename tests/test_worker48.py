@@ -88,3 +88,19 @@ def test_filler_before_a_remark_about_the_speaker():
 def test_wanting_to_hear_music_plays_it():
     r, s, llm = run(["i'd like to listen to some music"])
     assert s["media"]["playing"] is True
+
+
+def test_dark_mode_said_casually():
+    r, s, _ = run(["can ya pop dark mode on buddy"])
+    assert s["settings"]["appearance"] == "Dark"
+    from voxos.agent.settings import settings_steps
+    assert settings_steps("put the kettle on") is None
+
+
+def test_brightness_complaints_and_a_repeated_max():
+    r, s, _ = run(["ugh my eyes are burning, the display is really bright"])
+    assert s["settings"]["brightness"] < 75
+    r, s, _ = run(["set the brightness right up, like to the max"])
+    assert s["settings"]["brightness"] == 100
+    from voxos.agent.settings import brightness_steps
+    assert brightness_steps("turn the brightness all the way down like max") is None

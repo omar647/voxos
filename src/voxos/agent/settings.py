@@ -27,16 +27,18 @@ MODES = {"dark": "Dark", "light": "Light", "auto": "Auto", "automatic": "Auto"}
 _IN = re.compile(r"^(?:in|on|open)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)(?:\s+app)?"
                  r"\s*(?:,\s*|\s+and\s+(?:then\s+)?|\s+then\s+|\s+)", re.I)
 _LEAD = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|can you|could you|would you(?: please)?|will you|just|"
-                   r"actually|hey|yo|uh|um|oh|sorry|can i get|could i get|i want|i'd like|give me)[\s,]+)+", re.I)
+                   r"actually|hey|yo|uh|um|oh|sorry|can i get|could i get|i want|i'd like|give me|(?:can|could|would) ya)[\s,]+)+", re.I)
 # said after the request: "switch off bluetooth please", "turn bluetooth on again", "... airplane mode basically"
+# (a word said to the listener: "..., mate", "... for me buddy")
 _TRAIL = re.compile(r"(?:[\s,]+(?:please|pls|thanks|thank you|thx|for me|again|now|basically|real quick|too|as well|also|"
+                    r"mate|buddy|bud|dude|pal|bro|my friend|"
                     r"airplane mode(?: basically)?|(?:from|in|on|using|via|through)\s+(?:the\s+)?(?:menu\s*bar|"
                     r"control\s+cent(?:er|re))))+$", re.I)
 # "turn off the wifi but leave bluetooth alone": the part that is left as it is isn't a step
 _KEEP = re.compile(r"[\s,]+(?:but\s+)?(?:leave|keep)\s+(?:the\s+|my\s+)?[\w -]+?\s+(?:alone|as it is|on|be)$", re.I)
 _TAIL_IN = re.compile(r"\s+(?:in|on)\s+(?:the\s+)?(?:system\s+settings|system\s+preferences|settings)$", re.I)
-_SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set|shut)\s+(?P<s1>on|off)\s+(?P<x1>.+)|"
-                     r"(?:turn|switch|flip|set|shut)\s+(?P<x2>.+?)\s+(?P<s2>on|off)|"
+_SWITCH = re.compile(r"^(?:(?P<v1>turn|switch|toggle|flip|set|shut|pop|flick)\s+(?P<s1>on|off)\s+(?P<x1>.+)|"
+                     r"(?:turn|switch|flip|set|shut|pop|flick|put|stick)\s+(?P<x2>.+?)\s+(?P<s2>on|off)|"
                      r"(?P<v3>enable|disable|activate|deactivate|kill|cut)\s+(?P<x3>.+)|"
                      r"(?P<x4>[\w -]+?)\s+(?:both\s+)?(?P<s4>on|off))$", re.I)
 _MODE = re.compile(r"^(?:switch|change|go|set\s+(?:it|the\s+(?:appearance|theme|mac))|move|put\s+it)\s+(?:over\s+)?"
@@ -69,7 +71,10 @@ _DIM = re.compile(r"^(?:dim|darken)\s+(?:the\s+|my\s+)?(?:screen|display|brightn
                   r"more\s+dark|more\s+dim|less\s+bright)$|"
                   r"^lower\s+(?:the\s+)?(?:screen\s+)?brightness$|^(?:the\s+)?(?:screen\s+)?brightness\s+down$|"
                   r"^(?:(?:it's|it\s+is|its)\s+)?(?:the\s+|my\s+)?(?:screen|display)(?:'s|\s+is|s)\s+(?:(?:way|a\s+bit|kind\s+of|kinda|really|so)\s+)?"
-                  r"too\s+bright$|^(?:the\s+)?screen\s+is\s+(?:blinding|hurting\s+my\s+eyes)$", re.I)
+                  r"too\s+bright$|^(?:the\s+)?screen\s+is\s+(?:blinding|hurting\s+my\s+eyes)$|"
+                  # "the screen is so bright" (said as a complaint: "so", "really", "way too")
+                  r"^(?:(?:it's|it\s+is|its)\s+)?(?:the\s+|my\s+|this\s+)?(?:screen|display)(?:'s|\s+is|s)\s+(?:so|really|super|"
+                  r"insanely|crazy|ridiculously|painfully)\s+bright$", re.I)
 _BRIGHTER = re.compile(r"^(?:you\s+)?(?:make|turn)\s+(?:the\s+|my\s+)?(?:screen|display)\s+(?:a\s+(?:little\s+)?bit\s+)?"
                        r"(?:brighter|more\s+bright|less\s+dark)|"
                        r"^(?:brighten|light up)\s+(?:the\s+|my\s+)?(?:screen|display)|"
@@ -139,6 +144,12 @@ def brightness_steps(text: str) -> list[Action] | None:
     barely see the screen"): the Displays pane's Brightness slider (a step is relative: "-15", "+25")."""
     t = _TRAIL.sub("", _LEAD.sub("", (text or "").strip(" ,.!?"))).strip(" ,.!?")
     t = re.sub(r"\s+i\s+(?:can't|cant|cannot)\s+see(?:\s+anything)?$", "", t, flags=re.I)
+    # "my eyes are dying, the screen is so bright": what it does to the eyes is said first, the screen is the request
+    t = re.sub(r"^(?:(?:ugh|ow|oh|man)[\s,]+)*my\s+eyes\s+(?:are|r)\s+(?:dying|killing\s+me|burning|hurting|on\s+fire)"
+               r"(?:\s+(?:here|rn|right\s+now))?[\s,.;!-]+(?=(?:the|my|this)\s+(?:screen|display)\b)", "", t, flags=re.I)
+    # "all the way up like max": the same level said again after a filler
+    if re.search(r"\b(?:all\s+the\s+way|right)\s+up\b|\bup\s+all\s+the\s+way\b", t, re.I):
+        t = re.sub(r"[\s,]+(?:like\s+)?(?:to\s+(?:the\s+)?)?(?:max|maximum|full)$", "", t, flags=re.I)
     said = re.search(r"\b(?:to|at)\s+(?P<w>[a-z][a-z -]*?)(?:\s*(?:percent|%))?$", t, re.I) or \
         re.search(r"\bbrightness\s+(?P<w>[a-z][a-z -]*?)(?:\s*(?:percent|%))?$", t, re.I)
     if said and words_to_int(said.group("w")) is not None:
