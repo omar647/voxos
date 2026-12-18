@@ -273,7 +273,9 @@ def sim_agent_factory(planner: str = "rules", policy: str = "normal", router=Non
                 return "yes" if (allows.pop(0) if len(allows) > 1 else allows[0]) else "no"
             return None
 
-        registry = cli.make_registry(backend, policy, confirm=confirm, dry_run=False)
+        # simulated tasks write no audit log (it held 50 MB a day of bench runs next to the real sessions' records)
+        registry = cli.make_registry(backend, policy, confirm=confirm, dry_run=False,
+                                     audit=os.environ.get("VOXOS_BENCH_AUDIT") == "1")
         ctx = Context(known_folders=BENCH_FOLDERS)
         ps = dict(llms)
         ps["rules"] = RulePlanner(folders=BENCH_FOLDERS, installed=task.setup.get("installed"),

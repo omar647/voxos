@@ -76,18 +76,19 @@ def make_backend(name: str = "sim", setup: dict | None = None):
 
 
 def make_registry(backend, policy: str = "normal", confirm: Callable[..., bool] | None = None, dry_run: bool = False,
-                  audit_path: str | None = None):
+                  audit_path: str | None = None, audit: bool = True):
     from voxos.executors.registry import ToolRegistry
     from voxos.executors.safety import SafetyPolicy
     pol = _try_construct([lambda: SafetyPolicy(mode=policy), lambda: SafetyPolicy(level=policy),
                           lambda: SafetyPolicy(policy), lambda: SafetyPolicy()])
-    audit = None
-    try:
-        from voxos.executors.audit import AuditLog
-        audit = _try_construct([lambda: AuditLog(audit_path), lambda: AuditLog()]) if audit_path else AuditLog()
-    except Exception:
-        audit = None
-    return ToolRegistry(backend, policy=pol, confirm=confirm, audit=audit, dry_run=dry_run)
+    log = None
+    if audit:
+        try:
+            from voxos.executors.audit import AuditLog
+            log = _try_construct([lambda: AuditLog(audit_path), lambda: AuditLog()]) if audit_path else AuditLog()
+        except Exception:
+            log = None
+    return ToolRegistry(backend, policy=pol, confirm=confirm, audit=log, dry_run=dry_run)
 
 
 def make_llm_planners(mode: str = "auto", ollama_model: str | None = None) -> dict:
@@ -142,6 +143,8 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
     from voxos.learn.verify import Verifier
     from voxos.learn.watch import WatchMe
     skills_dir = os.environ.get("VOXOS_SKILLS", "~/.voxos/skills" if args.backend == "mac" else "logs/sim_skills")
+    if args.backend == "mac":
+        _auto_prune(getattr(args, "log_dir", "logs/sessions"), skills_dir)
     if logger is not None and getattr(args, "command", "") in ("text", "listen") and not getattr(args, "no_retrain", False):
         logger = _with_auto_retrain(logger, args)
     agent = Agent(router=make_router(), planners=planners, registry=registry, context=ctx, logger=logger,
@@ -155,6 +158,53 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
                 agent.router = r
         logger.auto.on_promote = swap
     return agent, backend
+
+
+def _auto_prune(sessions_dir: str, skills_dir: str) -> None:
+    """A real session starts: apply the retention policy (core/retention.py). Never fails the start."""
+    try:
+        from voxos.core.retention import default_stores, prune
+        prune(default_stores(sessions_dir=sessions_dir, skills_dir=skills_dir))
+    except Exception as e:
+        print(c(f"[retention: {e}]", "dim"), file=sys.stderr)
+
+
+def cmd_privacy(args) -> int:
+    """voxos privacy [show|prune|clear]: what VoxOS keeps on disk, the retention policy, and clearing it."""
+    from voxos.core.retention import clear, default_stores, human, prune, report
+    pr = Printer()
+    stores = default_stores(sessions_dir=args.log_dir, skills_dir=os.environ.get("VOXOS_SKILLS"))
+    if args.action == "show":
+        for r in report(stores):
+            keep = "until cleared" if r["days"] is None else f"{r['days']:g} days"
+            cap = f", cap {r['max_mb']:g} MB" if r["max_mb"] else ""
+            old = f", oldest {r['oldest_days']:g} days" if r["oldest_days"] is not None else ""
+            pr.p(f"{r['name']:<12} {r['files']:>5} files {human(r['bytes']):>9}  kept {keep}{cap}{old}")
+            pr.p(f"{'':<12} {r['path']}: {r['what']}")
+        pr.p("Secrets (passwords, keys, tokens, card numbers) are redacted before anything is written; files are "
+             "readable by you only. ~/.voxos/locked is never touched.")
+        return 0
+    if args.action == "prune":
+        gone = prune(stores)
+        pr.p(f"removed {len(gone)} file(s) past the retention policy")
+        return 0
+    names = None if args.all else list(args.stores)
+    if not names and not args.all:
+        pr.p("name the stores to clear (" + ", ".join(s.name for s in stores) + ") or --all")
+        return 2
+    unknown = [n for n in names or [] if n not in {s.name for s in stores}]
+    if unknown:
+        pr.p("unknown store(s): " + ", ".join(unknown))
+        return 2
+    if not args.yes:
+        would = clear(stores, names, remove=lambda f: None)
+        pr.p(f"would remove {len(would)} file(s); run again with --yes to remove them")
+        for f in would[:20]:
+            pr.p("  " + f)
+        return 0
+    gone = clear(stores, names)
+    pr.p(f"removed {len(gone)} file(s)")
+    return 0
 
 
 def _retrainer(args):
@@ -664,6 +714,12 @@ def build_parser() -> argparse.ArgumentParser:
     rt.add_argument("--hour", type=int, default=3)
     rt.add_argument("--min-new", type=int, default=50)
     rt.add_argument("--log-dir", default="logs/sessions")
+    pv = sub.add_parser("privacy", help="show what VoxOS keeps on disk, prune it to the retention policy, or clear it")
+    pv.add_argument("action", nargs="?", choices=("show", "prune", "clear"), default="show")
+    pv.add_argument("stores", nargs="*", help="clear: the stores to clear (sessions, audit, context, mic_test, ...)")
+    pv.add_argument("--all", action="store_true", help="clear: every store")
+    pv.add_argument("--yes", action="store_true", help="clear: really delete (without it: only list)")
+    pv.add_argument("--log-dir", default="logs/sessions")
     for name in ("text", "listen"):
         sub.choices[name].add_argument("--no-retrain", action="store_true", help="don't retrain in the background")
     return ap
@@ -672,7 +728,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
             "selfcheck": cmd_selfcheck,
             "mic-test": cmd_mic_test,
-            "retrain": cmd_retrain}
+            "retrain": cmd_retrain, "privacy": cmd_privacy}
 
 
 def main(argv: list[str] | None = None) -> int:
