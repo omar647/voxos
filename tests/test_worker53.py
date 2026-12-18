@@ -93,6 +93,14 @@ def test_text_two_contacts_with_no_words_asks_what_to_say():
     assert all("park" in m["text"] for m in s["messages"]["sent"])
 
 
+# -- a web search is the words said after "for", not the part the tagger caught ---------------------------------------
+def test_search_query_is_every_word_said_after_for():
+    r, s, _ = run(["search for trail running shoes"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert any("trail" in t["url"] and "shoes" in t["url"] for t in s["browser"]["tabs"])
+    r, s, _ = run(["search for trail running shoes", "now on amazon"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert any("amazon" in t["url"] and "shoes" in t["url"] for t in s["browser"]["tabs"])
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

@@ -1115,6 +1115,13 @@ class RulePlanner:
             raise Escalate("something done to the search history, not a search")   # "clear my search history"
         if i == "web_search":
             q = c.slot("query")
+            said_q = re.match(r"^\W*(?:(?:please|can\s+you|now|and|then|so|um+|uh+)[\s,]+)*(?:search|look)\s+(?:the\s+web\s+|"
+                              r"online\s+|google\s+)?for\s+(?P<q>.+)$", c.text.strip(" .?!"), re.I)
+            if q and said_q and len(said_q.group("q").split()) > len(q.split()) and \
+                    set(q.lower().split()) <= set(said_q.group("q").lower().split()):
+                # "search for trail running shoes": the tagger caught "trail" (or "running" and "shoes" apart); the
+                # search is the words said after "for" (worker 53)
+                q = said_q.group("q").strip()
             if q and is_reference(q):
                 q = ctx.resolve(q, kind="query")
             if not q:
