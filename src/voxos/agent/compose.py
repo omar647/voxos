@@ -253,6 +253,20 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
             # buttons that spend money or send the form, D14)
             return [Action("fill_form", {"fields": f"{labels[0]}: {amount.group('n')}"}, why=why),
                     Action("press_keys", {"keys": "return"}, why="send the form")]
+        parts = re.split(r"\s*,\s*", rest, maxsplit=1)
+        lead = _AMOUNT_SAID.match(parts[0]) if len(parts) == 2 and len(labels) > 1 else None
+        if lead and lead.group("v").lower() in button_words - {"the", "a", "an", "now", "my", "to", "it"}:
+            # "donate 50 dollars, name owen price" on a form with Name and Amount: the number in the field that takes it
+            # (the one of that kind, else the one field the rest leaves empty), the rest as said, and the form's
+            # button (D14 confirms it) (worker 53: the amount was left out and the page refused it)
+            rest_got = match_fields(parts[1], labels, verbs)
+            left = [lab for lab in labels if lab not in rest_got]
+            target = next((lab for lab in left if re.search(r"amount|donation|total|sum|price|quantity|qty|how\s+much|"
+                                                             r"number\s+of|count", lab, re.I)), None) or \
+                (left[0] if len(left) == 1 else None)
+            if target and rest_got:
+                return [Action("fill_form", {"fields": f"{target}: {lead.group('n')}, {parts[1]}"}, why=why),
+                        Action("press_keys", {"keys": "return"}, why="send the form")]
         if not got and not cleared:
             return None
         # the words are about this form: a fill verb, a value only a form takes, or one of the form's own labels

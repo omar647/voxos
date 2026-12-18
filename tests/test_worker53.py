@@ -254,3 +254,13 @@ def test_whats_in_it_after_a_terminal_lists_its_folder():
     # "list what's in it" is an order for the terminal: ls typed there, as before
     r, s, _ = run(["cd into my downloads in a terminal", "list what's in it"])
     assert any("Downloads" in w["cwd"] and "ls" in w["commands"] for w in s["terminal"]["windows"])
+
+
+# -- "donate 30 dollars, name X" on a two-field form: the amount in its field, the form's Donate confirmed (D14) -------
+def test_amount_said_first_on_a_form_with_more_fields():
+    setup = {"tabs": [{"url": "https://give.example/now"}],
+             "web_forms": {"give.example/now": {"fields": ["Name", "Amount"], "submit": "Donate"}}}
+    r, s, _ = run(["donate 30 dollars, name ivy cho"], setup=setup)
+    assert s["confirmed"] and s["forms"]["submitted"][-1]["values"] == {"Name": "ivy cho", "Amount": "30"}
+    r, s, _ = run(["donate 30 dollars, name ivy cho"], setup=setup, confirm="deny")
+    assert not s["forms"]["submitted"]
