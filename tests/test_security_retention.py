@@ -18,6 +18,7 @@ def home(tmp_path, monkeypatch):
     (h / ".voxos" / "locked" / "hidden.jsonl").write_text("secret set\n")
     monkeypatch.setenv("HOME", str(h))
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("VOXOS_AUDIT_DIR", raising=False)     # the stores relative to tmp_path, as in real use
     return h
 
 

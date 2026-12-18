@@ -110,6 +110,8 @@ def default_stores(overrides: dict | None = None, sessions_dir: str | None = Non
     for s in DEFAULT_STORES:
         if s.name == "sessions" and sessions_dir:
             s = replace(s, path=sessions_dir)
+        if s.name == "audit" and os.environ.get("VOXOS_AUDIT_DIR"):
+            s = replace(s, path=os.environ["VOXOS_AUDIT_DIR"])     # where AuditLog writes (executors/audit.py)
         if s.name == "skills" and skills_dir:
             s = replace(s, path=skills_dir)
         o = ov.get(s.name)

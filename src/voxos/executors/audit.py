@@ -1,6 +1,7 @@
 """AuditLog: an append-only JSONL record of every action the registry saw and what the policy decided.
 
-One file per local day: <directory>/YYYY-MM-DD.jsonl (default directory: logs/audit). Each line:
+One file per local day: <directory>/YYYY-MM-DD.jsonl (default directory: $VOXOS_AUDIT_DIR, else logs/audit; the test
+suite points VOXOS_AUDIT_DIR at a temp folder so test runs never write the real audit log). Each line:
     {"ts", "action": {"id", "tool", "args", "why"}, "risk", "reason", "decision", "ok", "error", "duration_ms"}
 decision is one of: allow, confirmed, declined, blocked, invalid, dry_run.
 
@@ -26,8 +27,8 @@ DECISIONS = ("allow", "confirmed", "declined", "blocked", "invalid", "dry_run")
 
 
 class AuditLog:
-    def __init__(self, directory: str | os.PathLike = "logs/audit", clock: Callable[[], float] = time.time):
-        self.directory = os.fspath(directory)
+    def __init__(self, directory: str | os.PathLike | None = None, clock: Callable[[], float] = time.time):
+        self.directory = os.fspath(directory if directory is not None else default_directory())
         self.clock = clock
         self._lock = threading.Lock()
 
@@ -86,7 +87,12 @@ class AuditLog:
         return self.read()[-n:]
 
 
-def read_audit(directory: str | os.PathLike = "logs/audit", day: str | None = None) -> list[dict]:
+def default_directory() -> str:
+    """$VOXOS_AUDIT_DIR when set (tests, a second checkout), else logs/audit (relative to where VoxOS started)."""
+    return os.environ.get("VOXOS_AUDIT_DIR") or "logs/audit"
+
+
+def read_audit(directory: str | os.PathLike | None = None, day: str | None = None) -> list[dict]:
     return AuditLog(directory).read(day)
 
 
