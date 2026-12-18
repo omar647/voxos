@@ -111,6 +111,15 @@ def test_bare_direction_after_a_brightness_set_is_the_brightness():
     assert s["volume"] < 60
 
 
+# -- "close all my terminal windows" never opens a terminal ------------------------------------------------------------
+def test_closing_terminal_windows_never_opens_one():
+    setup = {"running": ["Finder", "Terminal"], "frontmost": "Terminal"}
+    for said in ("close all my terminal windows", "close every terminal window"):
+        r, s, _ = run([said], setup=setup)
+        assert len(s["terminal"]["windows"]) <= 1 and not any(a.tool == "new_terminal" for p in r[-1].plans
+                                                                  for a in p.actions), said
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

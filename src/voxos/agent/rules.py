@@ -1382,6 +1382,9 @@ class RulePlanner:
         if i == "new_terminal" and not re.search(r"\b(?:terminals?|shells?|iterm|console|command\s+line|prompt|tty|zsh|bash)\b",
                                                 c.text, re.I):
             raise Escalate("a terminal nobody named")      # "open a private window" read as a new terminal
+        if i == "new_terminal" and not c.slot("command") and \
+                re.match(r"^\W*(?:(?:please|now|and|then|just|ok(?:ay)?)[\s,]+)*(?:close|quit|kill|exit|shut)\b", c.text, re.I):
+            raise Escalate("closing terminals isn't opening one")  # "close all my terminal windows" (worker 53)
         if i == "new_terminal":
             n = 1 if c.slot("command") else _how_many(c.text, r"(?:terminal\s+)?(?:windows|terminals|shells)")
             return [A("new_terminal", command=c.slot("command") or None,
