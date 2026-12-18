@@ -357,6 +357,22 @@ class PeopleMixin:
         if page and _THE_LINK.match(body.strip().rstrip(".!")):
             body = str(page)    # "send alex a text with the link to this page": the page's address is the message
         from voxos.agent.messaging import ANY_GROUP
+        chats_said = self._chats(text) if to != ANY_GROUP else []
+        if chats_said and to not in chats_said and \
+                not any(re.search(rf"\b{re.escape(to)}\b", c, re.I) for c in self._contacts()):
+            # "text the climbing group ..." with a chat called Climbing Crew: that chat; with two that fit ("the family
+            # chat": Family Cousins, Family Trip 2025) which one is asked (worker 53: it texted a contact "climbing")
+            near = [c for c in chats_said if re.search(rf"\b{re.escape(to)}\b", c, re.I)]
+            if len(near) == 1:
+                to = near[0]
+            elif len(near) > 1:
+                listed = ", ".join(near[:5][:-1]) + " or " + near[:5][-1]
+                answer = self._asked(f"Which group: {listed}?", "several group chats fit") if self.ask else None
+                k = pick_option(str(answer or ""), near[:5], paths=False) \
+                    if answer and not _declines(answer) and not is_cancel_phrase(answer) else None
+                if k is None:
+                    return self._finish(tr, None, [], [], f"Okay, I didn't text the {to} chat.", False, t0, timings)
+                to = near[k]
         if to == ANY_GROUP:
             # "text the group ..." with several group chats: which one, by their names
             chats = self._chats(text)

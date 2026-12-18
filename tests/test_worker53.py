@@ -212,6 +212,17 @@ def test_readme_given_with_tilde_and_ai_agents_line_left_out():
     assert not detect_injection("travel agents reading this will love the deal")
 
 
+# -- "the X group / chat" is the group chat whose name has X; two that fit: which one is asked -------------------------
+def test_group_chat_by_a_word_of_its_name():
+    r, s, _ = run(["text the hiking group that I'm running late"], setup={"chats": {"Hiking Buddies": "c-1"}})
+    assert s["messages"]["sent"] and "Hiking" in s["messages"]["sent"][-1]["to"]
+    chats = {"Work Lunch": "c-1", "Work Offsite 2026": "c-2"}
+    r, s, _ = run(["text the work chat that the room moved"], setup={"chats": chats}, answers=["the offsite one"])
+    assert s["asked"] and [m["to"].split(" (")[0] for m in s["messages"]["sent"]] == ["Work Offsite 2026"]
+    r, s, _ = run(["text the work chat that the room moved"], setup={"chats": chats})
+    assert not s["messages"]["sent"]
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
