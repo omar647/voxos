@@ -350,6 +350,17 @@ other outcome should be changed to match (or accept both while the change lands)
   ~/.voxos/planner.json after scripts/model_gate.py shows no dev set dropped; a model that isn't the pinned one, or
   doesn't answer a test request with a valid plan, is not used (rules fallback, reason said); `voxos model rollback`
   undoes the last switch. D13's default (qwen2.5:7b) stands until a candidate passes.
+- D93 (worker 51) **An answer given in the app is the same answer said aloud.** A confirmation or question can be
+  answered by voice or from the menu (`confirm [id] yes|no`, `answer <text>` on stdin of `voxos listen --events jsonl`);
+  the first answer counts, and it goes through the same confirmation code, so the policy and the guard don't depend
+  on where it came from. No answer is still a no. The app always runs `--policy normal` and has no policy setting.
+- D94 (worker 51) **Where the Claude key may come from.** `--api-key-file`, then `--api-key-keychain`, then
+  `ANTHROPIC_API_KEY`, then `~/.voxos/config.json` (`anthropic_api_key_file` / `anthropic_api_key_keychain`). The
+  Keychain is only read (`security find-generic-password -w`); VoxOS never writes a Keychain item. A key file that
+  others can read is refused. The key goes to the planner object, never into the environment of commands VoxOS runs.
+- D95 (worker 51) **A front-end session ends with its front end.** In events mode `voxos listen` exits when stdin
+  closes, on `quit`, or (with `--parent-pid N`) within a second of process N going away (at most 5 s more if a turn
+  holds on). Without `--events`, output and stdin handling are as before (`--ptt` also accepts the commands).
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1491,6 +1502,47 @@ planner-input change: needs an SFT rebuild); tests that call cli.make_registry s
 run scripts/model_gate.py --baseline-only once (an hour of model calls) so later candidates are held to stored
 scores; when voxos-planner arrives: model_gate.py --candidate voxos-planner --prompt compact --format schema-why
 --examples 0 --promote.
+
+Worker 51 (2026-12-18): backend hooks for the macOS app, and worker 50's leftovers. Offline only: the events mode was
+run only on the simulator with fake audio, a fake recogniser, silent speech and typed requests; no live listen, no
+Keychain call (faked), the app never launched. ~/.voxos/locked not read. **No agent behaviour change**: no rule, reply,
+prompt or planner-input change.
+- `voxos listen --events jsonl` (src/voxos/voice/events.py, schema v1 in docs/EVENTS.md): stdout carries only
+  JSON events, the human-readable lines go to stderr. Every event has `v` (1), `type`, `t`; types: hello, state
+  (loading / idle / listening / thinking [waiting: planner] / acting [step] / confirming / asking / stopped),
+  planner (the D92 check: ok, reason, using), ptt, transcript, ignored, plan, step (tool, args, ok, skipped, ms,
+  error, output <= 500 chars), confirm (id, question, tool, reason), confirm_answer (id, yes), ask, answer, reply
+  (text, done, ms), cancel, queued, note, error, exit (reason). stdin commands: start / stop (exact push-to-talk; an
+  empty line still toggles), confirm [id] yes|no, answer <text>, text <request> (typed, no wake word), cancel, quit;
+  stdin EOF ends the session. `--parent-pid N`. Without `--events` the output is unchanged (pinned by a test).
+  VoiceSession gained answer / typed / cancel_turn / confirm_question (on_text's cancel path and confirm() call them;
+  same behaviour).
+- API key (core/apikey.py, D94): `--api-key-file`, `--api-key-keychain SERVICE[:ACCOUNT]`, config keys; read only.
+- Leftovers: tests no longer append to the real logs/audit (`VOXOS_AUDIT_DIR`, set to a temp folder for the whole
+  run by tests/conftest.py; AuditLog and the audit store honour it; checked: logs/audit untouched by a full run);
+  the selfcheck report, the router retrain state and the candidate's personal_train.jsonl are written 0600 with
+  `write_private(..., private_folder=False)` (a chosen report folder / models/ keep their mode).
+- macos-app: reads the event stream (EventDecoder; BackendState.consume picks events, else StatusParser as before;
+  an older backend that rejects `--events` is restarted once without the new flags); Confirm / Cancel box and an
+  answer field in the menu, Cancel for a running turn; push-to-talk writes start / stop; `--parent-pid`; Keychain
+  service setting; SECURITY.md items: Clear my data (`voxos privacy show`, `clear --all` preview, then `--yes`, plus
+  the app log), app log and pid file 0600 in 0700 folders and app logs older than 30 days pruned, the planner check's
+  reason in the menu, always `--policy normal`. README "Backend hooks" updated (6 doctor --json and 7 policy --json
+  still proposed).
+- Tests: tests/test_voice_events.py (34: writer, mapping, stdin commands, parent watch, session hooks, whole listen
+  sessions on the sim: typed and heard requests, confirm no / yes from the app, push-to-talk, quit / parent gone,
+  text mode unchanged), tests/test_security_apikey.py (10), audit-dir and private-file tests (+3). Suite 4041 ->
+  4088 passed, 35 skipped, 0 failed. Swift: 51 tests, 0 failures (`swift build` clean).
+- Bench (frozen worktrees, base 0f3fedf vs ba4f73d): `voxos bench --planner rules` on all 63 data/benchmark*.jsonl,
+  4040 tasks, 3745 -> 3745 passed, 0 tasks with any difference in replies, actions, calls, plans, sources or checks
+  (timings left out) in every set (old set 150/150, blind4 468/469, blind5 374, val2_retired 343, big_dev 518).
+- Commits: eb67a7e tests write no real audit log | b60ce3f selfcheck report + retrain state 0600 | 9a842d3 API key
+  from a file / Keychain | 85cca14 listen --events jsonl, stdin commands, --parent-pid, docs/EVENTS.md | ba4f73d
+  macos-app | last commit: this entry, D93-D95.
+Left / next: `voxos doctor --json` and `voxos policy --json` (hooks 6-7); a first manual run of the app on the Mac
+(Confirm box, Keychain lookup, a real events session); `doctor` still only reports ANTHROPIC_API_KEY, not the file /
+Keychain sources; the app has no field for typed requests yet (the backend's `text <request>` is there); worker 50's
+type_text-into-Terminal gap and model_gate --baseline-only remain.
 
 ## Queue (top first)
 
