@@ -270,3 +270,11 @@ def test_amount_said_first_on_a_form_with_more_fields():
 def test_note_of_the_clipboard_is_not_made_empty():
     r, s, _ = run(["make a note called refs out of whatever's on my clipboard"])
     assert not any(n["title"] == "refs" and not n["body"] for n in s["notes"])
+
+
+# -- "double it" / "halve it" right after VoxOS said the volume: that level doubled or halved --------------------------
+def test_double_the_volume_just_said():
+    r, s, _ = run(["what's the volume at", "double it"], setup={"volume": 20})
+    assert s["volume"] == 40
+    r, s, _ = run(["what's the volume at", "halve it"], setup={"volume": 20})
+    assert s["volume"] == 10

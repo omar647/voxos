@@ -158,6 +158,14 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         if re.search(r"\btoo\s+(?:quiet|soft)\b|\b(?:it'?s|its)\s+(?:really\s+|so\s+)?quiet\b", low):
             return [_vol(why, delta=STEP)]
 
+    # -- "what's my volume" / "double it": the level VoxOS just said, doubled or halved (worker 53: with no change
+    # before, "double it" went to the model, which held the right arrow key)
+    hist = list(getattr(ctx, "history", None) or [])
+    said = re.fullmatch(r"The volume is at (\d{1,3})\.", (hist[-1].reply or "").strip()) if hist else None
+    m = re.fullmatch(r"(?:(?:now|make\s+it|set\s+it\s+to|try)\s+)?(?P<f>half|halve|double|twice)\s+(?:of\s+)?(?:that|it)", low)
+    if said and m:
+        n = int(said.group(1))
+        return [_vol(why, level=n // 2 if m.group("f").startswith("hal") else min(100, n * 2))]
     # -- from the last change: "more", "half that", "put it back to what it was"
     last = _last_change(ctx)
     if last is not None:
