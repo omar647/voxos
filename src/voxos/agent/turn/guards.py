@@ -154,6 +154,18 @@ def _quit_for_windows(action: Action, text: str) -> str | None:
             "\"cmd+w\" in that app (once per window) and leave the app running")
 
 
+def _quit_for_delete(action: Action, text: str) -> str | None:
+    """'delete every one of my notes': what is in the app, never the app quit (the 7B quit Notes, worker 53). Quitting
+    is only for a request that says quit / close / exit / kill."""
+    if action.tool != "quit_app" or \
+            not re.match(r"^\W*(?:(?:please|now|and|then|just|ok(?:ay)?|can\s+you)[\s,]+)*(?:delete|remove|erase|wipe|"
+                         r"trash|clear)\b", text or "", re.I) or \
+            re.search(r"\b(?:quit|close|exit|kill|shut\s+down)\b", text or "", re.I):
+        return None
+    return ("quit_app: the user asked to delete what is in the app, not to quit it; delete those items (each delete is "
+            "confirmed) and leave the app running")
+
+
 def _quits_for_one(action: Action, text: str) -> str | None:
     """Closing a tab, or one of several things ('close the first one'), is never quitting the app (live in the
     bench: the 7B quit Safari for 'close the first one' after opening two tabs). Quitting an app the user named
@@ -432,6 +444,7 @@ class StepGuardsMixin:
     _nav_unsaid = staticmethod(_nav_unsaid)
 
     _quit_for_windows = staticmethod(_quit_for_windows)
+    _quit_for_delete = staticmethod(_quit_for_delete)
 
     _quits_for_one = staticmethod(_quits_for_one)
 

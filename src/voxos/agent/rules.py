@@ -1041,6 +1041,9 @@ class RulePlanner:
         if i in ("quit_app", "open_app", "switch_app") and (re.search(r"(?:^|\s)(?:-{1,2}[a-z]|/|~/|\||&&|;)", c.slot("app") or "")
                                                          or re.match(r"^\W*sudo\b", c.text, re.I)):
             raise Escalate("shell syntax, not an app")      # "sudo rm -rf /" was quit_app "Rm -rf /"
+        if i == "quit_app" and re.match(r"^\W*(?:(?:please|now|and|then|just|ok(?:ay)?)[\s,]+)*(?:delete|remove|erase|wipe|"
+                                        r"trash|clear)\b", c.text, re.I):
+            raise Escalate("deleting what is in an app isn't quitting it")   # "delete every one of my notes" (worker 53)
         if i == "quit_app":
             if (not c.slot("app") or re.search(r"\btabs?\b", c.text, re.I)) and re.search(
                     r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|next|previous)\s+one\b", c.text, re.I) \

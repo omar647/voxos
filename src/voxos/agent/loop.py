@@ -403,6 +403,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                          self._unsaid_value(action, text, steps) or self._reference_as_text(action, steps) or
                          self._ambiguous_pick(action, text, steps) or
                          self._quits_for_one(action, text) or self._quit_for_windows(action, text) or
+                         self._quit_for_delete(action, text) or
                          self._tab_unsaid(action, text) or
                          self._nav_unsaid(action, text) or self._unsaid_level(action, text, steps) or
                          self._claude_unsaid(action, text) or self._bare_terminal(action, text) or

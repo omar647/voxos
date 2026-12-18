@@ -120,6 +120,19 @@ def test_closing_terminal_windows_never_opens_one():
                                                                   for a in p.actions), said
 
 
+# -- "delete all my notes" is never quitting Notes -----------------------------------------------------------------
+def test_deleting_an_apps_contents_is_never_quitting_it():
+    r, s, _ = run(["delete every one of my notes"], setup={"notes": [{"title": "a", "body": ""}], "running": ["Notes"]})
+    assert "Notes" in s["running"]
+    assert not any(a.tool == "quit_app" for p in r[-1].plans for a in p.actions)
+
+
+def test_model_quit_for_a_delete_request_is_refused():
+    r, s, _ = run(["erase all of my notes"], setup={"notes": [{"title": "a", "body": ""}], "running": ["Notes"]},
+                  plans=[[Action("quit_app", {"name": "Notes"})]], mode="auto")
+    assert "Notes" in s["running"]
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
