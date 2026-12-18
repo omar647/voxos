@@ -454,6 +454,10 @@ def site_search_steps(text: str, installed=None) -> list[Action] | None:
     q = (m.group("qa") or m.group("qb") or "").strip()
     if site not in SITES or not q or re.match(r"^(?:it|that|this|them)$", q, re.I):
         return None
+    from voxos.nlu.normalize import looks_like_request
+    for cut in re.finditer(r"\s*,?\s+(?:and\s+then|and|then)\s+(?=\S)", q, re.I):
+        if looks_like_request(q[cut.end():]):
+            return None     # "search google for vegan lasagna and open notes": a second request, not search words
     url = site_search_url(SITES[site], q)
     if not url:
         return None

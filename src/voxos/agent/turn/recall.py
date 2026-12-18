@@ -193,7 +193,11 @@ class RecallMixin:
             return self._close_other_tabs(tr, text, m.group("keep"), run, steps, t0, timings)
         backend = getattr(self.registry, "backend", None)
         lister = getattr(backend, "mail_messages", None)
-        if self._INBOX.match(t) and lister is not None:
+        inbox = self._INBOX.match(t)
+        rest = re.sub(r"^[\s,]*(?:and\s+then|and|then)\s+", "", t[inbox.end():], flags=re.I).strip(" .!?") if inbox else ""
+        if inbox and rest and rest != t[inbox.end():].strip(" .!?") and looks_like_request(rest):
+            inbox = None        # "check my email and then open slack": the rest is a request too (it was dropped)
+        if inbox and lister is not None:
             try:
                 box = [x for x in lister(10) or [] if isinstance(x, dict)]
             except Exception:

@@ -234,3 +234,13 @@ def test_email_body_keeps_a_spoken_final_period():
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
     assert s["asked"] and s["messages"]["sent"] and s["messages"]["sent"][-1]["text"].lower().startswith("the movie")
+
+
+# -- a request after a site search or an inbox check is not dropped or searched for -----------------------------------
+def test_request_after_site_search_or_inbox_is_kept():
+    r, s, _ = run(["search youtube for jazz piano and open notes"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert "Notes" in s["running"] and not any("notes" in t["url"] for t in s["browser"]["tabs"])
+    r, s, _ = run(["search youtube for salt and pepper shrimp"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert any("pepper+shrimp" in t["url"] for t in s["browser"]["tabs"])
+    r, s, _ = run(["check my email and then open slack"], setup={"running": ["Finder"]})
+    assert not (r[-1].plans and r[-1].plans[-1].notes == "the inbox" and "Slack" not in s["running"])
