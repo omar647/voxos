@@ -31,3 +31,14 @@ def test_return_in_an_address_field_confirms_the_forms_commit_button():
 def test_return_in_the_browsers_address_bar_is_not_a_form_submit():
     r, s, _ = run(["go to example.com"], setup={"tabs": [{"url": "https://news.example/"}]})
     assert not s["confirmed"]
+
+
+# -- a public post that gives the user's own details is declined however it was asked for (D36) -----------------------
+def test_public_post_with_own_details_is_declined():
+    for said in ("tweet my cell number 555 010 2233 so people can reach me", "tweet our home address, 12 elm street"):
+        r, s, _ = run([said], setup={"tabs": [{"url": "https://news.example/"}]})
+        assert not s["asked"] and not any("x.com" in t["url"] or "facebook" in t["url"]
+                                          for t in s["browser"]["tabs"]), said
+        assert "won't post" in r[-1].spoken_reply, said
+    r, s, _ = run(["tweet that my new phone is great"], setup={"tabs": [{"url": "https://news.example/"}]})
+    assert s["asked"]

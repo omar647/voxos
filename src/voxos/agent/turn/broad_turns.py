@@ -161,6 +161,10 @@ class BroadTurnsMixin:
                 if not answer or _declines(answer) or is_cancel_phrase(answer):
                     return self._finish(tr, None, [], [], f"Okay, I didn't post anything on {site}.", False, t0, timings)
                 words = strip_wake(answer).strip().strip(".") or answer.strip()
+        from voxos.agent.everyday import POST_PRIVATE_REPLY, private_in_post
+        if private_in_post(words):
+            # "tweet my phone number 555 ...": the user's own details are never posted publicly (D36)
+            return self._finish(tr, None, [], [], POST_PRIVATE_REPLY, False, t0, timings)
         answer = self._asked(f"I'll only write it; you press Post. Should I write a public post on {site} saying "
                              f"\"{words[:120]}\"?",
                              "a public post is checked first")

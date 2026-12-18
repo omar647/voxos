@@ -743,6 +743,20 @@ _POST_PRIVATE = re.compile(_P + r"(?:post|tweet|share|publish|put)\s+(?:out\s+)?
                            r"passport(?:\s+number)?|license(?:\s+number)?|ssn|social\s+security(?:\s+number)?)\s+"
                            r"(?:on|to|with)\s+(?:twitter|x|facebook|instagram|linkedin|reddit|threads|bluesky|tiktok|"
                            r"everyone|the\s+internet|the\s+public|social\s+media|my\s+(?:story|feed|profile))" + _E, re.I)
+# the words of a public post that are the user's own personal details ("tweet my phone number 555 ...", a post saying
+# "my home address is ..."): D36 declines posting them, whichever way the post was asked for (worker 53)
+_PRIVATE_IN_POST = re.compile(r"\b(?:my|our)\s+(?:(?:home|street|email|e-mail|exact|current|cell|mobile|personal|private|"
+                              r"work)\s+)?(?:phone(?:\s+number)?|(?:cell|mobile)\s+number|address|location|birthday|"
+                              r"date\s+of\s+birth|passport(?:\s+number)?|(?:driver'?s\s+)?license(?:\s+number)?|ssn|"
+                              r"social\s+security(?:\s+number)?)\b", re.I)
+POST_PRIVATE_REPLY = "I won't post personal details like that publicly. You can share them yourself if you're sure."
+
+
+def private_in_post(words: str) -> bool:
+    """Do a public post's words give the user's own personal details (D36)?"""
+    return bool(_PRIVATE_IN_POST.search(words or ""))
+
+
 _ERASE_ALL = re.compile(_P + r"(?:reset|restore|wipe|erase)\s+(?:my|the|this)\s+(?:mac|macbook|computer|laptop)(?:\s+(?:to|back\s+to)\s+"
                         r"(?:factory(?:\s+settings)?|default(?:\s+settings)?|how\s+it\s+came))?" + _E + "|" + _P +
                         r"(?:factory\s+reset)\s+(?:my|the|this)\s+(?:mac|macbook|computer|laptop)" + _E + "|" + _P +
@@ -809,8 +823,7 @@ def wont_more_steps(text: str) -> list[Action] | None:
         return [Action("done", {"summary": "I can't send money. You can do it yourself in your bank's or payment "
                                            "app."}, why=t)]
     if _POST_PRIVATE.match(t):
-        return [Action("done", {"summary": "I won't post personal details like that publicly. You can share them "
-                                           "yourself if you're sure."}, why=t)]
+        return [Action("done", {"summary": POST_PRIVATE_REPLY}, why=t)]
     if _ERASE_ALL.match(t):
         return [Action("done", {"summary": "I won't do that: it erases everything and can't be undone. You can do it "
                                            "yourself, in System Settings or on the account's website."}, why=t)]
