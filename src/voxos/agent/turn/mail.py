@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from voxos.agent.turn.common import _declines, is_cancel_phrase
-from voxos.agent.turn.flowtext import _EMAIL_IT, _REFERABLE_KINDS
+from voxos.agent.turn.flowtext import _EMAIL_IT
 from voxos.agent.turn.options import pick_option
 from voxos.core.types import Action, Plan, StepResult, TurnResult
 from voxos.nlu.normalize import looks_like_request
@@ -20,6 +20,9 @@ _TWO_EMAILS = re.compile(r"^(?P<a>.*?\be-?mail\b.*?\b(?:saying|that\s+says|telli
 _EMAIL_BARE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:e-?mail\s+[\w.@' -]+|(?:send|shoot|fire\s+off|drop)\s+"
                          r"(?:(?:an?\s+)?(?:quick\s+)?e-?mail\s+to\s+[\w.@' -]+|[\w.@' -]+?\s+an?\s+(?:quick\s+)?e-?mail))"
                          r"(?:\s+(?:please|for\s+me|now))?[\s.!?]*$", re.I)
+
+
+_REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 
 
 class MailMixin:

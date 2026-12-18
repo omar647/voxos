@@ -8,8 +8,7 @@ import re
 from shlex import quote as _SHQ
 from voxos.agent.reply import make_reply
 from voxos.agent.turn.common import _plain_or, is_cancel_phrase
-from voxos.agent.turn.corrections import (_AND_FOR, _NOT_FIX_TALK, _NO_FIX, _SAME_BUT, _head_swapped, _place_swapped,
-                                          apply_correction)
+from voxos.agent.turn.corrections import _head_swapped, _place_swapped, apply_correction
 from voxos.agent.turn.options import _PICK_N
 from voxos.agent.turn.patterns import _VALUE_KINDS, _VALUE_RE
 from voxos.core.types import Action, Plan, StepResult, TurnResult
@@ -26,6 +25,29 @@ _KIND_EXT = {"pdf": ("pdf",), "photo": ("jpg", "jpeg", "png", "heic", "gif", "we
 
 _KIND_SAID = {"picture": "photo", "image": "photo", "pic": "photo", "screenshot": "photo", "doc": "document",
               "movie": "video", "archive": "zip", "audio file": "song", "slides": "presentation", "deck": "presentation"}
+
+
+_NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+(?:it|that)|change\s+(?:it|that)\s+to|rather)\b[\s,]*)?"
+                     r"(?P<fix>\S.*)$|"
+                     # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
+                     r"^(?:(?:ok(?:ay)?|hmm|um|uh)[\s,]+)?(?:make|change)\s+(?:it|that)(?:\s+to)?\s+(?P<fix2>\S.*?)\s+instead$",
+                     re.I)
+
+
+_SAME_BUT = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:do\s+|try\s+)?(?:the\s+)?same\s+(?:thing\s+|search\s+|again\s+)?"
+                       r"(?:but\s+)?(?:for|with)|(?:now\s+)?(?:do|try)\s+(?:it|that|one)\s+for|(?:and\s+)?what\s+about)\s+"
+                       r"(?P<x>[\w' .-]{1,40}?)(?:\s+(?:instead|now|too))?[?.!]*$", re.I)
+
+
+_AND_FOR = re.compile(r"^(?:(?:and|also|oh|now)[\s,]+)+(?:(?:only|just)\s+)?(?P<p>for|in|near|under|from|with|without|"
+                      r"around|on)\s+(?P<x>[\w$' .-]{1,40}?)(?:\s+(?:too|as\s+well|instead))?[?.!]*$", re.I)
+
+
+_NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
+                           r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
+                           r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
+                           r"i (?:don'?t|didn'?t|do|did)\b.*|that'?s not\b.*|not that\b.*|that'?s not what i\b.*)"
+                           r"[\s,.!]*(?:thanks?|thank you|please)?[.!]*$", re.I)
 
 
 class RecallMixin:

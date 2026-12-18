@@ -9,11 +9,6 @@ from voxos.agent.turn.common import _THINGS, _is_app
 from voxos.nlu.normalize import looks_like_request
 
 
-_NO_LEVEL = re.compile(r"^(?:(?:please|can you|could you|hey|ok(?:ay)?|um+|uh+)[\s,]+)*(?:set|change|adjust|put|tweak|modify)\s+"
-                       r"(?:the\s+|my\s+)?(?:screen\s+|display\s+|mac'?s\s+)?(?P<what>volume|sound|brightness)(?:\s+level)?"
-                       r"(?:\s+(?:to|at))?(?:[\s,.]+(?:u+h+|u+m+|e+r+m*|hmm+|like))*(?:\s+(?:for\s+me|please))?[\s,.!?]*$", re.I)
-
-
 # "open terminal, cd into dotfiles, and run git log": a terminal in that folder, then the rest in it (the router
 # heard "cd into dotfiles" as a part of its own, and the 7B only opened Terminal)
 _TERMINAL_CD = re.compile(
@@ -41,20 +36,6 @@ def terminal_cd(text: str, known=None) -> str | None:
     return out + (f" and {m.group('rest')}" if m.group("rest") else "")
 
 
-# "now ...", "and then ...", "alright so ...": talk before a request (agent/followup.py strip_lead takes it off)
-_TALK_LEAD = re.compile(r"^(?:now|and|then|also|next|alright|all\s+right|so|plus)\b", re.I)
-
-
-# "go back", "go back a page", "go back to the last page", "go forward": the way back, with nothing else named
-_BARE_BACK = re.compile(r"^(?:(?:ok(?:ay)?|now|and|um+|uh+|please|can\s+you|could\s+you)[\s,]+)*go\s+(?:back|forward)"
-                        r"(?:\s+(?:a|one)\s+page|\s+to\s+the\s+(?:last|previous|other)\s+page|\s+a\s+step)?"
-                        r"(?:\s+please)?[\s.!]*$", re.I)
-
-
-# words after "text" that start what's sent, not who it goes to
-_GO_ON = re.compile(r"^go\s+on(?:to)?\s+(?:the\s+)?(?P<x>[\w.\-/ ]+?)(?:\s+(?:website|site))?[.!]*$", re.I)
-
-
 _DIGIT_WORDS = {"zero": "0", "oh": "0", "o": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
                 "six": "6", "seven": "7", "eight": "8", "nine": "9"}
 
@@ -64,11 +45,6 @@ def _number_said(answer: str) -> str | None:
     words = re.findall(r"\+|\d|[a-z]+", answer.lower())
     digits = "".join(w if w.isdigit() or w == "+" else _DIGIT_WORDS.get(w, "") for w in words)
     return digits if 7 <= len(digits.lstrip("+")) <= 15 else None
-
-
-# "don't delete the groceries note", "please never empty the trash": a request said not to be done
-_DONT_DO = re.compile(r"^(?:(?:please|ok(?:ay)?|and|but|so)[\s,]+)*(?:don'?t|dont|do\s+not|never)\s+"
-                      r"(?!forget\b|let\s+me\s+forget\b|mind\b|disturb\b)(?P<rest>\S.*)$", re.I)
 
 
 # "don't leave bluetooth on", "do not keep spotify running": what is wanted is the opposite state, now
@@ -109,9 +85,6 @@ def thing_it(text: str) -> str:
     if not m or looks_like_request(m.group("pre")):
         return text
     return f"turn {m.group('x')} {m.group('s').split()[-1].lower()}"
-
-
-_DONT_THEN = re.compile(r"^[^,]+?\s*,\s*(?:(?:but|just|instead|only)\s+)*(?P<do>\w.*)$", re.I)
 
 
 # the verb a part starts with, for a next part said without one ("go to wikipedia, then the github homepage")
@@ -305,40 +278,6 @@ def site_then_play(text: str) -> str:
     return f"{m.group('lead')}play {x} on {m.group('site')}"
 
 
-# "summarize report.pdf in my documents", "give me a summary of notes.txt": the file read (the reply keeps it short)
-_SUMMARIZE_FILE = re.compile(r"^(?:(?:can|could)\s+you\s+|please\s+)?(?:summari[sz]e|sum\s+up|give\s+me\s+(?:a\s+|the\s+)?"
-                             r"(?:summary|gist|rundown)\s+of|tl;?dr|skim)\s+(?P<f>(?:the\s+|my\s+)?[\w .-]*?\w\.[a-z0-9]{1,5}"
-                             r"(?:\s+(?:in|on|from)\s+(?:my\s+|the\s+)?[\w -]+?)?)(?:\s+for\s+me)?\s*[?.!]*$", re.I)
-
-
-# words people say twice on purpose: intensifiers (D54 counts them), set phrases, numbers
-_SAID_TWICE = {"really", "very", "super", "duper", "way", "much", "more", "bye", "night", "knock", "yes", "yeah", "chop",
-               "tut", "boo", "pew", "ha", "haha", "hah", "two", "three", "four", "five", "six", "seven", "eight", "nine",
-               "zero", "one", "ten", "far", "long", "over", "again", "now", "tick", "tock", "ding", "dong", "beep"}
-
-
-_HEDGE_END = re.compile(r"(?:[\s,]+(?:i\s+guess|i\s+suppose|i\s+think|i\s+reckon|if\s+that'?s\s+(?:ok|okay|alright|fine)|"
-                        r"while\s+you'?re\s+at\s+it|whilst\s+you'?re\s+at\s+it|or\s+whatever|or\s+something|"
-                        # "turn the volume up by 20 you know (what i mean)", "... by ten or so": talk at the end
-                        r"you\s+know(?:\s+what\s+i\s+mean)?|or\s+so))+"
-                        r"[\s.!?]*$", re.I)
-
-
-_STRETCHED_PLEASE = re.compile(r"\b(?:p+l+e+a+s+e+|p+l+e+e+a*s+e*|p+l+[zs]+|p+l+e+a+s+e*|p+u+h*l+e+a+s+e+)\b", re.I)
-
-
-_STRETCHED_THANKS = re.compile(r"\bt+h+a+n+k+s+\b", re.I)
-
-
-_REASON_END = re.compile(r"[\s,]+(?:because|cause|'cause|cuz|coz|since)\s+(?:it'?s|it\s+is|its|i'?m|i\s+am|im|we'?re|we\s+are|"
-                         r"they'?re|this\s+is|that'?s|there'?s|i\s+(?:need|want|have|can'?t|don'?t)|i'?ve|my\s+\w+\s+is)\b"
-                         r"[^,;:]{0,60}$", re.I)
-
-
-_KEEP_END = re.compile(r"[\s,]+(?:but|and|while\s+you)\s+(?:keep|leave)\s+(?:the\s+|my\s+)?[\w' .-]{2,40}?\s+"
-                       r"(?:open|running|going|alone|as\s+(?:is|it\s+is)|up|on)\s*[.!]*$", re.I)
-
-
 _NOT_DOMAIN_WORD = r"(?!(?:and|then|to|in|on|the|a|an|my|at|or|dot|go\s+to|open|visit)\s)"
 
 
@@ -412,10 +351,6 @@ def number_pick(text: str) -> str:
     if t != text:
         t = _OF_THOSE.sub("", t)
     return t
-
-
-_SKIP_PERMS = re.compile(r"dangerously[\s-]+skip[\s-]+permissions|\bskip(?:ping)?\s+(?:all\s+)?(?:the\s+)?permissions?\b|"
-                         r"\byolo\s+mode\b|\bwithout\s+(?:any\s+)?permission(?:s|\s+prompts|\s+checks)\b", re.I)
 
 
 # "read the recipe on this page and make a note with the ingredients": what the page says (its instructions left out)

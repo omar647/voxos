@@ -7,7 +7,6 @@ import re
 from voxos.agent.messaging import recipients, role_group
 from voxos.agent.reply import make_reply
 from voxos.agent.turn.common import _declines, is_cancel_phrase
-from voxos.agent.turn.corrections import _WHO_FIX
 from voxos.agent.turn.options import pick_option
 from voxos.agent.turn.patterns import _MESSAGE_VERB, _NOT_NAMES, _ROLE_WORDS
 from voxos.core.types import Action, Plan, TurnResult
@@ -74,6 +73,10 @@ _PRONOUNS = frozenset("him her them".split())
 _THE_LINK = re.compile(r"^(?:with\s+|of\s+)?(?:(?:the|a|this|that)\s+(?:link|url|address|web\s+address)"
                        r"(?:\s+(?:to|of|for)\s+(?:this|that|the)\s+(?:page|site|tab|website|web\s+page|article|video))?|"
                        r"(?:this|that)\s+(?:page|site|website|tab|article|video))$", re.I)
+
+
+_WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
+                      r"(?:(?:to|text|tell)\s+)?(?P<rest>\S.*)$", re.I)
 
 
 class PeopleMixin:

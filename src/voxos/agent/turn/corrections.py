@@ -31,32 +31,6 @@ _VERB_APP = re.compile(r"^(?P<v>(?:open|launch|start|quit|close|switch\s+to|go\s
                        r"(?:the\s+)?(?P<obj>.+?)(?:\s+app)?$", re.I)
 
 
-# "leggimi l'email di lucia... i mean read me lucia's email": a pause, "I mean", and the whole request said over
-_SAID_AGAIN = re.compile(r"^(?P<a>\S.*?)(?:\s*(?:\.{2,}|\u2026)\s*|\s*[,;-]\s*)(?:(?:no|sorry|oops|um+|uh+)[\s,]+)*"
-                         r"(?:i\s+mean|i\s+meant|or\s+rather)[\s,]+(?P<b>(?:read|open|show|play|tell|find|search|check|"
-                         r"what|close|quit|go\s+to|turn|set)\b.+)$", re.I)
-
-
-_WHO_FIX = re.compile(r"^[\s,]*(?:i\s+mean|i\s+meant|no\s+wait|wait\s+no|no|sorry|actually|or\s+rather)[\s,]+"
-                      r"(?:(?:to|text|tell)\s+)?(?P<rest>\S.*)$", re.I)
-
-
-_NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant?|i\s+said|make\s+(?:it|that)|change\s+(?:it|that)\s+to|rather)\b[\s,]*)?"
-                     r"(?P<fix>\S.*)$|"
-                     # "make that rome instead", "change it to 8 instead" said on its own, after the request it fixes
-                     r"^(?:(?:ok(?:ay)?|hmm|um|uh)[\s,]+)?(?:make|change)\s+(?:it|that)(?:\s+to)?\s+(?P<fix2>\S.*?)\s+instead$",
-                     re.I)
-
-
-_SAME_BUT = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:do\s+|try\s+)?(?:the\s+)?same\s+(?:thing\s+|search\s+|again\s+)?"
-                       r"(?:but\s+)?(?:for|with)|(?:now\s+)?(?:do|try)\s+(?:it|that|one)\s+for|(?:and\s+)?what\s+about)\s+"
-                       r"(?P<x>[\w' .-]{1,40}?)(?:\s+(?:instead|now|too))?[?.!]*$", re.I)
-
-
-_AND_FOR = re.compile(r"^(?:(?:and|also|oh|now)[\s,]+)+(?:(?:only|just)\s+)?(?P<p>for|in|near|under|from|with|without|"
-                      r"around|on)\s+(?P<x>[\w$' .-]{1,40}?)(?:\s+(?:too|as\s+well|instead))?[?.!]*$", re.I)
-
-
 _HEADS = (r"videos?|recipes?|pictures?|photos?|images?|news|songs?|music|tutorials?|reviews?|deals?|jobs?|hotels?|"
           r"flights?|restaurants?|movies?|shows?|ideas?|memes?|tickets?|trains?|buses|car\s+rentals?|apartments?|"
           r"things\s+to\s+do|weather|events?|bars?|cafes?|coffee\s+shops?|museums?|maps?|directions")
@@ -98,13 +72,6 @@ def _place_swapped(last: str, x: str) -> str | None:
         return None
     own = re.match(r"(?:in|near|at|around|to|from)\s+\S", x, re.I)
     return f"{last[:m.start('p')]}{x}" if own else f"{last[:m.start('tail')]}{x}"
-
-
-_NOT_FIX_TALK = re.compile(r"^(?:thanks?|thank you|ty|problem|worries|way|nothing|not now|not yet|no+|nope|ok(?:ay)?|"
-                           r"good|fine|great|cool|all good|i'?m (?:good|fine|ok(?:ay)?)|that'?s (?:fine|ok(?:ay)?|all|it|"
-                           r"good|right|wrong)|it'?s (?:fine|ok(?:ay)?|good|wrong)|you'?re (?:wrong|right)|wrong|"
-                           r"i (?:don'?t|didn'?t|do|did)\b.*|that'?s not\b.*|not that\b.*|that'?s not what i\b.*)"
-                           r"[\s,.!]*(?:thanks?|thank you|please)?[.!]*$", re.I)
 
 
 _FIX_THEN = re.compile(r"^(?P<fix>.+?)(?:\s*,\s*(?:and then|and|then)?|\s+(?:and then|then|and))\s+(?P<rest>\S.*)$", re.I)
@@ -408,9 +375,3 @@ def _thing_at_end(text: str) -> str | None:
             best = p
     return best
 
-
-# "text ines, no wait, text kofi ...": a message request said again after a correction
-_MESSAGE_AGAIN = re.compile(r"^(?:text|txt|message|tell|ask|e-?mail|send\s+(?:a\s+)?(?:text|message))\s+\w", re.I)
-
-
-_NAME_BACK = re.compile(r"[\s,]+(?:hold\s+on|hang\s+on|wait|oops|sorry|no)[\s,]+not\s+(?:to\s+)?[\w']+(?:\s+[\w']+)?\s*[,.;]\s*", re.I)

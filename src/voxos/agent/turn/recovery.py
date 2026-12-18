@@ -7,7 +7,6 @@ from __future__ import annotations
 import os
 import re
 from voxos.agent.turn.common import _DRIVES, _YESISH, _declines
-from voxos.agent.turn.flowtext import _CHANGE_ASKED
 from voxos.agent.turn.patterns import _PLACE_WORDS
 from voxos.core.types import Action, StepResult
 from voxos.voice.wake import strip_wake
@@ -87,6 +86,13 @@ _DIALOG = re.compile(r"^(?P<app>.+?) has a dialog open: '(?P<title>[^']*)'.*? wi
 
 _CARRY_ON = ("not now", "don't allow", "don’t allow", "later", "remind me later", "skip", "no thanks", "close", "dismiss", "cancel", "ok",
              "continue", "got it")
+
+
+# a request that changes something (a look alone doesn't finish it)
+_CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
+                           r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
+                           r"touch|write|save|change|chmod|chown|shut\s*down|restart|reboot|purge|prune|unsubscribe|"
+                           r"close|quit|force|get\s+rid\s+of|nuke|wipe)\b", re.I)
 
 
 class RecoveryMixin:

@@ -14,9 +14,6 @@ _EMAIL_IT = re.compile(r"(?:^|[\s,]+)(?:please\s+)?(?:e-?mail|mail|send)\s+(?:it
                        re.I)
 
 
-_REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
-
-
 # words that are sent or written down follow these: they are kept as said
 _REFERS_BACK = re.compile(r"\b(?:it|its|it's|them|those|there|the\s+same|what\s+(?:you|it|they)\s+(?:found|says?|said|"
                           r"printed|showed|shows)|the\s+(?:number|result|results|list|output|answer|file|first\s+one|"
@@ -89,13 +86,6 @@ _SPOKEN_COMMAND = re.compile(r"\b(?:print|show)\s+(?:the\s+)?(?:working|current)
 # words that ask to be told what a step found: the planner is asked again to say it (not kept going past it)
 _WANTS_TO_HEAR = re.compile(r"\b(?:read|tell|show|what|what'?s|how|summar\w*|list|print|check|which|who|where|when|"
                             r"is\s+there|are\s+there|say|says|said|count|look|see|find\s+out|let\s+me\s+know)\b", re.I)
-
-
-# a request that changes something (a look alone doesn't finish it)
-_CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|empty|kill|uninstall|reset|rename|"
-                           r"move|mv|copy|cp|overwrite|drop|truncate|format|push|commit|install|create|make|mkdir|"
-                           r"touch|write|save|change|chmod|chown|shut\s*down|restart|reboot|purge|prune|unsubscribe|"
-                           r"close|quit|force|get\s+rid\s+of|nuke|wipe)\b", re.I)
 
 
 # commands run for what they do, not for what they print: the steps after them don't wait on their output

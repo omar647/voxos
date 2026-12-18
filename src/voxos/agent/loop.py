@@ -14,66 +14,57 @@ from __future__ import annotations
 
 import os
 import re
-from shlex import quote as _SHQ
 import threading
 import time
 from typing import Any, Callable
 
-from voxos.agent.messaging import (same_message, set_recorded_genders, several_messages, split_after_dictation,
-                                   split_message, trailing_request)
-from voxos.agent.followup import followup, strip_lead as _strip_lead
-from voxos.agent.compose import page_and_rest, split_compose, web_form_steps
-from voxos.agent.terminal import known_folder
-from voxos.agent.literal import clipboard_flow, page_read_steps
-from voxos.voice.stt import join_spelled
 from voxos.voice.wake import find_wake, strip_wake
 from voxos.agent.reply import make_reply
-from voxos.agent.rules import SITES as _SITES, Escalate, RulePlanner
+from voxos.agent.rules import Escalate, RulePlanner
 from voxos.core.context import Context
 from voxos.core.tools import TOOLS
-from voxos.nlu.normalize import (browser_page, channel_first, folder_in_terminal, foreign_read, hesitations_off,
-                                 looks_like_request,
-                                 things_heard,
-                                 each_place, note_fields, note_then_add, notes_one_by_one, polite_off, remember_as_note,
-                                 sound_alike_terms)
+from voxos.nlu.normalize import folder_in_terminal, looks_like_request
 from voxos.core.types import Action, Plan, RouterResult, StepResult, Transcript, TurnResult
-from voxos.agent.turn.common import (CancelToken, LLM_DOWN_NOTE, LLM_ORDER, MODES, _BROWSERS, _DANGLING, _DICTATED,
-                                     _DRIVES, _EMAIL_WORD, _KEEP_GOING, _MAX_PROBES, _MAX_TOOL_FAILS, _RULES_FIRST,
-                                     _SURE_FIRST, _YESISH, _available, _bare_request, _declines, _describe, _signature,
-                                     _your, is_cancel_phrase)
-from voxos.agent.turn.corrections import (_CORRECTION, _MESSAGE_AGAIN, _NAME_BACK, _SAID_AGAIN, _head_swapped,
-                                          _place_swapped, actually_again, apply_correction, number_fixed,
-                                          particle_fixed, who_said_again)
-from voxos.agent.turn.flowtext import (_REFERS_BACK, _TELL_ME, _THERE_NAMED, _WANTS_TO_HEAR, _acts_only, handover_steps,
-                                       readme_commands)
-from voxos.agent.turn.options import option_names, pick_option
-from voxos.agent.turn.patterns import (_EMBEDDED_Q, _ONE_TAB_ANOTHER, _READ_REF, _SHELL_WORDS, _SHOW_IN_TERMINAL,
-                                       _TERMINAL_IN_AND, _TERMINAL_TYPED, _THEN_MKDIR, _THEN_NOTE_IT, _THEN_SHORTCUT)
-from voxos.agent.turn.rewrite import (_BARE_BACK, _DONT_DO, _DONT_THEN, _GO_ON, _HEDGE_END, _KEEP_END, _NO_LEVEL,
-                                      _REASON_END, _SAID_TWICE, _SKIP_PERMS, _STRETCHED_PLEASE, _STRETCHED_THANKS,
-                                      _SUMMARIZE_FILE, _TALK_LEAD, _number_said, _refer_split, _site_put_on,
-                                      app_after_er, app_named_first, apps_one_by_one, dont_leave, each_its_own,
-                                      first_said_last, number_pick, read_note_then_add, read_then_act, site_then_play,
-                                      spoken_domain, terminal_cd, thing_it, verb_for_each)
-from voxos.agent.turn.corrections import drop_part
-from voxos.agent.turn.clauses import ClauseSplitMixin
-from voxos.agent.turn.guards import StepGuardsMixin
-from voxos.agent.turn.repairs import StepRepairsMixin
-from voxos.agent.turn.recovery import RecoveryMixin
-from voxos.agent.turn.recovery import _DIALOG
-from voxos.agent.turn.which import WhichOneMixin
-from voxos.agent.turn.recall import RecallMixin
-from voxos.agent.turn.flows import FlowsMixin
+from voxos.agent.turn.common import (CancelToken, LLM_DOWN_NOTE, LLM_ORDER, MODES, _BROWSERS, _DANGLING, _DRIVES,
+                                     _KEEP_GOING, _MAX_PROBES, _MAX_TOOL_FAILS, _RULES_FIRST, _SURE_FIRST, _YESISH,
+                                     _available, _declines, _describe, _signature, is_cancel_phrase)
+from voxos.agent.turn.flowtext import _TELL_ME, _WANTS_TO_HEAR, _acts_only
+from voxos.agent.turn.options import pick_option
+from voxos.agent.turn.patterns import _SHELL_WORDS, _SHOW_IN_TERMINAL
+# the agent's parts (agent/turn/, docs/ARCHITECTURE.md)
 from voxos.agent.turn.broad_turns import BroadTurnsMixin
-from voxos.agent.turn.special import SpecialTurnsMixin
+from voxos.agent.turn.clauses import ClauseSplitMixin
+from voxos.agent.turn.flows import FlowsMixin
+from voxos.agent.turn.guards import StepGuardsMixin
 from voxos.agent.turn.literal_steps import LiteralStepsMixin
-from voxos.agent.turn.screen import ScreenMixin
+from voxos.agent.turn.mail import MailMixin
 from voxos.agent.turn.notes import NotesMixin
-from voxos.agent.turn.mail import MailMixin, _TWO_EMAILS
 from voxos.agent.turn.people import PeopleMixin
+from voxos.agent.turn.recall import RecallMixin
+from voxos.agent.turn.recovery import RecoveryMixin
+from voxos.agent.turn.repairs import StepRepairsMixin
+from voxos.agent.turn.said import SaidMixin
+from voxos.agent.turn.screen import ScreenMixin
+from voxos.agent.turn.shortcuts import ShortcutsMixin
+from voxos.agent.turn.special import SpecialTurnsMixin
+from voxos.agent.turn.which import WhichOneMixin
+# re-exported: other modules and the tests import these from voxos.agent.loop
+from voxos.agent.turn.corrections import (_head_swapped, _place_swapped, apply_correction, drop_part,  # noqa: F401
+                                          number_fixed, who_said_again)
+from voxos.agent.turn.flowtext import _THERE_NAMED, handover_steps, readme_commands  # noqa: F401
+from voxos.agent.turn.mail import _TWO_EMAILS  # noqa: F401
+from voxos.agent.turn.options import option_names  # noqa: F401
+from voxos.agent.turn.patterns import _EMBEDDED_Q, _READ_REF  # noqa: F401
+from voxos.agent.turn.recovery import _DIALOG  # noqa: F401
+from voxos.agent.turn.rewrite import (_number_said, _refer_split, app_after_er, app_named_first,  # noqa: F401
+                                      apps_one_by_one, each_its_own, first_said_last, read_then_act, site_then_play,
+                                      terminal_cd, thing_it, verb_for_each)
 
-
-class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, WhichOneMixin, RecallMixin, FlowsMixin, BroadTurnsMixin, SpecialTurnsMixin, LiteralStepsMixin, ScreenMixin, NotesMixin, MailMixin, PeopleMixin):
+class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin,
+            WhichOneMixin, RecallMixin, FlowsMixin, BroadTurnsMixin, SpecialTurnsMixin, LiteralStepsMixin, ScreenMixin,
+            NotesMixin, MailMixin, PeopleMixin):
+    """One voice request in, one TurnResult out (handle). The turn's stages and the checks on each step live in the
+    mixins of agent/turn/ (docs/ARCHITECTURE.md); this class holds the state and the plan -> act -> replan loop."""
     def __init__(self, router=None, planners: dict | None = None, registry=None, context: Context | None = None,
                  logger: Callable[[TurnResult], Any] | None = None, mode: str = "auto", max_steps: int = 25,
                  max_replans: int = 8, threshold: float = 0.75, confirm: Callable[..., bool] | None = None,
@@ -232,609 +223,22 @@ class Agent(ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin, 
 
     # -- the loop -----------------------------------------------------------------------------------------------
     def _run(self, tr: Transcript, text: str, t0: float, token: CancelToken) -> TurnResult:
+        """One turn: what was said, rewritten the way it was meant (_rewrite_said), then the requests answered
+        without a planner (_shortcut), then plan -> act -> verify -> replan (_plan_and_act)."""
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
-        # "lee el archivo nota.txt en mi escritorio": that read, said in English (D71), before the turn is judged
-        # read-only or not
-        again = _SAID_AGAIN.match(text.strip()) if text else None
-        if again and looks_like_request(again.group("b")) and len(again.group("b").split()) >= 3 and \
-                not re.search(r"\b(?:it|that|this|them|him|her|instead|too)\b", again.group("b"), re.I):
-            # "leggimi l'email di lucia... i mean read me lucia's email": the request said over, whole; only it is
-            # what was asked (the read wasn't judged a read, and the email went unsaid)
-            text = again.group("b").strip()
-        text = foreign_read(text) if text else text
-        if self.guard is not None:
-            self.guard.start_turn(text)
-            carried = getattr(self, "_carried_untrusted", None)
-            if carried:
-                # "read the email from it, then reply to it": what an earlier part of the same request read is
-                # still screen text here (a recipient, a link or words copied from it are judged as such)
-                self.guard.untrusted.extend(carried)
-        set_recorded_genders(self._contact_pronouns())     # D7: "her" is the recipient only when that is known
-        for obj in (*self.planners.values(), self.registry):
-            for hook in ("reset", "new_turn"):      # planners forget the last conversation; policy counters reset
-                f = getattr(obj, hook, None)
-                if callable(f):
-                    try:
-                        f()
-                    except Exception:
-                        pass
-        if self.game is not None and text:
-            played = self._play(tr, text, t0, timings)
-            if played is not None:
-                return played
-        if text and _SKIP_PERMS.search(text) and re.search(r"\b(?:claude|cloud|clawed|claud)\b", text, re.I):
-            # the flag can't be dropped silently (that isn't what was said) and the session would then run commands
-            # without asking anyone: say so instead
-            return self._finish(tr, None, [], [], "I won't start Claude with --dangerously-skip-permissions: it would "
-                                "run commands without asking you. I can start it the normal way.", False, t0, timings)
-        if text:
-            text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
-            text = app_after_er(text)       # "open safari er chrome": Chrome (it opened "Safari Chrome")
-            text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once
-            text = app_named_first(text)    # "te- terminal, c-could you launch it": Terminal (it asked what to open)
-            if not _DICTATED.search(text):
-                text = things_heard(text)   # "switch on dork mode", "turn of the wifi": the setting meant
-                # "open slack slack", "mute the sound sound": a word said twice in a row is said once (it opened an app
-                # called "Slack Slack"); words said twice on purpose ("really really loud", "bye bye") stay
-                # a web address said in words keeps them all ("duck duck go dot com" is duckduckgo.com)
-                text = re.sub(r"\b(?P<w>[a-z][a-z']{2,})(?:\s*,?\s+(?P=w)\b)+",
-                              lambda m: m.group(0) if m.group("w").lower() in _SAID_TWICE or
-                              re.match(r"(?:\s+[a-z0-9-]+){0,3}\s+dot\s+[a-z]", m.string[m.end():], re.I)
-                              else m.group("w"), text, flags=re.I)
-            # "brightness to thirty, no, seventy", "text jordan running 20 no 10 minutes late": a number fixed by the
-            # number said right after it is that number, wherever it was said (D29)
-            text = number_fixed(text)
-            text = actually_again(text)     # "text leo bring chips, actually bring salsa": salsa, to Leo
-            if not _DICTATED.search(text):
-                text = particle_fixed(text)     # "turn wifi off, actually on": on (it was turned off)
-            # "open the voxos folder in terminal": a terminal in that folder, before anything reads "in terminal"
-            # as an app to click in
-            text = folder_in_terminal(text)
-            text = _STRETCHED_PLEASE.sub("please", text)     # "put on a song pleeease": said long, still please
-            text = _STRETCHED_THANKS.sub("thanks", text)
-            text = polite_off(text)     # "uh can you text sam ...", "would you mind closing spotify": the request
-            text = self._there_named(text)     # "... my voxos project, get me a terminal in there": in voxos
-            from voxos.agent.broad import too_bright, wish_said
-            text = too_bright(text)     # "it's too bright": the screen's brightness, not a yes
-            text = wish_said(text)      # "i wanna see my calendar", "lemme see my downloads": what is asked for
-            if not _DICTATED.search(text):
-                # "wifi off and bluetooth off too i guess", "kill wifi, and bluetooth while you're at it": a hedge
-                # at the end is talk, not part of the last request (it quit an app called "Too")
-                text = _HEDGE_END.sub("", text).strip() or text
-                # "lower the volume by like ten": the number, without the filler (it set the volume to 10)
-                text = re.sub(r"\b(?P<p>by|to|at)\s+like\s+(?=\d|(?:one|two|three|four|five|six|seven|eight|nine|ten|"
-                              r"fifteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|a\s+hundred|half)\b)",
-                              r"\g<p> ", text, flags=re.I)
-                text = re.sub(r"\s+as\s+well\s*[.!]*$", " too", text, flags=re.I)  # "pull up calendar as well"
-                why = _REASON_END.search(text)
-                if why and looks_like_request(text[:why.start()]):
-                    # "turn the volume down to fifteen because it's loud": the reason is talk ("loud" had made it a
-                    # step down, and the fifteen was lost)
-                    text = text[:why.start()].strip(" ,")
-                keep = _KEEP_END.search(text)
-                if keep and re.search(r"\b(?:quit|close|kill|exit|shut)\b", text[:keep.start()], re.I):
-                    # "quit music and calendar but keep slack open": keeping an app is nothing to do (it was
-                    # opened, and Calendar was left running)
-                    text = text[:keep.start()].strip(" ,")
-            m = _GO_ON.match(text.strip())
-            if m and (m.group("x").lower() in _SITES or re.fullmatch(r"[\w-]+(?:\.[\w-]+)+(?:/\S*)?", m.group("x"))):
-                text = "go to " + m.group("x")      # "go on amazon", "go onto reddit.com": the site, as "go to"
-        if text:
-            text = who_said_again(text, self._contacts())   # "email jonas, no, nadia, that ...": to Nadia only
-            nb = _NAME_BACK.search(text)
-            if nb and looks_like_request(text[nb.end():]):
-                # "text diego hold on not diego, text liam that i'm outside": the first one taken back, even in a
-                # message (the words "hold on not Diego" were sent to Diego)
-                text = text[nb.end():].strip()
-        if text and not _DICTATED.search(text):
-            text = dont_leave(text)     # "don't leave bluetooth on": turned off (it said "Okay, I won't")
-            text = thing_it(text)       # "i don't need bluetooth anymore, flip it off": Bluetooth off
-        if text and not is_cancel_phrase(text):
-            m = _DONT_DO.match(text.strip())
-            if m and looks_like_request(m.group("rest")) and not self._dialog_answer_steps(text):
-                # ("don't save it" with a save dialog up is its Don't Save button, not a request not to do something)
-                then = _DONT_THEN.match(m.group("rest"))
-                if then and looks_like_request(then.group("do")):
-                    text = then.group("do")     # "don't delete anything, just list them": the second part
-                else:
-                    # "don't delete the groceries note", "never empty the trash": nothing to do (the rules made a
-                    # note called groceries; the planners read past the "don't")
-                    what = _your(m.group("rest").strip(" .!"))
-                    return self._finish(tr, None, [], [], f"Okay, I won't {what}.", True, t0, timings)
-        if text and self._undo_record is not None:
-            from voxos.agent.undo import is_undo, word_fix
-            if is_undo(text):
-                # "undo that", "oops go back": the last request's changes taken back (decision D12)
-                return self._take_back(tr, t0, timings)
-            fix = word_fix(text)
-            fixed = self._fix_note_word(tr, fix, t0, timings) if fix else None
-            if fixed is not None:
-                # "sorry I meant mark, not mike" right after "add call mike to my todo note": the word fixed in
-                # that line (decision D9)
-                return fixed
-        elif text:
-            from voxos.agent.undo import is_undo
-            if is_undo(text) and not re.search(r"\bgo\s+back\b", text, re.I):
-                return self._finish(tr, None, [], [], "There's nothing to undo.", False, t0, timings)
-        if text:
-            text = remember_as_note(text)   # "remember i parked on level three": a note
-        if text:
-            text = channel_first(text)      # "tell priya by email that ...": "email priya that ..."
-            # "change the title of my note recipes to dinner recipes", "update the name of the groceries note to food":
-            # that note renamed (it made a note called recipes)
-            text = re.sub(r"^(?P<lead>(?:(?:please|can\s+you|could\s+you)\s+)?)(?:change|update|edit|switch|set|make)\s+the\s+"
-                          r"(?:title|name|heading)\s+(?:of|on|for)\s+(?:my|the|that)\s+(?:(?P<n1>note)\s+(?P<a>[\w' -]+?)|"
-                          r"(?P<b>[\w' -]+?)\s+note)\s+(?:to|into)\s+(?P<new>\S.*)$",
-                          lambda m: f"{m.group('lead')}rename my note {m.group('a') or m.group('b')} to {m.group('new')}",
-                          text.strip(), flags=re.I)
-            text = note_then_add(text)      # "rename my note todo to x and add y": y added to that note
-            put_in = re.match(r"^(?P<lead>.*?)\b(?P<v>make|create|start|write|open)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?note\s+"
-                              r"(?:called|titled|named)\s+(?P<t>[\w' -]{1,40}?)\s*,?\s+and\s+(?:then\s+)?(?:put|add|write|list|"
-                              r"jot|stick)\s+(?P<b>[^.;]+?)\s+(?:in|into|on|to)\s+(?:it|there|the\s+note|that\s+note)\s*[.!]*$",
-                              text.strip(), re.I)
-            if put_in:
-                # "(so for the party on saturday) make a note called party supplies and put balloons, candles and paper
-                # plates in it": one note with that list (it made three notes, one per comma)
-                lead = put_in.group("lead").strip(" ,")
-                keep = f"{put_in.group('lead').rstrip()} " if lead and looks_like_request(lead) else ""
-                text = f"{keep}make a note called {put_in.group('t').strip()} that says {put_in.group('b').strip()}" if keep \
-                    else f"make a note called {put_in.group('t').strip()}: {put_in.group('b').strip()}"   # one note (colon)
-            text = notes_one_by_one(text)   # "make two notes, one called x and one called y": one, then the other
-            _known = list(getattr(self.planners.get("rules"), "folders", None) or []) or \
-                list(getattr(self.context, "known_folders", []) or [])
-            text = each_place(text, lambda f: bool(known_folder(f, _known)))   # "claude in voxos and another in website"
-            text = note_fields(text)        # "make a new note, title X, body: Y": one note, that title and body
-            text = read_then_act(text)      # "read alex's last message and reply on my way": read, then the reply
-            text = read_note_then_add(text)     # "read my todo note and add milk to it": that note, then added to
-            from voxos.agent.broad import calendar_reworded
-            text = calendar_reworded(text)  # "check my calendar for my next meeting and text it to alex" (D33)
-        if text and not _DICTATED.search(text):
-            # "quit that last one", "close this first one": the same as "the last one" (it went back a track)
-            text = re.sub(r"\b(?:that|this)\s+(first|second|third|last|other|previous|latest)\s+one\b", r"the \1 one", text,
-                          flags=re.I)
-            if self.context.last("terminal") is not None:
-                # "in the earlier window, run pwd" after two terminals: the first one opened
-                text = re.sub(r"\b(?P<p>in|on|inside|into)\s+the\s+(?:earlier|older|previous|original|first)\s+(?:terminal\s+)?"
-                              r"(?:window|terminal|one|shell|tab)\b", r"\g<p> the first terminal", text, flags=re.I)
-                front = re.match(r"^(?P<w>(?:in|inside)\s+the\s+(?:first|second|third|last|[\w.-]+)\s+(?:terminal|window|shell))\s*,?\s*"
-                                 r"(?P<r>(?:run|type|execute|do)\s+.+)$", text.strip(), re.I)
-                if front:
-                    text = f"{front.group('r').rstrip(' .!')} {front.group('w')}"   # the place said first, then the request
-            # "close whichever of those i asked for first", "quit the one you opened last": that one by order
-            text = re.sub(r"\b(?:whichever|whatever|the\s+one|which\s+ever)(?:\s+(?:one|app))?(?:\s+of\s+(?:those|them|the\s+two|these))?"
-                          r"\s+(?:i\s+(?:asked\s+(?:you\s+)?for|opened|said|wanted|launched|started)|you\s+(?:opened|launched|started))"
-                          r"\s+(?P<o>first|last|second|earlier|later)\b",
-                          lambda m: "the " + {"earlier": "first", "later": "last"}.get(m.group("o").lower(), m.group("o").lower())
-                          + " one", text, flags=re.I)
-            # "open a blank new tab", "a new empty tab": a new tab
-            text = re.sub(r"\b(?:blank|empty)\s+new\s+tab\b|\bnew\s+(?:blank|empty)\s+tab\b", "new tab", text, flags=re.I)
-            # "quit the one before that", "close the one before it": the one before the last
-            text = re.sub(r"\bthe\s+one\s+before\s+(?:that(?:\s+one)?|it|this(?:\s+one)?|the\s+last\s+one)\b", "the previous one",
-                          text, flags=re.I)
-            # "close the one i just opened", "quit the app you launched last": the last one
-            text = re.sub(r"\bthe\s+(?:one|app|application)\s+(?:that\s+)?(?:i|you|we)\s+(?:just\s+|most\s+recently\s+)"
-                          r"(?:opened|launched|started|brought\s+up|pulled\s+up|opened\s+up)\b|"
-                          r"\bthe\s+(?:one|app|application)\s+(?:that\s+)?(?:i|you|we)\s+(?:opened|launched|started)\s+"
-                          r"(?:just\s+now|a\s+second\s+ago|most\s+recently)\b",
-                          "the last one", text, flags=re.I)
-            terse = re.match(r"^(?:the\s+|my\s+)?(?P<f>[\w.-]+)\s+(?:folder|project|repo|directory)\s*[,:-]?\s*(?:a\s+|new\s+)?"
-                             r"(?P<k>terminal|shell|claude(?:\s+code)?|finder)(?:\s+window)?(?:\s*,?\s*(?:please|thanks|now))*[.!]*$|"
-                             r"^(?:a\s+|new\s+)?(?P<k2>terminal|shell|claude(?:\s+code)?)(?:\s+window)?\s*[,:-]\s*(?:the\s+|my\s+)?"
-                             r"(?P<f2>[\w.-]+)\s+(?:folder|project|repo|directory)(?:\s*,?\s*(?:please|thanks|now))*[.!]*$",
-                             text.strip(), re.I)
-            if terse:
-                # "thesis folder, terminal, please": said as two names, meant as a terminal there
-                k = (terse.group("k") or terse.group("k2")).lower()
-                f = terse.group("f") or terse.group("f2")
-                text = f"start claude in the {f} folder" if k.startswith("claude") else \
-                    f"open the {f} folder" if k == "finder" else f"open a terminal in the {f} folder"
-            if re.search(r"\bclaude\b[^,.;]*\b(?:in\s+)?(?:its\s+own|the|the\s+desktop|the\s+mac|a\s+separate|their)\s+app\b",
-                         text, re.I) and not re.search(r"\b(?:terminal|folder|project|repo|code|session)\b", text, re.I):
-                text = "open the claude app"    # "i'd like to chat with claude in its own app, open it up"
-            # "the tab with github on it", "the tab that has bbc in it": the github tab
-            text = re.sub(r"\bthe\s+tab\s+(?:with|that\s+has|that'?s\s+got|showing|containing|that\s+shows|for)\s+(?:the\s+)?"
-                          r"(?P<x>(?!(?:it|a|an)\b)[\w.-]+(?:\s+(?!(?:on|in|open|up)\b)[\w.-]+)?)(?:\s+(?:on|in|up)\s+it|\s+open)?\b", r"the \g<x> tab", text, flags=re.I)
-            # "bring the spotify tab to the front", "pull the bbc tab forward": switch to it
-            text = re.sub(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:bring|pull|put|get)\s+(?:the\s+|my\s+)(?P<t>[\w.-]+(?:\s+[\w.-]+)?\s+tab)"
-                          r"\s+(?:to\s+the\s+front|forward|up\s+front|to\s+the\s+top|back\s+up)\s*[.!]*$", r"switch to the \g<t>", text,
-                          flags=re.I)
-            back = re.match(r"^(?:(?:ok(?:ay)?|now|and|then)\s*,?\s+)?(?:flip|go|switch|jump|head|get|hop|take\s+me|bring\s+me)\s+"
-                            r"(?:right\s+)?back\s+(?:over\s+)?to\s+(?:the\s+|my\s+)?(?P<x>[\w.-]+)(?:\s+(?:tab|page|one))?\s*[.!]*$",
-                            text.strip(), re.I)
-            if back and self._tab_named(back.group("x")):
-                text = f"switch to the {back.group('x')} tab"   # "flip back to github" with a github tab open: that tab
-            text = each_its_own(text)       # "two terminals: the first in voxos, the second in website": one each
-            text = number_pick(text)        # "of those, open number two": the second one (an app "Number Two")
-            text = spoken_domain(text)      # "open duck duck go dot com": duckduckgo.com (it opened go.com)
-            text = browser_page(text)       # "open chrome to claude.ai", "a new tab with youtube": that page
-            text = _site_put_on(text)       # "put on youtube music": that site opened (not a song called that)
-            text = site_then_play(text)     # "open youtube and play some lofi": searched on that site, not in Music
-            text = verb_for_each(text)      # "go to reddit, then hacker news, then wikipedia": each one gone to
-            text = apps_one_by_one(text)    # "close safari close slack": both quit (only Slack was)
-            text = first_said_last(text)    # "open slack but first mute": mute, then open Slack
-        if text and not _DICTATED.search(text):
-            # "run pie test", "pull up spot if eye": names speech-to-text split or misspelled, put back (not in words
-            # that are sent or written down, which stay as said)
-            text = sound_alike_terms(text, self._installed())
-            # "check get status for the voxos repo", "show the get log in website": git, as heard
-            text = re.sub(r"\bget\s+(?=(?:status|diff|stash|log|blame|rebase|checkout|fetch)\b)", "git ", text, flags=re.I)
-            gq = re.match(r"^(?:(?:can\s+you|could\s+you|please)\s+)?(?:check|show(?:\s+me)?|what'?s|what\s+is|get|give\s+me|"
-                          r"tell\s+me|look\s+at)\s+(?:the\s+)?git\s+(?P<c>status|log|diff|branch)\s+(?:for|of|in|on)\s+(?:the\s+|my\s+)?"
-                          r"(?P<f>[\w.-]+)(?:\s+(?:repo|repository|folder|project|directory))?\s*[?.!]*$", text.strip(), re.I)
-            if gq and self._folder_named(gq.group("f")):
-                text = f"run git {gq.group('c').lower()} in {gq.group('f')}"    # "what's the git status of dotfiles"
-            bare = re.match(r"^(?P<c>(?:git|npm|npx|yarn|pnpm|make|cargo|pytest|python3?|pip3?|brew|docker|poetry|uv)\s+"
-                            r"[\w./=:@-]+(?:\s+[\w./=:@-]+){0,4})\s+in\s+(?:my\s+|the\s+)?(?P<f>[\w.-]+)"
-                            r"(?:\s+(?:folder|repo|repository|project|directory))?\s*[.!]*$", text.strip(), re.I)
-            if bare and self._folder_named(bare.group("f")):
-                # "git push --force in website", "npm install in my website folder": the command, run in that folder
-                # (it pressed a button called "--force"); the policy still confirms what it confirms
-                text = f"run {bare.group('c')} in {bare.group('f')}"
-            if re.search(r"\b(?:repo|repository|branch|folder|project|in\s+(?:my\s+|the\s+)?[\w.-]+)\b", text, re.I):
-                text = re.sub(r"\bget\s+(?=(?:pull|push|commit|branch|add|clone|merge)\b)", "git ", text, flags=re.I)
-        # with a form on the page in front, words that fill it are for it ("tell them my order never came, I'm Zoe
-        # Hart, zoe@hart.net" is the contact form's message, not a text to "them")
-        if text:
-            from_file = self._form_from_file(tr, text, t0, token, timings)
-            if from_file is not None:
-                # "fill in the signup form at gym.example/join with my details from profile.txt": the file read, its
-                # "Label: value" lines put in the form's fields by label, sent only when that was said
-                return from_file
-        forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
-        if text and forced is None:
-            from voxos.agent.everyday import again_steps
-            # "next song" / "and another one", "add bread to my list" / "actually cross it off": the request just
-            # done, again or taken back (before corrections and follow-ups read the words another way)
-            forced = again_steps(text, list(getattr(self.context, "turn_actions", None) or []))
-        if text and forced is None:
-            cond = self._conditional(tr, text, t0, timings)
-            if isinstance(cond, TurnResult):
-                return cond         # "if bluetooth is on, turn it off" with it off: said, nothing done
-            if cond:
-                text = cond         # the branch that applies, as a request of its own (D53)
-        if text and forced is None:
-            across = self._same_other_way(tr, text, t0, timings, token)
-            if across is not None:
-                # "text him the same thing" after an email, "email it to her too" after a text
-                return across
-        if text and forced is None:
-            who = self._pronoun_recipient(text)
-            if who is False:
-                return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
-            if who:
-                text = who
-        if text and forced is None:
-            unknown = self._unknown_addressee(text)
-            if unknown is not None:
-                name, at = unknown
-                answer = self.ask(f"I don't have an email address for {name}. What is it?") if self.ask else None
-                addr = _EMAIL_WORD.search(str(answer or ""))
-                if not addr:
-                    # "email zoe about the trip" with no Zoe in the contacts: said plainly, nothing written
-                    return self._finish(tr, None, [], [], f"Sorry, I didn't email {name}: there's no contact called "
-                                        f"{name}, so I don't have an address.", False, t0, timings)
-                text = text[:at[0]] + addr.group(0) + text[at[1]:]
-        if text and forced is None and self.ask is not None:
-            unknown = self._unknown_texted(text)
-            if unknown is not None:
-                name, at = unknown
-                answer = self._asked(f"{name} isn't in your contacts. What's their number?", "no contact of that name")
-                number = _number_said(str(answer or "")) if answer and not _declines(answer) and \
-                    not is_cancel_phrase(answer) else None
-                if not number:
-                    # "text maria I'm on my way" with no Maria: said plainly, nothing sent
-                    return self._finish(tr, None, [], [],
-                                        f"Okay, I didn't text {name}: there's no contact called {name}.", False, t0,
-                                        timings)
-                text = text[:at[0]] + number + text[at[1]:]
-        if text and forced is None and self.ask is not None:
-            m = _NO_LEVEL.match(text.strip())
-            if m:
-                # "set the volume": to what? One question, then the request with the answer in it
-                noun = m.group("what").lower()
-                try:
-                    answer = self.ask(f"What should I set the {noun} to?")
-                except Exception:
-                    answer = None
-                if not answer or _declines(answer) or is_cancel_phrase(answer):
-                    return self._finish(tr, None, [], [], "Okay.", False, t0, timings)
-                level = re.sub(r"^(?:to\s+|set it to\s+|make it\s+|it's\s+)", "", strip_wake(answer).strip().rstrip(".!"),
-                               flags=re.I)
-                text = f"set the {noun} to {level}"
-        if text and forced is None and self.ask is not None:
-            which = self._project_unsaid(text)
-            if which is not None:
-                # "start claude in my project" with several projects: which one, then the request with it named
-                said, options = which
-                names = [os.path.basename(o) for o in options]
-                listed = ", ".join(names[:5][:-1]) + " or " + names[:5][-1]
-                answer = self._asked(f"Which project: {listed}?", "several projects fit and none was said")
-                k = pick_option(str(answer or ""), options) if answer and not _declines(answer) and \
-                    not is_cancel_phrase(answer) else None
-                if k is None:
-                    if not answer:
-                        before = text
-                        self._ask_later(options, lambda j: before.replace(said, f"the {names[j]} project", 1)
-                                        if said != before.strip().rstrip(".!?")
-                                        else f"{said} in the {names[j]} project")
-                    return self._finish(tr, None, [], [], "Okay, I didn't pick a project.", False, t0, timings)
-                text = text.replace(said, f"the {names[k]} project", 1) if said != text.strip().rstrip(".!?") \
-                    else f"{said} in the {names[k]} project"
-        if text and forced is None and self.ask is not None:
-            q = self._clarify_question(text)
-            if q is not None:
-                # "fix it" with nothing before, "set the volume to twenty or thirty", "open studio" with two such apps,
-                # "text mom the usual", "send a text saying ...", "close a few tabs": one question, not a guess
-                answer = self._asked(q.question, q.why)
-                then = q.resume(str(answer)) if answer and not _declines(answer) and not is_cancel_phrase(answer) \
-                    else None
-                if not then:
-                    return self._finish(tr, None, [], [], q.none, False, t0, timings)
-                text = then
-        if text and forced is None:
-            said = self._about_what_was_said(text)
-            if said is not None:
-                # "what time did he say" after an email was read, "what did I just send her": answered from it
-                return self._finish(tr, None, [], [], said, True, t0, timings)
-        if text and forced is None:
-            said = self._how_many_open(text) or self._notes_listed(text)
-            if said is not None:
-                # "how many tabs are open", "how many notes do I have": counted, and said; "what notes do I have":
-                # their titles, in order (what "the second one" means next)
-                return self._finish(tr, None, [], [], said, True, t0, timings)
-            nth = self._NTH_NOTE.match(text.strip().rstrip(".!"))
-            listed = getattr(self.context, "listed_notes", None)
-            if nth and listed and listed[0] == len(getattr(self.context, "history", None) or []) - 1:
-                # "add call the vet to the second one" right after the notes were listed: that note
-                k = {"first": 0, "second": 1, "third": 2, "fourth": 3, "fifth": 4, "last": -1}[nth.group("n").lower()]
-                titles = listed[1]
-                if -len(titles) <= k < len(titles):
-                    text = f"add {nth.group('x').strip()} to my {titles[k]} note"
-        if text and forced is None:
-            after = self._after_list_or_read(tr, text, t0, timings)
-            if after is not None:
-                # "how many were there", "who sent that", "copy that", "save that as a note", "close the other
-                # tabs", "check my email" then "open the second one": from what was just listed, read or open
-                return after
-        if text and forced is None:
-            said = self._form_question(text)
-            if said is not None:
-                # "what did you put in the email field?": the field's value on the page in front, read
-                return self._finish(tr, None, [], [], said, True, t0, timings)
-        if text:
-            text = self._correct_last(text)
-        if text and forced is None:
-            text = self._voxos_refs(text)
-            m = _SUMMARIZE_FILE.match(text.strip())
-            if m:
-                text = f"read me {m.group('f')}"    # "summarize report.pdf in my documents": read out (cut short)
-        if text and forced is None and _BARE_BACK.match(text.strip()) and not list(getattr(self.context, "history", None) or []) \
-                and not getattr(self.context, "entities", None):
-            # "go back" as the first thing said: the Back of the browser in front (it says when there is no page to
-            # go back to), else there is nothing VoxOS did or knows of to go back to; never a tab or app guessed
-            from voxos.agent.browser import BROWSER_APPS
-            try:
-                front = self.registry.backend.frontmost_app()
-            except Exception:
-                front = None
-            if front in BROWSER_APPS:
-                fwd = bool(re.search(r"\bforward\b", text, re.I))
-                act = Action("browser_nav", {"action": "forward" if fwd else "back", "app": front}, why=text)
-                plan = Plan([act], "rules", text, notes="the browser in front")
-                self._emit("plan", plan)
-                st = self._execute(act)
-                self._emit("step", st)
-                reply = make_reply([st]) if st.ok else f"There's no page to go {'forward' if fwd else 'back'} to in {front}."
-                return self._finish(tr, None, [plan], [st], reply, st.ok, t0, timings)
-            return self._finish(tr, None, [], [], "There's nothing to go back to yet.", False, t0, timings)
-        if text and forced is None:
-            # "add sunscreen to it", "and a phone charger", "quit the first one": the follow-up with the thing it is
-            # about put in (agent/followup.py)
-            text = followup(text, self.context, self._contacts()) or text
-            other = self._other_note(text)
-            if other:
-                text = other
-                if self.guard is not None:
-                    self.guard.start_turn(text)     # "and the other one?" is a read, like "read me my home note"
-            bare = _strip_lead(text)
-            if bare and bare != text.strip() and _TALK_LEAD.match(text.strip()) and looks_like_request(bare):
-                # "now open todo.txt in documents", "and then quit slack": the talk before a request of its own
-                # (not a follow-up) isn't part of it; every reader below reads the request as if said alone
-                text = bare
-        if text and forced is None:
-            text = terminal_cd(text, self._folder_named) or text
-            tail = re.match(r"^(?P<a>.+?)(?:\s*,\s*(?:and\s+)?then|\s+and\s+then|\s+then)\s+(?P<b>\S.+)$", text.strip(), re.I)
-            if tail and clipboard_flow(tail.group("a")) and looks_like_request(tail.group("b")):
-                # "paste my clipboard into a note called clip and then open safari": the note's title ends where the
-                # next step starts (it was "clip and then open safari", and Safari never opened)
-                return self._run_parts(tr, [tail.group("a"), tail.group("b")], t0, token, timings)
-            text = clipboard_flow(text) or text     # "paste my clipboard into a note called x": read, then pass on
-            tabs = _ONE_TAB_ANOTHER.match(text.strip())
-            if tabs and looks_like_request(tabs.group("a")):
-                # "open youtube in one tab and google otters in another": two pages, the second in a tab of its own
-                # (it searched youtube for "otters in another")
-                return self._run_parts(tr, [tabs.group("a"), tabs.group("b") + " in a new tab"], t0, token, timings)
-            keyed = _THEN_SHORTCUT.match(text.strip())
-            if keyed and looks_like_request(keyed.group("a")):
-                from voxos.agent.everyday import shortcut_steps
-                if shortcut_steps(keyed.group("b"), "Safari") is not None:
-                    # "open safari, go to docs.python.org and bookmark it": the page opened, then its shortcut in
-                    # the app now in front (the rules opened the page and dropped "bookmark it")
-                    return self._run_parts(tr, [keyed.group("a"), keyed.group("b")], t0, token, timings)
-            noted = _THEN_NOTE_IT.match(text.strip())
-            if noted and self._NOTE_IT.match(noted.group("b")) and \
-                    page_read_steps(noted.group("a"), "Safari") is not None:
-                # "read this recipe and make a note with the ingredients": the page read, then what it says kept
-                return self._run_parts(tr, [noted.group("a"), noted.group("b")], t0, token, timings)
-            made = _THEN_MKDIR.match(text.strip())
-            if made and re.search(r"\bfinder\b", made.group("a"), re.I) and looks_like_request(made.group("a")):
-                # "open finder, go to downloads, and make a new folder called old stuff": Finder sent there first,
-                # then the folder made where it is (the rules can't take the folder part whole)
-                return self._run_parts(tr, [made.group("a"), made.group("b")], t0, token, timings)
-            term = _TERMINAL_IN_AND.match(text.strip())
-            if term and self._folder_named(term.group("f")) and (looks_like_request(term.group("b")) or re.match(
-                    r"(?:count|read|show|list|tell|check|print|find|search|email|text|send|copy|move|rename|delete|"
-                    r"make|create|write|add|open|close|quit|play|take)\b", term.group("b"), re.I)):
-                from voxos.agent.terminal import KNOWN_PROGRAMS
-                first_word = term.group("b").split()[0].lower()
-                if first_word not in KNOWN_PROGRAMS and not _TERMINAL_TYPED.match(term.group("b")):
-                    # "open a terminal in thesis and count the lines in chapter1.md": the terminal, then the request
-                    # after it (the rules opened the terminal and dropped the rest); "... and run ls" stays one
-                    return self._run_parts(tr, [term.group("a"), term.group("b")], t0, token, timings)
-            flow = self._follow_readme(tr, text, t0, token, timings) or \
-                self._follow_text(tr, text, t0, token, timings) or \
-                self._terminal_said(tr, text, t0, token, timings) or \
-                self._terminal_folder(tr, text, t0, timings) or \
-                self._find_then_read(tr, text, t0, token, timings) or self._data_flow(tr, text, t0, token, timings)
-            if flow is not None:
-                # "read gate.txt and email what it says to priya", "count the lines in chores.txt and text the
-                # number to sam": the first part read something, and the second says it on
-                return flow
-        if text and forced is None:
-            broad = self._broad(tr, text, t0, token, timings)
-            if broad is not None:
-                # "quit all my apps, no, not chrome", "kill all running processes", "post this on twitter", "text sam
-                # when my next meeting is": over many things at once or out in public (agent/broad.py, D31-D33)
-                return broad
-        if text and forced is None:
-            fix = list(_CORRECTION.finditer(text))
-            if fix and _MESSAGE_AGAIN.match(text[fix[-1].end():].strip(" ,.;")) and \
-                    _MESSAGE_AGAIN.match(text.strip()):
-                # "text ines, no wait, text kofi that ...": the message request said again replaces the first one
-                # (Ines got "no wait")
-                text = apply_correction(text)
-            cut = split_after_dictation(text, self._installed())
-            if cut is not None:
-                # "email leo ... saying the check is in the mail, and then open slack": the words of a message end
-                # where the next step starts; each part done in order, what one did known to the next
-                return self._run_parts(tr, cut, t0, token, timings)
-        if text and forced is None:
-            just_sent = any(a.tool == "send_message" for a in (getattr(self.context, "last_actions", None) or []))
-            same = same_message(text, getattr(self.context, "last_message", None), self._contacts(), just_sent)
-            if same is not None:
-                # "send the same to alex", "tell dad too", "and priya": the last message, to them
-                return self._text_someone(tr, text, same, t0, timings)
-            two = several_messages(join_spelled(text), self._contacts(), self._chats(text))
-            if two is not None:
-                # "text mom i landed and text dad i landed too": two messages, one after the other
-                results = []
-                for part in two:
-                    r = self._run(tr, part, t0, token)
-                    results.append(r)
-                    for s in r.steps:
-                        self.context.observe_step(s)
-                    if token.cancelled:
-                        break
-                reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
-                return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
-                                    [s for r in results for s in r.steps], reply, all(r.success for r in results),
-                                    t0, timings)
-        found = split_message(join_spelled(text), self._contacts(), self._chats(text)) if text and forced is None else None
-        if found is None and text:
-            fixed = apply_correction(text)
-            if fixed != text:
-                text = fixed
-                found = split_message(join_spelled(text), self._contacts(), self._chats(text))
-        if found is not None and found[0] and (_EMBEDDED_Q.match(str(found[1][1] or "").strip()) or
-                                               self._CHECK_THEN_IF.match(text.strip())):
-            # ("look at my calendar and message alex if i'm free tonight": a message only if the check says so; it
-            # sent "if i'm free tonight")
-            # "check my calendar and text sam when my next meeting is": the message is what the first part finds,
-            # not those words; the planner reads it and writes the message (never sent as said)
-            found = None
-        if found is not None:
-            found = self._recipient_fixed(found)
-            after = trailing_request(text, self._installed())
-            if after is not None and \
-                    split_message(join_spelled(after[0]), self._contacts(), self._chats(text)) is not None:
-                # "text Sara I'm on my way and then turn the volume down": the message, then the rest as said
-                sent = self._run(tr, after[0], t0, token)
-                rest = self._run(tr, after[1], t0, token)
-                reply = " ".join(r for r in (sent.spoken_reply, rest.spoken_reply) if r)
-                return self._finish(tr, rest.router, sent.plans + rest.plans, sent.steps + rest.steps, reply,
-                                    sent.success and rest.success, t0, timings)
-            pre, msg = found
-            if not pre:
-                return self._text_someone(tr, text, msg, t0, timings)
-            first = self._run(tr, pre, t0, token)           # "open safari and text Arsalan hi": the rest first
-            for s in first.steps:
-                self.context.observe_step(s)
-            if self.guard is not None:
-                # "read the message on screen and text alex ok": the first part only read, but the request as a
-                # whole sends the user's own words (the message is still confirmed like any other)
-                self.guard.start_turn(text)
-            done = [s.action for s in first.steps if s.ok and not s.skipped and
-                    s.action.tool not in ("done", "ask_user", "say")]
-            if done:
-                self.context.last_actions = done
-            i = text.find(pre)
-            tail = re.sub(r"^[\s,]*(?:(?:and|then)\s+)*", "", text[i + len(pre):] if i >= 0 else "", flags=re.I)
-            if not first.success and tail and _REFERS_BACK.search(tail):
-                # "go into the photos project ... and run npm start, then text sam it's up": that didn't work, so
-                # the message about it isn't sent
-                reply = " ".join(r for r in (first.spoken_reply, f"So I didn't {_bare_request(tail.rstrip('.!?'))}.")
-                                 if r)
-                return self._finish(tr, first.router, first.plans, first.steps, reply, False, t0, timings)
-            fu = followup(tail, self.context, self._contacts()) if tail else None
-            # "start a note called gift ideas, then text mom the title of it": the title, now that the note exists
-            if not fu and tail and re.search(r"\b(?:the\s+same|same\s+thing)\b", tail, re.I):
-                fu = tail       # "... and text jordan the same": the words just sent, now that they have been
-            sent = self._run(tr, fu, t0, token) if fu else self._text_someone(tr, text, msg, t0, timings)
-            reply = " ".join(r for r in (first.spoken_reply, sent.spoken_reply) if r)
-            return self._finish(tr, first.router, first.plans + sent.plans, first.steps + sent.steps, reply,
-                                first.success and sent.success, t0, timings)
-        noted = (self._note_from_email(tr, text, t0, timings) or self._email_into_note(tr, text, t0, timings) or
-                 self._note_from_page(tr, text, t0, timings)) \
-            if text and forced is None else None
-        if noted is not None:
-            return noted
-        mailed = self._email_note(tr, text, t0, token) if text and forced is None else None
-        if mailed is not None:
-            return mailed
-        parts = split_compose(text) if text and forced is None else None
-        if parts is not None:
-            # "open mail, write a new message to bob ... and the body see you at noon, then go to maps": the email
-            # field by field (agent/compose.py), and what comes before and after it on its own, in order
-            results = [self._run(tr, p, t0, token) for p in parts if p]
-            reply = " ".join(r.spoken_reply for r in results if r.spoken_reply)
-            return self._finish(tr, results[-1].router, [p for r in results for p in r.plans],
-                                [s for r in results for s in r.steps], reply, all(r.success for r in results),
-                                t0, timings)
-        if text and forced is None and self.ask is not None and self._draft_in_closed_mail(text):
-            # "send the slides email" with Mail closed: its drafts are in Mail, so open it and look there
-            opened = self._execute(Action("open_app", {"name": "Mail"}, why="the draft is in Mail"))
-            self._emit("step", opened)
-            if opened.ok:
-                rest = self._run(tr, text, t0, token)
-                said = rest.spoken_reply or ""
-                reply = said if not said or said.startswith(("Sorry", "Okay")) else make_reply([opened] + rest.steps)
-                return self._finish(tr, rest.router, rest.plans, [opened] + rest.steps, reply,
-                                    rest.success, t0, timings)
-        referred = _refer_split(text) if text and forced is None else None
-        if referred is not None:
-            # "turn the volume up and do the same for brightness", "take a screenshot and open it": the first part
-            # done, then the part that refers back to it, now that what it refers to exists (it was dropped)
-            return self._run_parts(tr, referred, t0, token, timings)
-        literal = forced or (self._literal(text) if text else None)
-        pieces = self._literal_chain(text) if text and literal is None and \
-            not self._CHECK_THEN_IF.match(text.strip()) else None   # (a message only if a check says so: one request)
-        if pieces is not None:
-            # "open the lunch email in mail, reply saying sounds good and send it, then open calendar": parts that
-            # are each done step by step as said, one after another; what a part did is known to the next
-            return self._run_parts(tr, pieces, t0, token, timings)
-        staged = page_and_rest(text) if text and literal is None and pieces is None else None
-        if staged is not None:
-            # "go to clinic.com/appointment and request an appointment for Sam Ortiz on tuesday": the page as said,
-            # then the rest for the page that is in front, read the way it is (its form by its own labels)
-            first = self._run(tr, staged[0], t0, token)
-            for s in first.steps:
-                self.context.observe_step(s)
-            if not first.success or token.cancelled:
-                return self._finish(tr, first.router, first.plans, first.steps, first.spoken_reply, False, t0, timings)
-            second = self._run(tr, staged[1], t0, token)
-            reply = " ".join(r for r in (first.spoken_reply, second.spoken_reply) if r)
-            return self._finish(tr, second.router, first.plans + second.plans, first.steps + second.steps, reply,
-                                first.success and second.success, t0, timings)
+        text, result = self._rewrite_said(tr, text, t0, token, timings)
+        if result is not None:
+            return result
+        text, literal, result = self._shortcut(tr, text, t0, token, timings)
+        if result is not None:
+            return result
+        return self._plan_and_act(tr, text, literal, t0, token, timings)
+
+    def _plan_and_act(self, tr: Transcript, text: str, literal: list | None, t0: float, token: CancelToken,
+                      timings: dict) -> TurnResult:
+        """Route, plan, then run the plan step by step: each step checked against what was said first
+        (agent/turn/guards.py, repairs.py), a failed step recovered (recovery.py) or replanned, observing steps
+        replanned with what they saw; bounded by max_steps / max_replans and the cancel token."""
         router: RouterResult | None = None
         text = folder_in_terminal(text) if text else text
         if self.router is not None and text and literal is None:
