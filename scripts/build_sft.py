@@ -34,7 +34,9 @@ and folder names swapped consistently through the task's setup and checks), and 
 as a follow-up turn, or both said as one chained request). Nothing under ~/.voxos/locked is read.
 
 Split: by task family (union of tasks sharing their checks, their words, or their first plan); a family is wholly
-train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped.
+train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every family holding a
+task of a --valid-only dev set (default: data/benchmark_blind5.jsonl, the current blind dev set) is valid, whatever
+its size, so no task of that set, nor its variants, nor a task sharing its checks / words / first plan, is trained on.
 """
 
 from __future__ import annotations
@@ -68,6 +70,9 @@ TEACHER_DIR = OUT / "teacher"
 TEACHER_MODEL = "qwen2.5:7b"
 TEACHER_DROPPED: Counter = Counter()     # the 7B's recorded calls left out (load_teacher), by why
 DONE_EMPTY = {"actions": [], "done": True}
+# dev sets held out of train entirely (every family holding one of their tasks is valid): the current blind dev set,
+# so it still measures how a model trained on this data generalizes
+VALID_ONLY = ("benchmark_blind5",)
 
 
 class NoNetwork(httpx.BaseTransport):
@@ -831,6 +836,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seed", type=int, default=13)
     ap.add_argument("--limit", type=int, default=0, help="only the first N benchmark tasks (smoke runs)")
     ap.add_argument("--files", nargs="*", type=Path, default=None, help="benchmark files (default: every dev set)")
+    ap.add_argument("--valid-only", default=",".join(VALID_ONLY),
+                    help="dev sets (file stems, comma separated; '' for none) whose families all go to valid")
     a = ap.parse_args(argv)
     from sft_tokens import QwenTokens
 
@@ -853,7 +860,10 @@ def main(argv: list[str] | None = None) -> int:
     sizes = Counter(fam.values())
     big = max(10, int(0.02 * len(fam)))
     hard_fams = {fam[it.base] for it in hard + taught}
-    split = {b: split_of(f, a.hard_valid_frac if f in hard_fams else a.valid_frac, a.seed, sizes[f], big)
+    valid_only = {x.strip() for x in a.valid_only.split(",") if x.strip()}
+    held_fams = {fam[it.base] for it in kept + taught + hard if it.base.split("/")[0] in valid_only}
+    split = {b: "valid" if f in held_fams else
+             split_of(f, a.hard_valid_frac if f in hard_fams else a.valid_frac, a.seed, sizes[f], big)
              for b, f in fam.items()}
     for it in kept + taught + hard:
         it.split = split[it.base]
@@ -885,6 +895,11 @@ def main(argv: list[str] | None = None) -> int:
                       "largest_families": sorted(Counter(fam.values()).values(), reverse=True)[:5],
                       "task_outcomes": dict(runner.outcomes), "format": a.format, "seconds": round(time.time() - t0),
                       "files": [p.name for p in files]}
+    held_bases = {b for b, f in fam.items() if f in held_fams}
+    stats["build"]["valid_only"] = {
+        "files": sorted(valid_only), "families": len(held_fams),
+        "dev_tasks": dict(Counter(b.split("/")[0] for b in held_bases if "/" in b and "~" not in b)),
+        "examples_in_train": sum(1 for it in data if it.split == "train" and it.base in held_bases)}
     tried = Counter(it.source if not it.source.startswith("benchmark") else "benchmark" for it in base + variants)
     stats["build"]["tried_by_source"] = dict(tried)
     stats["teacher"] = {"model": TEACHER_MODEL, "config": "auto, schema, k=3, default prompt (production)",

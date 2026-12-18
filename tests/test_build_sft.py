@@ -305,3 +305,27 @@ def test_eval_compare_with_a_saved_baseline(tmp_path):
     assert rep["candidate"]["results"]["t-safari"] is True
     assert "t-safari" in rep["only_candidate"]
     eval_sft.print_compare(rep, "m")
+
+
+def test_valid_only_sets_are_never_trained_on(tmp_path):
+    """Every family holding a task of a --valid-only dev set (the current blind set) is valid, its variants too, and
+    a task of another set sharing its checks joins it there."""
+    f = tmp_path / "benchmark_t.jsonl"
+    f.write_text("".join(json.dumps(t) + "\n" for t in TASKS))
+    blind = tmp_path / "benchmark_blindx.jsonl"
+    blind.write_text(json.dumps({"id": "bx-safari", "utterance": "bring up safari", "setup": {},
+                                 "check": [{"path": "frontmost", "eq": "Safari"}], "tags": ["simple"]}) + "\n" +
+                     json.dumps({"id": "bx-mute", "utterance": "mute the sound", "setup": {},
+                                 "check": [{"path": "muted", "eq": True}], "tags": ["simple"]}) + "\n")
+    out = tmp_path / "out"
+    assert build_sft.main(["--files", str(f), str(blind), "--out", str(out), "--kinds", "polite", "--compositions",
+                           "0", "--valid-frac", "0", "--no-long", "--teacher", "", "--hard-tasks", "",
+                           "--valid-only", "benchmark_blindx"]) == 0
+    train = {m["task"].split("~")[0] for m in _rows(out / "train_meta.jsonl")}
+    valid = {m["task"].split("~")[0] for m in _rows(out / "valid_meta.jsonl")}
+    assert not any(t.startswith("benchmark_blindx/") for t in train)
+    assert "benchmark_blindx/bx-safari" in valid
+    assert "benchmark_t/t-safari" in valid and "benchmark_t/t-safari" not in train     # same checks: one family
+    assert "benchmark_t/t-vol" in train
+    st = json.loads((out / "stats.json").read_text())["build"]["valid_only"]
+    assert st["files"] == ["benchmark_blindx"] and st["examples_in_train"] == 0

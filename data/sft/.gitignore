@@ -7,3 +7,5 @@ k*/
 long/
 teacher/runs.jsonl
 teacher/*.log
+teacher/old_*/
+teacher/.selected
