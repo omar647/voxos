@@ -159,6 +159,12 @@ def test_teen_number_word_is_a_said_volume_level():
     assert s["volume"] == 15 and not s["asked"]
 
 
+# -- "play the next one" is the next track, never "What should I play?" -----------------------------------------------
+def test_play_the_next_one_skips_a_track():
+    r, s, _ = run(["play the next one"], setup={"running": ["Finder", "Music"]})
+    assert s["media"]["track_index"] == 1 and not s["asked"]
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

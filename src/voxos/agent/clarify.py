@@ -140,6 +140,9 @@ def vague_reference(text: str, ctx, pending_drafts: bool = False) -> Question | 
     t = (text or "").strip()
     if not t or not nothing_referred(ctx):
         return None
+    if re.match(rf"^{_LEAD}(?:play|put\s+on)\s+the\s+(?:next|previous|last)\s+(?:one|song|track)(?:\s+again)?{_POLITE_END}$",
+                t, re.I):
+        return None     # "play the next one": the next track, nothing to ask (worker 53: it asked "What should I play?")
     m = _ALL_GONE.match(t)
     if m:
         verb = m.group("v").lower()
