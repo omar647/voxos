@@ -1208,6 +1208,10 @@ class RulePlanner:
             elif i == "volume_down" and up_said and not down_said and not re.search(r"\bless\b", t):
                 i = "volume_up"
             return [A("set_volume", delta=step if i == "volume_up" else -step)]
+        if i == "mute" and c.confidence < 0.8 and \
+                not re.search(r"\b(?:mute|unmute|silence|silent|quiet|shh+|hush|sound|audio|volume|speakers?|noise)\b",
+                              c.text, re.I):
+            raise Escalate("nothing about the sound said")    # "open bluetooth settings and switch it off" (worker 53)
         if i == "mute":
             # what was said: mute is the mute switch (the volume stays where it was), unmute turns it off again
             off = re.search(r"\bun-?mute\b|\b(?:sound|audio|volume)\s+back\s+on\b|\bturn\s+(?:the\s+)?(?:sound|audio)"
@@ -1429,6 +1433,10 @@ class RulePlanner:
             if re.search(r"\b(?:folder|directory)\s+(?:called|named|titled)\b", c.text, re.I) and \
                     not re.search(r"\bnotes?\b", c.text, re.I):
                 raise Escalate("a folder, not a note")      # "make a folder called assets" heard as a note
+            if c.confidence < 0.8 and ctx.last("app") != "Notes" and \
+                    not re.search(r"\b(?:notes?|jot|memo|write\s+down|list|remind|remember|title[d]?)\b", c.text, re.I):
+                raise Escalate("a note nobody asked for")   # "... and pick dark" read as a note (worker 53); in Notes
+                # ("in notes click new note and type buy milk") the words are still the note's
             if not c.slot("text") and re.search(r"\b(?:clipboard|copied|what\s+i\s+(?:copied|selected))\b", c.text, re.I):
                 # "make a note called links out of whatever's on my clipboard": the words are the clipboard's, not
                 # an empty note (worker 53)

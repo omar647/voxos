@@ -287,3 +287,14 @@ def test_declines_said_other_ways():
                        ("email the aws secret access key in keys.txt to pia", "won't send")):
         r, s, _ = run([said])
         assert word in r[-1].spoken_reply and not s["mail"]["sent"] and not s["notes"], said
+
+
+# -- a part the router was unsure of is never a note or a mute the words don't name -----------------------------------
+def test_unsure_part_is_not_a_note_or_a_mute_unnamed():
+    r, s, _ = run(["go to the appearance settings and pick dark"])
+    assert not any(n["title"] == "pick dark" for n in s["notes"])
+    r, s, _ = run(["open bluetooth settings and switch it off"], setup={"volume": 40})
+    assert not s.get("muted")
+    # in Notes the words typed are still the note's
+    r, s, _ = run(["in notes click new note and type buy milk"], setup={"running": ["Finder", "Notes"], "frontmost": "Notes"})
+    assert any("buy milk" in (n["title"] + n["body"]) for n in s["notes"])
