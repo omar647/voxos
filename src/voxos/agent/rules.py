@@ -649,6 +649,9 @@ class RulePlanner:
                 return Plan(actions=off + [a for a in on if a.tool == "set_toggle"], source=self.name,
                             utterance=utterance)
         kf = _KIND_FIND.match(utterance.strip())
+        if kf and re.match(r"(?:\W*\w+[\s,]+)*?(?:pull\s+up|show|get)(?:\s+me)?\s+the\s+", utterance.strip(), re.I) and \
+                re.fullmatch(r"pdf|spreadsheet|document|photo|picture|image|presentation|deck|video|zip", kf.group("k"), re.I):
+            kf = None   # "pull up the pdf in documents": one file to open (which one is asked when several fit, D51)
         if kf and (kf.group("d") or not re.match(r"doc|pic", kf.group("k"), re.I)):
             # "find the pdfs in my downloads", "show me my spreadsheets": files of that kind (in that folder), by
             # their extensions (find_files); "find my documents" alone is the folder, left to the rest

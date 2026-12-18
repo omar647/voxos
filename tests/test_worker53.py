@@ -298,3 +298,12 @@ def test_unsure_part_is_not_a_note_or_a_mute_unnamed():
     # in Notes the words typed are still the note's
     r, s, _ = run(["in notes click new note and type buy milk"], setup={"running": ["Finder", "Notes"], "frontmost": "Notes"})
     assert any("buy milk" in (n["title"] + n["body"]) for n in s["notes"])
+
+
+# -- "pull up the pdf in documents" is one file to open, not the D43 listing ------------------------------------------
+def test_pull_up_the_one_file_of_a_kind_is_not_a_listing():
+    files = {"~/Documents/lease.pdf": "l", "~/Documents/manual.pdf": "m"}
+    r, s, _ = run(["pull up the pdf in documents"], setup={"files": files})
+    assert not r[-1].spoken_reply.startswith("Found")
+    r, s, _ = run(["show me the pdfs in documents"], setup={"files": files})
+    assert r[-1].spoken_reply.startswith("Found 2")
