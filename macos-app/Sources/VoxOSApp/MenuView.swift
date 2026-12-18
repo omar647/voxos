@@ -4,6 +4,7 @@ import VoxOSCore
 
 struct MenuView: View {
     @EnvironmentObject var model: AppModel
+    @State private var answerText = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -34,7 +35,54 @@ struct MenuView: View {
             }
 
             if !model.state.currentStep.isEmpty {
-                Text("Step: \(model.state.currentStep)").font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text("Step: \(model.state.currentStep)").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if model.canAnswerInApp && model.state.status == .acting {
+                        Button("Cancel") { model.cancelTurn() }.controlSize(.small)
+                    }
+                }
+            }
+
+            if let c = model.state.pendingConfirm {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(c.question, systemImage: "questionmark.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text("Say yes or no, or answer here.").font(.caption).foregroundStyle(.secondary)
+                        HStack {
+                            Button("Cancel", role: .cancel) { model.answerConfirm(false) }
+                                .keyboardShortcut(.cancelAction)
+                            Spacer()
+                            Button("Confirm") { model.answerConfirm(true) }
+                                .buttonStyle(.borderedProminent)
+                        }
+                        .disabled(!model.canAnswerInApp)
+                    }
+                }
+            }
+
+            if let q = model.state.pendingAsk {
+                GroupBox {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(q.question, systemImage: "questionmark.bubble")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            TextField("Your answer (or say it)", text: $answerText)
+                                .onSubmit(sendAnswer)
+                            Button("Send", action: sendAnswer)
+                                .disabled(answerText.trimmingCharacters(in: .whitespaces).isEmpty)
+                        }
+                        .disabled(!model.canAnswerInApp)
+                    }
+                }
+            }
+
+            if !model.state.plannerProblem.isEmpty {
+                Label("Local planner model not in use: \(model.state.plannerProblem). Running on the rules planner "
+                      + "until it is fixed (voxos model check).", systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
             GroupBox("You said") {
@@ -72,6 +120,11 @@ struct MenuView: View {
         .frame(width: 340)
     }
 
+    private func sendAnswer() {
+        model.answerQuestion(answerText)
+        answerText = ""
+    }
+
     private var hotkeyDisplay: String {
         (try? Hotkey.parse(model.settings.hotkey))?.display ?? model.settings.hotkey
     }
@@ -81,8 +134,10 @@ struct MenuView: View {
         case .stopped: return .secondary
         case .starting: return .yellow
         case .listening: return .green
+        case .ready: return .secondary
         case .thinking: return .blue
         case .acting: return .purple
+        case .confirming, .asking: return .orange
         case .failed: return .red
         }
     }

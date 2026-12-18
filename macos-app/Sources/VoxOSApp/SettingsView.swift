@@ -27,9 +27,11 @@ private struct GeneralSettings: View {
                     ForEach(Planner.allCases) { Text($0.title).tag($0) }
                 }
                 TextField("Ollama model", text: $model.settings.ollamaModel)
-                if model.settings.planner == .claude {
-                    Text("Claude needs ANTHROPIC_API_KEY in the backend's environment. Apps started from Finder don't see your shell's variables; see the README.")
-                        .font(.caption).foregroundStyle(.secondary)
+                if model.settings.planner == .claude || model.settings.planner == .auto {
+                    TextField("Claude API key (Keychain service)", text: $model.settings.apiKeyKeychainService,
+                              prompt: Text("voxos-anthropic"))
+                    Text("Optional. The backend reads the key from this login-Keychain item (read only; nothing is ever written to your Keychain). Store it once in Terminal: security add-generic-password -s voxos-anthropic -a \"$USER\" -w")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
             }
             Section("Listening") {
@@ -92,6 +94,9 @@ private struct DataSettings: View {
     @State private var pending: DataRetention.Kind?
     @State private var message = ""
     @State private var refresh = 0
+    @State private var privacyOutput = ""
+    @State private var clearAllPreview: String?
+    @State private var busy = false
 
     var body: some View {
         let retention = DataRetention(backendPath: model.settings.backendPath)
@@ -120,8 +125,38 @@ private struct DataSettings: View {
                 }
                 if !message.isEmpty { Text(message).font(.caption) }
             }
+            Section("Clear my data") {
+                Text("Everything VoxOS keeps about you, with the backend's own retention rules (voxos privacy): what you said and did, the audit log, recordings, the one-shot memory, taught skills, plus this app's log. Old files are pruned automatically: 30 days for logs.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("Show what's stored") { run(.show) }
+                    Spacer()
+                    Button("Clear all my data...", role: .destructive) { previewClearAll() }
+                        .disabled(model.isRunning)
+                }
+                .disabled(busy)
+                if model.isRunning {
+                    Text("Stop listening before clearing.").font(.caption).foregroundStyle(.secondary)
+                }
+                if !privacyOutput.isEmpty {
+                    ScrollView {
+                        Text(privacyOutput).font(.caption2.monospaced()).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .frame(maxHeight: 160)
+                }
+            }
         }
         .formStyle(.grouped)
+        .confirmationDialog("Clear all your VoxOS data?", isPresented: Binding(
+            get: { clearAllPreview != nil }, set: { if !$0 { clearAllPreview = nil } })) {
+            Button("Clear everything", role: .destructive) {
+                clearAllPreview = nil
+                clearAll()
+            }
+        } message: {
+            Text((clearAllPreview ?? "") + "\n\nThis can't be undone. The local model stays; it no longer retrains from what was cleared.")
+        }
         .confirmationDialog("Clear \(pending?.title ?? "")?", isPresented: Binding(
             get: { pending != nil }, set: { if !$0 { pending = nil } })) {
             Button("Clear", role: .destructive) {
@@ -138,6 +173,41 @@ private struct DataSettings: View {
             }
         } message: {
             Text((pending?.note ?? "") + " This can't be undone.")
+        }
+    }
+
+    private func run(_ action: PrivacyCommand.Action) {
+        busy = true
+        model.privacy(action) { status, output in
+            busy = false
+            privacyOutput = status == 0 ? output : "voxos privacy failed (status \(status)):\n\(output)"
+        }
+    }
+
+    /// First the backend's dry run (lists what would go), then a confirmation, then the real clear.
+    private func previewClearAll() {
+        busy = true
+        model.privacy(.previewClearAll) { status, output in
+            busy = false
+            if status == 0 {
+                clearAllPreview = output.split(separator: "\n").first.map(String.init) ?? output
+            } else {
+                privacyOutput = "voxos privacy failed (status \(status)):\n\(output)"
+            }
+        }
+    }
+
+    private func clearAll() {
+        busy = true
+        model.privacy(.clearAll) { status, output in
+            busy = false
+            var text = status == 0 ? output : "voxos privacy failed (status \(status)):\n\(output)"
+            if status == 0 {
+                let n = (try? DataRetention(backendPath: model.settings.backendPath).clear(.appLog)) ?? 0
+                text += "\nremoved \(n) app log file(s)"
+            }
+            privacyOutput = text
+            refresh += 1
         }
     }
 }

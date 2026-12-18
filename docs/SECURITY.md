@@ -178,8 +178,12 @@ VoxOS was started from (kept, documented: `voxos privacy` shows the resolved pat
   fails with the reason, `voxos model rollback` restores the earlier pin. Everything else is tested with a mocked
   Ollama (tests/test_security_model_update.py).
 
-## For macos-app/ (not edited here)
-- It should call `voxos privacy` (or core/retention) for a "Clear my data" control and show the retention policy.
-- Its own logs / recordings (if any) should be 0600 and pruned like the stores above.
-- It should show the reason when the planner check fails (rules-only mode) rather than only "LLM down".
-- It must not start VoxOS with `--policy yolo` by default.
+## For macos-app/ (done by worker 51)
+- "Clear my data" (Settings > Data) runs `voxos privacy show`, then `voxos privacy clear --all` (a list, nothing
+  deleted), asks, then `--all --yes`, and clears the app log.
+- The app log (~/Library/Logs/VoxOS) and the pid file are 0600 in 0700 folders; app logs older than 30 days are
+  removed at start.
+- The planner check's reason reaches the menu (the `planner` event, or the `[planner check failed: ...]` line).
+- The app always passes `--policy normal` and has no setting for the policy.
+- The Claude key can come from the Keychain (read only) or a chmod 600 file, and never goes into the environment of
+  commands VoxOS runs (core/apikey.py). Test runs write no real audit log (VOXOS_AUDIT_DIR in tests/conftest.py).

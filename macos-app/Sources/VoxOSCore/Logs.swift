@@ -58,6 +58,102 @@ public struct LineSplitter: Sendable {
     }
 }
 
+/// Files only the user can read, as the backend keeps its own (core/privacy.py: 0600 files in 0700 folders).
+public enum PrivateFiles {
+    public static let fileMode: Int16 = 0o600
+    public static let directoryMode: Int16 = 0o700
+
+    /// Creates the folder (0700) or tightens an existing one the user owns.
+    public static func ensureDirectory(_ url: URL, fm: FileManager = .default) {
+        try? fm.createDirectory(at: url, withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: NSNumber(value: directoryMode)])
+        setMode(url, directoryMode, fm: fm)
+    }
+
+    /// Creates an empty 0600 file if missing; tightens an existing one.
+    public static func ensureFile(_ url: URL, fm: FileManager = .default) {
+        if !fm.fileExists(atPath: url.path) {
+            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: NSNumber(value: fileMode)])
+        }
+        setMode(url, fileMode, fm: fm)
+    }
+
+    public static func tighten(_ url: URL, fm: FileManager = .default) {
+        setMode(url, fileMode, fm: fm)
+    }
+
+    static func setMode(_ url: URL, _ mode: Int16, fm: FileManager) {
+        guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+              (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+              (attrs[.posixPermissions] as? NSNumber)?.int16Value != mode else { return }
+        try? fm.setAttributes([.posixPermissions: NSNumber(value: mode)], ofItemAtPath: url.path)
+    }
+
+    public static func mode(_ url: URL, fm: FileManager = .default) -> Int16? {
+        (try? fm.attributesOfItem(atPath: url.path))?[.posixPermissions].flatMap { ($0 as? NSNumber)?.int16Value }
+    }
+}
+
+/// Appends backend output to ~/Library/Logs/VoxOS/backend.log, off the caller's thread: readable by the user only
+/// (0600 in a 0700 folder), rotated at 5 MB (one backend.1.log kept), and files older than `maxAgeDays` removed
+/// when the log opens (the backend's own logs are kept 30 days, D91).
+public final class FileLog: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "voxos.filelog")
+    public let url: URL
+    private let maxBytes: UInt64
+    private let stamp: ISO8601DateFormatter = {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }()
+
+    public init(directory: URL, maxBytes: UInt64 = 5_000_000, maxAgeDays: Double = 30, now: Date = Date()) {
+        url = directory.appendingPathComponent("backend.log")
+        self.maxBytes = maxBytes
+        queue.async {
+            FileLog.prune(directory: directory, olderThan: now.addingTimeInterval(-maxAgeDays * 86_400))
+        }
+    }
+
+    /// Removes the log files in `directory` last written before `cutoff`. Only *.log files; nothing else.
+    @discardableResult
+    public static func prune(directory: URL, olderThan cutoff: Date, fm: FileManager = .default) -> Int {
+        guard let items = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])
+        else { return 0 }
+        var n = 0
+        for item in items where item.pathExtension == "log" {
+            let m = (try? item.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            if let m, m < cutoff, (try? fm.removeItem(at: item)) != nil {
+                n += 1
+            }
+        }
+        return n
+    }
+
+    public func write(_ line: String) {
+        let text = "\(stamp.string(from: Date())) \(line)\n"
+        queue.async { [url, maxBytes] in
+            let fm = FileManager.default
+            PrivateFiles.ensureDirectory(url.deletingLastPathComponent())
+            if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? UInt64, size > maxBytes {
+                let old = url.deletingPathExtension().appendingPathExtension("1.log")
+                try? fm.removeItem(at: old)
+                try? fm.moveItem(at: url, to: old)
+            }
+            PrivateFiles.ensureFile(url)
+            guard let h = try? FileHandle(forWritingTo: url) else { return }
+            defer { try? h.close() }
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: Data(text.utf8))
+        }
+    }
+
+    /// Waits until every write queued so far is on disk (tests).
+    public func sync() {
+        queue.sync {}
+    }
+}
+
 /// "Data retention" in Settings: what VoxOS keeps on disk, and clearing it.
 ///
 /// Inside the VoxOS folder: logs/sessions (labelled turns; also the data the local model retrains from) and

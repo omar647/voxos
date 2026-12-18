@@ -12,7 +12,8 @@ final class BackendCommandTests: XCTestCase {
         let cmd = try BackendCommand.listen(settings: settings(), baseEnvironment: ["PATH": "/usr/bin", "HOME": "/Users/me"],
                                             fileExists: { _ in true })
         XCTAssertEqual(cmd.executable, "/Users/me/voxos/voxos")
-        XCTAssertEqual(cmd.arguments, ["listen", "--backend", "mac", "--planner", "auto"])
+        XCTAssertEqual(cmd.arguments, ["listen", "--backend", "mac", "--planner", "auto", "--policy", "normal",
+                                       "--events", "jsonl"])
         XCTAssertEqual(cmd.workingDirectory, "/Users/me/voxos")
         XCTAssertEqual(cmd.environment["NO_COLOR"], "1")
         XCTAssertEqual(cmd.environment["PYTHONUNBUFFERED"], "1")
@@ -22,14 +23,40 @@ final class BackendCommandTests: XCTestCase {
         XCTAssertTrue(cmd.environment["PATH"]!.contains("/opt/homebrew/bin"))
     }
 
-    func testNeverPassesAPolicy() throws {
+    func testPolicyIsAlwaysNormalNeverYolo() throws {
         for p in Planner.allCases {
-            let cmd = try BackendCommand.listen(settings: settings { $0.planner = p; $0.wakeWord = false },
-                                                baseEnvironment: [:], fileExists: { _ in true })
-            XCTAssertFalse(cmd.arguments.contains("--policy"))
-            XCTAssertFalse(cmd.arguments.contains("yolo"))
-            XCTAssertEqual(cmd.arguments[4], p.rawValue)
+            for events in [true, false] {
+                for ptt in [true, false] {
+                    let cmd = try BackendCommand.listen(settings: settings { $0.planner = p; $0.wakeWord = false; $0.pushToTalk = ptt },
+                                                        events: events, parentPid: 123, baseEnvironment: [:],
+                                                        fileExists: { _ in true })
+                    XCTAssertEqual(cmd.arguments.filter { $0 == "--policy" }.count, 1)
+                    XCTAssertEqual(cmd.arguments[cmd.arguments.firstIndex(of: "--policy")! + 1], "normal")
+                    XCTAssertFalse(cmd.arguments.contains("yolo"))
+                    XCTAssertEqual(cmd.arguments[4], p.rawValue)
+                }
+            }
         }
+        XCTAssertEqual(BackendCommand.policy, "normal")
+    }
+
+    func testEventsParentPidAndKeychain() throws {
+        let cmd = try BackendCommand.listen(settings: settings { $0.apiKeyKeychainService = " voxos-anthropic " },
+                                            events: true, parentPid: 4242, baseEnvironment: [:], fileExists: { _ in true })
+        XCTAssertEqual(Array(cmd.arguments.suffix(6)),
+                       ["--events", "jsonl", "--parent-pid", "4242", "--api-key-keychain", "voxos-anthropic"])
+        let rules = try BackendCommand.listen(settings: settings { $0.planner = .rules; $0.apiKeyKeychainService = "k" },
+                                              events: true, parentPid: 4242, baseEnvironment: [:], fileExists: { _ in true })
+        XCTAssertFalse(rules.arguments.contains("--api-key-keychain"))     // no Claude, no key lookup
+        let noPid = try BackendCommand.listen(settings: settings(), events: true, parentPid: 1, baseEnvironment: [:],
+                                              fileExists: { _ in true })
+        XCTAssertFalse(noPid.arguments.contains("--parent-pid"))           // launchd is never "the app"
+    }
+
+    func testFallbackCommandHasNoNewFlags() throws {
+        let cmd = try BackendCommand.listen(settings: settings { $0.apiKeyKeychainService = "k"; $0.pushToTalk = true },
+                                            events: false, parentPid: 4242, baseEnvironment: [:], fileExists: { _ in true })
+        XCTAssertEqual(cmd.arguments, ["listen", "--backend", "mac", "--planner", "auto", "--policy", "normal", "--ptt"])
     }
 
     func testPushToTalkAndWakeWord() throws {
@@ -37,7 +64,7 @@ final class BackendCommandTests: XCTestCase {
                                             baseEnvironment: [:], fileExists: { _ in true })
         XCTAssertTrue(ptt.arguments.contains("--ptt"))
         XCTAssertFalse(ptt.arguments.contains("--no-wake"))
-        let noWake = try BackendCommand.listen(settings: settings { $0.wakeWord = false },
+        let noWake = try BackendCommand.listen(settings: settings { $0.wakeWord = false }, events: false,
                                                baseEnvironment: [:], fileExists: { _ in true })
         XCTAssertEqual(noWake.arguments.last, "--no-wake")
     }
@@ -65,7 +92,8 @@ final class BackendCommandTests: XCTestCase {
         let cmd = try BackendCommand.listen(settings: AppSettings(backendPath: "/Users/me/my code/voxos"),
                                             baseEnvironment: [:], fileExists: { _ in true })
         XCTAssertEqual(cmd.displayString,
-                       "cd '/Users/me/my code/voxos' && '/Users/me/my code/voxos/voxos' listen --backend mac --planner auto")
+                       "cd '/Users/me/my code/voxos' && '/Users/me/my code/voxos/voxos' listen --backend mac --planner auto"
+                       + " --policy normal --events jsonl")
     }
 
     func testMergedPathDoesNotDuplicate() {
@@ -460,6 +488,22 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertNil(PidFile(url: url).read(), "pid file removed after exit")
     }
 
+    func testSendWritesOneCommandLine() throws {
+        let p = BackendProcess()
+        var lines: [String] = []
+        let got = expectation(description: "two commands")
+        p.onLine = { l, _ in
+            lines.append(l)
+            if lines.count == 2 { got.fulfill() }
+        }
+        try p.start(command("while read x; do echo \"got:$x\"; done"))
+        p.send("confirm 3 yes")
+        p.send("answer the\nblue one")          // a newline can't split it into two commands
+        wait(for: [got], timeout: 10)
+        XCTAssertEqual(lines, ["got:confirm 3 yes", "got:answer the blue one"])
+        p.stop()
+    }
+
     func testStartTwiceIsANoOp() throws {
         let p = BackendProcess()
         try p.start(command("sleep 5"))
@@ -468,5 +512,219 @@ final class BackendProcessTests: XCTestCase {
         XCTAssertEqual(p.pid, pid)
         p.stop()
         XCTAssertFalse(p.isRunning)
+    }
+}
+
+/// `voxos listen --events jsonl` lines (schema v1, docs/EVENTS.md), decoded and folded into the menu state.
+final class EventDecoderTests: XCTestCase {
+    func testNotAnEventFallsBack() {
+        XCTAssertNil(EventDecoder.decode("heard> open safari (0.93)"))
+        XCTAssertNil(EventDecoder.decode("{not json"))
+        XCTAssertNil(EventDecoder.decode(#"{"type":"state"}"#))                 // no version: not ours
+        XCTAssertEqual(EventDecoder.decode(#"{"v":2,"type":"state","state":"x"}"#),
+                       .other(#"{"v":2,"type":"state","state":"x"}"#))          // newer schema: ignored
+        XCTAssertEqual(EventDecoder.decode(#"{"v":1,"type":"queued","t":1,"text":"x"}"#),
+                       .other(#"{"v":1,"type":"queued","t":1,"text":"x"}"#))
+    }
+
+    func testEachType() {
+        let cases: [(String, BackendEvent)] = [
+            (#"{"v":1,"type":"hello","t":1,"schema":"voxos.events","pid":5}"#, .hello),
+            (#"{"v":1,"type":"state","t":1,"state":"loading","what":"speech model"}"#, .loading("speech model")),
+            (#"{"v":1,"type":"state","t":1,"state":"idle"}"#, .status(.ready, step: nil)),
+            (#"{"v":1,"type":"state","t":1,"state":"listening"}"#, .status(.listening, step: nil)),
+            (#"{"v":1,"type":"state","t":1,"state":"thinking","waiting":"planner"}"#, .status(.thinking, step: nil)),
+            (#"{"v":1,"type":"state","t":1,"state":"acting","step":"open_app"}"#, .status(.acting, step: "open_app")),
+            (#"{"v":1,"type":"state","t":1,"state":"confirming","id":2}"#, .status(.confirming, step: nil)),
+            (#"{"v":1,"type":"state","t":1,"state":"stopped"}"#, .status(.stopped, step: nil)),
+            (#"{"v":1,"type":"planner","t":1,"ok":false,"reason":"digest mismatch","using":["rules"]}"#,
+             .planner(ok: false, reason: "digest mismatch")),
+            (#"{"v":1,"type":"ptt","t":1,"held":true}"#, .pttChanged(true)),
+            (#"{"v":1,"type":"transcript","t":1,"text":"open safari","confidence":0.93}"#, .transcript("open safari", 0.93)),
+            (#"{"v":1,"type":"plan","t":1,"source":"rules","actions":[]}"#, .plan("rules")),
+            (#"{"v":1,"type":"step","t":1,"tool":"open_app","ok":true,"skipped":false,"ms":3,"output":"opened"}"#,
+             .step(tool: "open_app", outcome: .ok, detail: "opened")),
+            (#"{"v":1,"type":"step","t":1,"tool":"click","ok":false,"skipped":true,"ms":0,"error":"declined"}"#,
+             .step(tool: "click", outcome: .skipped, detail: "declined")),
+            (#"{"v":1,"type":"confirm","t":1,"id":3,"question":"Should I run shell: rm x?","tool":"run_shell"}"#,
+             .confirm(id: 3, question: "Should I run shell: rm x?")),
+            (#"{"v":1,"type":"confirm_answer","t":1,"id":3,"yes":false}"#, .confirmAnswered(id: 3, yes: false)),
+            (#"{"v":1,"type":"ask","t":1,"id":4,"question":"Which one?"}"#, .ask(id: 4, question: "Which one?")),
+            (#"{"v":1,"type":"answer","t":1,"id":4,"text":"the first"}"#, .answered(id: 4)),
+            (#"{"v":1,"type":"reply","t":1,"text":"Opened Safari.","done":true,"ms":12}"#, .reply("Opened Safari.", done: true)),
+            (#"{"v":1,"type":"error","t":1,"message":"microphone: no permission"}"#, .warning("microphone: no permission")),
+            (#"{"v":1,"type":"exit","t":1,"reason":"parent gone"}"#, .exit("parent gone")),
+        ]
+        for (line, want) in cases {
+            XCTAssertEqual(EventDecoder.decode(line), want, line)
+        }
+    }
+
+    func testATurnFromEvents() {
+        var s = BackendState()
+        s.processStarted()
+        let lines = [
+            #"{"v":1,"type":"hello","t":1}"#,
+            #"{"v":1,"type":"state","t":1,"state":"loading","what":"agent"}"#,
+            #"{"v":1,"type":"state","t":1,"state":"listening"}"#,
+            #"{"v":1,"type":"transcript","t":1,"text":"delete old stuff","confidence":0.9}"#,
+            #"{"v":1,"type":"state","t":1,"state":"thinking"}"#,
+            #"{"v":1,"type":"plan","t":1,"source":"rules","actions":[]}"#,
+            #"{"v":1,"type":"state","t":1,"state":"confirming","id":1}"#,
+            #"{"v":1,"type":"confirm","t":1,"id":1,"question":"Should I run shell: rm -rf ~/old?"}"#,
+        ]
+        for l in lines { _ = s.consume(line: l, isStderr: false) }
+        XCTAssertTrue(s.eventsMode)
+        XCTAssertEqual(s.status, .confirming)
+        XCTAssertEqual(s.lastTranscript, "delete old stuff")
+        XCTAssertEqual(s.pendingConfirm, PendingQuestion(id: 1, question: "Should I run shell: rm -rf ~/old?"))
+        // in events mode the human-readable lines (stderr) are logged but don't move the state
+        let h = s.consume(line: "  > something  [done; total=1ms]", isStderr: true)
+        XCTAssertEqual(h.logText, "  > something  [done; total=1ms]")
+        XCTAssertEqual(s.status, .confirming)
+        XCTAssertEqual(s.lastReply, "")
+        for l in [#"{"v":1,"type":"confirm_answer","t":1,"id":1,"yes":false}"#,
+                  #"{"v":1,"type":"state","t":1,"state":"acting"}"#,
+                  #"{"v":1,"type":"step","t":1,"tool":"run_shell","ok":false,"skipped":true,"ms":0,"error":"user declined"}"#,
+                  #"{"v":1,"type":"reply","t":1,"text":"Okay, I didn't.","done":false}"#,
+                  #"{"v":1,"type":"state","t":1,"state":"listening"}"#] {
+            _ = s.consume(line: l, isStderr: false)
+        }
+        XCTAssertNil(s.pendingConfirm)
+        XCTAssertEqual(s.lastReply, "Okay, I didn't.")
+        XCTAssertFalse(s.lastReplyDone)
+        XCTAssertEqual(s.status, .listening)
+        XCTAssertEqual(s.currentStep, "")
+    }
+
+    func testActingStepAndQuestion() {
+        var s = BackendState()
+        s.apply(.hello)
+        s.apply(.status(.acting, step: "open_app"))
+        XCTAssertEqual(s.currentStep, "open_app")
+        s.apply(.ask(id: 7, question: "Which Alex?"))
+        XCTAssertEqual(s.status, .asking)
+        s.apply(.answered(id: 6))
+        XCTAssertNotNil(s.pendingAsk)                    // another question's answer doesn't clear it
+        s.apply(.answered(id: 7))
+        XCTAssertNil(s.pendingAsk)
+        s.apply(.confirm(id: 8, question: "Send it?"))
+        s.processExited(code: 0, requested: true)
+        XCTAssertNil(s.pendingConfirm)
+    }
+
+    func testPlannerProblemFromEventOrLine() {
+        var s = BackendState()
+        s.apply(.planner(ok: false, reason: "qwen2.5:7b isn't the pinned model"))
+        XCTAssertEqual(s.plannerProblem, "qwen2.5:7b isn't the pinned model")
+        s.apply(.planner(ok: true, reason: "answers with valid plans"))
+        XCTAssertEqual(s.plannerProblem, "")
+        // fallback: the backend's stderr line
+        XCTAssertEqual(StatusParser.parse("[planner check failed: the model qwen2.5:7b is not installed. Using the rules planner until it is fixed.]"),
+                       .planner(ok: false, reason: "the model qwen2.5:7b is not installed"))
+        var t = BackendState()
+        _ = t.consume(line: "[planner check failed: digest changed. Using the rules planner and Claude until it is fixed.]",
+                      isStderr: true)
+        XCTAssertEqual(t.plannerProblem, "digest changed")
+    }
+
+    func testFallbackLinesStillDriveTheState() {
+        var s = BackendState()
+        s.processStarted()
+        for l in ["Listening. Ctrl-C to quit.", "heard> open notes (0.91)", "  plan [rules]"] {
+            _ = s.consume(line: l, isStderr: false)
+        }
+        XCTAssertFalse(s.eventsMode)
+        XCTAssertEqual(s.status, .acting)
+        XCTAssertEqual(s.lastTranscript, "open notes")
+    }
+
+    func testOldBackendRejectingTheFlagsIsNoticed() {
+        var s = BackendState()
+        let h = s.consume(line: "voxos: error: unrecognized arguments: --events jsonl --parent-pid 77", isStderr: true)
+        XCTAssertTrue(h.rejectedEventFlags)
+        XCTAssertFalse(s.consume(line: "voxos: error: unrecognized arguments: --foo", isStderr: true).rejectedEventFlags)
+    }
+
+    func testLogTextForEvents() {
+        XCTAssertEqual(EventDecoder.logText(.confirm(id: 2, question: "Send it?")), "[event] confirm #2: Send it?")
+        XCTAssertEqual(EventDecoder.logText(.planner(ok: false, reason: "down")), "[event] planner check failed: down")
+        XCTAssertNil(EventDecoder.logText(.planner(ok: true, reason: "fine")))
+        XCTAssertNil(EventDecoder.logText(.status(.listening, step: nil)))
+    }
+}
+
+/// Private files (0600 in 0700 folders), the app log's retention, and `voxos privacy` from the app.
+final class PrivacyTests: XCTestCase {
+    private func tempDir() -> URL {
+        let d = FileManager.default.temporaryDirectory.appendingPathComponent("voxos-priv-\(UUID().uuidString)")
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    func testFileLogIsPrivate() {
+        let dir = tempDir().appendingPathComponent("Logs/VoxOS")
+        let log = FileLog(directory: dir)
+        log.write("heard> my password is not here")
+        log.sync()
+        XCTAssertEqual(PrivateFiles.mode(log.url), 0o600)
+        XCTAssertEqual(PrivateFiles.mode(dir), 0o700)
+        // an existing world-readable log is tightened on the next write
+        chmod(log.url.path, 0o644)
+        log.write("again")
+        log.sync()
+        XCTAssertEqual(PrivateFiles.mode(log.url), 0o600)
+        XCTAssertTrue((try? String(contentsOf: log.url, encoding: .utf8))?.contains("again") ?? false)
+    }
+
+    func testFileLogPrunesOldLogsOnly() throws {
+        let dir = tempDir()
+        let fm = FileManager.default
+        let old = dir.appendingPathComponent("backend.1.log"), keep = dir.appendingPathComponent("backend.log")
+        let other = dir.appendingPathComponent("notes.txt")
+        for u in [old, keep, other] { fm.createFile(atPath: u.path, contents: Data("x".utf8)) }
+        let longAgo = Date().addingTimeInterval(-40 * 86_400)
+        try fm.setAttributes([.modificationDate: longAgo], ofItemAtPath: old.path)
+        try fm.setAttributes([.modificationDate: longAgo], ofItemAtPath: other.path)
+        XCTAssertEqual(FileLog.prune(directory: dir, olderThan: Date().addingTimeInterval(-30 * 86_400)), 1)
+        XCTAssertFalse(fm.fileExists(atPath: old.path))
+        XCTAssertTrue(fm.fileExists(atPath: keep.path))
+        XCTAssertTrue(fm.fileExists(atPath: other.path))      // not a log: never touched
+    }
+
+    func testPidFileIsPrivate() {
+        let url = tempDir().appendingPathComponent("VoxOS/backend.pid")
+        PidFile(url: url).write(pid: 123, executable: "/x/voxos")
+        XCTAssertEqual(PrivateFiles.mode(url), 0o600)
+        XCTAssertEqual(PrivateFiles.mode(url.deletingLastPathComponent()), 0o700)
+    }
+
+    func testPrivacyCommands() throws {
+        let show = try PrivacyCommand.command(.show, backendPath: "/Users/me/voxos", baseEnvironment: [:],
+                                              fileExists: { _ in true })
+        XCTAssertEqual(show.executable, "/Users/me/voxos/voxos")
+        XCTAssertEqual(show.workingDirectory, "/Users/me/voxos")       // the stores are relative to the folder
+        XCTAssertEqual(show.arguments, ["privacy", "show"])
+        XCTAssertEqual(try PrivacyCommand.command(.previewClearAll, backendPath: "/v", baseEnvironment: [:],
+                                                  fileExists: { _ in true }).arguments, ["privacy", "clear", "--all"])
+        XCTAssertEqual(try PrivacyCommand.command(.clearAll, backendPath: "/v", baseEnvironment: [:],
+                                                  fileExists: { _ in true }).arguments,
+                       ["privacy", "clear", "--all", "--yes"])
+        XCTAssertThrowsError(try PrivacyCommand.command(.show, backendPath: " ", baseEnvironment: [:], fileExists: { _ in true }))
+        XCTAssertThrowsError(try PrivacyCommand.command(.show, backendPath: "/v", baseEnvironment: [:], fileExists: { _ in false }))
+    }
+
+    func testPrivacyRunWithAStandInLauncher() throws {
+        // a /bin/sh stand-in for ./voxos that prints its arguments and working folder (nothing is deleted)
+        let dir = tempDir()
+        let launcher = dir.appendingPathComponent("voxos")
+        try "#!/bin/sh\necho \"args: $*\"\necho \"cwd: $(pwd -P)\"\necho warn >&2\nexit 0\n".write(to: launcher, atomically: true, encoding: .utf8)
+        chmod(launcher.path, 0o755)
+        let cmd = try PrivacyCommand.command(.clearAll, backendPath: dir.path)
+        let (status, out) = PrivacyCommand.run(cmd, timeout: 10)
+        XCTAssertEqual(status, 0)
+        XCTAssertTrue(out.contains("args: privacy clear --all --yes"), out)
+        XCTAssertTrue(out.contains("cwd: /") && out.contains(dir.lastPathComponent + "\n"), out)   // ran in the folder
+        XCTAssertTrue(out.hasSuffix("warn"))
     }
 }

@@ -107,9 +107,16 @@ public final class BackendProcess: @unchecked Sendable {
 
     /// Writes a newline to the child's stdin (the backend's push-to-talk toggles on each one).
     public func sendNewline() {
+        send("")
+    }
+
+    /// Writes one command line to the child's stdin (`voxos listen --events jsonl` commands: start, stop,
+    /// confirm <id> yes|no, answer <text>, ...). Newlines inside `line` are replaced so it stays one command.
+    public func send(_ line: String) {
+        let one = line.replacingOccurrences(of: "\r", with: " ").replacingOccurrences(of: "\n", with: " ")
         queue.async { [weak self] in
             guard let h = self?.stdinPipe?.fileHandleForWriting else { return }
-            try? h.write(contentsOf: Data([0x0A]))
+            try? h.write(contentsOf: Data((one + "\n").utf8))
         }
     }
 
@@ -158,9 +165,10 @@ public struct PidFile: Sendable {
     }
 
     public func write(pid: Int32, executable: String) {
-        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        PrivateFiles.ensureDirectory(url.deletingLastPathComponent())
         if let data = try? JSONEncoder().encode(Record(pid: pid, executable: executable)) {
             try? data.write(to: url, options: .atomic)
+            PrivateFiles.tighten(url)
         }
     }
 

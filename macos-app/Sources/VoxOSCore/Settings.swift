@@ -28,13 +28,17 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var wakeWord: Bool
     public var ollamaModel: String
     public var onboardingComplete: Bool
+    /// A Keychain service holding the Claude API key (a generic password). Empty: none. The app and the backend only
+    /// read it; the user stores it with `security add-generic-password -s <service> -a "$USER" -w`.
+    public var apiKeyKeychainService: String
 
     public static let defaultHotkey = "ctrl+option+space"
     public static let defaultOllamaModel = "qwen2.5:7b"
 
     public init(backendPath: String = "", planner: Planner = .auto, pushToTalk: Bool = false,
                 hotkey: String = AppSettings.defaultHotkey, wakeWord: Bool = true,
-                ollamaModel: String = AppSettings.defaultOllamaModel, onboardingComplete: Bool = false) {
+                ollamaModel: String = AppSettings.defaultOllamaModel, onboardingComplete: Bool = false,
+                apiKeyKeychainService: String = "") {
         self.backendPath = backendPath
         self.planner = planner
         self.pushToTalk = pushToTalk
@@ -42,11 +46,12 @@ public struct AppSettings: Codable, Equatable, Sendable {
         self.wakeWord = wakeWord
         self.ollamaModel = ollamaModel
         self.onboardingComplete = onboardingComplete
+        self.apiKeyKeychainService = apiKeyKeychainService
     }
 
     // Decode field by field with defaults, so settings saved by an older build (missing keys) still load.
     private enum CodingKeys: String, CodingKey {
-        case backendPath, planner, pushToTalk, hotkey, wakeWord, ollamaModel, onboardingComplete
+        case backendPath, planner, pushToTalk, hotkey, wakeWord, ollamaModel, onboardingComplete, apiKeyKeychainService
     }
 
     public init(from decoder: Decoder) throws {
@@ -59,6 +64,8 @@ public struct AppSettings: Codable, Equatable, Sendable {
         wakeWord = try c.decodeIfPresent(Bool.self, forKey: .wakeWord) ?? d.wakeWord
         ollamaModel = try c.decodeIfPresent(String.self, forKey: .ollamaModel) ?? d.ollamaModel
         onboardingComplete = try c.decodeIfPresent(Bool.self, forKey: .onboardingComplete) ?? d.onboardingComplete
+        apiKeyKeychainService = try c.decodeIfPresent(String.self, forKey: .apiKeyKeychainService)
+            ?? d.apiKeyKeychainService
     }
 }
 

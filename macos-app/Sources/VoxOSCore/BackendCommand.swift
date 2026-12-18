@@ -1,6 +1,7 @@
 import Foundation
 
-/// The exact process the app starts for "Start listening": `<backend>/voxos listen --backend mac ...`.
+/// The exact process the app starts for "Start listening":
+/// `<backend>/voxos listen --backend mac --planner P --policy normal [--ptt|--no-wake] --events jsonl --parent-pid N`.
 ///
 /// The `voxos` launcher is a /bin/sh script that execs `.venv/bin/python -m voxos.cli`, so the child's pid is the
 /// Python process itself and signals reach it directly.
@@ -22,8 +23,15 @@ public struct BackendCommand: Equatable, Sendable {
         }
     }
 
-    /// Builds the listen command. `baseEnvironment` is the app's own environment (passed in for tests).
-    public static func listen(settings: AppSettings, baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
+    /// The only policy the app ever runs. Passed explicitly, so a changed backend default can't loosen it; there is
+    /// no setting for it, and "yolo" (no confirmations) is never used.
+    public static let policy = "normal"
+
+    /// Builds the listen command. `events`: ask for the JSON event stream (docs/EVENTS.md) and pass `parentPid` so
+    /// the backend exits when the app dies; false is the fallback for a backend that doesn't know those flags.
+    /// `baseEnvironment` is the app's own environment (passed in for tests).
+    public static func listen(settings: AppSettings, events: Bool = true, parentPid: Int32? = nil,
+                              baseEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                               fileExists: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) })
         throws -> BackendCommand {
         let root = expand(settings.backendPath.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -31,17 +39,28 @@ public struct BackendCommand: Equatable, Sendable {
         let launcher = (root as NSString).appendingPathComponent("voxos")
         guard fileExists(launcher) else { throw BuildError.launcherMissing(launcher) }
 
-        // The policy is never passed: the backend's default ("normal") confirms dangerous actions by voice and never
-        // runs blocked ones. The app has no way to turn confirmations off (no --policy yolo).
-        var args = ["listen", "--backend", "mac", "--planner", settings.planner.rawValue]
+        // Always "normal": dangerous actions are confirmed (by voice or in the menu), blocked ones never run. The app
+        // has no way to turn confirmations off (never --policy yolo).
+        var args = ["listen", "--backend", "mac", "--planner", settings.planner.rawValue, "--policy", policy]
         if settings.pushToTalk {
-            args.append("--ptt")        // the backend toggles recording on each newline on stdin
+            args.append("--ptt")        // events mode: "start" / "stop" on stdin; fallback: a newline toggles
         } else if !settings.wakeWord {
             args.append("--no-wake")
         }
+        if events {
+            args += ["--events", "jsonl"]
+            if let pid = parentPid, pid > 1 {
+                args += ["--parent-pid", String(pid)]
+            }
+            // The Claude key from the login Keychain (read only, by the backend's `security find-generic-password`)
+            let service = settings.apiKeyKeychainService.trimmingCharacters(in: .whitespaces)
+            if !service.isEmpty && (settings.planner == .auto || settings.planner == .claude) {
+                args += ["--api-key-keychain", service]
+            }
+        }
 
         var env = baseEnvironment
-        env["NO_COLOR"] = "1"               // plain text: the app parses the lines
+        env["NO_COLOR"] = "1"               // plain text: logged, and parsed when there is no event stream
         env["PYTHONUNBUFFERED"] = "1"       // lines arrive as they are printed, not when a pipe buffer fills
         env["PYTHONIOENCODING"] = "utf-8"
         let model = settings.ollamaModel.trimmingCharacters(in: .whitespaces)

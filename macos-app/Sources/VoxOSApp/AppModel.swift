@@ -31,6 +31,10 @@ final class AppModel: ObservableObject {
     private let hotkeys = HotkeyCenter()
     private let fileLog = FileLog(directory: DataRetention.defaultAppLogDirectory)
     private var stopping = false
+    /// Ask for the JSON event stream (docs/EVENTS.md). Turned off for this run of the app if the backend is older
+    /// and rejects the flags; then the human-readable lines are parsed (StatusParser), as before.
+    private var useEvents = true
+    private var rejectedEventFlags = false
 
     private init() {
         settings = store.load()
@@ -58,13 +62,15 @@ final class AppModel: ObservableObject {
         startError = nil
         let cmd: BackendCommand
         do {
-            cmd = try BackendCommand.listen(settings: settings)
+            cmd = try BackendCommand.listen(settings: settings, events: useEvents,
+                                            parentPid: ProcessInfo.processInfo.processIdentifier)
         } catch {
             startError = "\(error)"
             appendLog("[app] \(error)", isError: true)
             return
         }
         lastCommand = cmd.displayString
+        rejectedEventFlags = false
         appendLog("[app] starting: \(cmd.displayString)")
         state.processStarted()
         do {
@@ -100,17 +106,59 @@ final class AppModel: ObservableObject {
     // MARK: output
 
     private func handle(line: String, isStderr: Bool) {
-        let event = StatusParser.parse(line)
-        let isError: Bool
-        if case .warning = event { isError = true } else { isError = false }
-        appendLog(StatusParser.stripANSI(line), isError: isError || (isStderr && line.contains("Error")))
-        state.apply(event)
+        let h = state.consume(line: line, isStderr: isStderr)
+        if h.rejectedEventFlags { rejectedEventFlags = true }
+        if let text = h.logText { appendLog(text, isError: h.isError) }
     }
 
     private func handleExit(status: Int32, requested: Bool) {
         state.processExited(code: status, requested: requested)
         appendLog("[app] voxos exited (status \(status))", isError: !requested && status != 0)
         pttDown = false
+        if useEvents && rejectedEventFlags && !requested {
+            useEvents = false
+            appendLog("[app] this VoxOS backend has no event stream (--events); reading its text output instead")
+            start()
+        }
+    }
+
+    // MARK: answers from the menu (event stream only; a spoken answer works too)
+
+    var canAnswerInApp: Bool { state.eventsMode && process.isRunning }
+
+    func answerConfirm(_ yes: Bool) {
+        guard canAnswerInApp, let c = state.pendingConfirm else { return }
+        process.send("confirm \(c.id) \(yes ? "yes" : "no")")
+        appendLog("[app] confirm #\(c.id): \(yes ? "yes" : "no")")
+    }
+
+    func answerQuestion(_ text: String) {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard canAnswerInApp, state.pendingAsk != nil, !t.isEmpty else { return }
+        process.send("answer \(t)")
+    }
+
+    func cancelTurn() {
+        guard canAnswerInApp else { return }
+        process.send("cancel")
+    }
+
+    // MARK: clear my data (`voxos privacy`)
+
+    /// Runs `voxos privacy <action>` in the VoxOS folder off the main thread; the result comes back on the main actor.
+    func privacy(_ action: PrivacyCommand.Action, done: @escaping @MainActor (Int32, String) -> Void) {
+        let cmd: BackendCommand
+        do {
+            cmd = try PrivacyCommand.command(action, backendPath: settings.backendPath)
+        } catch {
+            done(-1, "\(error)")
+            return
+        }
+        appendLog("[app] running: \(cmd.displayString)")
+        Task.detached {
+            let (status, output) = PrivacyCommand.run(cmd)
+            await MainActor.run { done(status, output) }
+        }
     }
 
     private func appendLog(_ text: String, isError: Bool = false) {
@@ -146,7 +194,7 @@ final class AppModel: ObservableObject {
             }
             if !pttDown {
                 pttDown = true
-                process.sendNewline()
+                state.eventsMode ? process.send("start") : process.sendNewline()
             }
         } else {
             toggle()
@@ -156,42 +204,6 @@ final class AppModel: ObservableObject {
     private func hotkeyReleased() {
         guard settings.pushToTalk, pttDown else { return }
         pttDown = false
-        process.sendNewline()
-    }
-}
-
-/// Appends backend output to ~/Library/Logs/VoxOS/backend.log (rotated at 5 MB), off the main thread.
-final class FileLog: @unchecked Sendable {
-    private let queue = DispatchQueue(label: "voxos.filelog")
-    private let url: URL
-    private let maxBytes: UInt64 = 5_000_000
-    private let stamp: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        return f
-    }()
-
-    init(directory: URL) {
-        url = directory.appendingPathComponent("backend.log")
-    }
-
-    func write(_ line: String) {
-        let text = "\(stamp.string(from: Date())) \(line)\n"
-        queue.async { [url, maxBytes] in
-            let fm = FileManager.default
-            try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let size = (try? fm.attributesOfItem(atPath: url.path))?[.size] as? UInt64, size > maxBytes {
-                let old = url.deletingPathExtension().appendingPathExtension("1.log")
-                try? fm.removeItem(at: old)
-                try? fm.moveItem(at: url, to: old)
-            }
-            if !fm.fileExists(atPath: url.path) {
-                fm.createFile(atPath: url.path, contents: nil)
-            }
-            guard let h = try? FileHandle(forWritingTo: url) else { return }
-            defer { try? h.close() }
-            _ = try? h.seekToEnd()
-            try? h.write(contentsOf: Data(text.utf8))
-        }
+        state.eventsMode ? process.send("stop") : process.sendNewline()
     }
 }

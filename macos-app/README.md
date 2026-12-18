@@ -1,30 +1,42 @@
 # VoxOS for macOS (menu-bar app)
 
 A native SwiftUI front end for VoxOS. It lives in the menu bar, walks a new user through setup and permissions,
-and runs the Python backend (`./voxos listen --backend mac`) as a child process. It does not replace the backend
-or the CLI; everything the app does, you can also do from a terminal.
+and runs the Python backend (`./voxos listen --backend mac --policy normal --events jsonl --parent-pid <app>`) as a
+child process, reading its JSON event stream (`../docs/EVENTS.md`). It does not replace the backend or the CLI;
+everything the app does, you can also do from a terminal.
 
 - **Onboarding** (first launch, and later from **Setup** in the menu): what VoxOS does; read-only checks that the
   VoxOS folder, its `.venv`, Ollama and the `qwen2.5:7b` model are present, each with the command to fix it and a
   Copy button (the app never installs or pulls anything); the Microphone, Accessibility, Screen Recording and
   Automation permissions with live status dots, an Allow button for the macOS prompt and a button that opens the
   right System Settings pane.
-- **Menu**: Start / Stop listening, the current status (Idle, Starting, Listening, Thinking, Acting), the current
-  step, the last thing you said and the last reply, and Log, Settings, Setup and Quit.
+- **Menu**: Start / Stop listening, the current status (Idle, Starting, Listening, Ready, Thinking, Acting, Waiting
+  for your OK / answer), the current step with a Cancel button, the last thing you said and the last reply, and Log,
+  Settings, Setup and Quit. When a risky step waits for a yes / no, the menu shows the question with **Confirm** and
+  **Cancel** (saying yes or no still works; whichever comes first counts). A question ("Which Alex?") gets a text
+  field. If the backend's planner check failed (D92: the local model isn't the pinned one, or doesn't answer with a
+  valid plan), the menu says why and that VoxOS runs on the rules planner.
 - **Log viewer**: the backend's output, live, with filter, follow, copy and "reveal the log file"
-  (`~/Library/Logs/VoxOS/backend.log`, rotated at 5 MB).
+  (`~/Library/Logs/VoxOS/backend.log`: readable by you only (0600 in a 0700 folder), rotated at 5 MB, log files
+  older than 30 days removed when the app starts).
 - **Settings**:
-  - **General**: VoxOS folder, planner (auto / rules / ollama / claude), Ollama model, push-to-talk, wake word,
-    global hotkey.
-  - **Safety**: a read-only view of the policy. The app always runs the backend's default `normal` policy and has
-    no switch that turns confirmations off.
+  - **General**: VoxOS folder, planner (auto / rules / ollama / claude), Ollama model, the Keychain item holding
+    the Claude API key (optional), push-to-talk, wake word, global hotkey.
+  - **Safety**: a read-only view of the policy. The app always passes `--policy normal` and has no switch that
+    turns confirmations off (never `yolo`).
   - **Permissions**: the same live list as onboarding.
   - **Data**: how much is stored in the app log, `logs/sessions` and `logs/audit`, with a confirmed Clear for each.
     Clearing session logs also drops what the local model would retrain from; the current model stays.
+    **Clear my data** runs the backend's own `voxos privacy`: "Show what's stored" (`voxos privacy show`: each
+    store, its size and retention), and "Clear all my data..." which first runs `voxos privacy clear --all` (lists,
+    deletes nothing), asks, then `voxos privacy clear --all --yes` and clears the app log. Disabled while listening.
 - **Process management**: Stop sends SIGINT (Python's Ctrl-C path, so session logs flush), then SIGTERM after 3 s,
   then SIGKILL after 2 s more. Quitting the app does the same and waits for the child to exit. The child's pid is
-  kept in `~/Library/Application Support/VoxOS/backend.pid`. If the app is force-quit and the backend survives,
-  the next launch stops it, but only if that pid is still the checkout's `.venv` Python.
+  kept in `~/Library/Application Support/VoxOS/backend.pid` (0600). The backend gets `--parent-pid <app pid>` and
+  exits by itself within a second if the app dies (SIGKILL included), and also when its stdin closes. If it still
+  survives, the next launch stops it, but only if that pid is still the checkout's `.venv` Python.
+- **Older backends**: if the backend rejects `--events` (argparse "unrecognized arguments"), the app restarts it
+  once without the new flags and parses its human-readable lines (`StatusParser`, the fallback), as before.
 
 ## Hotkey
 
@@ -32,9 +44,10 @@ Default `ctrl+option+space` (written as text in Settings: `cmd`, `ctrl`, `option
 digit, `space`, `return`, `tab`, `esc`, punctuation or `f1`-`f20`). It is a Carbon global hotkey, so it needs no
 Input Monitoring permission.
 - Push-to-talk off: the hotkey starts and stops listening.
-- Push-to-talk on: the backend runs with `--ptt`. Holding the hotkey starts recording and releasing it stops. This
-  works because the backend's `--ptt` toggles on each newline on stdin, and the app writes one on press and one
-  on release. If the backend isn't running, the first press starts it.
+- Push-to-talk on: the backend runs with `--ptt`. Holding the hotkey starts recording and releasing it stops: the
+  app writes `start` on press and `stop` on release to the backend's stdin (exact, so a lost line can't invert
+  it). With an older backend (no event stream) it writes a newline each time, which toggles. If the backend isn't
+  running, the first press starts it.
 
 ## Build
 
@@ -55,7 +68,7 @@ Layout:
 
 | Path | What |
 |---|---|
-| `Sources/VoxOSCore/` | Non-UI logic, all unit tested: `BackendCommand` (the exact `voxos listen` command and environment), `StatusParser` / `BackendState` (output lines into status, transcript, reply), `Settings` (persistence and backend auto-detection), `EnvironmentChecks` (setup checks, permission panes), `Hotkey`, `Logs` (log buffer, line splitting, data retention), `BackendProcess` (child process, stop escalation, pid file), `Policy` |
+| `Sources/VoxOSCore/` | Non-UI logic, all unit tested: `BackendCommand` (the exact `voxos listen` command and environment), `EventDecoder` (schema-v1 events into state; `BackendState.consume` picks events or the fallback), `StatusParser` / `BackendState` (human-readable lines into status, transcript, reply; confirm / question state), `Settings` (persistence and backend auto-detection), `EnvironmentChecks` (setup checks, permission panes), `Hotkey`, `Logs` (log buffer, line splitting, private files, the app log file, data retention), `Privacy` (`voxos privacy` commands), `BackendProcess` (child process, stdin commands, stop escalation, pid file), `Policy` |
 | `Sources/VoxOSApp/` | SwiftUI and AppKit: the MenuBarExtra, onboarding, settings, log window, permission checks (`AXIsProcessTrusted`, `AVCaptureDevice`, `CGPreflightScreenCaptureAccess`, `AEDeterminePermissionToAutomateTarget` for System Events), Carbon hotkey |
 | `Tests/VoxOSCoreTests/` | XCTest. The process tests use small `/bin/sh` scripts, not the backend. |
 | `Resources/` | `Info.plist` template (LSUIElement, microphone and Apple Events usage strings) and the hardened-runtime entitlements |
@@ -78,9 +91,12 @@ icon is an SF Symbol that changes with the status.
 4. **Ad-hoc signatures change with every build, and macOS ties privacy grants to the signature.** After a rebuild
    the old Accessibility entry can stay in the list but no longer apply: remove VoxOS from the list with "-" and
    add it again. Builds signed with a Developer ID keep their grants across updates.
-5. The Claude planner needs `ANTHROPIC_API_KEY`. Apps opened from Finder don't inherit your shell's environment, so
-   either run `launchctl setenv ANTHROPIC_API_KEY ...` (lasts until logout), or use the auto / ollama planners. See
-   the hooks below for a better way.
+5. The Claude planner needs an API key. Apps opened from Finder don't inherit your shell's environment, so store the
+   key in your login Keychain once (`security add-generic-password -s voxos-anthropic -a "$USER" -w`, it asks for
+   the key) and enter `voxos-anthropic` in Settings > General. The backend reads it with `security
+   find-generic-password` (read only); neither the app nor the backend ever writes a Keychain item. Alternatives:
+   `~/.voxos/config.json` `{"anthropic_api_key_file": "~/.anthropic_key"}` (a chmod 600 file), or
+   `launchctl setenv ANTHROPIC_API_KEY ...` (lasts until logout).
 
 ## Signing and notarization (needs the owner's Apple Developer ID)
 
@@ -118,40 +134,35 @@ git tag v0.1.0 && git push origin v0.1.0
 It can also be run by hand from the Actions tab. That builds and uploads the artifacts to the run, without a
 release.
 
-## Backend hooks needed
+## Backend hooks
 
-The app works with the backend as it is today, by parsing `voxos listen`'s human-readable output (the formats are
-pinned in `Tests/VoxOSCoreTests`). These backend changes would make it sturdier. They are proposals only; nothing
-under `src/` was changed.
+The backend side of hooks 1-5 is in place (worker 51, docs/EVENTS.md); the app uses them and keeps the line parser
+(formats pinned in `Tests/VoxOSCoreTests`) as the fallback for an older backend.
 
-1. **Machine-readable events: `voxos listen --events jsonl`.** One JSON object per line on stdout (or on fd 3), for
-   example `{"type":"state","state":"listening"}`, `{"type":"transcript","text":"...","confidence":0.93}`,
-   `{"type":"thinking"}`, `{"type":"plan","source":"rules","actions":[...]}`,
-   `{"type":"step","tool":"open_app","ok":true,"ms":12,"output":"..."}`, `{"type":"reply","text":"...","success":true}`,
-   `{"type":"confirm","question":"..."}`, `{"type":"error","message":"..."}`. Today the agent's `thinking` event isn't
-   printed, so the app shows Thinking from the transcript until the plan arrives, and any rewording of a printed line
-   would silently break the status display.
-2. **Exit when the parent goes away.** If the app is killed with SIGKILL, the child keeps running until the next app
-   launch reaps it. A `--parent-pid N` flag (exit when `os.getppid()` changes), or exiting on stdin EOF, would close
-   that gap.
-3. **Push-to-talk over stdin with explicit commands.** `--ptt` toggles on any newline, so the app and the backend can
-   disagree if a line is lost. Accepting `start` / `stop` lines (and printing the state, as `[listening]` /
-   `[stopped]` already do) would make hold-to-talk exact.
-4. **Confirmations in the UI.** Confirmations are spoken and answered by voice. A `{"type":"confirm"}` event plus a
-   `confirm yes|no` stdin command would let the app show a Confirm / Cancel dialog as well.
-5. **API key from a file or the Keychain.** For example `~/.voxos/config.json` `anthropic_api_key_cmd` or a Keychain
-   lookup, so the Claude planner works when VoxOS is started from Finder.
-6. **`voxos doctor --json`.** The app's setup checks duplicate part of `doctor`. A JSON form would let onboarding
-   show the backend's own checks (router model, mlx-whisper, Vosk) without the app reimplementing them.
-7. **Policy query: `voxos policy --json`.** The Safety pane describes the `normal` policy from text in
-   `Sources/VoxOSCore/Policy.swift`. A query would keep it in step with `executors/safety.py`.
+1. Done: **`voxos listen --events jsonl`**, one schema-v1 JSON object per line on stdout (`hello`, `state`,
+   `planner`, `ptt`, `transcript`, `ignored`, `plan`, `step`, `confirm`, `confirm_answer`, `ask`, `answer`, `reply`,
+   `cancel`, `queued`, `note`, `error`, `exit`); the human-readable lines go to stderr.
+2. Done: **`--parent-pid N`** (exits when the app is gone) and exit on stdin EOF in events mode.
+3. Done: **`start` / `stop` on stdin** for push-to-talk (a newline still toggles).
+4. Done: **`confirm` events and `confirm [id] yes|no` / `answer <text>` on stdin**; also `text <request>`, `cancel`,
+   `quit`.
+5. Done: **API key from a file or the Keychain** (`--api-key-file`, `--api-key-keychain`, or
+   `~/.voxos/config.json`; Keychain read only).
+6. Still proposed: **`voxos doctor --json`**, so onboarding can show the backend's own checks (router model,
+   mlx-whisper, Vosk) without the app reimplementing them.
+7. Still proposed: **`voxos policy --json`**, so the Safety pane stays in step with `executors/safety.py`.
 
 ## What is verified, and what isn't
 
-Verified by compiling and by `swift test`: command building, output parsing and the status machine, settings
+Verified by compiling and by `swift test`: command building (always `--policy normal`, the event and fallback
+forms), event decoding and the fallback line parser, the status machine with confirmations and questions, the
+planner-check reason, private log / pid files and log pruning, the `voxos privacy` commands (run against a stand-in
+launcher, nothing deleted), stdin commands reaching the child, settings
 persistence and migration, setup checks, hotkey parsing, log buffering and line splitting, data retention (only
 `logs/sessions`, `logs/audit` and the app log folder are ever cleared), the pid-file safety check, and the child
 process (line delivery, stdin newlines, stop escalation to SIGKILL, no double start).
 
-Not verified: the app has not been launched during development. The UI, the permission prompts, the hotkey and a
-real `voxos listen` session need a first manual run on the owner's Mac.
+Not verified: the app has not been launched during development. The UI (including the Confirm / Cancel box and Clear
+my data), the permission prompts, the hotkey, the Keychain lookup and a real `voxos listen --events jsonl` session
+need a first manual run on the owner's Mac. The backend's events mode is tested on the simulator with fake audio
+and typed requests (`tests/test_voice_events.py`).
