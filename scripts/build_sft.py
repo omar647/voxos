@@ -34,9 +34,9 @@ and folder names swapped consistently through the task's setup and checks), and 
 as a follow-up turn, or both said as one chained request). Nothing under ~/.voxos/locked is read.
 
 Split: by task family (union of tasks sharing their checks, their words, or their first plan); a family is wholly
-train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every family holding a
-task of a --valid-only dev set (default: data/benchmark_blind5.jsonl, the current blind dev set) is valid, whatever
-its size, so no task of that set, nor its variants, nor a task sharing its checks / words / first plan, is trained on.
+train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every task of a --valid-only
+dev set (default: data/benchmark_blind5.jsonl, the current blind dev set) is valid, with its variants, compositions
+and teacher runs, and so is any task of another set said in the same words (held_out); nothing of it is trained on.
 """
 
 from __future__ import annotations
@@ -541,6 +541,22 @@ def families(items: list[Item]) -> dict[str, str]:
     return {it.base: uf.find(it.base) for it in items}
 
 
+def held_out(items: list[Item], files: set[str], words: set[str] = frozenset()) -> set[str]:
+    """The base tasks kept out of train for the --valid-only dev sets: their own tasks (with their variants,
+    compositions and teacher runs, which share the base) and any task of another set said in the same words
+    (normalized). Not the whole family: families also join on shared checks and first plan, and a blind set written
+    on its own shares those with ~500-1100 other dev tasks (the same intent in other words), which is what the model
+    has to learn, not a leak; holding those out took a third of train (D96)."""
+    uf = UnionFind()
+    for it in items:
+        uf.find(it.base)
+        if not it.source.startswith(("synthetic:", "compose:")):
+            uf.union(it.base, "u:" + " | ".join(normalize(u) for u in it.task["turns"]))
+    roots = {uf.find(it.base) for it in items if it.base.split("/")[0] in files}
+    roots |= {uf.find("u:" + w) for w in words if "u:" + w in uf.p}     # a held task load_base kept under another set
+    return {it.base for it in items if uf.find(it.base) in roots}
+
+
 def split_of(family: str, valid_frac: float, seed: int, size: int = 1, big: int = 0) -> str:
     """A family's split from a hash of it. A very large family (big: e.g. 120 screenshot paraphrases sharing one plan)
     is always train: in valid it would be a fifth of the split and leave train without that request at all."""
@@ -861,8 +877,10 @@ def main(argv: list[str] | None = None) -> int:
     big = max(10, int(0.02 * len(fam)))
     hard_fams = {fam[it.base] for it in hard + taught}
     valid_only = {x.strip() for x in a.valid_only.split(",") if x.strip()}
-    held_fams = {fam[it.base] for it in kept + taught + hard if it.base.split("/")[0] in valid_only}
-    split = {b: "valid" if f in held_fams else
+    held_words = {" | ".join(normalize(u) for u in t.turns) for p in files if p.stem in valid_only
+                  for t in load_tasks(p)}
+    held_bases = held_out(kept + taught + hard, valid_only, held_words)
+    split = {b: "valid" if b in held_bases else
              split_of(f, a.hard_valid_frac if f in hard_fams else a.valid_frac, a.seed, sizes[f], big)
              for b, f in fam.items()}
     for it in kept + taught + hard:
@@ -895,9 +913,8 @@ def main(argv: list[str] | None = None) -> int:
                       "largest_families": sorted(Counter(fam.values()).values(), reverse=True)[:5],
                       "task_outcomes": dict(runner.outcomes), "format": a.format, "seconds": round(time.time() - t0),
                       "files": [p.name for p in files]}
-    held_bases = {b for b, f in fam.items() if f in held_fams}
     stats["build"]["valid_only"] = {
-        "files": sorted(valid_only), "families": len(held_fams),
+        "files": sorted(valid_only), "tasks_held": len(held_bases),
         "dev_tasks": dict(Counter(b.split("/")[0] for b in held_bases if "/" in b and "~" not in b)),
         "examples_in_train": sum(1 for it in data if it.split == "train" and it.base in held_bases)}
     tried = Counter(it.source if not it.source.startswith("benchmark") else "benchmark" for it in base + variants)

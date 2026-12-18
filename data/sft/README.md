@@ -29,15 +29,24 @@ Teachers (`stats.json` `by_teacher`):
   (data/plan_examples.jsonl), answered through the planner's real prompt (scripts/build_sft.py, no model, ~7 min);
 - `qwen2.5:7b`: the hard cases. scripts/teach_sft.py runs VoxOS's production planner (qwen2.5:7b, `schema` output,
   k=3 examples, the default prompt, auto mode) on the dev tasks the rules can't pass, all data/benchmark_*.jsonl
-  including data/benchmark_val2_retired.jsonl, plus 2 synthetic variants of each; temperature 0 first, then up to 2
+  including data/benchmark_val2_retired.jsonl, blind4 and blind5, plus 2 synthetic variants of each; temperature 0 first, then up to 2
   samples at 0.7 for a task that failed. A run's calls are kept only when the whole task passes; the target is the
   plan the planner returned (VoxOS's own repairs folded in), re-rendered into the compact input (same user message,
   without the k=3 examples block). Replans after a failed step are kept (recovery); replans that repeat a step
   that already ran are dropped. Nothing under ~/.voxos/locked is ever read (val3 and the big locked set stay unseen).
 
 Split: by task family (shared checks / words / first plan), never across train and valid; families holding a hard
-task go to valid at 15% (others 10%), so the valid split has hard cases. An input that is in train too never counts
+task go to valid at 25% (others 10%), so the valid split has hard cases. An input that is in train too never counts
 in valid. Exact duplicates are dropped.
+
+**blind5 is held out (D96).** data/benchmark_blind5.jsonl is the current blind dev set, so every family holding one
+of its tasks is valid (`build_sft.py --valid-only`, default `benchmark_blind5`, whatever the family's size): no blind5
+task, none of its synthetic variants or compositions, none of the 7B teacher's runs on it, and no task of another
+set that shares its checks, words or first plan is in train (`stats.json` `build.valid_only`, `examples_in_train`
+is 0). A model trained on this data has never seen blind5, so its blind5 score (`scripts/model_gate.py` runs it,
+D97; or `./voxos bench --planner auto --file data/benchmark_blind5.jsonl` with the env below) measures how it
+generalizes; every other dev set is in train and scores inflated. When blind5 stops being the blind set (a blind6
+is written), change `VALID_ONLY` in build_sft.py and rebuild.
 
 Rebuild (on the Mac, the repo's venv):
 
@@ -52,30 +61,37 @@ At inference the fine-tuned model must get the same prompt:
 `VOXOS_OLLAMA_MODEL=voxos-planner VOXOS_PROMPT=compact VOXOS_OLLAMA_FORMAT=schema-why VOXOS_PLAN_EXAMPLES=0`.
 (A model trained on `long/` takes `VOXOS_PROMPT=default`; on `k3/`, also `VOXOS_PLAN_EXAMPLES=3`.)
 
-2026-12-14 build (`stats.json`):
+2026-12-18 build (`stats.json`; HEAD after workers 47-51: rules fixes, agent/turn/ refactor, blind4 / blind5 added):
 
 | | train | valid |
 |---|---|---|
-| examples (unique) | 7339 (6459; the 7B's repeated x3) | 833 |
-| teacher rules / plan_examples / replan "done" | 5370 / 372 / 277 | 624 / 52 / 48 |
-| teacher qwen2.5:7b (unique) | 440: 308 plans, 55 replans, 77 recoveries | 109: 81 plans, 12 replans, 16 recoveries |
-| tasks / families | 5429 / 1140 | 718 / 162 |
-| tokens per example, compact (p50 / p95 / p99 / max) | 686 / 823 / 1020 / 1482 | 675 / 821 / 1034 / 1364 |
-| tokens per example, long (p50 / max) | 3477 / 4273 | 3466 / 4155 |
-| tokens per epoch, compact / long | 5.1M / 25.6M | |
+| examples (unique) | 8205 (7463; the 7B's repeated x3) | 1653 |
+| teacher rules / plan_examples / replan "done" | 6377 / 354 / 361 | 1348 / 53 / 63 |
+| teacher qwen2.5:7b (unique) | 371: 266 plans, 39 replans, 66 recoveries | 189: 137 plans, 17 replans, 35 recoveries |
+| tasks / families | 6288 / 1493 | 1480 / 381 |
+| tokens per example, compact (p50 / p95 / p99 / max) | 679 / 807 / 915 / 1482 | 665 / 798 / 874 / 1225 |
+| tokens per example, long (p50 / max) | 3470 / 4273 | |
+| tokens per epoch, compact / long | 5.7M / 28.6M | |
 
-The compact system prompt is ~475 tokens (the default one ~3.3k); answers p50 34, max 260 tokens.
-The 7B teacher (scripts/teach_sft.py, 2.5 h on this Mac): 780 hard tasks tried (260 dev tasks, 520 variants);
-540 passed (182 dev tasks, 358 variants): 511 at temperature 0, 20 at the first 0.7 sample, 9 at the second. Of the
-dev tasks, 56 were decided by the rules under auto with no model call (no model case: left out of the hard list);
-43 replans that repeated a step already run were dropped. `valid_hard_tasks.jsonl`: 40 hard dev tasks (34 solved by
-the 7B on some sample). The 7B baseline on them (production config, auto, temperature 0): 33/40, turn latency mean 6.7 s / p95 26.9 s, 62 model calls (`baseline_7b_hard.json`).
+The compact system prompt is ~475 tokens (the default one ~3.3k); answers p50 34, max 276 tokens. 4014 dev tasks
+from 63 files (blind4 and blind5 included). blind5: 242 of its tasks are in the data, all in valid (1048 valid
+examples), plus 24 tasks of other sets said in the same words; `examples_in_train` 0.
+The 7B teacher (scripts/teach_sft.py on HEAD, 2.9 h on this Mac): 834 hard tasks tried (278 dev tasks: 87 from
+blind5, 61 val2_retired, 40 big_dev, 3 blind4, ...; 556 variants); 616 passed (215 dev tasks, 401 variants): 586 at
+temperature 0, 12 at the first 0.7 sample, 18 at the second (pass rate 73.9%; dev tasks 77.3%). 59 dev tasks were
+decided by the rules under auto with no model call (no model case: left out of the hard list), and 67 solved tasks
+are now passed by the build's rules teacher (its plans are kept instead), so 549 teacher tasks feed the data; 35
+replans that repeated a step already run were dropped. `valid_hard_tasks.jsonl`: 91 hard dev tasks (59 of them
+blind5; 67 solved by the 7B on some sample). The 7B baseline on them (production config, auto, temperature 0):
+60/91 (blind5 29/59, the others 31/32), turn latency mean 8.9 s / p95 32.7 s, 151 model calls (`baseline_7b_hard.json`).
+
+Before (2026-12-14): train 7339 (6459 unique; 7B 440), valid 833 (7B 109), 40 hard valid tasks (7B 33/40).
 
 ## Training on the Windows PC (RTX 3070 8 GB, 32 GB RAM)
 
-Nothing of this runs on the Mac. Times and VRAM below are estimates for this data (7.3k train examples of ~700
-tokens with the compact prompt, ~5.1M tokens per epoch; the old long-prompt data was ~22M). The first 20 logged
-steps give the real speed: `s/it` x steps per epoch (= examples / 16 = ~460).
+Nothing of this runs on the Mac. Times and VRAM below are estimates for this data (8.2k train examples of ~700
+tokens with the compact prompt, ~5.7M tokens per epoch; the old long-prompt data was ~22M). The first 20 logged
+steps give the real speed: `s/it` x steps per epoch (= examples / 16 = ~513).
 
 ### 1. One-time setup (PowerShell)
 
@@ -111,7 +127,7 @@ steps give the real speed: `s/it` x steps per epoch (= examples / 16 = ~460).
 From the Mac, copy into `C:\voxos-train` (USB stick, network share or `scp`):
 
     scripts/train_sft.py           -> C:\voxos-train\train_sft.py
-    data/sft/train.jsonl           -> C:\voxos-train\data\sft\train.jsonl      (~16 MB)
+    data/sft/train.jsonl           -> C:\voxos-train\data\sft\train.jsonl      (~22 MB)
     data/sft/valid.jsonl           -> C:\voxos-train\data\sft\valid.jsonl
     data/sft/stats.json            -> C:\voxos-train\data\sft\stats.json
 
@@ -132,9 +148,9 @@ checkpointing, loss on the plan only, a checkpoint every 100 steps (3 kept), eva
 
 | model | backend | VRAM (est.) | time per epoch on the 3070 (est.) | recommended |
 |---|---|---|---|---|
-| Qwen2.5-1.5B-Instruct | Unsloth | ~4-5 GB | ~45-60 min | 2 epochs (~1.5-2 h) |
-| Qwen2.5-1.5B-Instruct | TRL + PEFT | ~6-7 GB | ~1.5-2 h | only if Unsloth won't install |
-| Qwen2.5-3B-Instruct | Unsloth | ~6-7 GB (close other GPU apps) | ~1.5-2 h | 2 epochs (~3-4 h) |
+| Qwen2.5-1.5B-Instruct | Unsloth | ~4-5 GB | ~50-65 min | 2 epochs (~1.7-2.2 h) |
+| Qwen2.5-1.5B-Instruct | TRL + PEFT | ~6-7 GB | ~1.7-2.2 h | only if Unsloth won't install |
+| Qwen2.5-3B-Instruct | Unsloth | ~6-7 GB (close other GPU apps) | ~1.7-2.2 h | 2 epochs (~3.5-4.5 h) |
 
 (Scaled from the long-prompt estimate, 3-4 h for 22M tokens, by tokens per epoch; batch 4 should only help.)
 If it runs out of memory: close browsers / games using the GPU, then `--batch 2 --grad-accum 8`, then `--batch 1
@@ -160,8 +176,8 @@ Only when no other model job is running on the Mac (memory).
 
 Only when no other model job is running on the Mac.
 
-    # the real test of the model's job: the candidate vs the 7B baseline on the 40 hard valid tasks (the rules can't
-    # pass them), both as VoxOS's planner in auto mode on SimBackend: executed-pass rate and latency. The baseline's
+    # the real test of the model's job: the candidate vs the 7B baseline on the 91 hard valid tasks (the rules can't
+    # pass them; 59 are blind5, never trained on), both as VoxOS's planner in auto mode on SimBackend: executed-pass rate and latency. The baseline's
     # results are in data/sft/baseline_7b_hard.json (reused; delete it to run the 7B again)
     PYTHONPATH=src .venv/bin/python scripts/eval_sft.py --model voxos-planner --compare --json runs/compare.json
     # exact-plan and executed-pass rates on the whole valid split (the compact prompt: the default --prompt)
@@ -172,5 +188,14 @@ Only when no other model job is running on the Mac.
 
 `eval_sft.py --api openai --endpoint http://<pc>:8080 --model x --compare` evaluates a model served by llama.cpp's
 `llama-server` (or vLLM / LM Studio) on the PC without copying it back (the baseline still runs, or is read, on
-the Mac). The benchmark dev sets are in the training data, so dev bench scores will be inflated: the real test is
-the locked val3 run by the supervisor.
+the Mac). The benchmark dev sets other than blind5 are in the training data, so their scores will be inflated;
+blind5 isn't (D96), and the locked val3 run by the supervisor stays the real test.
+
+### 6. Go live only through the gate (D92)
+
+The candidate becomes VoxOS's planner only if no gate set drops below the 7B's stored scores (`model_gate.py
+--baseline-only` stored them in ~/.voxos/planner.json; blind5 is one of the sets, D97). It pins the model by digest;
+`./voxos model rollback` undoes it. Only when no other model job is running on the Mac (about an hour):
+
+    PYTHONPATH=src .venv/bin/python scripts/model_gate.py --candidate voxos-planner --prompt compact \
+        --format schema-why --examples 0            # add --promote to pin it if it passes
