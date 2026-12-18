@@ -554,9 +554,8 @@ class SelfCheck:
         if not self.report:
             return
         path = os.path.expanduser(self.report)
-        os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-        with open(path, "w") as f:
-            f.write(self.report_text())
+        from voxos.core.privacy import write_private      # 0600 in a 0700 folder, like every VoxOS store
+        write_private(path, self.report_text(), private_folder=False)
         self.out(f"report: {path}")
 
 

@@ -92,6 +92,9 @@ def test_promotes_better_candidate_keeps_version_and_never_trains_on_holdout(tmp
     assert calls["eval"][0][1] == calls["eval"][1][1] == sorted(holdout)  # both models judged on the same holdout
     assert r.pending() == 0                                              # nothing new until new usage arrives
     assert r.state()["history"][-1]["promoted"] is True
+    import os
+    assert os.stat(r.state_path).st_mode & 0o777 == 0o600                # private file (core/privacy.py) ...
+    assert os.stat(r.state_path.parent).st_mode & 0o777 == 0o755        # ... the models/ folder is left alone
 
 
 @pytest.mark.parametrize("cand,personal,why", [

@@ -131,10 +131,9 @@ class Retrainer:
             return {"trained_on": [], "history": []}
 
     def _save_state(self, st: dict) -> None:
-        self.state_path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.state_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(st, indent=1))
-        tmp.replace(self.state_path)
+        # atomic, readable by the user only (core/privacy.py): the history names what was trained on
+        from voxos.core.privacy import write_private
+        write_private(self.state_path, json.dumps(st, indent=1), private_folder=False)
 
     def records(self) -> list[dict]:
         out = []
@@ -192,7 +191,9 @@ class Retrainer:
         extra = None
         if train_recs:
             extra = self.candidate_dir / "personal_train.jsonl"
-            extra.write_text("".join(json.dumps(r, default=str) + "\n" for r in train_recs))
+            from voxos.core.privacy import write_private      # the user's own utterances: 0600
+            write_private(extra, "".join(json.dumps(r, default=str) + "\n" for r in train_recs),
+                          private_folder=False)
         cand_metrics = self.trainer(self.candidate_dir, extra)
         live_metrics = json.loads((self.model_dir / "metrics.json").read_text())
         live, cand = _headline(live_metrics), _headline(cand_metrics)

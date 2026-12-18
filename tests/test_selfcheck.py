@@ -128,6 +128,19 @@ def test_report_is_written(tmp_path):
     sc.run(["notes", "finder"])
     text = path.read_text()
     assert "2 passed, 0 failed" in text and "PASS  Notes" in text and "PASS  Finder" in text
+    import os
+    assert os.stat(path).st_mode & 0o777 == 0o600            # readable by the user only (core/privacy.py)
+
+
+def test_report_keeps_the_folder_mode(tmp_path):
+    import os
+    d = tmp_path / "shared"
+    d.mkdir(mode=0o755)
+    os.chmod(d, 0o755)
+    sc = make(report=str(d / "r.txt"))
+    sc.run(["finder"])
+    assert os.stat(d / "r.txt").st_mode & 0o777 == 0o600
+    assert os.stat(d).st_mode & 0o777 == 0o755               # a folder the user chose isn't tightened
 
 
 def test_notes_are_only_deleted_by_their_own_prefix():

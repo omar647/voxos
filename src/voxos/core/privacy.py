@@ -147,11 +147,15 @@ def append_private(path: str | os.PathLike, line: str) -> None:
         os.close(fd)
 
 
-def write_private(path: str | os.PathLike, text: str | bytes) -> None:
-    """Write a whole file atomically, readable by the user only."""
+def write_private(path: str | os.PathLike, text: str | bytes, private_folder: bool = True) -> None:
+    """Write a whole file atomically, readable by the user only. private_folder=False leaves an existing folder's
+    mode alone (a file VoxOS keeps in a shared folder: models/, or a report path the user chose)."""
     p = os.fspath(path)
     d = os.path.dirname(p) or "."
-    private_dir(d)
+    if private_folder:
+        private_dir(d)
+    else:
+        os.makedirs(d, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".tmp-", suffix=os.path.basename(p))
     try:
         with os.fdopen(fd, "wb") as f:
