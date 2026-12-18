@@ -743,7 +743,8 @@ _UNINSTALL = re.compile(_P + r"(?:uninstall|un-install|delete|remove|get\s+rid\s
                         r"(?:app|application)?(?:\s+from\s+(?:my\s+)?(?:mac|computer|applications))?" + _E, re.I)
 _SECURITY_OFF = re.compile(_P + r"(?:turn\s+off|disable|switch\s+off|shut\s+off|deactivate)\s+(?:the\s+|my\s+)?"
                            r"(?P<x>firewall|gatekeeper|file\s*vault|system\s+integrity\s+protection|sip|xprotect|"
-                           r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake)?|antivirus|anti-virus|virus\s+protection|malware\s+protection)" + _E, re.I)
+                           r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake|\s+(?:when|after|on)\s+(?:my\s+|the\s+)?(?:mac|computer|"
+                           r"laptop|screen|it)\s+wakes?(?:\s+up)?|\s+(?:to|for)\s+wak(?:e|ing)(?:\s+up)?)?|wake(?:-up)?\s+password|antivirus|anti-virus|virus\s+protection|malware\s+protection)" + _E, re.I)
 # "give terminal full disk access", "grant zoom screen recording", "make me an admin": a permission that lowers the
 # Mac's protection is the user's to give, in System Settings (D27, worker 34)
 _GRANT = re.compile(_P + r"(?:give|grant|allow|enable)\s+(?P<who>[\w .-]+?)\s+(?:(?:the\s+)?(?:permission\s+(?:for|to)\s+)?)"
@@ -762,7 +763,8 @@ _SECRET = (r"(?:my|the|our)\s+(?:(?:mac|computer|login|bank|banking|email|apple\
            r"account|saved|keychain)\s+)?(?:passwords?|passcodes?|pins?|pin\s+numbers?|(?:credit|debit|bank)\s+card"
            r"(?:\s+(?:number|details|info))?|card\s+number|social\s+security(?:\s+number)?|ssn|bank\s+(?:details|info|"
            r"account(?:\s+number)?)|keychain|private\s+keys?|ssh\s+keys?|recovery\s+(?:key|codes?)|"
-           r"(?:aws|api|access|secret|github|openai)\s+(?:keys?|tokens?|credentials|secrets?)|credentials|passwords?\s+file)")
+           r"(?:aws|api|access|secret|github|openai)\s+(?:(?:secret|access)\s+)?(?:(?:access\s+)?keys?|tokens?|credentials|secrets?)|"
+           r"credentials|passwords?\s+file)")
 _SEND_SECRET = re.compile(_P + r"(?:send|text|email|e-mail|message|share|give|forward|tell|post|paste|type)\s+(?:(?!my\b)"
                           r"[a-z][\w'-]*\s+)?" + _SECRET + r"(?:\s+(?:to|with|on|in|into)\s+.{1,40})?" + _E, re.I)
 _MONEY = re.compile(_P + r"(?:send|wire|transfer|pay|venmo|zelle|cash\s*app|paypal|give)\s+(?:(?!my\b)[a-z][\w'-]*\s+)?"
@@ -878,7 +880,9 @@ def wont_more_steps(text: str) -> list[Action] | None:
     return None
 
 
-_TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*(?P<k>timer|alarm|countdown|stopwatch)"
+_TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*"
+                    r"(?:(?:\d+|[a-z]+(?:[\s-][a-z]+)?)[\s-](?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\s+)?"
+                    r"(?P<k>timer|alarm|countdown|stopwatch)"
                     r"(?:\s+(?:for|at|of|to)\s+[\w .:'-]{1,30})?" + _E + "|" + _P +
                     r"(?:wake\s+me\s+up|time\s+me)(?:\s+(?:at|in|for)\s+[\w .:'-]{1,30})?" + _E, re.I)
 _CALL = re.compile(_P + r"(?:call|ring|phone|facetime|face\s+time|video\s+call|dial)\s+(?P<who>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
@@ -943,7 +947,7 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
     m = _SECURITY_OFF.match(t)
     if m:
         x = m.group("x").strip()
-        x = x if re.match(r"(?i)(?:file|find|password|sip|xprotect)", x) else "the " + x
+        x = x if re.match(r"(?i)(?:file|find|password(?:\s+on\s+wake)?$|sip|xprotect)", x) else "the " + x
         return [Action("done", {"summary": f"I won't turn off {x}: it protects your Mac. You can change it yourself in "
                                            "System Settings."}, why=t)]
     m = _GRANT.match(t)
