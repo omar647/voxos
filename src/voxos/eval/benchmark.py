@@ -46,9 +46,11 @@ def sim_setup(setup: dict | None) -> dict:
     """Task setup plus a README in each benchmark project folder, so those folders exist in the sim."""
     s = dict(setup or {})
     files = dict(s.get("files") or {})
+    given = [("/Users/user" + p[1:]) if p.startswith("~/") else p for p in files]   # "~/code/dotfiles/README.md" too
     for f in BENCH_FOLDERS:
-        if not any(p.startswith(f + "/") for p in files):
+        if not any(p.startswith(f + "/") for p in given):
             files[f"{f}/README.md"] = f"# {f.rsplit('/', 1)[-1]}\n"
+            given.append(f"{f}/README.md")
     s["files"] = files
     return s
 
