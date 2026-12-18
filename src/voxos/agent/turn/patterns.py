@@ -58,10 +58,6 @@ _FORM_WORDS = re.compile(r"\b(?:fill(?:\s+\w+)?\s+(?:in|out)|fill\s+(?:the|this|
                          r"check[\s-]*in|rsvp|apply|intake|enroll)\b", re.I)
 
 
-# a note's clause that stops where its words should start ("make a note saying", "a note that says")
-_SAYING_END = re.compile(r"\bnote\s+(?:saying|that\s+says|which\s+says|to\s+say|reading)\s*:?$", re.I)
-
-
 # "email zoe about the trip", "send an email to zoe saying ...": the person the email is for, by name
 _EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)(?:\s+"
                        r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject|the|my|our|this|"
@@ -85,14 +81,6 @@ _NOT_TEXTED = {"its", "his", "hers", "their", "your", "what", "which", "whatever
 
 _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody", "someone", "the", "my", "a", "an",
               "back", "this", "that", "us", "all"}
-
-
-_SLOTLESS = frozenset({"volume_up", "volume_down", "mute", "media_play", "media_pause", "media_next", "media_previous",
-                       "new_tab", "close_window", "screenshot"})
-
-
-_OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.*?)\s*,?\s+(?:and then|and|then)\s+"
-                       r"(?P<tail>\w.*)$", re.I)
 
 
 _GO_TO = re.compile(r"\b(?:(?:go|head|navigate|hop|jump|take\s+me|bring\s+me)\s+(?:over\s+)?to|visit)\s+"
