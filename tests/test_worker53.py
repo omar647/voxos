@@ -244,3 +244,13 @@ def test_request_after_site_search_or_inbox_is_kept():
     assert any("pepper+shrimp" in t["url"] for t in s["browser"]["tabs"])
     r, s, _ = run(["check my email and then open slack"], setup={"running": ["Finder"]})
     assert not (r[-1].plans and r[-1].plans[-1].notes == "the inbox" and "Slack" not in s["running"])
+
+
+# -- "what's in it" right after a terminal was opened in a folder: that folder listed and said ------------------------
+def test_whats_in_it_after_a_terminal_lists_its_folder():
+    files = {"~/code/website/index.html": "<html>", "~/code/website/app.js": "x"}
+    r, s, _ = run(["go to my website folder in the terminal", "what's in it"], setup={"files": files})
+    assert "index.html" in r[-1].spoken_reply
+    # "list what's in it" is an order for the terminal: ls typed there, as before
+    r, s, _ = run(["cd into my downloads in a terminal", "list what's in it"])
+    assert any("Downloads" in w["cwd"] and "ls" in w["commands"] for w in s["terminal"]["windows"])

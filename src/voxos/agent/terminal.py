@@ -201,6 +201,11 @@ def terminal_steps(text: str, folders: Iterable[str], terminal_open: bool, ctx=N
         return None
     cmd = None
     if _LIST_IT.match(t):
+        here = ctx.last("folder") if ctx is not None else None
+        if here and re.match(r"what'?s\s+in\b", t, re.I):
+            # "go to my website folder in the terminal" / "what's in it": that folder listed and said (a question; typing
+            # `ls` into the terminal was blocked as acting on a read request, worker 53). "list what's in it" still types ls
+            return [Action("run_shell", {"command": f"ls {_q(here)}"}, why=why)]
         cmd = "ls"
     else:
         m = _RUN.match(t) or _BARE_CMD.match(t)
