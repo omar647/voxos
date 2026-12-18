@@ -121,17 +121,6 @@ _BACK_TO_THING = re.compile(r"^(?:(?:ok(?:ay)?|now|so|and|then|please|just|oh)[\
                             r"(?:\s+(?:i|we)\s+(?:had|opened|was\s+on|looked\s+at|did|made))?[.!]*$", re.I)
 
 
-_KIND_EXT = {"pdf": ("pdf",), "photo": ("jpg", "jpeg", "png", "heic", "gif", "webp"), "txt": ("txt",),
-             "text file": ("txt", "md"), "spreadsheet": ("xlsx", "xls", "csv", "numbers"),
-             "document": ("doc", "docx", "pages", "rtf", "odt"), "video": ("mp4", "mov", "m4v", "avi", "mkv"),
-             "zip": ("zip", "tar", "gz", "tgz", "7z", "rar"), "song": ("mp3", "m4a", "wav", "aac", "flac"),
-             "presentation": ("key", "ppt", "pptx")}
-
-
-_KIND_SAID = {"picture": "photo", "image": "photo", "pic": "photo", "screenshot": "photo", "doc": "document",
-              "movie": "video", "archive": "zip", "audio file": "song", "slides": "presentation", "deck": "presentation"}
-
-
 _SAME_IN = re.compile(r"^(?:(?:now|and|ok(?:ay)?|then)[\s,]+)*(?:(?:do|try)\s+(?:the\s+same|that|it)(?:\s+again)?\s+"
                       r"(?:with|for|in)\s+(?:the\s+one\s+in\s+|the\s+one\s+from\s+)?|"
                       # "now the one in thesis", "what about the one in website": the same, there
