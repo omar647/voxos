@@ -20,15 +20,6 @@ _NOTE_UNNAMED = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?)[\s,]
                            r"(?:\s+(?:please|for\s+me))?$", re.I)
 
 
-# a file named as where a form's values are: "... with my details from profile.txt in documents"
-_FORM_FILE = re.compile(r"\b(?P<f>[\w-]+(?:\.[\w-]+)*\.(?:txt|md|csv|rtf|json|vcf|text))\b"
-                        r"(?P<w>\s+(?:in|on|from)\s+(?:my|the)\s+[\w-]+(?:\s+folder)?)?", re.I)
-
-
-_FORM_WORDS = re.compile(r"\b(?:fill(?:\s+\w+)?\s+(?:in|out)|fill\s+(?:the|this|that|it|in)|form|sign\s*up|signup|register|"
-                         r"check[\s-]*in|rsvp|apply|intake|enroll)\b", re.I)
-
-
 # "email zoe about the trip", "send an email to zoe saying ...": the person the email is for, by name
 _EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)(?:\s+"
                        r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject|the|my|our|this|"
@@ -158,17 +149,6 @@ _NOTE_FROM_PAGE = re.compile(
     r"(?:save|jot\s+down|jot|write\s+down|put|note\s+down|copy|add|stick|keep)\s+(?:the\s+)?(?P<what2>[\w ]+?))\s+(?:on|from|in)\s+"
     r"(?:this|the)\s+(?:web\s*)?(?:page|site|website|article|tab)(?:\s+(?:to|in|into|on|as)\s+(?:a\s+|my\s+|the\s+)?(?:new\s+)?"
     r"note(?:\s+(?:called|named|titled)\s+(?P<t2>[\w' -]{1,40}))?)?$", re.I)
-
-
-_DISMISS = re.compile(r"\b(?:close|dismiss|get\s+rid\s+of|go\s+away|x\s+out|clear|cancel|shut|kill)\b", re.I)
-
-
-_POPUP = re.compile(r"\b(?:dialog|dialogue|pop[\s-]?up|popped\s+up|box|alert|prompt|warning|whatever\s+(?:that\s+)?is|"
-                    r"the\s+(?:thing|message)\s+(?:that|on))\b", re.I)
-
-
-_DISMISS_BUTTONS = ("cancel", "close", "dismiss", "keep", "not now", "no thanks", "don't allow", "don’t allow",
-                    "later", "remind me later", "skip", "no", "ok", "got it")
 
 
 _THE_LINK = re.compile(r"^(?:with\s+|of\s+)?(?:(?:the|a|this|that)\s+(?:link|url|address|web\s+address)"
