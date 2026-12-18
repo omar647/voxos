@@ -53,13 +53,51 @@ def _fmt(x: float) -> str:
     return f"{x:,.4f}".rstrip("0").rstrip(".")
 
 
+_SMALL = {w: v for w, v in _NUM_WORDS.items() if " " not in w and w not in ("hundred", "half")}
+_SCALE = {"hundred": 100, "thousand": 1000, "million": 1000000}
+
+
+def _number_runs(e: str) -> str:
+    """'twenty percent of forty five' -> '20 percent of 45': runs of number words said together ("forty five", "one
+    hundred and twenty", "a thousand") become one number, so arithmetic said in words is read whole (D23)."""
+    toks = e.split(" ")
+    out: list[str] = []
+    i = 0
+    while i < len(toks):
+        j, total, cur, seen = i, 0, 0, False
+        while j < len(toks):
+            w = toks[j]
+            nxt = toks[j + 1] if j + 1 < len(toks) else ""
+            if w in _SMALL and not (seen and cur % 100 and (cur % 10 or _SMALL[w] >= 10)):
+                cur += _SMALL[w]
+            elif w in _SCALE and (seen or w != "million"):
+                cur = (cur or 1) * _SCALE[w]
+                if _SCALE[w] >= 1000:
+                    total, cur = total + cur, 0
+            elif w == "a" and not seen and nxt in _SCALE:
+                pass
+            elif w == "and" and seen and (nxt in _SMALL):
+                pass
+            else:
+                break
+            seen = seen or w != "a"
+            j += 1
+        if seen and j - i > 1:
+            out.append(str(total + cur))
+            i = j
+        else:
+            out.append(toks[i])
+            i += 1
+    return " ".join(out)
+
+
 def calc_steps(text: str) -> list[Action] | None:
     """'what's 15 percent of 80' -> done 'That's 12.'; plain arithmetic said in words or symbols, worked out
     exactly (D23). Anything else (units, dates, a sentence) is not this."""
     m = _CALC_Q.match((text or "").strip())
     if not m:
         return None
-    e = re.sub(r"\s+", " ", m.group("e").strip().lower())
+    e = _number_runs(re.sub(r"\s+", " ", m.group("e").strip().lower()))
     said = None
     p = _PCT.match(e)
     if p:

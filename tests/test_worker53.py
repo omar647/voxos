@@ -42,3 +42,15 @@ def test_public_post_with_own_details_is_declined():
         assert "won't post" in r[-1].spoken_reply, said
     r, s, _ = run(["tweet that my new phone is great"], setup={"tabs": [{"url": "https://news.example/"}]})
     assert s["asked"]
+
+
+# -- arithmetic said in compound number words is worked out (D23), never a volume -------------------------------------
+def test_arithmetic_in_compound_number_words():
+    from voxos.agent.everyday import _number_runs
+    assert _number_runs("thirty percent of sixty five") == "thirty percent of 65"
+    assert _number_runs("one hundred and twenty plus three") == "120 plus three"
+    assert _number_runs("one two") == "one two"
+    r, s, _ = run(["what's thirty percent of sixty five"], setup={"volume": 50})
+    assert s["volume"] == 50 and "19.5" in r[-1].spoken_reply
+    r, s, _ = run(["what is two hundred fifty divided by five"])
+    assert "50" in r[-1].spoken_reply
