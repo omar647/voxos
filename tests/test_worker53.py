@@ -139,6 +139,14 @@ def test_text_request_never_opens_an_app_named_after_the_person():
     assert not any(a.tool == "open_app" and a.args.get("name") == "Omar" for p in r[-1].plans for a in p.actions)
 
 
+# -- "show me the X folder" opens it in Finder, as "open the X folder" does; "show me what's in X" lists it ------------
+def test_show_me_a_folder_opens_it():
+    r, s, _ = run(["show me the thesis folder"])
+    assert s["finder"]["dir"] == H + "/Documents/thesis" or any("thesis" in o for o in s["opened"])
+    r, s, _ = run(["show me what's in the thesis folder"])
+    assert "README" in r[-1].spoken_reply
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])

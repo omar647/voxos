@@ -339,6 +339,9 @@ def read_steps(text: str, fs: Files) -> list[Action] | None:
         return [Action(a.tool, a.args, why=why) for a in got] if got else \
             [Action("find_files", {"query": posixpath.basename(f)}, why=why)]
     m = _LIST_DIR.match(t) or _LIST_DIR2.match(t)
+    if m and re.match(r"^show\s+me\s+(?!what|the\s+contents)", t, re.I) and \
+            re.search(r"\b(?:folder|directory)$", m.group("where").strip(), re.I):
+        m = None        # "show me the thesis folder": the folder shown in Finder (files.folder_open_steps), as "open"
     if m:
         folder = fs.folder(m.group("where"))
         if folder:
