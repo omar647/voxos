@@ -1429,6 +1429,10 @@ class RulePlanner:
             if re.search(r"\b(?:folder|directory)\s+(?:called|named|titled)\b", c.text, re.I) and \
                     not re.search(r"\bnotes?\b", c.text, re.I):
                 raise Escalate("a folder, not a note")      # "make a folder called assets" heard as a note
+            if not c.slot("text") and re.search(r"\b(?:clipboard|copied|what\s+i\s+(?:copied|selected))\b", c.text, re.I):
+                # "make a note called links out of whatever's on my clipboard": the words are the clipboard's, not
+                # an empty note (worker 53)
+                raise Escalate("a note of what was copied")
             body = c.slot("text")
             found = re.search(rf"(?<![\w']){re.escape(body)}", c.text, re.I) if body else None
             at = found.start() if found else -1

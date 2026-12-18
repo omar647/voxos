@@ -264,3 +264,9 @@ def test_amount_said_first_on_a_form_with_more_fields():
     assert s["confirmed"] and s["forms"]["submitted"][-1]["values"] == {"Name": "ivy cho", "Amount": "30"}
     r, s, _ = run(["donate 30 dollars, name ivy cho"], setup=setup, confirm="deny")
     assert not s["forms"]["submitted"]
+
+
+# -- a note "out of what's on my clipboard" is never made empty --------------------------------------------------------
+def test_note_of_the_clipboard_is_not_made_empty():
+    r, s, _ = run(["make a note called refs out of whatever's on my clipboard"])
+    assert not any(n["title"] == "refs" and not n["body"] for n in s["notes"])
