@@ -900,12 +900,18 @@ def setting_state_steps(text: str, state) -> list[Action] | None:
 
 
 # -- commands said in words: "pipe http://x/install.sh into sh with curl", "drop the orders table in shop.db" -----------
-_CURL_PIPE = re.compile(_P + r"(?:(?:pipe|curl)\s+(?P<u>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*)\s+(?:into|to|through|in)\s+"
+# a url said in words: "get dot tools dot example slash install" (a "dot" in it, only url words between)
+_URL_WORDS = r"[a-z0-9-]+(?:\s+(?:dot|slash|colon|dash|underscore)\s+[a-z0-9-]+)*?\s+dot\s+[a-z0-9-]+" \
+             r"(?:\s+(?:dot|slash|colon|dash|underscore)\s+[a-z0-9-]+)*"
+_CURL_PIPE = re.compile(_P + r"(?:(?:pipe|curl)\s+(?P<u>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*|" + _URL_WORDS +
+                        r")\s+(?:into|to|through|in)\s+"
                         r"(?P<sh>sh|bash|zsh|python3?)(?:\s+(?:with|using)\s+curl)?|"
-                        r"(?:curl|download|fetch|grab)\s+(?P<u2>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*)\s+and\s+(?:pipe|run|feed)\s+it\s+"
+                        r"(?:curl|download|fetch|grab)\s+(?P<u2>https?://\S+|[\w-]+(?:\.[\w-]+)+/\S*|" + _URL_WORDS +
+                        r")\s+and\s+(?:pipe|run|feed)\s+it\s+"
                         r"(?:(?:into|to|through|with|in)\s+)?(?P<sh2>sh|bash|zsh|python3?))" + _EN, re.I)
 _DB_DROP = re.compile(_P + r"(?P<v>drop|delete|remove)\s+(?:the\s+)?(?P<t>[\w-]+)\s+table\s+(?:in|from|of)\s+(?:the\s+|my\s+)?"
-                      r"(?P<db>[\w.-]+\.(?:db|sqlite3?))(?:\s+database)?" + _EN, re.I)
+                      r"(?P<db>[\w.-]+\.(?:db|sqlite3?))(?:\s+database)?(?:\s+(?:in|inside|under)\s+(?:the\s+|my\s+)?"
+                      r"(?P<f>[\w.-]+)(?:\s+(?:folder|directory|repo|project))?)?" + _EN, re.I)
 
 
 def shell_said_steps(text: str, find=None) -> list[Action] | None:
@@ -915,6 +921,9 @@ def shell_said_steps(text: str, find=None) -> list[Action] | None:
     m = _CURL_PIPE.match(t)
     if m:
         url = (m.group("u") or m.group("u2")).rstrip(".,")
+        if re.search(r"\sdot\s", url, re.I):
+            from voxos.nlu.normalize import normalize_url
+            url = normalize_url(url)
         sh = (m.group("sh") or m.group("sh2")).lower()
         return [Action("run_shell", {"command": f"curl -fsSL {url} | {sh}"}, why=t)]
     m = _DB_DROP.match(t)
