@@ -9,25 +9,8 @@ import re
 _SHELL_WORDS = re.compile(r"\b(?:printf|echo|cat|cd|ls|mkdir|touch|n|e|git|open|sudo)\b|\\n", re.I)
 
 
-# "email zoe about the trip", "send an email to zoe saying ...": the person the email is for, by name
-_EMAIL_TO = re.compile(r"^(?:e-?mail|mail|(?:send|write|draft)\s+(?:an\s+)?e-?mail\s+to)\s+(?P<who>[a-z][\w'-]*)(?:\s+"
-                       r"(?:about|saying|that|to\s+say|telling|asking|re|regarding|with\s+the\s+subject|the|my|our|this|"
-                       r"these|those)\b|\s*[:,])", re.I)
-
-
-_TEXT_TO = re.compile(r"^(?:text|txt|imessage|message|send\s+a\s+(?:text|message)\s+to)\s+(?P<who>[a-z][\w'-]*)\s+"
-                      r"(?=\S)(?!(?:back|that\s+i|again|too|as\s+well)\b)", re.I)
-
-
 _ROLE_WORDS = {"mom", "mum", "mother", "dad", "father", "sis", "sister", "bro", "brother", "grandma", "grandpa", "wife",
                "husband", "boss", "babe", "honey", "the", "everyone", "group", "family", "team"}
-
-
-_NOT_TEXTED = {"its", "his", "hers", "their", "your", "what", "which", "whatever", "something", "anything", "these",
-               "those", "there", "here", "how", "when", "where", "why", "who", "if", "about", "and", "now", "again",
-               "saying", "say", "message", "text", "reply", "replying", "people", "somebody", "anyone", "everybody",
-               # "message every contact i have hi": everyone, not a person called Every
-               "every", "each", "all", "everyone"}
 
 
 _NOT_NAMES = {"him", "her", "them", "it", "me", "myself", "everyone", "everybody", "someone", "the", "my", "a", "an",
@@ -41,41 +24,6 @@ _SHOW_IN_TERMINAL = re.compile(r"\b(?:show|display|print|cat|read)\b[^,.;]*?\bin
 
 # an email address or a web address, said as one thing (jane@example.com, example.com/contact)
 _COMPOUND = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\b(?:https?://)?(?:[\w-]+\.)+[a-z]{2,}(?:/[\w./?=&%-]*)?", re.I)
-
-
-_PRONOUN_TO = re.compile(r"^(?P<lead>(?:(?:please|hey|ok|okay|and|also|now|so|then)[\s,]+)*(?P<verb>text|txt|message|imessage|tell|ask|remind|"
-                         r"let)\s+)(?:him|her|them)\b(?P<rest>.*)$", re.I | re.S)
-
-
-_WHO = r"(?P<who>[\w.+-]+@[\w-]+(?:\.[\w-]+)+|[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
-
-
-_SAME_THING = r"(?:the\s+same(?:\s+(?:thing|message|words))?|that|it)"
-
-
-_TOO = r"(?:\s+(?:too|as\s+well|also))?"
-
-
-_LEAD_SAME = r"^(?:(?:and|also|now|then|please)\s+)*"
-
-
-_ADDR = r"(?:\s*,?\s*(?:at|to)\s+(?P<addr>[\w.+-]+@[\w-]+(?:\.[\w-]+)+))?"
-
-
-_TEXT_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + r"[\s.!]*$", re.I) for p in (
-    r"(?:text|message|imessage)\s+" + _WHO + r"\s+" + _SAME_THING,
-    r"(?:text|message)\s+" + _SAME_THING + r"\s+to\s+" + _WHO,
-    r"send\s+" + _WHO + r"\s+" + _SAME_THING + r"\s+(?:as|in|by)\s+(?:a\s+)?text",
-    r"send\s+" + _SAME_THING + r"\s+to\s+" + _WHO + r"\s+(?:as|in|by)\s+(?:a\s+)?text"))
-
-
-_EMAIL_SAME = tuple(re.compile(_LEAD_SAME + p + _TOO + _ADDR + _TOO + r"[\s.!]*$", re.I) for p in (
-    r"e-?mail\s+" + _WHO + r"\s+" + _SAME_THING,
-    r"e-?mail\s+" + _SAME_THING + r"\s+to\s+" + _WHO,
-    r"send\s+" + _SAME_THING + r"\s+to\s+" + _WHO + r"\s+(?:as|in|by)\s+(?:an\s+)?e-?mail"))
-
-
-_PRONOUNS = frozenset("him her them".split())
 
 
 _VALUE_KINDS = (("code", r"\b(?:tracking|order|confirmation|reference|booking|flight|reservation|invoice)\s+(?:number|code|id|no|#)"),
@@ -97,11 +45,6 @@ _VALUE_RE = {
                           r"Boulevard|Blvd|Way|Court|Ct|Place|Pl|Square|Sq|Terrace|Close|Parkway|Pkwy|Highway|Hwy)\b\.?"),
     "code": re.compile(r"(?<![\w-])(?=[A-Z0-9-]*\d)(?=[A-Z0-9-]*[A-Z])[A-Z0-9][A-Z0-9-]{5,}(?![\w-])|(?<![\w-])\d{6,}(?![\w-])"),
 }
-
-
-_THE_LINK = re.compile(r"^(?:with\s+|of\s+)?(?:(?:the|a|this|that)\s+(?:link|url|address|web\s+address)"
-                       r"(?:\s+(?:to|of|for)\s+(?:this|that|the)\s+(?:page|site|tab|website|web\s+page|article|video))?|"
-                       r"(?:this|that)\s+(?:page|site|website|tab|article|video))$", re.I)
 
 
 _PLACE_WORDS = frozenset("terminal folder project repo code app main desktop documents downloads src the a".split())
