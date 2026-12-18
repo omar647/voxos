@@ -1290,6 +1290,12 @@ class RulePlanner:
                 raise Escalate("nothing to type")
             if re.match(r"^\W*(?:(?:please|now|and|then|can\s+you)\s+)*(?:text|txt|message|imessage|dm)\s", c.text, re.I):
                 raise Escalate("a text to someone, not typing")
+            made = [a for a in (getattr(ctx, "last_actions", None) or []) if a.tool == "run_shell" and
+                    re.match(r"^\s*(?:touch|mkdir)\b|.*>\s*\S", str((a.args or {}).get("command") or ""))]
+            if made and re.search(r"\b(?:in|into|to|inside)\s+(?:it|that|there|the\s+file)\s*[.!]?$", c.text, re.I):
+                # "create a file called log.txt" / "write started in it": the file just made, not where the cursor
+                # is (it typed into nothing) (worker 53)
+                raise Escalate("words for the file just made, not typing")
             if not re.search(r"\b(?:type|typing|write|enter|input|put|fill|dictate|say|paste|insert|add)\b", c.text, re.I) and \
                     re.match(r"^\W*(?:(?:and|but|cause|because|since)\s+)*(?:it'?s|its|it\s+is|that'?s|this\s+is|i'?m|i\s+am|"
                              r"they'?re|so)\b", c.text, re.I):

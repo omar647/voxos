@@ -147,6 +147,12 @@ def test_show_me_a_folder_opens_it():
     assert "README" in r[-1].spoken_reply
 
 
+# -- "write X in it" right after a file was made is never typed where the cursor is -----------------------------------
+def test_words_for_a_file_just_made_are_not_typed_blind():
+    r, s, _ = run(["create a file called notes2.txt on my desktop", "write hello in it"])
+    assert not any(a.tool == "type_text" for p in r[-1].plans for a in p.actions)
+
+
 # -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
 def test_bare_tell_a_contact_asks_what_to_say():
     r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
