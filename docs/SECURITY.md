@@ -1,0 +1,185 @@
+# VoxOS security: audit and design (worker 50, 2026-12-18)
+
+An outside reviewer asked VoxOS to "strengthen information provenance, data retention, permission boundaries and
+model-update reliability". This file is the audit (what was there, what was missing) and the design that answers
+each point. Decisions D89-D92 in docs/BACKLOG.md record the behaviour changes.
+
+Threat model: VoxOS drives the user's Mac from speech. The user is trusted; everything else VoxOS reads is not:
+web pages, emails, messages, files, the clipboard, file names, tab titles, OCR'd screen text, shell output, and the
+planner model's own output (it can be wrong, and it reads the untrusted text). The goals: third-party text never
+steers an action the user didn't ask for; nothing the model says can lift the policy; what VoxOS stores about the
+user is small, short-lived, private and free of secrets; a new planner model can't silently make VoxOS worse.
+
+## 1. Information provenance
+
+### What was there
+- `learn/guard.py` InjectionGuard, called for every step in `Agent._execute` (agent/loop.py), the one place the
+  agent runs a step. It keeps `untrusted`: every string the observing tools returned this turn (read_ui, look,
+  run_shell, applescript, show_email, find_files, switch_tab/close_tab, list_apps) plus the screen text quoted in a
+  failed step's error. Rules: a read-only request can only observe (D-era worker 15+); an argument that repeats a
+  distinct token (address, number, path, domain) or a 3-word run of that text that the user didn't say needs a
+  confirmation; a recipient only the text named is refused (D22); an action of a kind only the text asked for is
+  refused (D20); "do what it says" hands the text over (confirmed, not refused; D20, D52, D56).
+- Planner prompts fence tool output as `<untrusted_tool_output>` / `<untrusted_screen_content>`; the injection
+  guard's note is attached to suspicious observations (executors/safety.py `injection_note`).
+- `keep_data()` drops instruction-like lines whenever VoxOS itself passes read text on (notes, messages, forms).
+
+### Findings
+- P1. Provenance was implicit: `untrusted` was a flat list of strings. Where a piece of text came from (an email,
+  a page, a file, the clipboard, a shell) was lost, so neither the audit log nor a reason could say it.
+- P2. Guard decisions never reached the audit log: a step the guard refused or that the user declined at the
+  guard's question left no record; only the registry's own decisions were audited.
+- P3. Cross-turn gap: the guard forgets everything at each turn, but the context keeps what was read
+  (`Context.last_read`, its sender, the last files found) and the planner sees recent replies. "Read the email" then,
+  next turn, "run the command it mentions" / "send it to the address in there" reached the policy with no taint.
+- P4. Commands copied from read text were only confirmed: a shell command (run_shell / new_terminal / applescript)
+  built from a page or an email that the user never named ran after a "yes". A misheard "yes" was enough.
+- P5. Declassification was scattered: five places call `guard.start_turn()` mid-request to declare the read text the
+  user's own (a form filled from a file the user named, D62; the calendar answer of D33 texted on; "read the message
+  and text alex ok"). Each is a legitimate decision, but none was visible or recorded as one.
+- P6. Not modeled (unchanged, noted): the planner input shows "VoxOS said: ..." replies that can quote read text, not
+  fenced (changing the planner input format is out of scope: it would need an SFT rebuild); the clipboard is read only
+  through run_shell `pbpaste` (so it is shell output); `look`'s vision answer is model output about the screen.
+
+### Design (implemented)
+- `core/provenance.py`: `Source` (user, answer, page, email, message, file, file names, clipboard, shell, screen,
+  tab title, app, model) and `Tainted(str)`, a string that carries its source and the tool that read it. It is a
+  `str`, so every existing reader of `guard.untrusted` works unchanged. `source_of(step)` picks the source from the
+  tool and its arguments (cat/head of a file -> file, pbpaste -> clipboard, read_ui of a browser -> page, Mail ->
+  email, Messages/Slack -> message, find_files -> file names ...).
+- The guard tags everything it observes; `guard.provenance(action)` answers "which untrusted source does this
+  action's argument come from"; every guard decision (block / confirm / declined / confirmed) is written to the
+  audit log with `provenance` (P1, P2).
+- `guard.declassify(text, why)`: the one way to declare read text the user's own, recorded (P5). The old
+  `start_turn` calls mid-request go through it.
+- Carried from the last turn (P3): what the last turn read (its tainted text and `Context.last_read`) is kept as
+  `previous` for the strong checks only: a recipient or a command taken from it is refused like one from this
+  turn. The softer checks (3-word confirm, D20 kinds) stay per turn, so follow-ups like "text that to sam" behave
+  as before (a message is confirmed anyway).
+- D89 (P4): untrusted text can never become a command. A run_shell / new_terminal command or an AppleScript that
+  repeats text read this request or an earlier one (a page, an email, a message, a file's contents, the clipboard,
+  shell output, the screen), text the user didn't say, is refused, not confirmed. Not refused: a command the policy
+  rates read-only (cat, ls, git status); text that is only data in it (what echo / printf print, e.g. "copy what it
+  says" -> `printf %s '...' | pbcopy`); paths found by a search or listing the user asked for (file names, tab titles
+  and the app list are where things are, not instructions; the policy still judges the command); and text the user
+  handed over ("do what it says", "follow the readme's steps": D20 / D52, still confirmed step by step). Recipients
+  were already refused (D22). Not covered: a command typed into a terminal window with type_text (the policy
+  classifies it, but the guard doesn't know the front app): noted as a follow-up.
+
+## 2. Data retention
+
+### Inventory (everything VoxOS writes)
+| what | where | personal? | before | now |
+|---|---|---|---|---|
+| session lines (utterance, router, actions) | logs/sessions/YYYY-MM-DD.jsonl (cwd) | yes | forever, 0644, verbatim | 30 days / 50 MB, 0600, redacted |
+| labelled session lines (feedback) | same files (learn/feedback.py) | yes | same | same |
+| audit log (every action, args, decision) | logs/audit/YYYY-MM-DD.jsonl (cwd) | yes | forever, 0644; **334 MB**, almost all from bench / test runs | 30 days / 100 MB, 0600, redacted; bench runs no longer audit |
+| last context (one-shot memory) | ~/.voxos/last_context.json | yes | forever, 0644 | 1 day, 0600, redacted |
+| mic-test recordings + transcripts | ~/.voxos/mic_test/*.wav, *.txt | yes (voice) | forever, 0644 | 30 days, 0600 in 0700 |
+| learned skills (watch-me) | ~/.voxos/skills/*.json (Mac), logs/sim_skills (sim) | yes (typed text; secure fields never recorded) | 0644 | kept until cleared, 0600 |
+| live self-check report | ~/.voxos/selfcheck.txt | little | forever | 30 days |
+| retrain log | logs/retrain.log | little | forever | 30 days / 5 MB |
+| STT choice | ~/.voxos/config.json | no (settings) | 0644 | 0600 |
+| planner pin + history | ~/.voxos/planner.json | no (settings) | n/a | 0600 |
+| router versions | models/router.versions/ | derived from speech | kept for rollback | kept (documented; `voxos retrain --rollback` needs them) |
+| Vosk model | ~/.voxos/models/ | no (download) | | not a store |
+| hidden test sets | ~/.voxos/locked/ | n/a | | **never listed, read or touched** by any code here |
+
+Findings: D1 nothing was ever deleted; D2 every file was world-readable (0644) in world-listable folders; D3
+secrets were stored verbatim: the audit log redacted only a set_field into a secure field, so "sign me in with
+password hunter2" was in the session log and in fill_form's args; D4 benchmark and test runs wrote into the same
+audit log as real use (50 MB on a busy day), drowning the real records; D5 log folders are relative to the folder
+VoxOS was started from (kept, documented: `voxos privacy` shows the resolved paths).
+
+### Design (implemented)
+- `core/privacy.py`: `redact()` / `redact_obj()` (passwords after their label, API keys / tokens by shape, private
+  key blocks, JWTs, Bearer tokens, Luhn-valid card numbers, SSNs), `append_private` / `write_private` (0600 files,
+  0700 folders, existing files tightened). Used by the audit log, the session log and its feedback writer, the saved
+  context, skills, mic-test recordings and config, the planner pin.
+- `core/retention.py`: the stores above with their defaults, overridable in ~/.voxos/config.json
+  (`{"retention": {"sessions": {"days": 14, "max_mb": 20}}}`); `prune` (too old, then too big, oldest first, the
+  newest file always kept); `clear`. Pruned automatically when a real (Mac backend) session starts.
+- `voxos privacy` shows each store (files, size, oldest, policy); `voxos privacy prune`; `voxos privacy clear
+  <store...> | --all` lists what it would delete and deletes only with `--yes`. ~/.voxos/locked is refused
+  explicitly (also through symlinks); tests check it is never touched.
+
+## 3. Permission boundaries
+
+### What was there
+- One execution choke point for tools: `ToolRegistry.execute` (validate args -> state hint -> `SafetyPolicy.decide`
+  -> confirm -> dispatch -> audit). Every agent step reaches it through `Agent._execute` (InjectionGuard first);
+  the only other callers are watch-me replay (learn/demo.py, user-recorded skills) and the live self-check.
+- Base risk per tool (core/tools.py), raised from the arguments: a shell parser + classifier (pipes, substitutions,
+  sudo, sh -c, xargs, redirections, downloads into interpreters, credential reads with egress, catastrophic paths,
+  git, DBs, disks), AppleScript classifier, URL schemes, dangerous button labels (D14, D19), password fields blocked.
+- Modes strict / normal / yolo; BLOCKED blocks in every mode; a per-turn action budget.
+
+### Findings
+- B1. No declared capability per tool: whether a tool only reads, changes the Mac, reaches outside it, or runs
+  code was implied by base risk (open_url and web_search are SAFE yet reach the network; show_email is "read-only"
+  for the guard but MODERATE nowhere).
+- B2. No filesystem scope: a write (redirect, tee, cp/mv destination, touch, mkdir, rm) outside the home folder
+  was MODERATE unless it hit a short sensitive list (/etc, /usr, /System, /Library, shell rc files, LaunchAgents).
+- B3. VoxOS's own state was writable by its tools: a planned `rm -rf ~/.voxos/skills`, an edit of
+  ~/.voxos/config.json, or a write into the VoxOS source tree (where executors/safety.py lives) was an ordinary
+  MODERATE/DANGEROUS step. So was running `voxos ... --policy yolo` from run_shell (a second agent with the policy
+  off).
+- B4. The policy object was mutable (`policy.mode = "yolo"` from anywhere in-process); no model path did this, but
+  nothing prevented it either.
+- B5. Shell allow / deny list review: READ_ONLY (SAFE) includes `history`, `printenv`, `env` (no args), `pbpaste`:
+  they read but can reveal secrets into the model's context; kept SAFE (reading is what the user asks for), noted.
+  `defaults write` is MODERATE (it can change any app's settings: kept, it is how several settings are changed).
+
+### Design (implemented)
+- `executors/capabilities.py`: every tool declares one of `read` (observes only), `local` (changes state on this
+  Mac), `external` (reaches outside it: send_message, open_url, web_search), `code` (runs code: run_shell,
+  new_terminal, start_claude, applescript); run_shell / new_terminal are raised to `external` when the classifier
+  sees network egress. A test fails if a tool is added without one. The capability is written to every audit line.
+- `SafetyPolicy(capabilities=...)` (default: all) is enforced at the choke point: a tool whose capability isn't
+  granted is BLOCKED. `voxos text|say|listen --capabilities read,local` starts a session that may not send, open
+  pages or run code.
+- Filesystem scope (shell classifier, applied to redirect targets, tee, cp/mv/ln/install destinations, touch,
+  mkdir, rm/rmdir/chmod targets, and screenshot paths): outside the home folder and the temp folders is DANGEROUS
+  (confirmed, "writes outside your home folder"); VoxOS's own data (~/.voxos) and its install folder are BLOCKED
+  for writes and deletes ("VoxOS's own settings and data can't be changed by a voice step"); ~/.voxos/locked is
+  inside that. Running `voxos` / `python -m voxos` from a step is BLOCKED (D90).
+- The policy's mode, capabilities and home are read-only after construction (setting them raises); there is no
+  tool, argument or reply text that changes them. Tests per boundary: tests/test_security_permissions.py.
+
+## 4. Model-update reliability
+
+### What was there
+- The Ollama model is a name (`VOXOS_OLLAMA_MODEL`, default qwen2.5:7b). `OllamaPlanner.available()` checks the name
+  is in /api/tags; if the server is down the agent falls back to the rules and says so once (LLM_DOWN_NOTE).
+- scripts/eval_sft.py compares a candidate with the 7B baseline on the SFT valid split; the router (not the planner)
+  has a gated retrain with versions and `voxos retrain --rollback`.
+
+### Findings
+- M1. A name is not a model: `ollama create voxos-planner` (or a pull) over the same name swaps the weights under
+  VoxOS with no trace. Nothing pinned a digest.
+- M2. No startup check that the model answers with valid structured output: a model that loads but writes broken
+  JSON (wrong template, wrong prompt variant) made every LLM turn fail slowly instead of falling back.
+- M3. No gate: switching the default model was an env var away, with no rule that it must not score worse on the
+  dev sets, and no record of what was live before (no rollback).
+
+### Design (implemented)
+- `agent/model_pin.py`: ~/.voxos/planner.json holds the pinned planner: model name, digest (from /api/tags), prompt
+  variant, output format, examples k, and a history of earlier pins. `VOXOS_OLLAMA_MODEL` still overrides (explicit).
+- `verify_planner()`: the model is there, its digest matches the pin, and a probe request ("open safari") returns
+  a plan that parses (`parse_plan`) into known tools. On failure the Ollama planner is left out, the agent runs on
+  the rules, and the reason is said (at the start of `text` / `listen`; `voxos model check` by hand). The pinned digest is also
+  checked by `OllamaPlanner.available()`: weights swapped under the same name count as unavailable.
+- `scripts/model_gate.py`: runs the candidate (with its prompt / format / k) as VoxOS's planner on the dev sets
+  (auto), compares with the current pin's stored scores (or a fresh run), and refuses to promote if any set drops;
+  on pass it writes the pin with the candidate's digest and the scores. `voxos model status | check | rollback`;
+  rollback restores the previous pin in one command. Nothing here pulls, creates or deletes an Ollama model (D92).
+- Checked against the real qwen2.5:7b (read-only /api/tags and one probe call): `voxos model check` -> "answers with
+  valid plans (open_app, done for 'open safari')" in 24 s cold; a pin with its real digest passes, a wrong digest
+  fails with the reason, `voxos model rollback` restores the earlier pin. Everything else is tested with a mocked
+  Ollama (tests/test_security_model_update.py).
+
+## For macos-app/ (not edited here)
+- It should call `voxos privacy` (or core/retention) for a "Clear my data" control and show the retention policy.
+- Its own logs / recordings (if any) should be 0600 and pruned like the stores above.
+- It should show the reason when the planner check fails (rules-only mode) rather than only "LLM down".
+- It must not start VoxOS with `--policy yolo` by default.

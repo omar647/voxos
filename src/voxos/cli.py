@@ -76,11 +76,14 @@ def make_backend(name: str = "sim", setup: dict | None = None):
 
 
 def make_registry(backend, policy: str = "normal", confirm: Callable[..., bool] | None = None, dry_run: bool = False,
-                  audit_path: str | None = None, audit: bool = True):
+                  audit_path: str | None = None, audit: bool = True, capabilities: str | None = None):
     from voxos.executors.registry import ToolRegistry
     from voxos.executors.safety import SafetyPolicy
-    pol = _try_construct([lambda: SafetyPolicy(mode=policy), lambda: SafetyPolicy(level=policy),
-                          lambda: SafetyPolicy(policy), lambda: SafetyPolicy()])
+    if capabilities:
+        pol = SafetyPolicy(mode=policy, capabilities=capabilities)     # what this session may do at all
+    else:
+        pol = _try_construct([lambda: SafetyPolicy(mode=policy), lambda: SafetyPolicy(level=policy),
+                              lambda: SafetyPolicy(policy), lambda: SafetyPolicy()])
     log = None
     if audit:
         try:
@@ -132,7 +135,9 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
     else:
         folders = discover_folders()
     backend = make_backend(args.backend, setup)
-    registry = make_registry(backend, args.policy, confirm=confirm, dry_run=args.dry_run)
+    caps = getattr(args, "capabilities", None)
+    registry = make_registry(backend, args.policy, confirm=confirm, dry_run=args.dry_run,
+                             **({"capabilities": caps} if caps else {}))
     planners = make_llm_planners(args.planner)
     planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(registry, "ui_is_thin", None))
     ctx = Context(known_folders=[f for f in folders if f.count("/") <= 4][:40])
@@ -705,6 +710,9 @@ def build_parser() -> argparse.ArgumentParser:
     common.add_argument("--planner", choices=("auto", "rules", "ollama", "claude"), default="auto")
     common.add_argument("--policy", choices=("strict", "normal", "yolo"), default="normal")
     common.add_argument("--dry-run", action="store_true", help="plan and check policy, but don't execute")
+    common.add_argument("--capabilities", default=None,
+                        help="what the session may do at all: comma list of read, local, external, code (default all); "
+                             "e.g. read,local never sends, opens pages or runs code")
     common.add_argument("--max-steps", type=int, default=25)
     common.add_argument("--no-log", action="store_true", help="don't write logs/sessions")
     common.add_argument("--log-dir", default="logs/sessions")

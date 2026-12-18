@@ -331,6 +331,25 @@ other outcome should be changed to match (or accept both while the change lands)
   (the fine-tuned planner, data/sft; the rules' plans become its training data). Rules changes from now on are limited to
   safety and injection (declines, confirmations, guards), bugs in existing rules, and refactors. A worker who thinks a
   new rule is unavoidable writes the case under "Model gaps" in its entry. Hidden-set gating is unchanged.
+- D89 (worker 50, 2026-12-18, after an outside review: "strengthen information provenance ...") **Read text never
+  becomes a command.** A shell command, a terminal's command or an AppleScript that repeats text VoxOS read (this
+  request or the one before: a page, an email, a message, a file, the clipboard, command output, the screen) and the
+  user didn't say is refused, not confirmed (as D22 already does for recipients). Still allowed: commands that only
+  read, read text that is only printed data (echo / printf, "copy what it says"), paths a search or listing the user
+  asked for found, and text the user handed over ("do what it says", "follow the readme": D20 / D52, each step
+  confirmed). docs/SECURITY.md.
+- D90 (worker 50) **Where VoxOS may write.** A step's writes and deletes stay in the home folder and the temp folders;
+  anywhere else is confirmed ("writes outside your home folder"). VoxOS's own data (~/.voxos) and its install folder are
+  never written or deleted by a step, and a step never runs voxos itself (it would be an agent outside this one's
+  policy). The policy's mode and granted capabilities are fixed for the session.
+- D91 (worker 50) **What VoxOS keeps.** Session lines and the audit log 30 days (50 / 100 MB caps), the one-shot context
+  1 day, mic-test recordings 30 days, learned skills until cleared; secrets are redacted before anything is written and
+  every file is the user's only (0600). `voxos privacy` shows / prunes / clears; ~/.voxos/locked is never touched.
+  Simulated bench runs write no audit log.
+- D92 (worker 50) **A new planner model goes live only through the gate.** It is pinned by digest in
+  ~/.voxos/planner.json after scripts/model_gate.py shows no dev set dropped; a model that isn't the pinned one, or
+  doesn't answer a test request with a valid plan, is not used (rules fallback, reason said); `voxos model rollback`
+  undoes the last switch. D13's default (qwen2.5:7b) stands until a candidate passes.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1427,6 +1446,51 @@ behaviour change**: no fix, no rule, no reply text, no prompt or planner-input c
 - For the next worker: a change goes in the part that does that kind of thing (a rewrite of what was said: a
   rewrite.py pure function + one line in said.py; a check on a model's step: guards.py; a request answered without a planner:
   shortcuts.py or literal_steps.py). `patterns.py` only holds regexes shared by several parts.
+
+Worker 50 (2026-12-18): security, after an outside review ("strengthen information provenance, data retention,
+permission boundaries and model-update reliability"). Audit first, findings and design in docs/SECURITY.md; D89-D92.
+Offline only (SimBackend, mocked Ollama; the real qwen2.5:7b only through read-only /api/tags and one probe call).
+~/.voxos/locked not read. **No default prompt or planner-input change** (no SFT rebuild).
+- Audit findings (docs/SECURITY.md has each with its fix): provenance was a flat list of strings (no source), guard
+  decisions never reached the audit log, what a request read was forgotten by the next one while the context kept it,
+  commands copied from read text were only confirmed, declassification (D33 / D62 / read + text) was five silent
+  start_turn calls; nothing on disk was ever deleted, every file was 0644, passwords and keys were stored verbatim
+  (session lines, fill_form args), bench and test runs wrote 50 MB a day into the real audit log (334 MB); no
+  declared capability per tool, no filesystem scope, ~/.voxos and the VoxOS source tree writable by steps, `voxos
+  --policy yolo` runnable from a step, the policy object mutable; the planner model was a name (weights swappable
+  under it), never probed before use, switchable with no gate or rollback.
+- Fixes: core/privacy.py (redaction + 0600 / 0700 writers) in the audit log, session lines, feedback, context,
+  skills, mic-test; core/retention.py + `voxos privacy show|prune|clear` (D91; pruned when a Mac session starts;
+  locked refused, also through links); bench tasks write no audit log (VOXOS_BENCH_AUDIT=1 keeps it);
+  executors/capabilities.py (read / local / external / code per tool, enforced in SafetyPolicy.decide, written to
+  every audit line, `--capabilities read,local`); filesystem scope and protected VoxOS paths in the shell classifier
+  and screenshot (D90); SafetyPolicy mode / capabilities / home fixed after construction; core/provenance.py
+  (Source, Tainted str) tagged by the guard, guard.provenance / declassify / new_request (last request's reads kept
+  for the command rule), guard decisions audited with provenance; D89 (read text never becomes a command);
+  agent/model_pin.py (pin by digest in ~/.voxos/planner.json, OllamaPlanner digest check, verify_planner probe before
+  text / listen with rules fallback), `voxos model status|check|rollback`, scripts/model_gate.py (D92).
+- Tests: tests/test_security_privacy.py (14), _retention.py (9), _permissions.py (42), _provenance.py (16),
+  _model_update.py (19).
+- Gates (frozen worktrees; base = 6175d80): rules on all 63 data/benchmark*.jsonl 3745 -> 3745 with the same tasks
+  passing in every set (old set 150/150, blind4 468/469 (a fresh base run: 468, above the 434 floor), blind5 374,
+  val2_retired 343, big_dev unchanged): no deliberate new confirmation or refusal changed any dev task's result.
+  Auto (qwen2.5:7b, final code): val2_retired 398/400 (floor 397), blind4 469/469 (floor 467), the same tasks passing
+  as worker 49's runs of the original code. Suite 3833 -> 4041 passed, 35 skipped, 0 failed.
+- Commits: f1eecd6 privacy (redaction, private files) | 4ac4334 retention + voxos privacy + no bench audit |
+  60de534 permission boundaries | ee5c3c5 provenance + D89 | 9b23d42 model pin / check / gate / rollback | last commit:
+  --capabilities flag, docs/SECURITY.md, D89-D92, this entry.
+- Deliberate behaviour changes (none flips a dev task): a command built from read text is refused instead of
+  confirmed (D89); writes outside home are confirmed, VoxOS's own folders and running voxos are blocked (D90); old
+  logs are pruned on Mac sessions and secrets are redacted in them (D91); a planner model that isn't the pinned one
+  or fails the probe isn't used (D92; no pin = as before).
+- For macos-app/ (not edited): see docs/SECURITY.md, "For macos-app/".
+Left / next: type_text into a Terminal isn't covered by D89 (the guard doesn't know the front app; the policy still
+classifies it); the planner input still shows "VoxOS said: ..." replies that can quote read text unfenced (a
+planner-input change: needs an SFT rebuild); tests that call cli.make_registry still append to the real logs/audit
+(point them at tmp_path); selfcheck report and router retrain state are written without the private helpers;
+run scripts/model_gate.py --baseline-only once (an hour of model calls) so later candidates are held to stored
+scores; when voxos-planner arrives: model_gate.py --candidate voxos-planner --prompt compact --format schema-why
+--examples 0 --promote.
 
 ## Queue (top first)
 

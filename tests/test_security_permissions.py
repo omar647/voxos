@@ -169,3 +169,13 @@ def test_yolo_still_blocks_blocked():
     p = SafetyPolicy("yolo")
     assert _shell("rm -rf ~/.voxos", p).blocked
     assert _shell("voxos say hi", p).blocked
+
+
+def test_cli_capabilities_flag_reaches_the_policy():
+    from voxos import cli
+    a = cli.build_parser().parse_args(["say", "--capabilities", "read,local", "--no-log", "hi"])
+    assert a.capabilities == "read,local"
+    reg = cli.make_registry(SimBackend(), "normal", capabilities=a.capabilities, audit=False)
+    assert reg.policy.capabilities == {Capability.READ, Capability.LOCAL}
+    assert reg.execute(Action("web_search", {"query": "x"})).skipped
+    assert cli.make_registry(SimBackend(), "normal", audit=False).policy.capabilities == ALL
