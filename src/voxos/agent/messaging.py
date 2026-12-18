@@ -920,9 +920,15 @@ def _parse_message(text: str, contacts: list[str] | None = None,
         if not found:
             return None
         to, sep, punct, body = found
+        both = re.match(r"^(?:and|&)\s+(?P<n>[\w'-]+)\s*$", body.strip(), re.I) if not sep else None
+        if both and _known_first(both.group("n"), contacts) and both.group("n").lower() not in _NOT_A_NAME:
+            return f"{to} and {both.group('n')}", ""    # "text sam and alex": two people, no message yet (asked)
         msg = _compose("text" if mode == "reply" else mode, to, sep, punct, body)
         if not msg and mode == "tell" and not sep and re.match(r"^about\s+\w", body, re.I):
             return to, ""             # "tell Sara about the party": a message to Sara, its words not said yet
+        if not msg and mode == "tell" and not sep and not body.strip() and \
+                all(_known_first(w, contacts) for w in to.split()):
+            return to, ""             # "tell gabe": a contact, no words yet (asked, as "text gabe" is; worker 53)
         return (to, msg) if msg else None
     return None
 

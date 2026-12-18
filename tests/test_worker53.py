@@ -84,3 +84,16 @@ def test_message_then_and_another_request_is_two_parts():
     # a name that isn't a contact, or the same person, stays in the message
     r, s, _ = run(["text nora I miss you and text zed later"])
     assert len(s["messages"]["sent"]) <= 1 and not s["mail"]["sent"]
+
+
+# -- "text X and Y" with nothing else said: two people, what to say is asked (never "and Y" sent to X) ----------------
+def test_text_two_contacts_with_no_words_asks_what_to_say():
+    r, s, _ = run(["message nora and omar"], answers=["the park at 5"])
+    assert s["asked"] and sorted(m["to"].split()[0] for m in s["messages"]["sent"]) == ["Nora", "Omar"]
+    assert all("park" in m["text"] for m in s["messages"]["sent"])
+
+
+# -- a bare "tell <contact>" asks what to say, like "text <contact>" ---------------------------------------------------
+def test_bare_tell_a_contact_asks_what_to_say():
+    r, s, _ = run(["tell omar"], answers=["say the movie starts at 9"])
+    assert s["asked"] and s["messages"]["sent"] and s["messages"]["sent"][-1]["text"].lower().startswith("the movie")
