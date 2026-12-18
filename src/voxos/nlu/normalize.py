@@ -241,7 +241,7 @@ _REMARK_AND_ASK = re.compile(r"^(?:(?:ok(?:ay)?|so|well|alright|right|um+|uh+)[\
 _OUT_OF_ADD = re.compile(r"^(?:i'?m|im|i\s+am|we'?re|we\s+are)\s+(?:all\s+|almost\s+|running\s+)?out\s+of\s+(?P<x>[\w' -]{2,40}?)"
                          r"\s*(?:,|\s+so)?\s+(?:(?:please|can\s+you)\s+)?(?P<v>add|put|write)\s+(?:it|them|that|those)\s+"
                          r"(?P<rest>(?:to|on|in|onto)\s+\S.*)$", re.I)
-_SELF_REMARK = re.compile(r"^(?P<remark>(?P<subj>i'?m|im|i\s+am|we'?re|i'?ve|i\s+have|i\s+just|it'?s|its)\s+(?P<more>.+))$", re.I)
+_SELF_REMARK = re.compile(r"^(?:(?:ok(?:ay)?|so|well|alright|right|um+|uh+)[\s,]+)*(?P<remark>(?P<subj>i'?m|im|i\s+am|we'?re|i'?ve|i\s+have|i\s+just|it'?s|its)\s+(?P<more>.+))$", re.I)
 # "a terminal in like the voxos folder": "like" said as a filler before what is named
 _LIKE_FILLER = re.compile(r"\b(?P<p>in|on|to|at|for|into|from|with)\s+like\s+(?=(?:the|my|a|an|this|that)\b)", re.I)
 _MIND = re.compile(r"^(?:would|do|could)\s+you\s+mind\s+(?P<v>[a-z]+ing)\b(?P<rest>.*?)(?:[\s,]+for\s+me)?[\s,]*"

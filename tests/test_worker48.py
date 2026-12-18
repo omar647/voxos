@@ -69,3 +69,22 @@ def test_another_terminal_tab():
     assert len(s["terminal"]["windows"]) == 2 and s["frontmost"] == "Terminal"
     r, s, _ = run(["open a new terminal tab"], setup={"running": ["Finder"]})
     assert len(s["terminal"]["windows"]) == 1
+
+
+# -- the volume said by the Sound pane's name -------------------------------------------------------------------------
+def test_output_volume_in_sound_settings_is_the_volume():
+    r, s, llm = run(["change the output volume in the sound settings to thirty"], setup={"volume": 60})
+    assert s["volume"] == 30
+    r, s, _ = run(["in sound settings, set the output volume to 15 percent"], setup={"volume": 60})
+    assert s["volume"] == 15
+
+
+# -- chatty phrasings of one request ----------------------------------------------------------------------------------
+def test_filler_before_a_remark_about_the_speaker():
+    r, s, _ = run(["okay i'm off to sleep now so turn the volume way down"], setup={"volume": 60})
+    assert s["volume"] < 60
+
+
+def test_wanting_to_hear_music_plays_it():
+    r, s, llm = run(["i'd like to listen to some music"])
+    assert s["media"]["playing"] is True

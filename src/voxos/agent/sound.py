@@ -90,6 +90,10 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         w = m.group("w").lower()
         up = w.startswith("loud") or w == "up"
         return [Action("media", {"action": "play"}, why=why), _vol(why, delta=(2 * STEP) * (1 if up else -1))]
+    if re.fullmatch(r"(?:i\s+)?(?:wanna|want\s+to|would\s+like\s+to|'?d\s+like\s+to|let'?s|let\s+me)\s+(?:hear|listen\s+to)\s+"
+                    r"(?:(?:the|some|my)\s+)?(?:music|tunes|songs)(?:\s+(?:now|for\s+a\s+bit))?", t, re.I):
+        # "wanna hear some tunes", "i'd like to listen to some music": playback started (no song named)
+        return [Action("media", {"action": "play"}, why=why)]
     m = re.fullmatch(r"skip(?:\s+(?:ahead|forward))?\s+(?P<n>" + _N + r")\s+(?:songs?|tracks?|tunes?)(?:\s+(?:ahead|forward))?|"
                      r"(?:go\s+)?(?:ahead|forward)\s+(?P<m>" + _N + r")\s+(?:songs?|tracks?)", t, re.I)
     if m:
@@ -102,6 +106,13 @@ def sound_steps(text: str, ctx=None) -> list[Action] | None:
         return [Action("media", {"action": "next"}, why=why), Action("media", {"action": "play"}, why=why)]
 
     # -- the volume
+    m = re.fullmatch(rf"(?:(?:in|on)\s+(?:the\s+)?(?:sound|system|audio)\s+(?:settings|preferences)\s*,?\s*)?"
+                     rf"(?:set|put|change|turn|adjust|move|drag)\s+(?:the\s+)?(?:output|sound|system|audio)\s+volume"
+                     rf"(?:\s+(?:slider|level))?(?:\s+(?:in|on)\s+(?:the\s+)?(?:sound|system|audio)\s+(?:settings|preferences))?"
+                     rf"\s+(?:down\s+|up\s+)?(?:to|at)\s+(?P<n>{_N})(?:\s*(?:percent|%))?", t, re.I)
+    if m and _num(m.group("n")) is not None:
+        # "set the output volume in sound settings to 25": the Mac's volume (the slider there is the same level)
+        return [_vol(why, level=max(0, min(100, _num(m.group("n")))))]
     m = re.fullmatch(r"(?:turn|crank|pump|make|get)\s+(?:it|this|that|the\s+(?:music|volume|sound|song|audio))\s+(?:up\s+|down\s+)?"
                      r"(?P<i>(?:(?:really|super|very|so|extra|mega|duper|crazy|insanely|ultra)[\s,]+)+)"
                      r"(?P<w>loud|louder|quiet|quieter|soft|softer|low)", t, re.I)
