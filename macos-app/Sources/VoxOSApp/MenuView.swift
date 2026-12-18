@@ -5,6 +5,7 @@ import VoxOSCore
 struct MenuView: View {
     @EnvironmentObject var model: AppModel
     @State private var answerText = ""
+    @State private var requestText = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -78,6 +79,16 @@ struct MenuView: View {
                 }
             }
 
+            if model.isRunning && model.canAnswerInApp {
+                HStack {
+                    TextField("Type a request", text: $requestText)
+                        .onSubmit(sendRequest)
+                    Button("Do it", action: sendRequest)
+                        .disabled(requestText.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                .disabled(!model.canTypeRequest)
+            }
+
             if !model.state.plannerProblem.isEmpty {
                 Label("Local planner model not in use: \(model.state.plannerProblem). Running on the rules planner "
                       + "until it is fixed (voxos model check).", systemImage: "exclamationmark.triangle")
@@ -118,6 +129,12 @@ struct MenuView: View {
         }
         .padding(14)
         .frame(width: 340)
+    }
+
+    private func sendRequest() {
+        guard model.canTypeRequest else { return }
+        model.sendTypedRequest(requestText)
+        requestText = ""
     }
 
     private func sendAnswer() {

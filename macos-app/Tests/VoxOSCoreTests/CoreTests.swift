@@ -727,4 +727,16 @@ final class PrivacyTests: XCTestCase {
         XCTAssertTrue(out.contains("cwd: /") && out.contains(dir.lastPathComponent + "\n"), out)   // ran in the folder
         XCTAssertTrue(out.hasSuffix("warn"))
     }
+
+    func testTypedRequestCommand() {
+        XCTAssertEqual(StdinCommand.typedRequest("open safari"), "text open safari")
+        XCTAssertEqual(StdinCommand.typedRequest("  open safari \n and mute\r"), "text open safari   and mute")
+        XCTAssertNil(StdinCommand.typedRequest("   "))
+        XCTAssertNil(StdinCommand.typedRequest("\n"))
+        XCTAssertTrue(StdinCommand.canType(eventsMode: true, running: true, confirming: false, asking: false))
+        XCTAssertFalse(StdinCommand.canType(eventsMode: false, running: true, confirming: false, asking: false))
+        XCTAssertFalse(StdinCommand.canType(eventsMode: true, running: false, confirming: false, asking: false))
+        XCTAssertFalse(StdinCommand.canType(eventsMode: true, running: true, confirming: true, asking: false))
+        XCTAssertFalse(StdinCommand.canType(eventsMode: true, running: true, confirming: false, asking: true))
+    }
 }

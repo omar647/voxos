@@ -138,6 +138,18 @@ final class AppModel: ObservableObject {
         process.send("answer \(t)")
     }
 
+    var canTypeRequest: Bool {
+        StdinCommand.canType(eventsMode: state.eventsMode, running: process.isRunning,
+                             confirming: state.pendingConfirm != nil, asking: state.pendingAsk != nil)
+    }
+
+    /// A typed request from the menu (`text <request>`): handled like a heard one, through the same policy.
+    func sendTypedRequest(_ text: String) {
+        guard canTypeRequest, let cmd = StdinCommand.typedRequest(text) else { return }
+        process.send(cmd)
+        appendLog("[app] typed request")
+    }
+
     func cancelTurn() {
         guard canAnswerInApp else { return }
         process.send("cancel")

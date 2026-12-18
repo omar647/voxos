@@ -14,7 +14,9 @@ everything the app does, you can also do from a terminal.
   for your OK / answer), the current step with a Cancel button, the last thing you said and the last reply, and Log,
   Settings, Setup and Quit. When a risky step waits for a yes / no, the menu shows the question with **Confirm** and
   **Cancel** (saying yes or no still works; whichever comes first counts). A question ("Which Alex?") gets a text
-  field. If the backend's planner check failed (D92: the local model isn't the pinned one, or doesn't answer with a
+  field. While listening, a **Type a request** field sends `text <request>` (handled like a heard request, no wake
+  word, same policy and confirmations); it is disabled while a confirmation or question waits. If the backend's
+  planner check failed (D92: the local model isn't the pinned one, or doesn't answer with a
   valid plan), the menu says why and that VoxOS runs on the rules planner.
 - **Log viewer**: the backend's output, live, with filter, follow, copy and "reveal the log file"
   (`~/Library/Logs/VoxOS/backend.log`: readable by you only (0600 in a 0700 folder), rotated at 5 MB, log files
@@ -144,8 +146,8 @@ The backend side of hooks 1-5 is in place (worker 51, docs/EVENTS.md); the app u
    `cancel`, `queued`, `note`, `error`, `exit`); the human-readable lines go to stderr.
 2. Done: **`--parent-pid N`** (exits when the app is gone) and exit on stdin EOF in events mode.
 3. Done: **`start` / `stop` on stdin** for push-to-talk (a newline still toggles).
-4. Done: **`confirm` events and `confirm [id] yes|no` / `answer <text>` on stdin**; also `text <request>`, `cancel`,
-   `quit`.
+4. Done: **`confirm` events and `confirm [id] yes|no` / `answer <text>` on stdin**; also `text <request>` (the menu's
+   Type a request field), `cancel`, `quit`.
 5. Done: **API key from a file or the Keychain** (`--api-key-file`, `--api-key-keychain`, or
    `~/.voxos/config.json`; Keychain read only).
 6. Still proposed: **`voxos doctor --json`**, so onboarding can show the backend's own checks (router model,
@@ -157,7 +159,7 @@ The backend side of hooks 1-5 is in place (worker 51, docs/EVENTS.md); the app u
 Verified by compiling and by `swift test`: command building (always `--policy normal`, the event and fallback
 forms), event decoding and the fallback line parser, the status machine with confirmations and questions, the
 planner-check reason, private log / pid files and log pruning, the `voxos privacy` commands (run against a stand-in
-launcher, nothing deleted), stdin commands reaching the child, settings
+launcher, nothing deleted), stdin commands reaching the child, the typed-request command, settings
 persistence and migration, setup checks, hotkey parsing, log buffering and line splitting, data retention (only
 `logs/sessions`, `logs/audit` and the app log folder are ever cleared), the pid-file safety check, and the child
 process (line delivery, stdin newlines, stop escalation to SIGKILL, no double start).
