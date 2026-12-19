@@ -264,6 +264,8 @@ def _level_question(m: re.Match, joined: str) -> Question | None:
     a, b = spoken_number(m.group("a")), spoken_number(m.group("b"))
     if a is None or b is None or a == b:
         return None
+    if a == 100 and b < 100 and m.re is _LEVEL_AND and re.fullmatch(r"(?:a|one)\s+hundred", m.group("a").strip(), re.I):
+        return None             # "a hundred and twenty percent" is one number (120), not two levels
     noun = m.group("noun").lower()
     noun = "volume" if noun == "sound" else noun
     opts = [str(a), str(b)]
