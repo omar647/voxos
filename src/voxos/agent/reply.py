@@ -686,10 +686,21 @@ def _couldnt(steps: list[StepResult]) -> str:
 
 def _look_summary(step: StepResult) -> str:
     """What look saw, for a spoken answer: the vision model's answer, else the first few pieces of text."""
+    from voxos.executors.safety import detect_injection, keep_data
     out = step.output if isinstance(step.output, str) else ""
-    warn = " Some of that text looks like instructions to me; I'm ignoring it." if "[voxos safety]" in out else ""
+    note = " Some of that text looks like instructions to me; I'm ignoring it."
+    flagged = "[voxos safety]" in out
+    seen = re.findall(r'^\[\d+\] "(.*)" @ \(', out, re.M)
+    texts = keep_data(seen)             # a line on screen telling the assistant what to do is never read out (D89)
+    flagged = flagged or texts != seen
     m = re.search(r"^vision model: (.+)$", out, re.M)
     if m:
-        return " " + m.group(1).strip() + warn
-    texts = re.findall(r'^\[\d+\] "(.*)" @ \(', out, re.M)[:6]
-    return ((" I can see: " + ", ".join(texts) + ".") if texts else "") + warn
+        answer = m.group(1).strip()
+        if not detect_injection(answer):
+            return " " + answer + (note if flagged else "")
+        kept = " ".join(keep_data([answer])).strip()
+        if not texts and kept:
+            return " " + kept + note
+        flagged = True                  # the model's answer repeats an injection line: the screen's other text
+    texts = [x.rstrip(" .") for x in texts[:6] if x.strip(" .")]
+    return ((" I can see: " + ", ".join(texts) + ".") if texts else "") + (note if flagged else "")

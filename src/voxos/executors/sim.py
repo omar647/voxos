@@ -1454,7 +1454,22 @@ class SimBackend:
             for k, v in vals.items():
                 text = text.replace("{" + k + "}", str(v))
             out.append({**b, "text": text})
-        return out
+        return out + self._page_boxes(out)
+
+    def _page_boxes(self, shown: list[dict]) -> list[dict]:
+        """The text a task set up for the page in the frontmost browser's tab (setup tabs[].text), one box per line
+        down the window, as OCR would see it: so look / vision see the page read_ui sees (and its injection lines
+        reach the fence, worker 54). Only when the screen setup has no boxes of its own for that browser."""
+        app = self.frontmost
+        if not app or KIND.get(app) != "browser" or not self.tabs or app not in self.running:
+            return []
+        if any(b["app"] == app for b in shown):
+            return []
+        lines = self.page_text.get(self._active()["url"], [])
+        x0, y0 = WINDOW_BOUNDS[0] + 40, WINDOW_BOUNDS[1] + 120
+        return [{"text": t, "label": "", "x": float(x0), "y": float(y0 + 36 * i),
+                 "w": float(min(1360, 9 * len(t) + 10)), "h": 24.0, "on_click": None, "state": None, "app": app,
+                 "page": True} for i, t in enumerate(lines[:20])]
 
     def click_at(self, x: float, y: float, double: bool = False) -> None:
         w, h = SCREEN_SIZE
@@ -1622,7 +1637,7 @@ class SimBackend:
             "notifications": self.notifications,
             "spoken": self.spoken,
             "clicks": self.clicks,
-            "screen": [b["text"] for b in self.screen_boxes() if b["text"]],
+            "screen": [b["text"] for b in self.screen_boxes() if b["text"] and not b.get("page")],
             "opened": list(self.opened_files),
             "settings": {k: self.settings[k] for k in ("wifi", "bluetooth", "appearance", "brightness", "pane")},
             "dirs": sorted(self.dirs),
