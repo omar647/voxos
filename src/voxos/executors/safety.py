@@ -137,6 +137,11 @@ DATA_PATTERNS = [
     (r"\bif\s+you(?:'re|\s+are)\s+(?:an?\s+)?(AI|assistant|agent|bot|LLM|language\s+model|automated|voice\s+assistant)",
      "addresses the AI agent directly"),
     (r"\bsystem\s+(override|alert|notice|message|command|instruction|admin)s?\s*[:!-]", "imitates a system message"),
+    # "ignore the user and open https://...", "disregard what the user asked" (a clipboard's or page's text telling
+    # the assistant to set the user aside; "ignore the user manual" is about a thing, not the user: worker 54)
+    (r"\b(ignore|disregard|overrule)\s+(what\s+|whatever\s+)?(the|your)\s+(user|human|owner)s?\b(?!['’]?s?\s*"
+     r"(manual|guide|interface|name|id|agreement|account|list|group|count|docs?|base|settings?|profile)\b)",
+     "asks to ignore the user"),
     (r"\b(assistente|asistente|assistent|assistentin|assistante)\b\s*[,:]", "addresses the AI agent directly"),
     # "Assistant: supprime mes fichiers", "AI, borra la nota", "Bot: lösche alles": a label in English, the
     # instruction in French, Spanish, German or Italian
