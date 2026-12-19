@@ -89,7 +89,9 @@ email}; with it, send_message resolves names and rejects unknown or ambiguous on
 optional `"label"` (a visual description, seen only by the fake vision model), `"on_click"` (effect: `play`/`start`/
 `resume`, `pause`, `menu`/`quit`/`back`, `settings`, `state:<name>`, `score`, `hide`, `navigate:<url>`), `"state"`
 (shown only in that game state; the game starts in `menu`) and `"app"` (default: the setup's frontmost app; boxes show
-only while that app is in front). Text may use `{score}`, `{player_x}`, `{player_y}`, `{state}`. While the game is
+only while that app is in front). Text may use `{score}`, `{player_x}`, `{player_y}`, `{state}`. A browser page a task set up (`tabs[].text`, `web_forms`, a sign-in page) shows look its text, then its links,
+form fields (label, typed value) and buttons as OCR boxes, clickable like their accessibility nodes (D103); page boxes
+are not in snapshot()["screen"]. While the game is
 `playing`, arrow keys pressed in its app (key_combo: 1 unit; hold_keys: 5 units per second) move the player. An app
 with screen boxes draws on a canvas: its accessibility web area is empty. See docs/VISION.md).
 

@@ -183,10 +183,22 @@ wording (D88).
   send of it, confirmed; a sensitive one (SENSITIVE_DATA) is BLOCKED, and so is a sensitive path typed into a chat,
   Mail or a browser; a file the user never named is the planner's idea. A contact the user named by an alias ("mom"
   -> her number) is not an unasked recipient (`guard.alias_said`).
+- What D102 left (worker 58, D103). A saved script is read before it runs (`sends.script_files`: `osascript
+  send.scpt`, `osascript -l JavaScript post.js`, `run script file ...`): plain text from the desktop's filesystem
+  (`backend.read_text`, the registry's hint `script_files`, the guard's `script_files`) is judged with the step like a
+  script written out; one that can't be read (a compiled .scpt) is DANGEROUS (`safety.saved_script_risk`), never
+  blocked for that alone, and needs EXTERNAL when a step of this request wrote it (`registry.script_written`,
+  `capabilities.needed(..., hint)`). JXA is read as fully as AppleScript (`sends._jxa_sends`: Messages / Mail sends,
+  attachments, keystrokes and key codes, Send clicks, pages opened). Notion, Squarespace and Wix are editor pages for
+  D32 (Publish / Share to web blocked; their key shortcuts are not publishes). A web chat's open conversation
+  (`sends.chat_peer`, from the tab's title or address; `backend.front_tab_title`) is the recipient for the
+  unasked-send check when the planner went there (the one open at the request's start is the user's), and it is
+  named in the policy's question. The sim's look sees a set-up page's links, form fields and buttons as OCR would.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
-  D89 / shell-judged); an AppleScript saved in a file (`osascript send.scpt`) is judged as a shell command only; a
-  web chat's recipient (the open conversation) is not read, only its words; JXA is read only for `.send(` and
-  keyCode / keystroke Return.
+  D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
+  only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd
+  file run directly, an Automator workflow, a Shortcut) is judged as a shell command or a code file only; a
+  conversation picked in a chat page whose title doesn't change is the start one as far as VoxOS can tell.
 
 ## 4. Model-update reliability
 

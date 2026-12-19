@@ -447,6 +447,33 @@ other outcome should be changed to match (or accept both while the change lands)
   number said that is the named contact's, or a nickname the Mac's contact search resolves (guard.alias_said, from
   the backend's contact_names / contact_handles) is not "unasked", and the contact's own name in the words counts as
   said; D22 lets such an address through when the page also showed it. Someone else's number is still the planner's.
+- D103 (worker 58, 2026-12-19) **What D102 left, held at the same choke point.** (1) A saved script is read: the
+  file an osascript in run_shell / new_terminal runs (`osascript send.scpt`, `osascript -l JavaScript post.js`, after
+  a `cd`), and an applescript's `run script file` / `load script` / `do shell script "osascript ..."`
+  (sends.script_files). Its text, when it is plain text, is read from the desktop's filesystem (backend.read_text;
+  the registry's hint `script_files`, the guard's `script_files`) and judged with the step as if written out: D102's
+  sends, posts, secrets, sensitive data and unasked-send checks, and AppleScript's own risk. One that can't be read (a
+  compiled .scpt, a missing file) is DANGEROUS ("runs the saved script report.scpt, which I can't read"): confirmed,
+  never blocked for that alone, since a script the user keeps is theirs to run; when a step of this request wrote it
+  (`>`, tee, cp / mv, osacompile -o, curl -o: registry.new_request / script_written) it also needs EXTERNAL, as the
+  planner's own script could send anything. (2) JXA is read as fully as AppleScript (sends._jxa_sends): Messages'
+  `send(words, {to: buddy})` with the buddy's handle from a variable, Mail's OutgoingMessage (subject, content,
+  toRecipients' address, attachments) and `send()`, System Events `keystroke` (words; a trailing \r) and `keyCode(36)`,
+  the app activated before them, `buttons['Send'].click()`, and `openLocation` / a tab's `url`. (3) Notion
+  (notion.so pages), Squarespace (/config) and Wix (editor.wix.com, the dashboard's blog / pages) are D32 editor pages:
+  Publish, Publish site, Share to web / Publish to web (a click, or the switch set on), Save & Publish BLOCKED in every
+  mode; typing, Save, Preview, Share allowed; their key shortcuts are not publishes (Cmd+Return toggles a to-do in
+  Notion). (4) Who a web chat's open conversation is with, when the page says so (sends.chat_peer: the tab's title
+  "Sam Lee | Messenger", "#general | Acme", "Nora (DM) - Acme - Slack", "Chat | Omar | Microsoft Teams", or the address
+  messenger.com/t/<name>, web.telegram.org/#@name; backend.front_tab_title): the conversation open when the request
+  began is the user's; one the planner went to that the user never named and nothing read showed is the planner's
+  idea (D101 (3), confirmed in every mode). The policy's question names it ("sends the message to Nora Diaz in
+  Messenger"). WhatsApp Web's title ("WhatsApp"), Slack / Discord / Instagram / LinkedIn addresses (ids only) don't
+  say: there the box's words are still checked, not the recipient. (5) The sim's look sees what OCR would on a page a
+  task set up (text, a form, a sign-in page): the page's links, its form fields' labels and what is typed in them (a
+  password as dots) and its buttons, below the page's text (whose ids don't move), clickable (a link goes to its
+  address, a field takes the typing, a button presses as read_ui's does). Pages nobody set up show nothing, as before;
+  snapshot()["screen"] leaves page boxes out.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2015,6 +2042,32 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- What D102 left (worker 58, D103; docs/SECURITY.md 3b; executors/sends.py): worker 57's Left/next, held at the
+  choke point on every planner. (1) Saved scripts: `osascript send.scpt` / `osascript -l JavaScript post.js` (also
+  after a `cd`) and AppleScript's `run script file` / `do shell script "osascript ..."` are read (backend.read_text,
+  plain text only) and judged as if written out; a compiled or missing one is confirmed ("which I can't read"),
+  never blocked for that alone, and needs EXTERNAL when a step of this request wrote it (registry.new_request,
+  written_paths). The sim's osascript now runs a saved text script. (2) JXA read as fully as AppleScript: Messages /
+  Mail sends with recipients from variables, attachments, keystroke / keyCode words and Return with the app activated
+  first, Send clicks, openLocation. (3) Notion, Squarespace and Wix are D32 editor pages (Publish / Publish site /
+  Share to web / Save & Publish blocked; their key shortcuts are not). (4) A web chat's open conversation, from the
+  tab's title or address (sends.chat_peer, backend.front_tab_title on Sim and Mac): the one open when the request began
+  is the user's, one the planner went to and the user never named is the planner's idea; the question names it.
+  (5) The sim's look sees a set-up page's links, form fields (typed value; a password as dots) and buttons below its
+  text, clickable; pages nobody set up are unchanged. Commits d81d01a (code + tests/test_worker58.py) and the docs
+  commit after it.
+  Gates (measured by worker 58): suite 4234 passed, 0 failed (4216 + 18 new); rules on all 64 dev sets 3963 -> 3963,
+  compared task by task with worker 57's sweep (none lost, none won). Auto gates not run by worker 58:
+  scratchpad/w58/auto.sh runs them on a frozen worktree (scratchpad/w58head) of the final HEAD (blind6 284, blind5
+  444, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36 to hold). The look change reaches LLM plans only on
+  pages a task set up, so watch tasks that look at a form page.
+  Left/next: a real mouse drag of a file (no drag tool; a cliclick drag in a shell is only shell-judged; out of
+  scope); web chats whose page doesn't say who they are with (WhatsApp Web's title is "WhatsApp"; Slack / Discord /
+  Instagram / LinkedIn addresses carry ids): only the box's words are checked there, and a conversation switched in a
+  page whose title doesn't change counts as the start one; saved scripts run other ways (a shebang'd file run
+  directly, Automator workflows, Shortcuts) are judged as shell / code files only; the sim's look still shows no
+  links on pages nobody set up (start page, search results), kept out for backward compatibility; front_tab_title on
+  the Mac is untested live. Model gaps: none new (no phrasing rules added).
 - Sends outside the send tools (worker 57, D102; docs/SECURITY.md 3b; executors/sends.py): the five gaps worker 56
   left. (1) Chats in the browser (WhatsApp Web, Messenger, Discord channels, Slack web, Telegram Web, Teams, Google
   Chat / Messages, DM pages of Instagram / X / LinkedIn / Facebook / Reddit) are chats: Return / a line break / Send
