@@ -1986,6 +1986,22 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Model-path send / post safety (worker 56, D101; docs/SECURITY.md 3b): what only an LLM plan could do is now held
+  at the choke point, on every planner. (1) D32: Return / Cmd+Return on a public compose page (x.com intent, facebook
+  sharer, linkedin share, reddit submit, threads / bluesky intents, Mastodon /share) or a Post / Tweet / Publish
+  button on a social site is blocked, judged from the front tab's address (registry hint page_url). (2) A text, Mail
+  Send, chat Return or message URL whose recipient or words the user never said and nothing read supplied is
+  confirmed as "the planner's idea" (guard unasked_send; Verdict.replaces_policy so it is one question;
+  registry.preapproved). (3) What is read or copied from ~/.ssh (not .pub), ~/.aws, ~/.gnupg, the keychain, .env
+  files or browser profiles never goes into messages, Mail, chats, web fields, addresses or pastes. (4) sms: / mms: /
+  imessage:, chat deep links with a message and mailto: with a body are external sends (confirmed, secret-checked);
+  shortcuts:// run-shortcut also needs the code capability. Commits 45936e1, 9c6af27, 6e2ef4f.
+  Gates (frozen worktree at 6e2ef4f, run by the supervisor): suite 4194 passed; rules on all 64 dev sets 3963 -> 3963,
+  none lost; auto blind6 283 -> 284, blind5 444, blind4 469/469, val2_retired 398, old 150/150, w44 100/100,
+  w45_model 36/41; hidden val3 auto 353/400 with every tag unchanged, turn mean 2.12 s, p95 9.5 s.
+  Left/next: web chats in a browser (Return in a chat page), file drag into a chat, AppleScript Return, blog sites
+  (WordPress / Medium editors) for D32; contact-alias sends worded as "unasked" when an alias was said; the sim's look
+  sees page text but not links or forms.
 - Structured output for the 7B (worker 23): the chat call's `format` is the plan's JSON schema (Ollama 0.34
   structured outputs; agent/ollama.py plan_schema): `actions` a list (at most 15) of objects whose `tool` is one of
   the listed tools and `args` a free object, then `done`, so a made-up tool or a garbled tail can't be written.
