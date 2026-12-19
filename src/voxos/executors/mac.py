@@ -533,11 +533,11 @@ class MacBackend:
         if ra is not None:
             ra.activateWithOptions_(1 << 1)    # NSApplicationActivateIgnoringOtherApps
 
-    def quit_app(self, name: str) -> None:
+    def quit_app(self, name: str) -> bool | None:
         app = self._resolve(name)
         ra = self._running(app)
         if ra is None:
-            return
+            return False        # it wasn't running: nothing quit (the registry says so)
         if not ra.terminate():
             raise BackendError(f"{app} refused to quit")
         self._cache.pop(app, None)

@@ -596,7 +596,8 @@ class ToolRegistry:
         return f"opened {name}"
 
     def _t_quit_app(self, name: str) -> str:
-        self.backend.quit_app(name)
+        if self.backend.quit_app(name) is False:
+            return f"{name} isn't running"      # nothing to quit: said, not "Quit X" (it wasn't open)
         self._trees.pop(name.lower(), None)
         return f"quit {name}"
 

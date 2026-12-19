@@ -423,10 +423,10 @@ class SimBackend:
     def open_app(self, name: str) -> None:
         self._set_front(self._known(name))
 
-    def quit_app(self, name: str) -> None:
+    def quit_app(self, name: str) -> bool | None:
         app = self._known(name)
         if app not in self.running:
-            return
+            return False        # it wasn't running: nothing quit (the registry says so)
         self.running.remove(app)
         self._cache.pop(app, None)
         if self.frontmost == app:

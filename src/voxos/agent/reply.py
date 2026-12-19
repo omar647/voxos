@@ -652,6 +652,8 @@ def _found(s: StepResult) -> str | None:
         # where it went, so "...and tell me where you saved it" is answered and the file can be found
         where = re.sub(r"^/Users/[^/]+/", "~/", s.output)
         return f"took a screenshot ({where})"
+    if s.action.tool == "quit_app" and isinstance(s.output, str) and s.output.endswith("isn't running"):
+        return s.output      # "Slack isn't running": nothing was quit
     if s.action.tool != "find_files":
         return None
     q = (s.action.args or {}).get("query")
