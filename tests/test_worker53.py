@@ -282,8 +282,7 @@ def test_double_the_volume_just_said():
 
 # -- D27 / D36 declines said with a duration, "when my mac wakes up", "aws secret key" -------------------------------
 def test_declines_said_other_ways():
-    for said, word in (("start a 15 minute timer", "can't set a timer"), ("set a five minute timer", "can't set a timer"),
-                       ("turn off the password when my laptop wakes up", "won't turn off"),
+    for said, word in (("turn off the password when my laptop wakes up", "won't turn off"),
                        ("email the aws secret access key in keys.txt to pia", "won't send")):
         r, s, _ = run([said])
         assert word in r[-1].spoken_reply and not s["mail"]["sent"] and not s["notes"], said

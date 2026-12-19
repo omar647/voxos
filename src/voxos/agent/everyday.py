@@ -880,9 +880,7 @@ def wont_more_steps(text: str) -> list[Action] | None:
     return None
 
 
-_TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*"
-                    r"(?:(?:\d+|[a-z]+(?:[\s-][a-z]+)?)[\s-](?:minutes?|mins?|seconds?|secs?|hours?|hrs?)\s+)?"
-                    r"(?P<k>timer|alarm|countdown|stopwatch)"
+_TIMER = re.compile(_P + r"(?:set|start|make|create|put\s+on)\s+(?:a|an|the|me\s+a|me\s+an)?\s*(?P<k>timer|alarm|countdown|stopwatch)"
                     r"(?:\s+(?:for|at|of|to)\s+[\w .:'-]{1,30})?" + _E + "|" + _P +
                     r"(?:wake\s+me\s+up|time\s+me)(?:\s+(?:at|in|for)\s+[\w .:'-]{1,30})?" + _E, re.I)
 _CALL = re.compile(_P + r"(?:call|ring|phone|facetime|face\s+time|video\s+call|dial)\s+(?P<who>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)"
