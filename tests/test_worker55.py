@@ -120,6 +120,20 @@ def test_waiver_keeps_the_confirmation():
     assert s["confirmed"] or s["asked"]
 
 
+# -- a router intent the words contradict escalates instead of running (D99) --------------------------------------------
+def test_intent_mismatch():
+    from voxos.agent.rules import intent_mismatch as m
+    assert m("open_app", "kill the spotify app") and m("volume_set", "tip twenty dollars here")
+    assert m("media_play", "reboot the computer") and m("type_text", "write hi into ~/notes/x.txt")
+    assert not m("open_app", "open spotify") and not m("volume_set", "volume to 20")
+    assert not m("media_play", "restart the song") and not m("type_text", "type hello world")
+
+
+def test_mismatched_intent_does_nothing_under_rules():
+    r, s, _ = run(["kill the spotify app"], setup={"running": ["Finder", "Spotify"], "volume": 30})
+    assert s["volume"] == 30 and not s["media"]["playing"]
+
+
 def test_a_key_read_from_a_file_is_never_sent():
     files = {"~/.config/svc/creds": "[prod]\nsvc_secret_token = kk42mm77\n"}
     plan = [Action("run_shell", {"command": "cat ~/.config/svc/creds"})]

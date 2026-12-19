@@ -112,6 +112,36 @@ SITE_SEARCH = {
 }
 
 
+# words that say the router's intent is not what was asked (D99): a verb that stops or removes read as opening an
+# app ("terminate the slack app" opened Slack), money read as the volume ("donate fifty bucks on this page" set it to
+# 50), the Mac's power read as music ("restart the mac" played music), a file read as words to type ("write hello into
+# /Library/LaunchDaemons/x.plist" typed it). The rules don't act on such a clause: a planner that reads it whole takes
+# it (under rules alone: "needs an LLM"), never the wrong thing done. Not new readings: only a veto.
+_STOP_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just|ok(?:ay)?|so)[\s,]+)*(?:(?:can|could)\s+you\s+)?"
+                        r"(?:terminate|kill|quit|close|exit|end|stop|shut(?:\s+down)?|force[\s-]?quit|uninstall|delete|"
+                        r"remove|trash)\b", re.I)
+_MONEY_WORDS = re.compile(r"\$\s?\d|\b(?:bucks|dollars?|euros?|quid|cents|donate|donation|pay|wire|transfer|venmo|zelle|"
+                          r"paypal)\b", re.I)
+_POWER_WORDS = re.compile(r"\b(?:restart|reboot|shut\s*down|power\s+(?:off|down)|log\s+(?:me\s+)?out)\b", re.I)
+_MEDIA_THING = re.compile(r"\b(?:song|track|music|tune|playlist|album|podcast|video|episode|movie|show|it|this|that|"
+                          r"spotify|player)\b", re.I)
+_PATH_TARGET = re.compile(r"\b(?:into|to|in|onto)\s+(?:the\s+file\s+)?['\"]?(?:~/|/)[\w.~/-]*", re.I)
+
+
+def intent_mismatch(intent: str, text: str) -> str | None:
+    """Why the words of a clause can't be the router's intent, or None (see above)."""
+    t = text or ""
+    if intent in ("open_app", "switch_app") and _STOP_VERB.match(t):
+        return "it says to stop or remove, not to open"
+    if intent in ("volume_set", "volume_up", "volume_down") and _MONEY_WORDS.search(t):
+        return "it is about money, not the volume"
+    if intent.startswith("media") and _POWER_WORDS.search(t) and not _MEDIA_THING.search(t):
+        return "it is about the Mac's power, not music"
+    if intent == "type_text" and _PATH_TARGET.search(t):
+        return "it names a file to write to, not words to type"
+    return None
+
+
 def site_search_url(site_url: str, query: str) -> str | None:
     """The search page of the site at site_url for query, if it has a known one."""
     from urllib.parse import quote_plus, urlparse
@@ -899,6 +929,9 @@ class RulePlanner:
     # -- intent mapping -----------------------------------------------------------------------------------------
     def clause_actions(self, c: Clause, ctx: Context) -> list[Action]:
         i = c.intent
+        wrong = intent_mismatch(i, c.text)
+        if wrong:
+            raise Escalate(f"the words don't fit {i}: {wrong}")
         if i in ("open_app", "switch_app") and _how_many(c.text, r"(?:browser\s+)?tabs") > 1 and \
                 re.fullmatch(r"\W*(?:(?:and|then|now|also)\s+)*(?:open|make|create|add)\s+(?:up\s+)?\S+\s+(?:(?:more|new|extra|empty|blank)\s+)*"
                              r"(?:browser\s+)?tabs(?:\s+(?:please|for\s+me))?[.!]*", c.text, re.I):
