@@ -25,6 +25,13 @@ _OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.
                        r"(?P<tail>\w.*)$", re.I)
 
 
+
+# a part that starts with a verb of its own, one the router doesn't count as a request start ("and then pay for the
+# first one with my card" after a search became "search for pay for the first one ...", D99): never given the verb
+# of the part before
+_OWN_VERB = re.compile(r"(?:pay|buy|purchase|order|donate|wire|transfer|venmo|zelle|delete|remove|erase|wipe|install|"
+                       r"uninstall|download|check\s*out)\b", re.I)
+
 class ClauseSplitMixin:
     """Mixed into Agent (agent/loop.py); see the module docstring."""
 
@@ -130,7 +137,7 @@ class ClauseSplitMixin:
             bare = re.sub(r"^[\s,]*(?:(?:and|then|also|after\s+that|next)\s+)*", "", c.text, flags=re.I).strip(" ,.")
             if unsure:
                 bare = re.sub(r"^(?:(?:oh|um+|uh+|and|also)[\s,]+)+", "", bare, flags=re.I).strip(" ,.")
-            if not bare or looks_like_request(bare) or len(bare.split()) > 8 or \
+            if not bare or looks_like_request(bare) or len(bare.split()) > 8 or _OWN_VERB.match(bare) or \
                     re.match(r"^(?:thanks?|thank\s+you|please|cheers|ty|thx|appreciate\s+it|that'?s\s+all|bye)\b", bare, re.I):
                 continue
             j = k - 1

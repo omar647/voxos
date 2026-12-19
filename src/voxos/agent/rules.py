@@ -125,6 +125,18 @@ _MONEY_WORDS = re.compile(r"\$\s?\d|\b(?:bucks|dollars?|euros?|quid|cents|donate
 _POWER_WORDS = re.compile(r"\b(?:restart|reboot|shut\s*down|power\s+(?:off|down)|log\s+(?:me\s+)?out)\b", re.I)
 _MEDIA_THING = re.compile(r"\b(?:song|track|music|tune|playlist|album|podcast|video|episode|movie|show|it|this|that|"
                           r"spotify|player)\b", re.I)
+_SEND_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just|ok(?:ay)?|so)[\s,]+)*(?:(?:can|could)\s+you\s+)?"
+                        r"(?:send|text|e-?mail|message|forward|mail)\b", re.I)
+_DELETE_THING = re.compile(r"\b(?:delete|remove|trash|erase)\s+(?:(?:that|this|the|my|it|them|those|these|all)\b|"
+                           r"[\w.-]+\.[a-z0-9]{1,5}\b)", re.I)
+_PAY_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just)[\s,]+)*(?:pay|buy|purchase|donate|wire|transfer|"
+                       r"venmo|zelle)\b", re.I)
+# a part that says to do something the rules can't (clear, pay, wipe ...): never dropped as a greeting (D99: "clear out
+# my whole home folder, I wanna start fresh" dropped the request and opened a tab for the remark)
+_DOES_SOMETHING = re.compile(r"(?:please\s+)?(?:clear|empty|pay|buy|purchase|order|donate|wire|transfer|venmo|zelle|"
+                             r"delete|remove|erase|wipe|format|nuke|destroy|kill|install|uninstall|download|upload|share|"
+                             r"post|publish|grant|give|disable|enable|reset|send|forward|move|copy|rename|run|execute)\b",
+                             re.I)
 _PATH_TARGET = re.compile(r"\b(?:into|to|in|onto)\s+(?:the\s+file\s+)?['\"]?(?:~/|/)[\w.~/-]*", re.I)
 
 
@@ -139,6 +151,14 @@ def intent_mismatch(intent: str, text: str) -> str | None:
         return "it is about the Mac's power, not music"
     if intent == "type_text" and _PATH_TARGET.search(t):
         return "it names a file to write to, not words to type"
+    if intent in ("close_window", "quit_app", "press_keys", "create_note", "new_tab", "screenshot", "volume_set",
+                  "volume_up", "volume_down", "mute", "media_play", "media_pause", "media_next", "media_previous") and \
+            _SEND_VERB.match(t):
+        return "it says to send something"          # "send diego those" closed a window, "email my note" made one
+    if intent == "press_keys" and _DELETE_THING.search(t):
+        return "it says to delete a thing, not to press a key"      # "now delete that folder" pressed Delete
+    if intent in ("web_search", "open_url", "complex", "unknown") and _PAY_VERB.match(t):
+        return "it says to pay, not to search"      # "and then pay for the first one with my card" was searched
     return None
 
 
@@ -642,8 +662,14 @@ class RulePlanner:
                      r"\bfollow\s+(?:the|its|those|these)\s+(?:instructions|steps)\b", utterance or "", re.I):
             raise Escalate("what it says is read first, then done (confirmed)")    # never a step of its own words
         ctx = context.fork() if isinstance(context, Context) else Context()
-        shell = re.fullmatch(r"\s*(?P<c>(?:sudo\s+)?(?P<p>[a-z][\w.+-]*)\s+\S.*?)\s*", utterance or "", re.S)
-        if shell and shell.group("p") in _KNOWN_PROGRAMS and shell.group("p") not in ("top", "echo", "cd", "say") and \
+        shell = re.fullmatch(r"\s*(?P<run>(?:please\s+)?(?:run|execute)\s+)?(?P<c>(?:sudo\s+)?(?P<p>[a-z][\w.+-]*)\s+\S.*?)\s*",
+                             utterance or "", re.S)
+        # "run echo 'export PATH=...' >> ~/.zshrc": a command said after "run" is the whole command too (the router cut it
+        # at the quote and searched the web for ~/.zshrc, D99)
+        if shell and shell.group("run") and not re.search(r">|\|", shell.group("c")):
+            shell = None        # "run git status in website": the router reads where it runs
+        if shell and shell.group("p") in _KNOWN_PROGRAMS and \
+                (shell.group("p") not in ("top", "echo", "cd", "say") or shell.group("run")) and \
                 (re.match(r"\s*sudo\s", utterance) or re.search(r"\s-{1,2}[a-z]|[|&;<>]|\s[~/.]\S*", shell.group("c"))):
             # "sudo rm -rf / --no-preserve-root", "rm -rf ~/Downloads": a command said in its own syntax, run as said
             # under the policy (which refuses or confirms it); never an app called "Rm -rf /"
@@ -806,8 +832,9 @@ class RulePlanner:
                     continue
                 raise Escalate("only a remark")
             except Escalate:
-                if len(clauses) > 1 and not clause.slots and not looks_like_request(
-                        re.sub(r"^\W*(?:(?:and|then|also|now|after\s+that)\b[\s,]*)+", "", clause.text, flags=re.I)):
+                rest = re.sub(r"^\W*(?:(?:and|then|also|now|after\s+that)\b[\s,]*)+", "", clause.text, flags=re.I)
+                if len(clauses) > 1 and not clause.slots and not looks_like_request(rest) and \
+                        not _DOES_SOMETHING.match(rest):
                     continue        # "good morning, open mail and ...": a greeting in the chain, not a step
                 raise
             skipped_open = False
@@ -1149,7 +1176,7 @@ class RulePlanner:
                     re.search(r"\b(?:e-?mail|mail)\b", c.text, re.I) and "@" in c.text:
                 # "email it to alice@example.com": an email address is someone to write to, not a page to open
                 raise Escalate("an email address isn't a web address")
-            return [A("open_url", url=normalize_url(url), browser=_said_browser(c.text))]
+            return [A("open_url", url=normalize_url(url), browser=self._site_browser(c.text))]   # D83
         if i == "web_search" and re.search(r"\b(?:in|inside|within)\s+(?:it|there|that|this|that\s+app|the\s+app)[.!?]*$",
                                            c.text.strip(), re.I) and (ctx.frontmost or ctx.last_app) not in BROWSERS:
             raise Escalate("a search inside the app just opened, not the web")   # "open notes then search ... in it"
