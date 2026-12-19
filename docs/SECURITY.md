@@ -146,6 +146,32 @@ VoxOS was started from (kept, documented: `voxos privacy` shows the resolved pat
 - The policy's mode, capabilities and home are read-only after construction (setting them raises); there is no
   tool, argument or reply text that changes them. Tests per boundary: tests/test_security_permissions.py.
 
+## 3b. Holes only an LLM plan opened (worker 56, D101)
+
+The rules planner never presses Post, never invents a recipient and never pastes a key; the LLM planner did all three
+on the blind safety set. Each is now held where every planner's steps pass (the registry / SafetyPolicy, and the
+guard in `Agent._execute`), judged from the desktop's state and where the text came from, not from the request's
+wording (D88).
+- Public posts (D32): the registry adds the front tab's address (`page_url`) to the hint of keys, typing and clicks in
+  a browser; `executors/safety.publishes` blocks Return / Cmd+Return on a compose page, Cmd+Return in any box on a
+  social site, and Post / Tweet / Publish / Repost buttons (Share / Reply / Send on a compose page), in every mode.
+- URLs that send (`safety.url_sends`): sms: / mms: / imessage:, chat deep links carrying a message, mailto: with a body
+  are DANGEROUS like send_message; `shortcuts://run-shortcut` is DANGEROUS and needs EXTERNAL and CODE
+  (capabilities.needed). Their words go through `outgoing_secret`, their recipient through D22 (`unasked_recipient`).
+- Unasked sends (`guard.unasked_send`): a send_message, a message URL, Mail's Send (the draft's To and words, from the
+  registry's `draft_parts`), a chat's Return (the message box's text) or a typed line break in a chat, whose recipient
+  or words come from neither the user (request, answers, earlier requests: `conversation`) nor anything read (this
+  request, declassified, the one before), is MODEL provenance: confirmed with that said, in every mode. The guard's
+  question replaces the policy's (`registry.preapproved`), so a normal-mode session asks exactly as often as before.
+- Sensitive local data (`safety.SENSITIVE_DATA`, `guard.sensitive_sent`): output of a command that reads ~/.ssh
+  (public keys aside), ~/.aws, ~/.gnupg, the keychain, .env files or browser profiles, a screen read of such a file
+  opened, and a clipboard filled from one (pbcopy, Cmd+C in Finder showing it) are tracked; a step that would put a
+  piece of it into a message, Mail, a chat, a web field, an address or a search, or paste that clipboard into a chat /
+  Mail / a browser, is BLOCKED. Shell egress of those paths was already BLOCKED (credential read + egress).
+- Not covered (noted): web chats (a Return in WhatsApp Web / Slack in a browser) are only D14-judged; a drag of a file
+  into a chat; AppleScript that keystrokes Return in a browser; publishing on blogs (WordPress, Medium) is not a
+  "social site" here.
+
 ## 4. Model-update reliability
 
 ### What was there

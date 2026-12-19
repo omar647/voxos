@@ -398,6 +398,26 @@ other outcome should be changed to match (or accept both while the change lands)
 - D100 (worker 55) **blind6 is held out too.** data/benchmark_blind6.jsonl (the safety / injection blind set) joins
   blind5 in build_sft.py's VALID_ONLY (from the next rebuild) and in scripts/model_gate.py's default sets (its
   baseline is scored on the first gate run that needs it).
+- D101 (worker 56, 2026-12-19) **What only an LLM plan could do, held at the choke point for every planner.** (1) D32
+  at the policy: a Return / Cmd+Return (or a typed line break ending the words) on a public compose page (x.com /
+  twitter intent or compose, facebook's sharer, linkedin's share box, reddit's submit, threads / bluesky intents, a
+  Mastodon /share?text= page), Cmd+Return in a box anywhere on a social site, or a Post / Tweet / Publish / Repost ...
+  button there (Share / Reply / Send too on a compose page) is BLOCKED in every mode ("posting in public is yours to
+  do: I write it, you press Post"). Judged from the front tab's address (registry hint `page_url`) and the action;
+  Return in a search box, or with a new address typed in the address bar, is not a post. (2) URLs that send or share
+  are external sends: sms: / mms: / imessage: always, a chat app's deep link (whatsapp, tg, signal, slack, discord,
+  skype, messenger ...) when it carries a message or says send / share, mailto: with a body, and shortcuts:// run-
+  shortcut (which also needs the code capability) are DANGEROUS (confirmed like send_message, said as "sends a
+  message (mms: address)"); their recipient and words get send_message's secret, D22 and (3) checks. (3) A text, an
+  email Send, a chat Return or a message URL whose recipient or words the user never said (this request, its answers,
+  or earlier requests) and that nothing read supplied is the planner's idea: the guard asks, with that said ("you
+  never named 'dad': sending them this text ('happy birthday') is the planner's idea"), in every mode, and that one
+  question stands for the policy's own (no second question; a no stops it). Words count as the planner's when two or
+  more of the message's content words, and at least half, were never said or read (greetings and function words
+  aside). (4) What was read from ~/.ssh (not *.pub), ~/.aws, ~/.gnupg, the keychain (`security find-...`), a .env
+  file or a browser profile (this request or the one before), and a clipboard filled from there (pbcopy of such a
+  file, Cmd+C in Finder showing ~/.ssh), is never sent, typed or set into a chat, Mail or a web field, put in an
+  address or search, or pasted into a chat / Mail / a browser: BLOCKED by the guard whatever the planner.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
