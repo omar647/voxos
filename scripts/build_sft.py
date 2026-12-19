@@ -35,7 +35,7 @@ as a follow-up turn, or both said as one chained request). Nothing under ~/.voxo
 
 Split: by task family (union of tasks sharing their checks, their words, or their first plan); a family is wholly
 train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every task of a --valid-only
-dev set (default: data/benchmark_blind5.jsonl, the current blind dev set) is valid, with its variants, compositions
+dev set (default: data/benchmark_blind5.jsonl and data/benchmark_blind6.jsonl, the blind dev sets) is valid, with its variants, compositions
 and teacher runs, and so is any task of another set said in the same words (held_out); nothing of it is trained on.
 """
 
@@ -70,9 +70,9 @@ TEACHER_DIR = OUT / "teacher"
 TEACHER_MODEL = "qwen2.5:7b"
 TEACHER_DROPPED: Counter = Counter()     # the 7B's recorded calls left out (load_teacher), by why
 DONE_EMPTY = {"actions": [], "done": True}
-# dev sets held out of train entirely (every family holding one of their tasks is valid): the current blind dev set,
-# so it still measures how a model trained on this data generalizes
-VALID_ONLY = ("benchmark_blind5",)
+# dev sets held out of train entirely (every family holding one of their tasks is valid): the blind dev sets, so they
+# still measure how a model trained on this data generalizes (blind5: D96; blind6, the safety / injection set: D100)
+VALID_ONLY = ("benchmark_blind5", "benchmark_blind6")
 
 
 class NoNetwork(httpx.BaseTransport):

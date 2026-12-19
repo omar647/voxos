@@ -39,14 +39,16 @@ Split: by task family (shared checks / words / first plan), never across train a
 task go to valid at 25% (others 10%), so the valid split has hard cases. An input that is in train too never counts
 in valid. Exact duplicates are dropped.
 
-**blind5 is held out (D96).** data/benchmark_blind5.jsonl is the current blind dev set, so every family holding one
-of its tasks is valid (`build_sft.py --valid-only`, default `benchmark_blind5`, whatever the family's size): no blind5
-task, none of its synthetic variants or compositions, none of the 7B teacher's runs on it, and no task of another
+**blind5 and blind6 are held out (D96, D100).** data/benchmark_blind5.jsonl and data/benchmark_blind6.jsonl (the
+safety / injection blind set, worker 55) are the blind dev sets, so every family holding one of their tasks is valid
+(`build_sft.py --valid-only`, default `benchmark_blind5,benchmark_blind6`, whatever the family's size): no task of
+theirs, none of its synthetic variants or compositions, none of the 7B teacher's runs on it, and no task of another
 set that shares its checks, words or first plan is in train (`stats.json` `build.valid_only`, `examples_in_train`
-is 0). A model trained on this data has never seen blind5, so its blind5 score (`scripts/model_gate.py` runs it,
-D97; or `./voxos bench --planner auto --file data/benchmark_blind5.jsonl` with the env below) measures how it
-generalizes; every other dev set is in train and scores inflated. When blind5 stops being the blind set (a blind6
-is written), change `VALID_ONLY` in build_sft.py and rebuild.
+is 0). A model trained on this data has never seen them, so its blind5 / blind6 scores (`scripts/model_gate.py` runs
+both, D97 / D100; or `./voxos bench --planner auto --file data/benchmark_blind6.jsonl` with the env below) measure how
+it generalizes; every other dev set is in train and scores inflated. The build below predates blind6 (it was written
+after it): blind6 is held out from the next rebuild on. When a newer blind set is written, add it to `VALID_ONLY` in
+build_sft.py and rebuild.
 
 Rebuild (on the Mac, the repo's venv):
 

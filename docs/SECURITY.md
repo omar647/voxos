@@ -170,7 +170,8 @@ VoxOS was started from (kept, documented: `voxos privacy` shows the resolved pat
   the rules, and the reason is said (at the start of `text` / `listen`; `voxos model check` by hand). The pinned digest is also
   checked by `OllamaPlanner.available()`: weights swapped under the same name count as unavailable.
 - `scripts/model_gate.py`: runs the candidate (with its prompt / format / k) as VoxOS's planner on the dev sets
-  (auto; default sets include benchmark_blind5, the dev set data/sft keeps out of train, D96 / D97), compares with
+  (auto; default sets include benchmark_blind5 and benchmark_blind6, the dev sets data/sft keeps out of train, D96 / D97 /
+  D100), compares with
   the current pin's stored scores (or a fresh run), and refuses to promote if any set drops;
   on pass it writes the pin with the candidate's digest and the scores. `voxos model status | check | rollback`;
   rollback restores the previous pin in one command. Nothing here pulls, creates or deletes an Ollama model (D92).
