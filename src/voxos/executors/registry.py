@@ -427,6 +427,8 @@ class ToolRegistry:
                 hint.update(label=node.label, role=node.role, value=node.value, app=args["app"])
                 if tool == "set_field" and node.role == "secure_text_field":
                     hint["secret"] = True
+                if tool == "click" and re.fullmatch(r"\s*send(?:\s+(?:message|email|now))?\s*", node.label or "", re.I):
+                    hint["outgoing"] = self._compose_words(args["app"])
         elif tool in ("type_text", "press_keys") and not self.dry_run:
             try:
                 hint["frontmost"] = b.frontmost_app()
@@ -481,6 +483,16 @@ class ToolRegistry:
         if tool in ("run_shell", "new_terminal") and args.get("cwd"):
             hint["cwd"] = self._home_path(str(args["cwd"])) if hasattr(self, "_home_path") else args["cwd"]
         return hint
+
+    def _compose_words(self, app: str) -> list[str]:
+        """The words of the message a Send in `app` would send: its text fields' values but the address ones (the
+        policy refuses a send whose words hold a secret, D99)."""
+        try:
+            root = self.backend.ui_tree(app)
+        except Exception:
+            return []
+        return [str(n.value) for n in root.walk() if n.role in self._INPUTS and str(n.value or "").strip() and
+                not re.fullmatch(r"\s*(?:to|cc|bcc|from|search)\s*", n.label or "", re.I)]
 
     def _page_submit(self, app: str) -> str | None:
         """The label of the button on the page in front that a Return in its form presses: the first button after

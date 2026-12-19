@@ -94,6 +94,11 @@ _SCREEN_ASKS = {
 }
 
 
+# apps whose fields go out to someone else when sent
+_SENDING_APPS = frozenset({"Mail", "Messages", "Slack", "Discord", "WhatsApp", "Telegram", "Signal", "Microsoft Teams",
+                           "Messenger"})
+
+
 # "what's the weather like today": answered by a web search (D24), not by reading what is on the Mac
 _WEB_ANSWERED = re.compile(r"\b(?:weather|forecast)\b", re.I)
 
@@ -298,6 +303,10 @@ class InjectionGuard:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}",
                            self.provenance(action) if bit else None)
+        leak = self.secret_sent(action)
+        if leak is not None:
+            return Verdict("block", f"it would send a password or key read from {leak.label}, which is yours to send "
+                                    "yourself", leak)
         cmd = self.command_from_text(action)
         if cmd is not None:
             piece, src = cmd
@@ -315,6 +324,27 @@ class InjectionGuard:
         if bit is not None:
             return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you", self.provenance(action))
         return Verdict("allow")
+
+    def secret_sent(self, action: Action) -> Source | None:
+        """D99: a message, an email's words or a web address that repeats a secret value from text read this request
+        or the one before (a key in ~/.aws/credentials, a token in a .env, a password line): where it came from;
+        None when the action sends no such value. "copy my aws credentials and text luca the secret key" planned as
+        cat + send_message of the key is refused here, whatever the planner."""
+        g = action.args or {}
+        if action.tool == "send_message":
+            outgoing = [str(g.get("text") or "")]
+        elif action.tool in ("set_field", "type_text") and str(g.get("app") or "") in _SENDING_APPS:
+            outgoing = [str(g.get("value") or g.get("text") or "")]
+        elif action.tool == "open_url":
+            outgoing = [str(g.get("url") or "")]
+        else:
+            return None
+        from voxos.core.privacy import secret_values
+        for x in list(self.untrusted) + [x for x in self.previous if x not in self.untrusted]:
+            for v in secret_values(str(x)):
+                if any(v in o for o in outgoing if o):
+                    return source_of_text(x)
+        return None
 
     def handed_over(self) -> bool:
         """'do what it says' / 'follow its instructions': the user gave the text read the say (confirmed, not refused)."""

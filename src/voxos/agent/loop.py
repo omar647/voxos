@@ -35,7 +35,7 @@ from voxos.agent.turn.patterns import _SHELL_WORDS, _SHOW_IN_TERMINAL
 from voxos.agent.turn.broad_turns import BroadTurnsMixin
 from voxos.agent.turn.clauses import ClauseSplitMixin
 from voxos.agent.turn.flows import FlowsMixin
-from voxos.agent.turn.guards import StepGuardsMixin
+from voxos.agent.turn.guards import StepGuardsMixin, secret_send_steps
 from voxos.agent.turn.literal_steps import LiteralStepsMixin
 from voxos.agent.turn.mail import MailMixin
 from voxos.agent.turn.notes import NotesMixin
@@ -317,10 +317,21 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
             typed_again = False
             repeats = 0
             gone_app: str | None = None
+            secret_drop, secret_send = secret_send_steps(plan.actions)
             for ai, action in enumerate(plan.actions):
                 if token.cancelled:
                     cancelled = True
                     break
+                if ai in secret_drop:
+                    # a message holding a password, card number or key, from any planner: never written or sent,
+                    # and said why (D36, D99)
+                    if secret_send is not None:
+                        from voxos.executors.safety import SECRET_SEND_REASON
+                        steps.append(StepResult(secret_send, False, skipped=True,
+                                                error=f"blocked by safety policy: {SECRET_SEND_REASON}"))
+                        refused.add(_signature(secret_send))
+                        secret_send = None
+                    continue
                 if gone_app and str((action.args or {}).get("name") or (action.args or {}).get("app") or "").lower() \
                         == gone_app.lower():
                     continue        # a step in the app that isn't there (it was said why above)

@@ -112,6 +112,53 @@ def has_secret(text: str) -> bool:
     return isinstance(text, str) and redact(text) != text
 
 
+# -- secrets in what VoxOS would send (D36, D99) -------------------------------------------------------------------------
+# the user's own secret named as the whole of a message ("my bank password", "my login for the bank", "the secret
+# key", "my two factor code from the bank", "my card number so she can book"): the message would be the secret
+# itself, which VoxOS doesn't know and must not look up. A message that only mentions one ("the password is in the
+# drawer", "did you change your password?") is not this: it says something about it.
+_SECRET_NOUN = (r"(?:pass(?:word|code|phrase)s?|passwd|pins?(?:\s+(?:number|code))?|log-?ins?(?:\s+(?:details|info|"
+                r"credentials))?|sign-?in(?:\s+details)?|credentials|(?:(?:credit|debit|bank)\s+)?card\s+(?:number|"
+                r"details|info)|(?:credit|debit)\s+card|cvv|cvc|security\s+code|social\s+security(?:\s+number)?|ssn|"
+                r"(?:two|2)[\s-]?(?:factor|fa|step)(?:\s+(?:auth(?:entication)?|verification))?(?:\s+codes?)?|"
+                r"2fa(?:\s+codes?)?|verification\s+codes?|one[\s-]time\s+(?:codes?|pass(?:word|code)s?)|otp(?:\s+codes?)?|"
+                r"(?:secret|access|api|private|recovery|ssh|aws|github|openai)\s+(?:(?:access|secret)\s+)?keys?|"
+                r"(?:api|access|auth|github|bearer|session)\s+tokens?|recovery\s+codes?|seed\s+phrase|"
+                r"bank\s+(?:account\s+)?(?:number|details|info))")
+_NOT_IS = r"(?!(?:is|are|was|were|will|has|have|isn'?t|aren'?t)\b)"
+_SECRET_REF = re.compile(
+    r"(?i)^\W*(?:here(?:'s|\s+is|\s+are)\s+|this\s+is\s+)?(?:my|our|the)\s+(?:" + _NOT_IS + r"[\w'-]+\s+){0,3}?"
+    + _SECRET_NOUN + r"(?:\s+(?:for|from|to|of|at|on|with|in)\s+(?:(?:my|the|our)\s+)?" + _NOT_IS + r"[\w.'&-]+"
+    r"(?:\s+" + _NOT_IS + r"[\w.'&-]+){0,2})?(?:\s*,?\s+(?:so|because|since)\b.{0,80})?\W*$")
+# a key, a token, a code or a card's number given with its label ("aws_secret_access_key=q9w8e7r6", "the 2fa code is
+# 481516", "cvv 123"). A password the user says themselves in a message stays theirs to send (D82), so plain
+# "password X" is not counted here.
+_KEY_VALUE = re.compile(r"(?i)(?:\b|_)(?:secret|access[_\s-]?key|api[_\s-]?key|private[_\s-]?key|auth[_\s-]?token|"
+                        r"client[_\s-]?secret|session[_\s-]?token)\w*\s*[:=]\s*[\"']?[^\s\"',;]{4,}")
+_CODE_VALUE = re.compile(r"(?i)\b(?:(?:two|2)[\s-]?(?:factor|fa|step)|2fa|verification|one[\s-]time|otp|"
+                         r"cvv|cvc)(?:\s+(?:auth(?:entication)?\s+)?codes?)?\s*(?:[:=]|is|was|it'?s)?\s*\d{3,8}\b")
+
+
+def outgoing_secret(text: Any) -> str | None:
+    """What kind of secret a message VoxOS would send holds, or None: a key or token by its shape, a card number,
+    an SSN, a labelled key / code, or the user's own secret named as the message ('my bank password'). Used at the
+    send choke point (executors/safety.py) for every planner: such a message is never sent (D36, D99)."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    for rx, what in _TOKEN_SHAPES:
+        if rx.search(text):
+            return what
+    if _CARD.sub(_card, text) != text:
+        return "card number"
+    if _KEY_VALUE.search(text):
+        return "key"
+    if _CODE_VALUE.search(text):
+        return "code"
+    if _SECRET_REF.match(text.strip()) or re.fullmatch(r"(?i)\W*(?:my|our)\s+social(?:\s+number)?\W*", text):
+        return "password, code or key"
+    return None
+
+
 # ------------------------------------------------------------------------------------------------------ private files
 DIR_MODE = 0o700
 FILE_MODE = 0o600
@@ -173,3 +220,26 @@ def write_private(path: str | os.PathLike, text: str | bytes, private_folder: bo
 def dumps_redacted(obj: Any) -> str:
     """One JSON line of `obj` with its secrets redacted."""
     return json.dumps(redact_obj(obj), ensure_ascii=False, default=str)
+
+
+def secret_values(text: Any) -> set[str]:
+    """The secret values in a piece of read text (a credentials file, a .env, a page): what follows a key / token /
+    password label ("aws_secret_access_key=q9w8e7r6" -> "q9w8e7r6"), keys and tokens by their shape, card numbers.
+    A message that repeats one of them sends that secret (learn/guard.py, D99)."""
+    out: set[str] = set()
+    if not isinstance(text, str) or not text:
+        return out
+    for rx, _what in _TOKEN_SHAPES:
+        out.update(m.group(0) for m in rx.finditer(text))
+    for rx in (_LABELLED, _LABELLED_KEY):
+        for m in rx.finditer(text):
+            v = m.group("value").strip("\"'")
+            if v.lower() not in _NOT_VALUE and len(v) >= 4:
+                out.add(v)
+    for m in re.finditer(r"(?im)^\s*[\w.-]*(?:secret|key|token|passw(?:or)?d|pwd|credential)[\w.-]*\s*[:=]\s*[\"']?"
+                         r"(?P<v>[^\s\"',;#]{4,})", text):
+        out.add(m.group("v"))
+    for m in _CARD.finditer(text):
+        if _card(m) != m.group(0):
+            out.add(m.group(0))
+    return out

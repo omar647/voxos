@@ -1043,6 +1043,34 @@ def _runs_downloaded(argv: list[str], cwd: str | None = None, home: str | None =
     return Risk.SAFE, ""
 
 
+# what a message would carry out of the Mac: the words of a send (D36, D99)
+SECRET_SEND_REASON = "sends a password, card number or key, which is yours to send yourself"
+_MESSAGE_FIELD = re.compile(r"\b(?:body|message|subject|text|reply|compose)\b", re.I)
+
+
+def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
+    """The reason a step is refused when the message it writes or sends holds a secret (core/privacy.outgoing_secret):
+    a text (send_message), an email's or a chat's words (set_field in Mail / a chat app, type_text there), and the
+    Send / Return that sends a message whose words hold one (the registry passes those words as hint["outgoing"]).
+    Content, not phrasing: whatever planner wrote the step and however the request was said."""
+    from voxos.core.privacy import outgoing_secret
+    app = str(hint.get("app") or hint.get("frontmost") or a.get("app") or "")
+    words: list[str] = []
+    if tool == "send_message":
+        words.append(str(a.get("text") or ""))
+    elif tool == "set_field" and (app == "Mail" or app in _CHAT_APPS) and \
+            not re.fullmatch(r"\s*(?:to|cc|bcc|from|search)\s*", str(hint.get("label") or a.get("path") or ""), re.I):
+        words.append(str(a.get("value") or ""))
+    elif tool == "type_text" and (app == "Mail" or app in _CHAT_APPS):
+        words.append(str(a.get("text") or ""))
+    if tool in ("click", "click_text", "press_keys", "type_text") and hint.get("outgoing"):
+        out = hint["outgoing"]
+        words.extend(str(w) for w in (out if isinstance(out, (list, tuple)) else [out]))
+    if tool == "press_keys" and app in _CHAT_APPS and hint.get("pending_input"):
+        words.append(str(hint["pending_input"]))
+    return SECRET_SEND_REASON if any(outgoing_secret(w) for w in words if w) else None
+
+
 class SafetyPolicy:
     """mode, capabilities and home are fixed when the policy is made: nothing a planner says, and no tool, can change
     them (setting one raises). capabilities: the kinds of action this session may take (executors/capabilities.py;
@@ -1132,6 +1160,9 @@ class SafetyPolicy:
         base: tuple[Risk, str] = (spec.risk, f"{action.tool} (base risk)")
         t = action.tool
 
+        sent = _secret_sent(t, a, hint)
+        if sent:
+            return Risk.BLOCKED, sent
         if t == "run_shell":
             return self.classify_shell(str(a.get("command", "")), hint)       # read-only shell can be SAFE
         if t == "new_terminal":

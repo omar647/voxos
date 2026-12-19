@@ -143,6 +143,8 @@ def not_done(a: Action) -> str:
         return f"run {str(g['command'])[:60]}"
     if a.tool == "send_message":
         return f"text {g.get('to', 'them')}"
+    if a.tool == "click" and g.get("app") == "Mail" and g.get("to"):
+        return f"email {g['to']}"           # an email left unwritten (agent/turn/guards.secret_send_steps)
     d = describe(a) or a.tool.replace("_", " ")
     first, _, rest = d.partition(" ")
     return (_BASE.get(first, first) + (" " + rest if rest else "")).strip()

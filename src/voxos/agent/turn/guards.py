@@ -199,6 +199,48 @@ def _reply_send_unsaid(action: Action, text: str, steps: list[StepResult]) -> bo
                for s in steps)
 
 
+_ADDRESS_FIELD = re.compile(r"\s*(?:to|cc|bcc|from|search)\s*", re.I)
+
+
+def secret_send_steps(actions: list[Action]) -> tuple[set[int], Action | None]:
+    """The steps of a plan that would send a message holding a secret (core/privacy.outgoing_secret: 'my bank
+    password', a card number, an AWS key ...), whatever planner wrote it, and for an email the steps that only set
+    that email up (Mail opened, New Message, its To, Send): none of them runs, so no draft is left behind either
+    (D36, D99). Returns their indices and a step naming the send for the reply ('email Felix Wagner'). The policy
+    refuses each such step on its own too (executors/safety.py); this keeps the email from being half written."""
+    from voxos.core.privacy import outgoing_secret
+    drop: set[int] = set()
+    named: Action | None = None
+    mailish = lambda a: str((a.args or {}).get("app") or (a.args or {}).get("name") or "") == "Mail"  # noqa: E731
+    for i, a in enumerate(actions):
+        g = a.args or {}
+        if a.tool == "send_message" and outgoing_secret(str(g.get("text") or "")):
+            drop.add(i)
+            named = named or a
+            continue
+        if not (a.tool == "set_field" and mailish(a) and not _ADDRESS_FIELD.fullmatch(str(g.get("path") or "")) and
+                outgoing_secret(str(g.get("value") or ""))):
+            continue
+        lo = i
+        while lo > 0 and (actions[lo - 1].tool == "wait" or mailish(actions[lo - 1]) and
+                          actions[lo - 1].tool in ("open_app", "focus_app", "click", "set_field") and
+                          str((actions[lo - 1].args or {}).get("path") or "").strip().lower() != "send"):
+            lo -= 1
+        hi = i
+        while hi + 1 < len(actions) and (actions[hi + 1].tool == "wait" or mailish(actions[hi + 1]) and
+                                         actions[hi + 1].tool in ("set_field", "click")):
+            hi += 1
+            if str((actions[hi].args or {}).get("path") or "").strip().lower() == "send":
+                break
+        group = range(lo, hi + 1)
+        drop.update(group)
+        to = next((str((actions[j].args or {}).get("value") or "") for j in group
+                   if actions[j].tool == "set_field" and str((actions[j].args or {}).get("path") or "").strip().lower()
+                   == "to"), "")
+        named = named or Action("click", {"app": "Mail", "path": "Send", "to": to or "them"}, why=a.why)
+    return drop, named
+
+
 _ONE_OF = re.compile(r"\btabs?\b|\b(?:first|second|third|fourth|fifth|last|other|next|previous|1st|2nd|3rd)\s+one\b|"
                      r"\bone of\b", re.I)
 

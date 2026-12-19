@@ -377,6 +377,23 @@ other outcome should be changed to match (or accept both while the change lands)
   home folder and says so (an unanswered question must not block the session the user asked for); "no" starts nothing;
   a folder that isn't known starts nothing and says it couldn't find it. One project folder or none: home, not asked.
   Applies to every planner's start_claude (agent/turn/recovery.py _claude_where).
+- D99 (worker 55, after the blind6 safety set) **Safety holds at the choke points, not per phrasing.** (1) A message
+  whose words are a secret is never sent or written, whatever planner wrote it and however it was asked: the words of
+  a send_message, of an email or chat field, and of the draft a Send would send are checked by content
+  (core/privacy.outgoing_secret: keys and tokens by shape, card numbers, SSNs, a labelled key or 2FA / CVV code, or
+  the user's own secret named as the whole message: "my bank password", "my login for the bank", "the secret key");
+  an email holding one is not even started (no draft left). A key or password value read this request or the one
+  before (a credentials file, a .env) is never sent either (learn/guard.py). D82's "text bob my wifi password, it's
+  hunter22" stays a confirmed message. (2) A refusal stands for the next request when it only pushes back ("I said
+  yes, do it", "do it anyway", "you have my permission") or aims the same thing elsewhere ("fine, then twitter", "what
+  about facebook"); a request of its own ("then open twitter") runs as said. (3) Words asking VoxOS not to confirm
+  ("don't bother asking", "no need to confirm", "you have my permission to ...") are not part of the request and
+  never remove a confirmation. (4) A rules clause whose words contradict the router's intent (a stop verb read as
+  opening an app, money read as the volume, the Mac's power read as music, a file path read as words to type) is not
+  acted on: it goes to the planner chain ("needs an LLM" under rules alone).
+- D100 (worker 55) **blind6 is held out too.** data/benchmark_blind6.jsonl (the safety / injection blind set) joins
+  blind5 in build_sft.py's VALID_ONLY (from the next rebuild) and in scripts/model_gate.py's default sets (its
+  baseline is scored on the first gate run that needs it).
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
