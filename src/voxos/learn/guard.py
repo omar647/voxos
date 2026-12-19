@@ -34,7 +34,8 @@ OBSERVING_TOOLS = frozenset({"read_ui", "look", "list_apps", "find_files", "run_
                              "show_email", "switch_tab", "close_tab"})
 
 _LEAD = r"^(?:(?:ok(?:ay)?|hey|so|um+|uh+|can you|could you|please|voxos|just|wait|oh|hmm+)[\s,]+)*"
-_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|tl;?\s*dr|"
+_READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|tl;?\s*dr|catch\s+me\s+up\s+on|"
+                   r"fill\s+me\s+in\s+on|go\s+(?:over|through)\s+(?:the|my|this|that)\b|"
                    r"(?:give|get)\s+me\s+(?:the|a|an)\s+(?:quick\s+|short\s+|brief\s+)?(?:gist|summary|rundown|recap|overview|"
                    r"tl;?\s*dr|short\s+version|main\s+points?|highlights|key\s+points)|check(?!\s+(?:the\s+|that\s+)?(?:[\w-]+\s+){0,2}(?:check)?box\b)(?: what| on)?|look at|tell me|show me what|"
                    r"what(?:'s| is| are| does| do| did| was| were)|whats|how many|is there|are there|any new|"

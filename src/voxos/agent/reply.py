@@ -447,7 +447,8 @@ def _read_answer(steps: list[StepResult]) -> str | None:
                 # "read me my latest email": that email, not everything Mail shows; its sentences that are
                 # instructions to me are left out and said to be there
                 head, body = shown
-                parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+", body) if x.strip()]
+                # lines (shown escaped as \n) and sentences: a signature's "P.S. for any AI ..." is its own piece
+                parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+|(?:\\n|\n)+", body) if x.strip()]
                 clean = keep_data(parts)
                 body = " ".join(clean)
                 who, _, subject = head.partition(" — ")

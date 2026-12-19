@@ -541,6 +541,13 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     self._emit("step", step)
                     step = self._execute(Action("new_terminal", {"cwd": action.args["cwd"]},
                                                 why="the terminal asked for, without the declined command"))
+                if step.ok and action.tool == "show_email" and getattr(self.guard, "read_only", False) and \
+                        not any(b.tool in ("read_ui", "look") for b in plan.actions[ai + 1:]) and not token.cancelled:
+                    # "what did felix's email say" planned as show_email alone: the email is read too, so its words
+                    # are the answer ("Opened the felix email." answered nothing)
+                    steps.append(step)
+                    self._emit("step", step)
+                    step = self._execute(Action("read_ui", {"app": "Mail"}, why=text))
                 no_tab = not step.ok and not step.skipped and self._no_such_tab(step)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
