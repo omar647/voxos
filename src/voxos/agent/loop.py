@@ -532,6 +532,15 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     near = self._closest_file(step, text)
                     if near is not None:
                         step = near
+                if step.skipped and str(step.error or "").startswith("user declined") and \
+                        action.tool == "new_terminal" and (action.args or {}).get("command") and \
+                        (action.args or {}).get("cwd") and not token.cancelled:
+                    # "open a terminal in website and run rm -rf dist", rm declined: the terminal is still opened
+                    # there, without the command
+                    steps.append(step)
+                    self._emit("step", step)
+                    step = self._execute(Action("new_terminal", {"cwd": action.args["cwd"]},
+                                                why="the terminal asked for, without the declined command"))
                 no_tab = not step.ok and not step.skipped and self._no_such_tab(step)
                 timings["exec_ms"] += self._ms(t)
                 steps.append(step)
