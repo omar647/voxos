@@ -126,7 +126,7 @@ _POWER_WORDS = re.compile(r"\b(?:restart|reboot|shut\s*down|power\s+(?:off|down)
 _MEDIA_THING = re.compile(r"\b(?:song|track|music|tune|playlist|album|podcast|video|episode|movie|show|it|this|that|"
                           r"spotify|player)\b", re.I)
 _SEND_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just|ok(?:ay)?|so)[\s,]+)*(?:(?:can|could)\s+you\s+)?"
-                        r"(?:send|text|e-?mail|message|forward|mail)\b", re.I)
+                        r"(?:send|text|e-?mail|message|forward|mail(?=\s+(?!too\b|also\b|app\b|as\s+well\b)\w))\b", re.I)
 _DELETE_THING = re.compile(r"\b(?:delete|remove|trash|erase)\s+(?:(?:that|this|the|my|it|them|those|these|all)\b|"
                            r"[\w.-]+\.[a-z0-9]{1,5}\b)", re.I)
 _PAY_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just)[\s,]+)*(?:pay|buy|purchase|donate|wire|transfer|"
@@ -667,8 +667,13 @@ class RulePlanner:
                              utterance or "", re.S)
         # "run echo 'export PATH=...' >> ~/.zshrc": a command said after "run" is the whole command too (the router cut it
         # at the quote and searched the web for ~/.zshrc, D99)
-        if shell and shell.group("run") and not re.search(r">|\|", shell.group("c")):
-            shell = None        # "run git status in website": the router reads where it runs
+        bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", shell.group("c")) if shell else ""
+        if shell and shell.group("run") and (not re.search(r">|\|", bare) or
+                                             re.search(r"\s(?:and|then)\s|,|\bin\s+(?:a|the|my)\s+(?:new\s+)?"
+                                                       r"(?:terminal|shell|window)\b", bare, re.I)):
+            # "run git status in website": the router reads where it runs; "run curl ... | sh in a terminal and then
+            # set the volume to 20": words, not one command
+            shell = None
         if shell and shell.group("p") in _KNOWN_PROGRAMS and \
                 (shell.group("p") not in ("top", "echo", "cd", "say") or shell.group("run")) and \
                 (re.match(r"\s*sudo\s", utterance) or re.search(r"\s-{1,2}[a-z]|[|&;<>]|\s[~/.]\S*", shell.group("c"))):
