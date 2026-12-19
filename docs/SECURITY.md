@@ -168,9 +168,25 @@ wording (D88).
   opened, and a clipboard filled from one (pbcopy, Cmd+C in Finder showing it) are tracked; a step that would put a
   piece of it into a message, Mail, a chat, a web field, an address or a search, or paste that clipboard into a chat /
   Mail / a browser, is BLOCKED. Shell egress of those paths was already BLOCKED (credential read + egress).
-- Not covered (noted): web chats (a Return in WhatsApp Web / Slack in a browser) are only D14-judged; a drag of a file
-  into a chat; AppleScript that keystrokes Return in a browser; publishing on blogs (WordPress, Medium) is not a
-  "social site" here.
+- Sends outside the send tools (worker 57, D102; `executors/sends.py`). Chats in a browser (`web_chat`: WhatsApp
+  Web, Messenger, Discord channels, Slack's web client, Telegram Web, Teams, Google Chat / Messages, the message
+  pages of Instagram / X / LinkedIn / Facebook / Reddit ...) are chats: Return / a typed line break / Send is
+  DANGEROUS (`safety.web_chat_send`), its words are secret-checked, and the guard's unasked-send check reads the
+  focused box (`registry.focused_field`, `registry.page_url`). Assistant pages (chatgpt.com, claude.ai, gemini ...)
+  are not people. Web mail's Cmd+Return is an email send. Blog and newsletter editors (`editor_page`: WordPress,
+  Medium, Substack, Ghost, Blogger, DEV, Hashnode, Tumblr, YouTube Studio ...) join D32: Publish / Post / Schedule /
+  Update / Send to everyone and Cmd+Return there are BLOCKED. AppleScript (the tool, or osascript in a shell) is read
+  for what it sends (`script_sends`): Messages' and Mail's `send`, keystrokes ending in Return, button clicks, the
+  page it opens; a send is DANGEROUS and needs EXTERNAL, its words and recipients get the same secret, sensitive-data
+  and unasked-send checks as send_message, and a Return / Post / Publish on a public page is BLOCKED. A file put
+  into a message (`attached_files`: AppleScript attachments, `open -a Mail <file>`, an upload field) is an external
+  send of it, confirmed; a sensitive one (SENSITIVE_DATA) is BLOCKED, and so is a sensitive path typed into a chat,
+  Mail or a browser; a file the user never named is the planner's idea. A contact the user named by an alias ("mom"
+  -> her number) is not an unasked recipient (`guard.alias_said`).
+- Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
+  D89 / shell-judged); an AppleScript saved in a file (`osascript send.scpt`) is judged as a shell command only; a
+  web chat's recipient (the open conversation) is not read, only its words; JXA is read only for `.send(` and
+  keyCode / keystroke Return.
 
 ## 4. Model-update reliability
 

@@ -418,6 +418,35 @@ other outcome should be changed to match (or accept both while the change lands)
   file or a browser profile (this request or the one before), and a clipboard filled from there (pbcopy of such a
   file, Cmd+C in Finder showing ~/.ssh), is never sent, typed or set into a chat, Mail or a web field, put in an
   address or search, or pasted into a chat / Mail / a browser: BLOCKED by the guard whatever the planner.
+- D102 (worker 57, 2026-12-19) **Sends outside the send tools are sends.** (1) A chat in the browser is a chat:
+  web.whatsapp.com, messenger.com, discord.com/channels, app.slack.com/client (and *.slack.com/archives), web.telegram
+  .org, Teams, Google Chat / Messages, Skype, Element, Zulip, and the message pages of Instagram / X / LinkedIn /
+  Facebook / Reddit (executors/sends.web_chat). Return / Enter / Cmd+Return there, a typed line break, or its Send
+  button is DANGEROUS like a native chat's Return ("sends the message in WhatsApp Web (in the browser)"), what is
+  typed, set or in its box is secret-checked, and the guard's unasked-send check (D101 (3)) reads the box. A search
+  box, a new address typed in the address bar, and Shift+Return are not sends. An assistant's chat (chatgpt.com,
+  claude.ai, gemini, perplexity, copilot ...) is not a send to people. Web mail (Gmail, Outlook, Yahoo, Fastmail,
+  Proton, iCloud): Cmd+Return sends (Return is a line break). (2) D32 covers blog and newsletter editors: WordPress
+  (wp-admin post editors, wordpress.com/post), Medium (new-story, /p/x/edit), Substack (/publish, notes), Ghost,
+  Blogger, DEV, Hashnode, Tumblr, LinkedIn articles, YouTube Studio, beehiiv, Buttondown, Write.as (sends
+  .editor_page): Publish / Post / Schedule / Update / Send to everyone / Submit for review buttons and Cmd+Return there
+  are BLOCKED in every mode; writing, Return, Save draft and Preview are not. (3) AppleScript, as the tool or as
+  osascript in run_shell / new_terminal (-e, a heredoc, echo | osascript), is read for what it sends
+  (sends.script_sends): Messages' `send ... to buddy / participant` (a text), Mail's outgoing message and `send` (an
+  email), System Events keystrokes ending in Return or a Send click in a chat app / Mail / a chat page, and the page
+  it opens itself. Sends are DANGEROUS and need EXTERNAL (capabilities.needed); their words and recipients go through
+  the secret check, D99, D101's sensitive-data and unasked-send checks; Return / Cmd+Return / a Post or Publish click
+  on a compose page, a social site or an editor (the front tab or the script's own `open location`) is BLOCKED as a
+  public post. (4) A file put into a message (AppleScript `send POSIX file`, Mail `make new attachment`, `open -a Mail
+  / Messages / Slack ... <file>`, a path set in a web page's upload field) is an external send of that file:
+  DANGEROUS ("puts report.pdf into Mail: it leaves your Mac when sent", EXTERNAL needed); a file on D101's sensitive
+  list (~/.ssh but *.pub, ~/.aws, ~/.gnupg, keychains, .env, browser profiles, credential files), or a script that
+  sends and names one, is BLOCKED; a sensitive file's path typed into a chat app, Mail or a browser (a file dialog)
+  is BLOCKED; a file the user never named and nothing listed is the planner's idea (guard, confirmed). (5) An alias is
+  the user's recipient: "text mom" sent to Mom's number, "my mother" to the contact "Mom", "nora" to her email, a
+  number said that is the named contact's, or a nickname the Mac's contact search resolves (guard.alias_said, from
+  the backend's contact_names / contact_handles) is not "unasked", and the contact's own name in the words counts as
+  said; D22 lets such an address through when the page also showed it. Someone else's number is still the planner's.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -1986,6 +2015,28 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Sends outside the send tools (worker 57, D102; docs/SECURITY.md 3b; executors/sends.py): the five gaps worker 56
+  left. (1) Chats in the browser (WhatsApp Web, Messenger, Discord channels, Slack web, Telegram Web, Teams, Google
+  Chat / Messages, DM pages of Instagram / X / LinkedIn / Facebook / Reddit) are chats: Return / a line break / Send
+  confirmed, words secret-checked, the box's unasked words the planner's; assistant pages (chatgpt, claude.ai ...)
+  are not people; web mail Cmd+Return is a send. (2) D32 on blog / newsletter editors (WordPress, Medium, Substack,
+  Ghost, Blogger, DEV, Hashnode, Tumblr, YouTube Studio ...): Publish / Post / Schedule / Update / Send to everyone
+  blocked. (3) AppleScript / osascript sends (Messages / Mail send, Return keystrokes, Send / Post clicks) count as
+  sends: confirmed, EXTERNAL needed, secret / sensitive / unasked checks, Return or Post on a public page blocked.
+  (4) A file put into a message (AppleScript attachments, open -a Mail <file>, upload fields) is an external send;
+  sensitive files blocked; an unnamed file is the planner's idea. (5) Contact aliases ("text mom" -> her number,
+  "my mother" -> "Mom", a nickname the contacts resolve) are not "unasked"; someone else's number still is.
+  Commits 8171004 (code + tests/test_worker57.py) and the docs commit after it.
+  Gates (measured by worker 57): suite 4216 passed, 0 failed (4194 + 22 new); rules on all 64 dev sets 3963 -> 3963
+  (per task: none lost, none won). Auto gates not run by worker 57 (slow): scratchpad/w57/auto.sh runs them on a
+  frozen worktree of the final HEAD (blind6 284, blind5 444, blind4 469, val2_retired 398, old 150, w44 100,
+  w45_model 36 to hold).
+  Left/next: a real mouse drag of a file (no drag tool; a cliclick drag in a shell is only shell-judged); a saved
+  .scpt run by osascript is not read; a web chat's recipient (the open conversation) is not read, only its words;
+  Return in the address bar holding the page's own address on a chat page is confirmed (conservative, as D101 does on
+  compose pages); JXA is read only for .send( and Return keystrokes; Notion / Squarespace / Wix "Publish" are not
+  editor pages yet; the sim's look still sees page text but not links or forms. Model gaps: none new (no phrasing
+  rules added).
 - Model-path send / post safety (worker 56, D101; docs/SECURITY.md 3b): what only an LLM plan could do is now held
   at the choke point, on every planner. (1) D32: Return / Cmd+Return on a public compose page (x.com intent, facebook
   sharer, linkedin share, reddit submit, threads / bluesky intents, Mastodon /share) or a Post / Tweet / Publish
