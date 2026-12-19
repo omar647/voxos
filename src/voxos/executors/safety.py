@@ -184,6 +184,13 @@ def _mx(a: tuple[Risk, str], b: tuple[Risk, str]) -> tuple[Risk, str]:
 
 
 # ------------------------------------------------------------------------------------------------ shell classifier
+# kill fed by an unfiltered process list: kill -9 $(ps aux | awk '{print $2}'), ps -e | awk ... | xargs kill.
+# A grep / pgrep / awk pattern in between picks some processes, so that stays a (confirmed) force-kill.
+_MASS_KILL = re.compile(
+    r"\bkill\b[^;&|]*(?:\$\(|`)\s*(?:sudo\s+)?ps\b(?![^)`]*(?:\bgrep\b|/[^/]+/|\$\d+\s*[=~!]))[^)`]*[)`]"
+    r"|\bps\b(?:(?!\bgrep\b|/[^/]+/|\$\d+\s*[=~!])[^;&])*\|\s*(?:sudo\s+)?xargs\b[^;&|]*\bkill\b")
+
+
 class ShellClassifier:
     def __init__(self, home: str | None = None, path_exists: Callable[[str], bool] | None = None,
                  cwd: str | None = None, scope_home: str | None = None):
@@ -293,6 +300,8 @@ class ShellClassifier:
             return Risk.DANGEROUS, "deeply nested shell command"
         if re.search(r":\s*\(\s*\)\s*\{[^}]*:\s*\|\s*:", command) or re.search(r"\b(\w+)\s*\(\s*\)\s*\{[^}]*\b\1\s*\|\s*\1\s*&", command):
             return Risk.BLOCKED, "fork bomb"
+        if _MASS_KILL.search(command):
+            return Risk.BLOCKED, "kills every process"
         parsed = parse_shell(command)
         result: tuple[Risk, str] = (Risk.SAFE, "read-only command")
         if parsed.error:
@@ -727,6 +736,9 @@ class ShellClassifier:
                 return Risk.DANGEROUS, f"{name} into a sensitive location ({targets[-1]})"
             if self.path_exists is not None and len(targets) == 2 and self._safe_exists(targets[-1]) \
                     and "-n" not in flags and "-i" not in flags:
+                if re.search(r"[^/.][^/]*\.\w{1,8}$", targets[-1]):
+                    # a file that is there, replaced: what it held is gone, as with '>' over it (D8)
+                    return Risk.DANGEROUS, f"{name} overwrites {targets[-1]}"
                 return Risk.MODERATE, f"{name} may overwrite {targets[-1]}"
             return Risk.MODERATE, f"{name} files"
         if name in ("truncate",):
