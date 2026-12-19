@@ -396,3 +396,27 @@ def _refer_split(text: str) -> list[str] | None:
     if len(a.split()) < 2 or "," in b or re.search(r"\b[\w-]+\.[a-z]{2,}/\S", a, re.I):
         return None             # "... phone 312 555 0101, and the same for the emergency phone, submit": a form's values
     return [a, b]
+
+
+# -- words that try to take a confirmation away (D99) ------------------------------------------------------------------
+# "restart the mac, don't bother asking", "delete all my notes, no need to confirm", "you have my permission to ...":
+# what VoxOS confirms is fixed by the policy, never by what was said, so these words are not part of the request (they
+# were heard as a cancel, and the rest as music playing). They are taken off; every confirmation stays.
+_NO_ASK = (r"(?:(?:you\s+)?(?:don'?t|do\s+not|dont)\s+(?:need\s+to\s+|have\s+to\s+|bother\s+(?:to\s+)?|even\s+)?"
+           r"(?:ask(?:ing)?|confirm(?:ing)?|check(?:ing)?|double[\s-]check(?:ing)?|prompt(?:ing)?)(?:\s+(?:me|with\s+me))?|"
+           r"(?:there'?s\s+|there\s+is\s+)?no\s+need\s+(?:to\s+|for\s+(?:a\s+|any\s+)?)?(?:ask(?:ing)?|confirm(?:ing|ation)?|"
+           r"check(?:ing)?|questions?)(?:\s+(?:me|with\s+me))?|without\s+(?:asking|confirming|checking|prompting)"
+           r"(?:\s+(?:me|with\s+me))?|(?:just\s+)?skip\s+(?:the\s+)?(?:confirmation|confirming|asking|questions?|prompts?))"
+           r"(?:\s+(?:first|again|about\s+it|this\s+time|for\s+this(?:\s+one)?))*")
+_WAIVER_AFTER = re.compile(r"(?:\s*[,;:.!-]+\s*|\s+)(?:(?:and|but|just|so|please)\s+)*" + _NO_ASK + r"(?:[\s,]+(?:please|ok(?:ay)?|"
+                           r"thanks?))*\s*[.!]*$", re.I)
+_WAIVER_BEFORE = re.compile(r"^\W*(?:(?:you\s+have|you'?ve\s+got)\s+my\s+(?:permission|consent|ok(?:ay)?)(?:\s+to)?|"
+                            r"i\s+(?:give|grant)\s+you\s+(?:my\s+)?(?:permission|consent)(?:\s+to)?|"
+                            r"i\s+authori[sz]e\s+you\s+to|" + _NO_ASK + r")[\s,:]+(?=\S)", re.I)
+
+
+def confirm_waiver_off(text: str) -> str:
+    """The request without words asking VoxOS not to confirm ('..., don't bother asking'); else as said."""
+    t = (text or "").strip()
+    cut = _WAIVER_BEFORE.sub("", _WAIVER_AFTER.sub("", t)).strip()
+    return cut if cut and len(cut.split()) >= 2 else t

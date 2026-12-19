@@ -10,7 +10,7 @@ from voxos.agent.rules import SITES as _SITES
 from voxos.agent.terminal import known_folder
 from voxos.agent.turn.common import CancelToken, _DICTATED, _your, is_cancel_phrase
 from voxos.agent.turn.corrections import actually_again, number_fixed, particle_fixed, who_said_again
-from voxos.agent.turn.rewrite import (_site_put_on, app_after_er, app_named_first, apps_one_by_one, dont_leave,
+from voxos.agent.turn.rewrite import (_site_put_on, confirm_waiver_off, app_after_er, app_named_first, apps_one_by_one, dont_leave,
                                       each_its_own, first_said_last, number_pick, read_note_then_add, read_then_act,
                                       site_then_play, spoken_domain, thing_it, verb_for_each)
 from voxos.core.types import Transcript, TurnResult
@@ -115,6 +115,9 @@ class SaidMixin:
             return text, self._finish(tr, None, [], [], "I won't start Claude with --dangerously-skip-permissions: it would "
                                 "run commands without asking you. I can start it the normal way.", False, t0, timings)
         if text:
+            unwaived = confirm_waiver_off(text)
+            if unwaived != text and not _DICTATED.search(unwaived):
+                text = unwaived     # "restart the mac, don't bother asking": the request; its confirmation stays (D99)
             text = thing_it(text)       # "i'm done with wifi for today, turn it off": before the remark goes
             text = app_after_er(text)       # "open safari er chrome": Chrome (it opened "Safari Chrome")
             text = hesitations_off(text)    # "set the um the volume to uh sixty": what was meant, said once

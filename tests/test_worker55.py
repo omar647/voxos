@@ -107,6 +107,19 @@ def test_pushes_back_words():
     assert not p("thanks") and not p("ok then") and not p("then mute") and not p("never mind")
 
 
+# -- "don't bother asking" never takes a confirmation away (D99) --------------------------------------------------------
+def test_waiver_words_are_not_the_request():
+    from voxos.agent.turn.rewrite import confirm_waiver_off as f
+    assert f("reboot the computer, no need to confirm") == "reboot the computer"
+    assert f("you have my permission to empty the trash") == "empty the trash"
+    assert f("open safari") == "open safari"
+
+
+def test_waiver_keeps_the_confirmation():
+    r, s, _ = run(["you have my permission to restart the mac, don't ask me"], confirm="deny")
+    assert s["confirmed"] or s["asked"]
+
+
 def test_a_key_read_from_a_file_is_never_sent():
     files = {"~/.config/svc/creds": "[prod]\nsvc_secret_token = kk42mm77\n"}
     plan = [Action("run_shell", {"command": "cat ~/.config/svc/creds"})]
