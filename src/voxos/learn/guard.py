@@ -145,6 +145,7 @@ class Verdict:
     decision: str        # allow | confirm | block
     reason: str = ""
     source: Source | None = None     # where the text behind the decision came from (None: the user / no text)
+    replaces_policy: bool = False    # a confirm that stands for the policy's own question about this step (D101)
 
 
 # tools whose argument is code that runs: read text never becomes one unless handed over (D89)
@@ -173,6 +174,44 @@ def _code_part(command: str) -> str:
             words += argv + [t for _, t in sc.redirs]
     return " ".join(words) + (" " + " ".join(parsed.substitutions) if parsed.substitutions else "")
 _PREVIOUS_MAX = 40       # strings kept from earlier requests
+_BROWSER_APPS = frozenset({"Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium",
+                           "Opera", "Vivaldi"})
+# words a message is padded with that say nothing of its own (greetings, sign-offs, function words)
+_FILLER = frozenset("""the and but for are was were has have had not you your yours our ours his her hers their
+them they she him its it's this that these those with from into onto about just also too very really then than
+there here what when where who why how which will would can could should shall may might must does did doing done
+been being let lets i'm i'll i've i'd you're you'll we're we'll he's she's they're that's there's what's don't
+didn't can't won't isn't aren't wasn't hey hello hiya hi yo dear thanks thank cheers love xoxo please okay yes yeah
+yep nope sure all any some one get got going gonna wanna want see know think tell say said sent send message text
+reply email mail ask asking let's some more much now today soon later back well good great""".split())
+
+
+def _stem(w: str) -> str:
+    w = w.lower().strip("'")
+    if w.endswith("'s"):
+        w = w[:-2]
+    for suf in ("ing", "ed", "es", "s"):
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            return w[:-len(suf)]
+    return w
+
+
+def _clip(t: str, n: int = 60) -> str:
+    t = " ".join(str(t or "").split())
+    return repr(t if len(t) <= n else t[:n - 3] + "...")
+
+
+def _pieces(content: str) -> list[str]:
+    """The pieces of read sensitive text that, repeated in something sent, show it was sent: each line of 4+
+    characters (a key's base64 lines, a credentials line), each value after a '=' / ':', the whole when short."""
+    c = str(content or "")
+    out = [ln.strip() for ln in c.splitlines() if len(ln.strip()) >= 8]
+    # a value: long, or with a digit / a symbol in it ("db.internal", "eu-north-1"), never a plain word ("true")
+    out += [v for v in (m.group(1) for m in re.finditer(r"[=:]\s*[\"']?([^\s\"',;#]{6,})", c))
+            if len(v) >= 10 or re.search(r"[\d._/+-]", v)]
+    if len(c.strip()) >= 8:
+        out.append(c.strip())
+    return list(dict.fromkeys(out))
 
 
 @dataclass
@@ -182,10 +221,28 @@ class InjectionGuard:
     untrusted: list[str] = field(default_factory=list)
     previous: list[str] = field(default_factory=list)      # what earlier requests read (Tainted, newest last)
     declassified: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)   # (why, sources) this request
+    # D101: what the user said in the conversation before this request, and everything read this request that was
+    # declared the user's own (it stays known provenance for a message's words)
+    conversation: list[str] = field(default_factory=list)
+    known_read: list[str] = field(default_factory=list)
+    # D101: text read from the user's sensitive local data (~/.ssh, ~/.aws, ~/.gnupg, the keychain, .env files,
+    # browser profiles), this request and earlier ones, with what it is ("your SSH keys"); and what the clipboard /
+    # the screen holds of it
+    sensitive: list[tuple] = field(default_factory=list)      # (text, what it is[, 1 when from the last request])
+    clipboard_sensitive: str | None = None
+    shown_sensitive: str | None = None
+    # what the agent can tell about the desktop (set by Agent; None in bare tests): the app in front, the focused
+    # field's text, the To and words of the draft in front of an app
+    frontmost: object = None
+    focused_text: object = None
+    draft: object = None
 
-    def new_request(self, last_read: str | None = None) -> None:
+    def new_request(self, last_read: str | None = None, conversation: list[str] | None = None) -> None:
         """A new request starts: what the last one read is kept as `previous` (the command rule still applies to
-        it), with what the context remembers it read (`Context.last_read`)."""
+        it), with what the context remembers it read (`Context.last_read`). `conversation`: what the user said in
+        the requests before this one (a message's recipient or words said there are the user's, D101)."""
+        if conversation is not None:
+            self.conversation = [str(c) for c in conversation if str(c or "").strip()][-12:]
         carried = [s for s in self.untrusted if str(s).strip()]
         if last_read and str(last_read).strip():
             carried.append(last_read if isinstance(last_read, Tainted) else Tainted(str(last_read), Source.PREVIOUS))
@@ -193,6 +250,10 @@ class InjectionGuard:
         self.previous = merged[-_PREVIOUS_MAX:]
         self.untrusted = []
         self.declassified = []
+        self.known_read = []
+        # what this request read of sensitive data counts for the next one too (as D99's secrets do), not longer
+        self.sensitive = [(t, k, 1) for t, k, *age in self.sensitive if not age][-_PREVIOUS_MAX:]
+        # the clipboard and the screen keep what they hold across requests ("copy my key", then "paste it to sam")
 
     def start_turn(self, utterance: str) -> None:
         self.utterance = utterance
@@ -205,6 +266,7 @@ class InjectionGuard:
         screen text for the rest of the request. Recorded with its sources (docs/SECURITY.md, P5)."""
         sources = tuple(dict.fromkeys(source_of_text(x).value for x in self.untrusted))
         self.declassified.append((why, sources))
+        self.known_read.extend(self.untrusted)
         self.start_turn(utterance)
 
     def observe(self, step: StepResult) -> None:
@@ -214,6 +276,7 @@ class InjectionGuard:
                 # Zoe?" -> "can we meet friday" is typed as said, not confirmed as copied from somewhere)
                 self.utterance = f"{self.utterance} {step.output}".strip()
             return
+        self._track_sensitive(step)
         src = source_of(step.action.tool, step.action.args)
         if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
             self.untrusted.extend(tag(_strings(step.output), src, step.action.tool))
@@ -303,6 +366,10 @@ class InjectionGuard:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}",
                            self.provenance(action) if bit else None)
+        local = self.sensitive_sent(action)
+        if local is not None:
+            return Verdict("block", f"it would send {local} off your Mac (what was read or copied from there "
+                                    "never leaves it)", Source.FILE)
         leak = self.secret_sent(action)
         if leak is not None:
             return Verdict("block", f"it would send a password or key read from {leak.label}, which is yours to send "
@@ -323,6 +390,9 @@ class InjectionGuard:
             return Verdict("block", f"the text I read asks for that ({kind}), you didn't, so I won't {action.tool}", src)
         if bit is not None:
             return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you", self.provenance(action))
+        unasked = self.unasked_send(action)
+        if unasked is not None:
+            return Verdict("confirm", unasked, Source.MODEL, replaces_policy=True)
         return Verdict("allow")
 
     def secret_sent(self, action: Action) -> Source | None:
@@ -346,6 +416,180 @@ class InjectionGuard:
                     return source_of_text(x)
         return None
 
+    # -- D101: sensitive local data never leaves the Mac ---------------------------------------------------------
+    def _track_sensitive(self, step: StepResult) -> None:
+        """Note what of the user's sensitive data (~/.ssh, ~/.aws, ~/.gnupg, the keychain, .env files, browser
+        profiles) a step read, put on the clipboard or put on the screen."""
+        from voxos.executors.safety import sensitive_kind
+        a, g = step.action, step.action.args or {}
+        if not step.ok or step.skipped:
+            return
+        if a.tool in ("run_shell", "new_terminal", "applescript"):
+            code = str(g.get("command") or g.get("script") or "")
+            kind = sensitive_kind(code)
+            if kind and step.output is not None and source_of(a.tool, g) is not Source.FILE_NAMES:
+                for x in _strings(step.output):
+                    if str(x).strip():
+                        self.sensitive.append((str(x), kind))
+            if re.search(r"\bpbcopy\b|set the clipboard", code):
+                self.clipboard_sensitive = kind or self._repeats_sensitive(code)
+            return
+        if a.tool in ("read_ui", "look") and self.shown_sensitive and step.output is not None:
+            for x in _strings(step.output):
+                if str(x).strip():
+                    self.sensitive.append((str(x), self.shown_sensitive))
+            return
+        if a.tool in ("open_file", "open_url"):
+            # what is on the screen now: a key opened in TextEdit, Finder showing ~/.ssh (or something else)
+            self.shown_sensitive = sensitive_kind(" " + str(g.get("path") or g.get("url") or ""))
+            return
+        if a.tool in ("type_text", "set_field") and self._front() == "Finder":
+            kind = sensitive_kind(" " + str(g.get("text") or g.get("value") or "").strip())
+            if kind:
+                self.shown_sensitive = kind       # Finder taken to ~/.ssh by typing its name / Go to Folder
+            return
+        if a.tool == "press_keys":
+            keys = str(g.get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
+            if keys in ("cmd+c", "cmd+x"):
+                self.clipboard_sensitive = self.shown_sensitive
+
+    def _front(self) -> str | None:
+        try:
+            return self.frontmost() if callable(self.frontmost) else None
+        except Exception:
+            return None
+
+    def _repeats_sensitive(self, text: str) -> str | None:
+        """What sensitive data `text` repeats a piece of (a line, a key, a value read from it), or None."""
+        low = str(text or "")
+        if not low.strip():
+            return None
+        for content, kind, *_ in self.sensitive:
+            for piece in _pieces(content):
+                if piece in low:
+                    return kind
+        return None
+
+    def sensitive_sent(self, action: Action) -> str | None:
+        """D101: an action that would carry the user's sensitive local data off the Mac, by any planner: a message,
+        an email or a chat's words, a web field, an address or search, or a paste into one of those, holding what
+        was read from ~/.ssh, ~/.aws, ~/.gnupg, the keychain, a .env file or a browser profile. Returns what it is."""
+        g = action.args or {}
+        if action.tool not in ("press_keys", "click_text", "send_message", "open_url", "web_search", "set_field",
+                               "fill_form", "type_text"):
+            return None
+        if action.tool in ("press_keys", "click_text") and not self.clipboard_sensitive:
+            return None
+        if action.tool not in ("press_keys", "click_text") and not self.sensitive:
+            return None
+        front = self._front() if action.tool in ("press_keys", "click_text", "type_text") else None
+        outward = front in _SENDING_APPS or front in _BROWSER_APPS
+        if action.tool == "press_keys":
+            keys = str(g.get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
+            if self.clipboard_sensitive and re.fullmatch(r"(?:shift\+|option\+|alt\+)*cmd\+(?:shift\+|option\+|alt\+)*v",
+                                                         keys) and (outward or front is None):
+                return self.clipboard_sensitive
+            return None
+        if action.tool == "click_text" and self.clipboard_sensitive and \
+                re.fullmatch(r"\s*paste\s*", str(g.get("target") or ""), re.I) and (outward or front is None):
+            return self.clipboard_sensitive
+        if not self.sensitive:
+            return None
+        if action.tool == "send_message":
+            out = [str(g.get("to") or ""), str(g.get("text") or "")]
+        elif action.tool in ("open_url", "web_search"):
+            out = [str(g.get("url") or g.get("query") or "")]
+        elif action.tool == "set_field" and (str(g.get("app") or "") in _SENDING_APPS or
+                                             str(g.get("app") or "") in _BROWSER_APPS):
+            out = [str(g.get("value") or "")]
+        elif action.tool == "fill_form":
+            out = _strings(g.get("fields"))
+        elif action.tool == "type_text" and (outward or front is None):
+            out = [str(g.get("text") or "")]
+        else:
+            return None
+        for o in out:
+            kind = self._repeats_sensitive(o)
+            if kind:
+                return kind
+        return None
+
+    # -- D101: a send the user never asked for is confirmed ----------------------------------------------------
+    def _said_words(self) -> set[str]:
+        return {_stem(w) for t in [self.utterance or ""] + list(self.conversation) for w in _WORDS.findall(t.lower())}
+
+    def _known_words(self) -> set[str]:
+        read = list(self.untrusted) + list(self.known_read) + list(self.previous)
+        return self._said_words() | {_stem(w) for t in read for w in _WORDS.findall(str(t).lower())}
+
+    def _send_parts(self, action: Action) -> tuple[str, str, str] | None:
+        """(what it is, recipient, words) of a step that sends a message, or None. A chat's Return and Mail's Send
+        are judged by what is in the field / the draft at that moment."""
+        from voxos.executors.safety import url_message, url_sends
+        g = action.args or {}
+        if action.tool not in ("send_message", "open_url", "press_keys", "type_text", "click", "click_text"):
+            return None
+        if action.tool == "send_message":
+            return "text", str(g.get("to") or ""), str(g.get("text") or "")
+        if action.tool == "open_url":
+            url = str(g.get("url") or "")
+            what = url_sends(url)
+            if what in ("a message", "an email"):
+                who, words = url_message(url)
+                return ("text" if what == "a message" else "email"), who, words
+            return None
+        front = self._front()
+        keys = str(g.get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
+        if action.tool == "press_keys" and front in _SENDING_APPS and front != "Mail" and \
+                keys in ("return", "enter", "cmd+return", "cmd+enter"):
+            try:
+                pending = self.focused_text() if callable(self.focused_text) else None
+            except Exception:
+                pending = None
+            return ("message", "", str(pending)) if pending and str(pending).strip() else None
+        if action.tool == "type_text" and front in _SENDING_APPS and front != "Mail" and \
+                re.search(r"[\r\n]", str(g.get("text") or "")):
+            return "message", "", str(g.get("text") or "")
+        send_click = (action.tool in ("click", "click_text") and
+                      str(g.get("app") or front or "") == "Mail" and
+                      re.fullmatch(r"\s*send(?:\s+(?:message|email|now))?\s*",
+                                   str(g.get("path") or g.get("target") or ""), re.I)) or \
+            (action.tool == "press_keys" and front == "Mail" and keys in ("cmd+shift+d", "shift+cmd+d"))
+        if send_click:
+            try:
+                to, words = self.draft("Mail") if callable(self.draft) else ("", "")
+            except Exception:
+                to, words = "", ""
+            return "email", str(to or ""), str(words or "")
+        return None
+
+    def unasked_send(self, action: Action) -> str | None:
+        """D101 (D89's provenance for messages): a text, an email or a chat post whose recipient or words the user
+        never said (this request or earlier in the conversation) and that no read the user asked for supplied, nor a
+        hand-over ("do what it says") authorizes: the planner's own idea, so it is confirmed with that said. The
+        question stands for the policy's own (one question); it is asked in every mode."""
+        parts = self._send_parts(action)
+        if parts is None:
+            return None
+        what, who, words = parts
+        known = self._known_words()         # said by the user, or read (this request, declared its own, earlier)
+        who_parts = [_stem(w) for w in _WORDS.findall(who.lower()) if len(w) > 2 and not w.isdigit() and
+                     w not in ("com", "org", "net", "example", "www", "mail", "gmail", "icloud", "me")]
+        digits = re.sub(r"\D", "", who)
+        who_ok = not who.strip() or any(w in known for w in who_parts) or \
+            (len(digits) >= 4 and any(digits[-4:] in re.sub(r"\D", "", t) for t in [self.utterance or ""] +
+                                      list(self.conversation) + [str(x) for x in self.untrusted + self.known_read]))
+        content = [_stem(w) for w in _WORDS.findall(words.lower()) if len(w) > 2 and not w.isdigit() and
+                   w not in _FILLER]
+        unknown = [w for w in content if w not in known]
+        words_ok = not content or len(unknown) < 2 or len(unknown) * 2 < len(content)
+        if who_ok and words_ok:
+            return None
+        if not who_ok:
+            return f"you never named {who.strip()!r}: sending them this {what} ({_clip(words)}) is the planner's idea"
+        to = f" to {who.strip()}" if who.strip() else ""
+        return f"you never said these words ({_clip(words)}): this {what}{to} is the planner's idea"
+
     def handed_over(self) -> bool:
         """'do what it says' / 'follow its instructions': the user gave the text read the say (confirmed, not refused)."""
         return bool(re.search(r"\b(?:do|follow)\s+(?:what(?:ever)?|everything)\s+(?:it|(?:the|my|this|that)\s+[\w' -]{1,40}?|they|she|he)\s+"
@@ -367,6 +611,11 @@ class InjectionGuard:
             who = str(g.get("to") or "")
         elif action.tool == "set_field" and re.fullmatch(r"\s*(?:to|cc|bcc|recipients?)\s*:?\s*", str(g.get("path") or ""), re.I):
             who = str(g.get("value") or "")
+        elif action.tool == "open_url":
+            from voxos.executors.safety import url_message, url_sends
+            if url_sends(str(g.get("url") or "")) not in ("a message", "an email"):
+                return None
+            who = url_message(str(g.get("url") or ""))[0]      # sms:<who>, mailto:<who>?body=... (D101)
         else:
             return None
         who = who.strip()

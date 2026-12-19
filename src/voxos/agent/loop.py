@@ -146,8 +146,15 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                 if hasattr(self.registry, "said"):
                     self.registry.said = text   # D14: a Sign up / Submit the user named is pressed without asking
                 if self.guard is not None and hasattr(self.guard, "new_request"):
-                    # what the last request read stays untrusted for the command rule (D89, docs/SECURITY.md)
-                    self.guard.new_request(getattr(self.context, "last_read", None))
+                    # what the last request read stays untrusted for the command rule (D89, docs/SECURITY.md); what
+                    # the user said before is theirs for a message's recipient and words (D101)
+                    self._wire_guard()
+                    said_before = [r.utterance for r in getattr(self.context, "history", []) or []
+                                   if getattr(r, "utterance", None)]
+                    try:
+                        self.guard.new_request(getattr(self.context, "last_read", None), conversation=said_before)
+                    except TypeError:
+                        self.guard.new_request(getattr(self.context, "last_read", None))
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
                 refused_before, self._last_refusal = getattr(self, "_last_refusal", None), None
                 if result is None and refused_before and pushes_back_on_refusal(strip_wake(text)):
@@ -957,7 +964,12 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                 self._emit("guard", v.reason)
                 self._audit_guard(action, "blocked", v)
                 return StepResult(action, False, error=f"blocked: {v.reason}", skipped=True)
-            if v.decision == "confirm":
+            if v.decision == "confirm" and getattr(v, "replaces_policy", False) and \
+                    hasattr(self.registry, "preapproved"):
+                # an unasked send (D101): the registry asks, with the guard's reason, once the policy has had its say
+                # (a step the policy blocks is never asked about), in place of its own question
+                self.registry.preapproved = (action, v.reason)    # the registry's audit line records the answer
+            elif v.decision == "confirm":
                 from voxos.core.types import Risk
                 try:
                     ok = bool(self.confirm(action, Risk.DANGEROUS, v.reason)) if self.confirm else False
@@ -966,10 +978,29 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                 self._audit_guard(action, "confirmed" if ok else "declined", v)
                 if not ok:
                     return StepResult(action, False, error=f"declined: {v.reason}", skipped=True)
-        step = self._execute_wrapped(action)
+        try:
+            step = self._execute_wrapped(action)
+        finally:
+            if getattr(self.registry, "preapproved", None) is not None:
+                self.registry.preapproved = None
         if g is not None:
             g.observe(step)
         return step
+
+    def _wire_guard(self) -> None:
+        """Let the guard ask the desktop what it needs for D101 (the app in front, a chat box's text, a draft's
+        To and words); a guard or registry without them is left as it is."""
+        g, reg = self.guard, self.registry
+        if g is None or not hasattr(g, "frontmost") or getattr(g, "frontmost", None) is not None:
+            return
+        backend = getattr(reg, "backend", None)
+        if backend is None or not hasattr(backend, "frontmost_app"):
+            return
+        g.frontmost = backend.frontmost_app
+        if hasattr(reg, "focused_text"):
+            g.focused_text = reg.focused_text
+        if hasattr(reg, "draft_parts"):
+            g.draft = reg.draft_parts
 
     def _audit_guard(self, action: Action, decision: str, verdict) -> None:
         """The injection guard's decision in the audit log, with where the text came from (docs/SECURITY.md, P2)."""

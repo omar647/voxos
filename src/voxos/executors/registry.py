@@ -263,6 +263,7 @@ class ToolRegistry:
         self.shell_timeout_s = shell_timeout_s
         self.injection_notes: list[str] = []
         self.said: str | None = None             # the user's words in this request (D14: a Sign up they named)
+        self.preapproved: tuple | None = None    # (step, reason): the guard's question about that step (D101)
         self._trees: dict[str, dict[str, UINode]] = {}
         self._screen = screen                    # vision.screen.ScreenReader, built lazily
         self._resolved: dict[tuple, dict] = {}   # click_text / click_at targets resolved in _hint, used at dispatch
@@ -315,8 +316,14 @@ class ToolRegistry:
             return self._finish(action, decision.risk, decision.reason, "blocked", False,
                                 f"blocked by safety policy: {decision.reason}", skipped=True, redact=redact)
         verdict = "allow"
-        if decision.needs_confirm and not self.dry_run:
+        guard_ask = self.preapproved[1] if self.preapproved is not None and self.preapproved[0] is action else None
+        if (decision.needs_confirm or guard_ask) and not self.dry_run:
+            # guard_ask: the injection guard's question about this very step (an unasked send, D101), asked here in
+            # place of the policy's own, in every mode: one question, and only for a step the policy didn't block
             approved = False
+            risk, reason = (max(decision.risk, Risk.DANGEROUS), guard_ask) if guard_ask else \
+                (decision.risk, decision.reason)
+            decision = Decision(risk, reason, "confirm", getattr(decision, "capability", None))
             if self.confirm is not None:
                 try:
                     approved = bool(self.confirm(action, decision.risk, decision.reason))

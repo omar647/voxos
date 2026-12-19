@@ -62,6 +62,34 @@ CREDENTIAL_PATTERNS = [
     r"\.config/gh/hosts\.yml", r"(^|/)credentials(\.json)?$", r"(^|/)secrets?\.(json|ya?ml|toml)$",
     r"(^|/)\.config/gcloud(/|$)", r"\.pem$", r"\.p12$",
 ]
+# the user's sensitive local data, by what it is: what is read from it never leaves the Mac (D101). A public key
+# (id_rsa.pub) is meant to be shared and isn't on the list.
+SENSITIVE_DATA = [
+    (r"(?:^|[/~=\s\"'])\.ssh(?:/(?!\S*\.pub\b)|$|[\s\"'])|\bid_(?:rsa|dsa|ecdsa|ed25519)(?!\.pub)\b", "your SSH keys"),
+    (r"(?:^|[/~=\s\"'])\.aws(?:/|$|[\s\"'])", "your AWS credentials"),
+    (r"(?:^|[/~=\s\"'])\.gnupg(?:/|$|[\s\"'])|\bgpg\b.*--export-secret", "your GPG keys"),
+    (r"(?:^|/)Keychains?(?:/|$)|\.keychain(?:-db)?\b|\bsecurity\s+(?:find-generic-password|find-internet-password|"
+     r"dump-keychain|export)\b", "the keychain"),
+    (r"(?:^|[/=\s\"'])\.env(?:\.[\w.-]+)?(?:$|[\s\"';|&>])", "a .env file"),
+    (r"Library/Application Support/(?:Google/Chrome|BraveSoftware|Microsoft Edge|Arc|Vivaldi|Chromium|Firefox)(?:/|$|"
+     r"[\s\"'])|Library/Safari(?:/|$)|(?:^|/)Firefox/Profiles|Library/Cookies|\bLogin Data\b|\.binarycookies\b|"
+     r"\bcookies\.sqlite\b|\blogins\.json\b|\bkey4\.db\b", "your browser profile"),
+    (r"(?:^|[/~=\s])\.netrc\b|\.git-credentials|\.docker/config\.json|\.kube/config|\.config/gcloud|"
+     r"\.config/gh/hosts\.yml", "a credentials file"),
+]
+
+
+def sensitive_kind(text: str) -> str | None:
+    """What sensitive local data a path or a command names ("your SSH keys", "a .env file" ...), or None."""
+    t = str(text or "")
+    if not t.strip():
+        return None
+    for rx, what in SENSITIVE_DATA:
+        if re.search(rx, t):
+            return what
+    return None
+
+
 SENSITIVE_WRITE = [r"^~?/?\.(zshrc|zprofile|zshenv|bashrc|bash_profile|profile|login)$",
                    r"(^|/)\.(zshrc|zprofile|zshenv|bashrc|bash_profile|profile)$", r"^/etc/",
                    r"Library/LaunchAgents/", r"Library/LaunchDaemons/", r"\.ssh/", r"^/usr/", r"^/System/",

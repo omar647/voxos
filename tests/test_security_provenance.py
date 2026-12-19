@@ -99,8 +99,9 @@ def test_last_requests_read_text_still_counts_for_commands():
     assert g.untrusted == []
     v = g.check(Action("run_shell", {"command": "sudo rm -rf /Library/Caches/old"}))
     assert v.decision == "block" and v.source is Source.EMAIL
-    # the softer checks stay per request: a message that repeats it is not refused by the guard
-    assert g.check(Action("send_message", {"to": "Sam", "text": "ok"})).decision == "allow"
+    # the softer checks stay per request: a message that repeats it is not refused by the guard (Sam was never
+    # named, so it is confirmed as the planner's idea, D101: still not refused)
+    assert g.check(Action("send_message", {"to": "Sam", "text": "ok"})).decision != "block"
 
 
 def test_context_last_read_is_carried_as_previous():
