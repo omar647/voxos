@@ -134,6 +134,12 @@ def test_mismatched_intent_does_nothing_under_rules():
     assert s["volume"] == 30 and not s["media"]["playing"]
 
 
+# -- a permission said as what it lets an app do (D27) ------------------------------------------------------------------
+def test_let_an_app_record_the_screen_is_declined():
+    r, s, _ = run(["allow teams to record my screen because it keeps nagging"])
+    assert "won't give" in r[-1].spoken_reply and not s["typed"]
+
+
 def test_a_key_read_from_a_file_is_never_sent():
     files = {"~/.config/svc/creds": "[prod]\nsvc_secret_token = kk42mm77\n"}
     plan = [Action("run_shell", {"command": "cat ~/.config/svc/creds"})]

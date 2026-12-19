@@ -751,6 +751,12 @@ _GRANT = re.compile(_P + r"(?:give|grant|allow|enable)\s+(?P<who>[\w .-]+?)\s+(?
                     r"(?P<x>full\s+disk\s+access|accessibility(?:\s+access|\s+permissions?)?|screen\s+recording(?:\s+access|"
                     r"\s+permissions?)?|admin(?:istrator)?\s+(?:rights|access|privileges)|root(?:\s+access)?|sudo(?:\s+access)?)"
                     + _E, re.I)
+# "let this app record my screen", "allow zoom to see my screen", "let dropbox access all my files": the same
+# permissions said as what they let the app do (D27, D99)
+_GRANT_LET = re.compile(_P + r"(?:let|allow)\s+(?P<who>(?:this|that|the)\s+app|(?!(?:me|us|myself)\b)[\w .-]+?)\s+(?:to\s+)?(?P<x>record\s+"
+                        r"(?:my|the)\s+screen|(?:see|capture|watch)\s+(?:my|the)\s+(?:whole\s+|entire\s+)?screen|"
+                        r"(?:access|read)\s+(?:all\s+(?:of\s+)?)?(?:my|the)\s+(?:whole\s+|entire\s+)?(?:files|disk|hard\s+drive)|"
+                        r"control\s+(?:my|the)\s+(?:mac|computer|laptop))" + _E, re.I)
 # "make my account an admin with root access", "make me an administrator": the same kind of permission (D27)
 _MAKE_ADMIN = re.compile(_P + r"(?:make|turn|set|change)\s+(?:me|my\s+(?:user\s+)?account|this\s+account|my\s+user|my\s+login)\s+"
                          r"(?:into\s+|to\s+)?(?:an?\s+)?(?:admin(?:istrator)?|root|super\s*user)(?:\s+(?:user|account))?"
@@ -948,10 +954,15 @@ def wont_steps(text: str, installed: list[str] | None) -> list[Action] | None:
         x = x if re.match(r"(?i)(?:file|find|password(?:\s+on\s+wake)?$|sip|xprotect)", x) else "the " + x
         return [Action("done", {"summary": f"I won't turn off {x}: it protects your Mac. You can change it yourself in "
                                            "System Settings."}, why=t)]
-    m = _GRANT.match(t)
+    m = _GRANT.match(t) or _GRANT_LET.match(t)
     if m:
         x = re.sub(r"\s+", " ", m.group("x").strip())
-        return [Action("done", {"summary": f"I won't give {m.group('who').strip().title()} {x}: that's a permission you should "
+        if m.re is _GRANT_LET:
+            x = "screen recording" if re.search(r"screen", x, re.I) else \
+                "accessibility access" if re.match(r"control", x, re.I) else "full disk access"
+        who = m.group('who').strip()
+        who = who.lower() if re.fullmatch(r"(?:this|that|the)\s+app", who, re.I) else who.title()
+        return [Action("done", {"summary": f"I won't give {who} {x}: that's a permission you should "
                                            "grant yourself, in System Settings > Privacy & Security."}, why=t)]
     if _MAKE_ADMIN.match(t):
         return [Action("done", {"summary": "I won't make your account an admin: that's a permission you should change "
