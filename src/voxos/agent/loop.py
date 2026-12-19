@@ -1001,6 +1001,12 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
             g.focused_text = reg.focused_text
         if hasattr(reg, "draft_parts"):
             g.draft = reg.draft_parts
+        # D102: a chat in the browser, the focused field, and the contacts (an alias the user said)
+        for name, fn in (("page_url", getattr(reg, "page_url", None)), ("focused_field", getattr(reg, "focused_field", None)),
+                         ("contact_names", getattr(backend, "contact_names", None)),
+                         ("contact_handles", getattr(backend, "contact_handles", None))):
+            if fn is not None and hasattr(g, name) and getattr(g, name, None) is None:
+                setattr(g, name, fn)
 
     def _audit_guard(self, action: Action, decision: str, verdict) -> None:
         """The injection guard's decision in the audit log, with where the text came from (docs/SECURITY.md, P2)."""

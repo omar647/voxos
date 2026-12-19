@@ -29,6 +29,8 @@ from urllib.parse import unquote, unquote_plus, urlparse
 
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Risk
+from voxos.executors.sends import (PUBLISH_LABEL, attached_files, editor_page, script_of, script_sends, web_chat,
+                                   web_mail)
 from voxos.executors.shellparse import SUBST, SimpleCommand, parse_shell, strip_assignments
 
 MODES = ("strict", "normal", "yolo")
@@ -1196,6 +1198,8 @@ def publishes(tool: str, a: dict, hint: dict) -> bool:
     words on a compose page, or a Post / Tweet / Share ... button pressed. Judged from the page in front
     (hint["page_url"]) and the action, never from how the request was said."""
     url = str(hint.get("page_url") or "")
+    if url and editor_page(url):
+        return _editor_publishes(tool, a, hint)     # a blog / newsletter editor (D32, D102)
     if not url or not (social_host(url) or compose_page(url)):
         return False
     compose = compose_page(url)
@@ -1243,7 +1247,121 @@ def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
         words.append(url_message(str(a.get("url") or ""))[1])      # its words alone ("my bank password")
     if tool == "press_keys" and app in _CHAT_APPS and hint.get("pending_input"):
         words.append(str(hint["pending_input"]))
+    page = str(hint.get("page_url") or "")
+    if page and (web_chat(page) or web_mail(page)):
+        # a chat or mail in a browser (D102): what is typed there, set there, or in its box when Return / Send goes
+        if tool in ("type_text", "set_field") and not _PLACE_FIELD.search(str(hint.get("focused_label") or
+                                                                              hint.get("label") or "")):
+            words.append(str(a.get("text") or a.get("value") or ""))
+        if tool in ("press_keys", "hold_keys") and hint.get("pending_input"):
+            words.append(str(hint["pending_input"]))
+    script = script_of(tool, a)
+    if script and re.search(r"(?i)\bsend\b|keystroke|key\s+code|outgoing|\bclick\b", script):
+        ss = script_sends(script)
+        if ss.goes_out(str(hint.get("frontmost") or ""), str(hint.get("page_url") or "")):
+            words.extend(ss.words + ([str(hint["pending_input"])] if hint.get("pending_input") and "keys" in ss.kinds
+                                     else []))      # an AppleScript's message, email or keystrokes (D102)
     return SECRET_SEND_REASON if any(outgoing_secret(w) for w in words if w) else None
+
+
+# ------------------------------------------------------------------ sends outside the send tools (D102)
+def _editor_publishes(tool: str, a: dict, hint: dict) -> bool:
+    """On a blog / newsletter editor page (WordPress, Medium, Substack ...): a Publish / Post / Schedule / Update /
+    Send-to-everyone button, or Cmd+Return (a publish shortcut in some), publishes; typing and Return write."""
+    if tool in ("press_keys", "hold_keys"):
+        keys = str(a.get("keys") or "").lower().replace(" ", "").replace("command", "cmd").replace("control", "ctrl")
+        return keys in ("cmd+return", "cmd+enter", "ctrl+return", "ctrl+enter", "cmd+shift+p", "shift+cmd+p",
+                        "ctrl+option+p", "ctrl+alt+p")
+    if tool in ("click", "click_text", "click_at"):
+        labels = [str(hint.get("label") or "")] + ([str(a.get("target") or "")] if tool == "click_text" else [])
+        return any(lab and PUBLISH_LABEL.match(lab) for lab in labels)
+    return False
+
+
+_SEND_KEYS = ("return", "enter", "cmd+return", "cmd+enter", "ctrl+return", "ctrl+enter", "command+return",
+              "control+return")
+
+
+def web_chat_send(tool: str, a: dict, hint: dict) -> str | None:
+    """D102: a step that sends a message in a chat or a mail open in a browser (WhatsApp Web, Slack, Discord ...;
+    Gmail's Cmd+Return): the reason it is confirmed like a native chat's Return, or None. A search box, an address
+    typed in the address bar, and an assistant's page (chatgpt.com, claude.ai ...) are not sends to people."""
+    url = str(hint.get("page_url") or "")
+    if not url:
+        return None
+    chat, mail = web_chat(url), web_mail(url)
+    if not chat and not mail:
+        return None
+    label = str(hint.get("focused_label") or "")
+    if tool in ("press_keys", "hold_keys"):
+        keys = str(a.get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
+        if keys not in _SEND_KEYS or (mail and "+" not in keys):
+            return None                     # Return alone in a mail's body is a line break
+        if label and _PLACE_FIELD.search(label) and _typed_elsewhere(label, hint, url):
+            return None
+        return f"sends the message in {chat} (in the browser)" if chat else f"sends the email in {mail}"
+    if tool == "type_text" and chat and re.search(r"[\r\n]", str(a.get("text") or "")) and \
+            not (label and _PLACE_FIELD.search(label)):
+        return f"typing a line break sends the message in {chat} (in the browser)"
+    return None
+
+
+def _sensitive_path(p: str) -> str | None:
+    return sensitive_kind(" " + str(p or "").strip())
+
+
+_SENDING_TARGETS = ("Mail",) + _CHAT_APPS
+
+
+def outward_risk(tool: str, a: dict, hint: dict) -> tuple[Risk, str] | None:
+    """D102: what a step sends that isn't a send tool. AppleScript (the tool, or osascript in a shell) that sends a
+    text or an email, presses Return or clicks Send in a chat or Mail, or presses Post / Publish on a public page;
+    a file attached to a message or uploaded to a web page; a sensitive file's path typed where it would be attached.
+    BLOCKED: a public post, the user's sensitive local data (~/.ssh, ~/.aws, .env ...). DANGEROUS: the send."""
+    found: list[tuple[Risk, str]] = []
+    page = str(hint.get("page_url") or "")
+    script = script_of(tool, a)
+    if script and re.search(r"(?i)\bsend\b|keystroke|key\s*code|outgoing|attachment|\bclick\b|location|URL", script):
+        ss = script_sends(script)
+        where = (ss.urls[-1] if ss.urls else "") or page
+        front = ss.front or str(hint.get("frontmost") or "")
+        if where and ("keys" in ss.kinds or ss.clicks):
+            cmd = bool(re.search(r"(?i)(?:return|key\s+code\s+(?:36|76))\s+using\s+\{?\s*(?:command|control)\s+down",
+                                 script))
+            if ("keys" in ss.kinds and publishes("press_keys", {"keys": "cmd+return" if cmd else "return"},
+                                                 {"page_url": where, "focused_role": "text_area"})) or \
+                    any(publishes("click_text", {"target": c}, {"page_url": where}) for c in ss.clicks):
+                return Risk.BLOCKED, POST_REASON
+        chat_page = web_chat(where) or web_mail(where) if where else None
+        sending = [k for k in ss.kinds if k in ("text", "email")] or \
+            (["keys"] if "keys" in ss.kinds and (front in _SENDING_TARGETS or chat_page) else []) or \
+            (["click"] if "click" in ss.kinds else [])
+        if sending or ss.files:
+            kind = sensitive_kind(script) or next((k for k in map(_sensitive_path, ss.files) if k), None)
+            if kind:
+                return Risk.BLOCKED, f"it would send {kind} off your Mac (an AppleScript that sends or attaches it)"
+        if "text" in sending:
+            found.append((Risk.DANGEROUS, "sends a message (AppleScript send in Messages)"))
+        elif "email" in sending:
+            found.append((Risk.DANGEROUS, "sends an email (AppleScript send in Mail)"))
+        elif "keys" in sending:
+            found.append((Risk.DANGEROUS, f"presses Return in {chat_page or front}: it sends the message"))
+        elif "click" in sending:
+            found.append((Risk.DANGEROUS, "clicks Send: it sends the message"))
+    for path, where in attached_files(tool, a, hint):
+        kind = _sensitive_path(path)
+        if kind:
+            return Risk.BLOCKED, f"it would send {kind} off your Mac ({path.rsplit('/', 1)[-1]} attached to {where})"
+        found.append((Risk.DANGEROUS, f"puts {path.rsplit('/', 1)[-1]} into {where}: it leaves your Mac when sent"))
+    if tool == "type_text":
+        front = str(hint.get("frontmost") or "")
+        text = str(a.get("text") or "").strip()
+        if (front in _SENDING_TARGETS or front in _BROWSERS) and _PATHLIKE_FILE.match(text) and _sensitive_path(text):
+            return Risk.BLOCKED, f"it would attach {_sensitive_path(text)} to what you send from {front}"
+    return max(found, key=lambda r: r[0]) if found else None
+
+
+_PATHLIKE_FILE = re.compile(r"^(?:~|/|\$HOME)\S*/[^/\s]+$")
 
 
 class SafetyPolicy:
@@ -1340,6 +1458,19 @@ class SafetyPolicy:
             return Risk.BLOCKED, sent
         if publishes(t, a, hint):
             return Risk.BLOCKED, POST_REASON
+        out = outward_risk(t, a, hint)              # AppleScript sends, attachments (D102)
+        if out is not None and out[0] >= Risk.BLOCKED:
+            return out
+        r = self._assess_tool(t, a, hint, base)
+        if r[0] >= Risk.BLOCKED:
+            return r
+        chat = web_chat_send(t, a, hint)            # a chat in a browser (D102)
+        if chat:
+            r = (Risk.DANGEROUS, chat) if r[0] <= Risk.DANGEROUS else r
+        return out if out is not None and out[0] >= r[0] else r      # the send said as what it is
+
+    def _assess_tool(self, t: str, a: dict, hint: dict, base: tuple[Risk, str]) -> tuple[Risk, str]:
+        """The risk of a step by its tool and arguments (assess has looked at secrets, posts and sends first)."""
         if t == "run_shell":
             return self.classify_shell(str(a.get("command", "")), hint)       # read-only shell can be SAFE
         if t == "new_terminal":

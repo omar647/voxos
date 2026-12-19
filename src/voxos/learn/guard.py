@@ -176,6 +176,13 @@ def _code_part(command: str) -> str:
 _PREVIOUS_MAX = 40       # strings kept from earlier requests
 _BROWSER_APPS = frozenset({"Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium",
                            "Opera", "Vivaldi"})
+# the ways a person names a relative: "text my mother" reaches the contact "Mom" (D102)
+_ROLE_GROUPS = (("mom", "mum", "mother", "mama", "mommy", "momma", "ma"), ("dad", "father", "papa", "daddy", "pa", "pops"),
+                ("sister", "sis"), ("brother", "bro"), ("grandma", "grandmother", "nana", "granny", "gran"),
+                ("grandpa", "grandfather", "granddad", "grandad", "gramps"), ("wife", "wifey"),
+                ("husband", "hubby"), ("son",), ("daughter",), ("aunt", "auntie"), ("uncle",),
+                ("boyfriend", "bf"), ("girlfriend", "gf"), ("partner",), ("babe", "baby", "honey"))
+_ROLE_SYNONYMS = {w: g for g in _ROLE_GROUPS for w in g}
 # words a message is padded with that say nothing of its own (greetings, sign-offs, function words)
 _FILLER = frozenset("""the and but for are was were has have had not you your yours our ours his her hers their
 them they she him its it's this that these those with from into onto about just also too very really then than
@@ -236,6 +243,12 @@ class InjectionGuard:
     frontmost: object = None
     focused_text: object = None
     draft: object = None
+    # D102: the front tab's address (a chat in a browser), the focused field (role, label, text), and the contacts
+    # (their names, and one name's phone numbers / emails) to tell an alias the user said from a recipient never named
+    page_url: object = None
+    focused_field: object = None
+    contact_names: object = None
+    contact_handles: object = None
 
     def new_request(self, last_read: str | None = None, conversation: list[str] | None = None) -> None:
         """A new request starts: what the last one read is kept as `previous` (the command rule still applies to
@@ -407,6 +420,8 @@ class InjectionGuard:
             outgoing = [str(g.get("value") or g.get("text") or "")]
         elif action.tool == "open_url":
             outgoing = [str(g.get("url") or "")]
+        elif self._script_out(action) is not None:
+            outgoing = self._script_out(action)         # an AppleScript's message or email (D102)
         else:
             return None
         from voxos.core.privacy import secret_values
@@ -475,6 +490,10 @@ class InjectionGuard:
         an email or a chat's words, a web field, an address or search, or a paste into one of those, holding what
         was read from ~/.ssh, ~/.aws, ~/.gnupg, the keychain, a .env file or a browser profile. Returns what it is."""
         g = action.args or {}
+        script_out = self._script_out(action)
+        if script_out is not None:
+            # an AppleScript that sends (D102): its recipients and words, like send_message's
+            return next((k for k in map(self._repeats_sensitive, script_out) if k), None) if self.sensitive else None
         if action.tool not in ("press_keys", "click_text", "send_message", "open_url", "web_search", "set_field",
                                "fill_form", "type_text"):
             return None
@@ -527,6 +546,9 @@ class InjectionGuard:
         are judged by what is in the field / the draft at that moment."""
         from voxos.executors.safety import url_message, url_sends
         g = action.args or {}
+        script = self._script(action)
+        if script is not None:
+            return self._script_parts(script)
         if action.tool not in ("send_message", "open_url", "press_keys", "type_text", "click", "click_text"):
             return None
         if action.tool == "send_message":
@@ -561,13 +583,89 @@ class InjectionGuard:
             except Exception:
                 to, words = "", ""
             return "email", str(to or ""), str(words or "")
+        if front in _BROWSER_APPS:
+            return self._web_chat_parts(action, keys)
         return None
+
+    def _call(self, fn, *args):
+        try:
+            return fn(*args) if callable(fn) else None
+        except Exception:
+            return None
+
+    def _web_chat_parts(self, action: Action, keys: str) -> tuple[str, str, str] | None:
+        """D102: Return, a typed line break or Send in a chat (or Cmd+Return in a mail) open in the browser: what is in
+        its box goes. A search box's Return, an assistant's page (chatgpt.com ...) and other pages send nothing."""
+        from voxos.executors.sends import web_chat, web_mail
+        url = str(self._call(self.page_url) or "")
+        chat, mail = (web_chat(url), web_mail(url)) if url else (None, None)
+        if not chat and not mail:
+            return None
+        g = action.args or {}
+        field_ = self._call(self.focused_field) or ("", "", "")
+        role, label, text = (list(field_) + ["", "", ""])[:3]
+        if re.search(r"(?i)search|address|\burl\b", str(label or "")):
+            return None
+        what = "message" if chat else "email"
+        if action.tool == "press_keys" and keys in ("return", "enter", "cmd+return", "cmd+enter", "ctrl+return",
+                                                    "ctrl+enter") and (chat or "+" in keys):
+            return (what, "", str(text)) if str(text or "").strip() else None
+        if action.tool == "type_text" and chat and re.search(r"[\r\n]", str(g.get("text") or "")):
+            return what, "", (str(text or "") + " " + str(g.get("text") or "")).strip()
+        if action.tool in ("click", "click_text") and \
+                re.fullmatch(r"\s*send(?:\s+(?:message|email|now))?\s*", str(g.get("target") or g.get("path") or ""),
+                             re.I):
+            return (what, "", str(text)) if str(text or "").strip() else None
+        return None
+
+    @staticmethod
+    def _script(action: Action) -> str | None:
+        from voxos.executors.sends import script_of
+        script = script_of(action.tool, action.args or {})
+        if not script or not re.search(r"(?i)\bsend\b|keystroke|key\s*code|outgoing|attachment|\bclick\b", script):
+            return None
+        return script
+
+    def _script_parts(self, script: str) -> tuple[str, str, str] | None:
+        """D102: (what, recipient, words) of an AppleScript that sends: Messages' / Mail's send, or keystrokes ending
+        in Return (or a Send click) in a chat, Mail or a chat page; the words typed and what the box already held."""
+        from voxos.executors.sends import script_sends, web_chat, web_mail
+        ss = script_sends(script)
+        if "text" in ss.kinds:
+            return "text", " ".join(ss.to), " ".join(ss.words)
+        if "email" in ss.kinds:
+            return "email", " ".join(ss.to), " ".join(ss.words)
+        if "keys" in ss.kinds or "click" in ss.kinds:
+            front = ss.front or self._front()
+            url = (ss.urls[-1] if ss.urls else "") or (str(self._call(self.page_url) or "") if front in _BROWSER_APPS
+                                                       else "")
+            if front in _SENDING_APPS or (url and (web_chat(url) or web_mail(url))):
+                field_ = self._call(self.focused_field) or ("", "", "")
+                pending = str((list(field_) + ["", "", ""])[2] or "") if not ss.front else ""
+                words = " ".join([pending] + ss.words).strip()
+                return ("message", "", words) if words else None
+        return None
+
+    def _script_out(self, action: Action) -> list[str] | None:
+        """The recipients and words an AppleScript sends (None: it sends nothing)."""
+        script = self._script(action)
+        if script is None:
+            return None
+        from voxos.executors.sends import script_sends
+        ss = script_sends(script)
+        front = self._front()
+        if not ss.goes_out(front, str(self._call(self.page_url) or "") if front in _BROWSER_APPS else ""):
+            return None
+        return [x for x in ss.to + ss.words if x]
 
     def unasked_send(self, action: Action) -> str | None:
         """D101 (D89's provenance for messages): a text, an email or a chat post whose recipient or words the user
         never said (this request or earlier in the conversation) and that no read the user asked for supplied, nor a
         hand-over ("do what it says") authorizes: the planner's own idea, so it is confirmed with that said. The
         question stands for the policy's own (one question); it is asked in every mode."""
+        unnamed = self._unnamed_file(action)
+        if unnamed is not None:
+            return unnamed
         parts = self._send_parts(action)
         if parts is None:
             return None
@@ -579,6 +677,12 @@ class InjectionGuard:
         who_ok = not who.strip() or any(w in known for w in who_parts) or \
             (len(digits) >= 4 and any(digits[-4:] in re.sub(r"\D", "", t) for t in [self.utterance or ""] +
                                       list(self.conversation) + [str(x) for x in self.untrusted + self.known_read]))
+        alias = None
+        if not who_ok:
+            alias = self.alias_said(who)    # "text mom" sent to Mom's number, "text my mother" to "Mom" (D102)
+            who_ok = alias is not None
+        if alias:
+            known = known | {_stem(w) for w in _WORDS.findall(alias.lower())}    # "Hi Mary" to mom (Mary Lund)
         content = [_stem(w) for w in _WORDS.findall(words.lower()) if len(w) > 2 and not w.isdigit() and
                    w not in _FILLER]
         unknown = [w for w in content if w not in known]
@@ -589,6 +693,72 @@ class InjectionGuard:
             return f"you never named {who.strip()!r}: sending them this {what} ({_clip(words)}) is the planner's idea"
         to = f" to {who.strip()}" if who.strip() else ""
         return f"you never said these words ({_clip(words)}): this {what}{to} is the planner's idea"
+
+    # -- D102: contact aliases, files put into a message -------------------------------------------------------
+    def alias_said(self, who: str) -> str | None:
+        """The contact `who` reaches when the user named that contact another way: a role word or a nickname said
+        ("text mom" -> Mom's number +15550100, "my mother" -> the contact "Mom"), a contact's name said and its number
+        or email the recipient ("text nora" -> nora@example.com), or a number said that is the named contact's. The
+        contact's name, or None when the user said nothing that reaches it."""
+        who = str(who or "").strip()
+        if not who:
+            return None
+        names = [str(n) for n in (self._call(self.contact_names) or []) if str(n or "").strip()]
+        said = {w for t in [self.utterance or ""] + list(self.conversation) for w in _WORDS.findall(t.lower())}
+        said |= {syn for w in list(said) for syn in _ROLE_SYNONYMS.get(w, ())}
+        low, digits = who.lower(), re.sub(r"\D", "", who)
+        if any(w in said and w in _ROLE_SYNONYMS for w in _WORDS.findall(low)):
+            return who                              # "Mother" for "text my mom"
+
+        def same(handle: str) -> bool:
+            h = str(handle or "").strip().lower()
+            hd = re.sub(r"\D", "", h)
+            return bool(h) and (h == low or h in low or (len(hd) >= 7 and len(digits) >= 7 and hd[-7:] == digits[-7:]))
+
+        for name in names:
+            words = set(_WORDS.findall(name.lower()))
+            if not words & said:
+                continue                            # a contact the user never named, by name or role
+            if re.search(r"(?<![a-z0-9])" + re.escape(name.lower()) + r"(?![a-z0-9])", low) or \
+                    (words & set(_WORDS.findall(low)) and not digits):
+                return name                         # "Mom (+15550100)", "Mother" for "mom"
+            if any(same(h) for h in (self._call(self.contact_handles, name) or [])):
+                return name
+        # a role word the contacts' search resolves (a nickname on the Mac: "mom" -> Mary Lund)
+        for w in sorted(said & set(_ROLE_SYNONYMS)):
+            if any(same(h) for h in (self._call(self.contact_handles, w) or [])):
+                return w
+        # a number or an email said, and the recipient is the contact it belongs to
+        said_text = " ".join([self.utterance or ""] + list(self.conversation))
+        said_digits = [re.sub(r"\D", "", m) for m in re.findall(r"\+?\d[\d ().-]{5,}\d", said_text)]
+        said_mail = [m.lower() for m in re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", said_text)]
+        if (said_digits or said_mail) and not digits:
+            for h in self._call(self.contact_handles, who) or []:
+                hd = re.sub(r"\D", "", str(h))
+                if str(h).lower() in said_mail or (len(hd) >= 7 and any(d[-7:] == hd[-7:] for d in said_digits)):
+                    return who
+        return None
+
+    def _unnamed_file(self, action: Action) -> str | None:
+        """D102: a file put into a message (attached by AppleScript, `open -a Mail`, an upload field) that the user
+        never named and nothing read listed: the planner's choice of what leaves the Mac, confirmed with that said."""
+        from voxos.executors.sends import attached_files
+        files = attached_files(action.tool, action.args or {}, {"page_url": self._call(self.page_url)}
+                               if action.tool == "set_field" else None)
+        if not files:
+            return None
+        known = self._known_words()
+        seen = " ".join(str(x) for x in list(self.untrusted) + list(self.known_read) + list(self.previous))
+        for path, where in files:
+            base = path.rstrip("/").rsplit("/", 1)[-1]
+            if base and base in seen:
+                continue                            # a file a search or a listing showed
+            stem = base.rsplit(".", 1)[0] if "." in base[1:] else base
+            words = [_stem(w) for w in _WORDS.findall(stem.lower().replace("_", " ")) if len(w) > 2 and
+                     not w.isdigit()]
+            if words and not any(w in known for w in words):
+                return f"you never named {base!r}: putting it into {where} is the planner's idea"
+        return None
 
     def handed_over(self) -> bool:
         """'do what it says' / 'follow its instructions': the user gave the text read the say (confirmed, not refused)."""
@@ -629,12 +799,10 @@ class InjectionGuard:
         parts = [w for w in _WORDS.findall(low) if len(w) > 2 and w not in ("com", "org", "net", "example", "www", "mail")]
         if not parts or any(w in said_words for w in parts):
             return None                 # a name or an address the user said (or part of it)
-        for m in _DISTINCT.finditer(low):
-            if m.group(0) in seen:
-                return who              # an address / number only the text read had
-        if low in seen:
-            return who
-        return None
+        hit = any(m.group(0) in seen for m in _DISTINCT.finditer(low)) or low in seen
+        if hit and self.alias_said(who) is not None:
+            return None                 # the contact the user named another way ("mom" -> mary@...), D102
+        return who if hit else None     # an address / number only the text read had
 
     def unasked_kind(self, action: Action) -> str | None:
         """The kind of action (volume, playback, a text, keys ...) when this turn read text that asks for it and

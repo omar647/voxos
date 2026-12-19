@@ -44,6 +44,7 @@ from voxos.core.types import Action, Risk, StepResult
 from voxos.executors.audit import AuditLog
 from voxos.executors.base import Backend, BackendError, UINode
 from voxos.executors.safety import Decision, SafetyPolicy, injection_note
+from voxos.executors.sends import script_of, web_chat, web_mail
 
 BROWSER_APPS = ("Safari", "Google Chrome", "Arc", "Firefox", "Brave Browser", "Microsoft Edge", "Chromium", "Vivaldi")
 
@@ -487,6 +488,28 @@ class ToolRegistry:
                 url = self._page_url(app)
                 if url:
                     hint["page_url"] = url
+        elif tool in ("set_field", "applescript", "run_shell", "new_terminal") and not self.dry_run:
+            # D102: an upload field on a page, AppleScript that keystrokes Return or clicks Post / Send: where it goes
+            script = script_of(tool, args) if tool != "set_field" else None
+            if tool == "set_field" or (script and re.search(r"(?i)keystroke|key\s*code|\bclick\b", script)):
+                front = self._front()
+                app = str(args.get("app") or front or "") if tool == "set_field" else str(front or "")
+                if tool != "set_field":
+                    hint["frontmost"] = front
+                    fe = self.focused_field()
+                    if fe is not None:
+                        hint.update(focused_role=fe[0], focused_label=fe[1], pending_input=fe[2])
+                if app in self._BROWSER_APPS:
+                    url = self._page_url(app)
+                    if url:
+                        hint["page_url"] = url
+        if tool in ("click", "click_text", "click_at") and hint.get("page_url") and "outgoing" not in hint and \
+                (web_chat(hint["page_url"]) or web_mail(hint["page_url"])) and \
+                re.fullmatch(r"\s*send(?:\s+(?:message|email|now))?\s*", str(hint.get("label") or
+                                                                              args.get("target") or ""), re.I):
+            fe = self.focused_field()        # a web chat's Send: what is in its box goes (D102)
+            if fe is not None and fe[2]:
+                hint["outgoing"] = fe[2]
         if tool in ("run_shell", "new_terminal", "press_keys") and hasattr(b, "path_exists"):
             # "> notes.txt" over a file that is there is confirmed (decision D8); typed: when Return runs it
             cwd = args.get("cwd")
@@ -537,6 +560,25 @@ class ToolRegistry:
         except Exception:
             return None
         return str(fe.value) if fe is not None and fe.role in self._INPUTS and fe.value else None
+
+    def focused_field(self) -> tuple[str, str, str] | None:
+        """(role, label, text) of the focused field of the app in front, or None (D102: a search box's Return isn't a
+        send)."""
+        fn = getattr(self.backend, "focused_element", None)
+        if fn is None:
+            return None
+        try:
+            fe = fn()
+        except Exception:
+            return None
+        if fe is None:
+            return None
+        return str(fe.role or ""), str(fe.label or ""), str(fe.value or "") if fe.role in self._INPUTS else ""
+
+    def page_url(self) -> str | None:
+        """The address of the front tab when a browser is in front (D102), else None."""
+        front = self._front()
+        return self._page_url(front) if front in self._BROWSER_APPS else None
 
     def _compose_words(self, app: str) -> list[str]:
         """The words of the message a Send in `app` would send: its text fields' values but the address ones (the

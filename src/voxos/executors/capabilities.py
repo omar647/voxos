@@ -14,6 +14,7 @@ core/tools.py must be listed here (tests/test_security_permissions.py).
 from __future__ import annotations
 
 import enum
+import re
 
 from voxos.core.types import Action
 
@@ -72,7 +73,23 @@ def needed(action: Action, egress: bool = False) -> frozenset[Capability]:
             return frozenset({Capability.EXTERNAL, Capability.CODE})
     if cap is Capability.CODE and egress and action.tool in _SHELL_TOOLS:
         return frozenset({Capability.CODE, Capability.EXTERNAL})
+    if cap is Capability.CODE and _sends(action):
+        return frozenset({Capability.CODE, Capability.EXTERNAL})
     return frozenset({cap})
+
+
+def _sends(action: Action) -> bool:
+    """AppleScript (or osascript in a shell) that sends a text or an email or a file, and `open -a Mail <file>`:
+    they reach outside the Mac like send_message does (D102)."""
+    from voxos.executors.sends import attached_files, script_of, script_sends
+    a = action.args or {}
+    script = script_of(action.tool, a)
+    if script and re.search(r"(?i)\bsend\b|attachment|POSIX\s+file", script):
+        ss = script_sends(script)
+        if any(k in ss.kinds for k in ("text", "email")) or ss.files:
+            return True
+    return action.tool in _SHELL_TOOLS and bool(re.search(r"\bopen\b", str(a.get("command") or ""))) and \
+        bool(attached_files(action.tool, a))
 
 
 def parse(spec: str | None) -> frozenset[Capability]:
