@@ -299,6 +299,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
 
         replans = 0
         instead_reply = None                # said instead of the usual reply: an app that isn't installed, not used
+        claude_where: dict = {}             # the folder "Which folder?" got this turn, for each start_claude (D98)
         while plan is not None:
             if pname not in ("rules", "replay", "game") and not self._plan_ok(plan, steps):
                 plans.append(plan)
@@ -426,6 +427,20 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                             not (steps[-1].ok and str(steps[-1].output or "").strip()):
                         continue            # no answer: the volume stays as it is, the rest of the plan goes on
                                             # (asking the planner again only asked the same question again)
+                if not guess and action.tool == "start_claude" and not (action.args or {}).get("path") and \
+                        self.ask is not None and pname != "game" and not token.cancelled:
+                    # "start claude" with no folder and several projects: which one first (decision D98)
+                    if "path" in claude_where:
+                        action = Action(action.tool, {**action.args, "path": claude_where["path"]}, why=action.why,
+                                        id=action.id)
+                    else:
+                        where = self._claude_where(action, text, steps)
+                        if where is not None and where[0] is None:
+                            done_summary, finished = where[1], True
+                            break
+                        if where is not None:
+                            action = where[0]
+                            claude_where["path"] = action.args["path"]
                 options = self._several_fit(action, text, steps) if guess and self.ask is not None and \
                     guess.startswith("open_file:") and not token.cancelled else None
                 if not guess and pname not in ("rules", "replay", "game"):

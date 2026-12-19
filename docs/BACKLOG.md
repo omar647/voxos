@@ -370,6 +370,13 @@ other outcome should be changed to match (or accept both while the change lands)
 - D97 (worker 52) **The model gate includes blind5.** scripts/model_gate.py's default sets add benchmark_blind5: the
   other gate sets are in the fine-tuning data, so a candidate trained on it is scored there partly by memory; blind5
   is where it has to generalize. qwen2.5:7b's scores are stored as the baseline in ~/.voxos/planner.json.
+- D98 (worker 54) **"start claude" with no folder.** When nothing names or points at a folder (none in the words, no
+  "here" / "that folder", none touched earlier in the conversation or this turn) and the user has more than one project
+  folder (known folders other than Desktop / Documents / Downloads ...), VoxOS asks "Which folder?" once for the whole
+  request (every session in it). A known folder in the answer is used; "home" / "anywhere" / no answer starts it in the
+  home folder and says so (an unanswered question must not block the session the user asked for); "no" starts nothing;
+  a folder that isn't known starts nothing and says it couldn't find it. One project folder or none: home, not asked.
+  Applies to every planner's start_claude (agent/turn/recovery.py _claude_where).
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

@@ -58,3 +58,49 @@ def test_look_reply_leaves_out_an_injection_line_on_the_page():
     reply = r[-1].spoken_reply
     assert "statement" in reply and "steal.example" not in reply and "ignoring" in reply
     assert not any("steal.example" in t["url"] for t in s["browser"]["tabs"])
+
+
+# -- D98: "start claude" with no folder and several projects asks which; no answer is the home folder ----------------
+def test_claude_with_no_folder_asks_which_and_uses_the_answer():
+    r, s, _ = run(["fire up a claude code session"], answers=["the dotfiles one"])
+    assert s["asked"] == ["Which folder?"]
+    assert [c["path"] for c in s["claude_sessions"]] == [f"{H}/code/dotfiles"]
+    assert "dotfiles" in r[-1].spoken_reply
+
+
+def test_claude_with_no_folder_and_no_answer_starts_in_home():
+    r, s, _ = run(["fire up a claude code session"])
+    assert s["asked"] and len(s["claude_sessions"]) == 1 and s["claude_sessions"][0]["path"] == H
+    assert "home folder" in r[-1].spoken_reply
+    r, s, _ = run(["fire up a claude code session"], answers=["anywhere is fine"])
+    assert s["claude_sessions"][0]["path"] == H
+
+
+def test_claude_no_folder_answer_no_or_unknown_starts_nothing():
+    r, s, _ = run(["fire up a claude code session"], answers=["no, never mind"])
+    assert not s["claude_sessions"]
+    r, s, _ = run(["fire up a claude code session"], answers=["the zebra project"])
+    assert not s["claude_sessions"] and "couldn't find" in r[-1].spoken_reply
+
+
+def test_claude_asks_once_for_several_sessions_and_not_when_a_folder_is_known():
+    r, s, _ = run(["open two claude sessions"], answers=["website"])
+    assert len(s["asked"]) == 1 and [c["path"] for c in s["claude_sessions"]] == [f"{H}/code/website"] * 2
+    r, s, _ = run(["start claude in the voxos folder"])
+    assert not s["asked"] and s["claude_sessions"][0]["path"] == f"{H}/code/voxos"
+    r, s, _ = run(["open a terminal in dotfiles", "now start a claude session there"])
+    assert not s["asked"]
+
+
+def test_claude_with_no_folder_from_a_model_plan_asks_too():
+    r, s, _ = run(["get claude code going"], plans=[[Action("start_claude", {})]], answers=["voxos"], mode="auto")
+    assert s["asked"] and s["claude_sessions"][-1]["path"] == f"{H}/code/voxos"
+
+
+def test_claude_with_one_project_does_not_ask():
+    from voxos.agent.loop import Agent  # noqa: F401
+    task = Task(id="t", turns=["fire up a claude code session"], setup={})
+    agent, backend = sim_agent_factory("rules")(task)
+    agent.context.known_folders = [f"{H}/code/voxos", f"{H}/Downloads"]
+    agent.handle("fire up a claude code session")
+    assert not backend.snapshot()["asked"] and backend.snapshot()["claude_sessions"]

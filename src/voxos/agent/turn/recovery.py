@@ -171,6 +171,49 @@ class RecoveryMixin:
             return None
         return Action("set_volume", args, why=action.why, id=action.id)
 
+    _HOME_DIRS = {"desktop", "documents", "downloads", "movies", "music", "pictures", "public", "applications",
+                  "library"}
+    _CLAUDE_HERE = re.compile(r"\b(?:here|there|(?:this|that|the\s+same)\s+(?:folder|project|repo|directory|dir|place|"
+                              r"one))\b", re.I)
+    _ANY_FOLDER = re.compile(r"\b(?:home|anywhere|wherever|any(?:\s+folder|\s+one|where)?|doesn'?t\s+matter|"
+                             r"don'?t\s+care|default|whatever)\b", re.I)
+
+    def _claude_where(self, action: Action, text: str, steps: list[StepResult]) -> tuple[Action | None, str] | None:
+        """D98: a Claude Code session with no folder said, in a conversation that names none, when the user has more
+        than one project folder: "Which folder?" first. The answer's folder (a known one), or the home folder for
+        "home" / "anywhere" / no answer; "no" starts nothing; a folder that isn't known starts nothing and says so.
+        None: not asked (a folder is said or meant, one project or none, or a question was asked this turn)."""
+        known = [f.rstrip("/") for f in getattr(self.context, "known_folders", []) or []]
+        projects = [f for f in known if os.path.basename(f).lower() not in self._HOME_DIRS]
+        if len(projects) < 2 or self._CLAUDE_HERE.search(text or ""):
+            return None
+        said = set(re.findall(r"[a-z0-9]+", (text or "").lower()))
+        if any(os.path.basename(f).lower() in said for f in known):
+            return None                 # a folder the planner didn't fill in: left as before
+        if self.context.last("folder") or any(s.action.tool == "ask_user" for s in steps) or \
+                any(s.ok and s.action.tool in ("new_terminal", "start_claude", "run_shell") and
+                    ((s.action.args or {}).get("cwd") or (s.action.args or {}).get("path")) for s in steps):
+            return None
+        st = self._execute(Action("ask_user", {"question": "Which folder?"},
+                                  why="Claude Code starts in a folder, and none was said (D98)"))
+        steps.append(st)
+        self._emit("step", st)
+        ans = str(st.output or "").strip() if st.ok else ""
+        if ans and _declines(ans):
+            return None, "Okay, I didn't start Claude."
+        clean = re.sub(r"^\W*(?:um+|uh+|oh|ok(?:ay)?|well|so|yeah|yes|let'?s\s+(?:do|go\s+with)|go\s+with|use|"
+                       r"start\s+it|put\s+it)\b[\s,]*", "", ans, flags=re.I).strip().rstrip(".!?")
+        clean = re.sub(r"\s+(?:one|please|thanks)$", "", clean, flags=re.I).strip()
+        if not clean or self._ANY_FOLDER.search(clean) and not any(
+                os.path.basename(f).lower() in clean.lower().split() for f in known):
+            return Action("start_claude", {**action.args, "path": "~"}, why=action.why, id=action.id), ""
+        from voxos.agent.rules import match_folder
+        path = match_folder(clean, known)
+        if not path:
+            name = re.sub(r"^(?:in|inside|into|at)\s+(?:the\s+|my\s+)?", "", clean, flags=re.I)
+            return None, f"Sorry, I couldn't find a folder called {name}."
+        return Action("start_claude", {**action.args, "path": path}, why=action.why, id=action.id), ""
+
     _GENERIC_NAME_WORDS = {"file", "files", "thing", "things", "stuff", "document", "documents", "doc", "docs", "the",
                            "my", "this", "that", "one", "new", "old", "copy", "final", "draft", "pdf", "png", "jpg",
                            "txt", "untitled", "folder", "desktop", "downloads"}

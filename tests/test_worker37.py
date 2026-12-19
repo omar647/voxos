@@ -101,7 +101,8 @@ def test_move_them_is_the_files_found_last():
 # -- counts, Finder, follow-ups --------------------------------------------------------------------------------------
 def test_two_claude_sessions():
     res, snap, _ = run(["open two claude sessions"])
-    assert len(snap["claude_sessions"]) == 2 and res[-1].spoken_reply == "Started 2 Claude sessions."
+    # D98 (worker 54): no folder said and no answer to "Which folder?": both in the home folder, and said so
+    assert len(snap["claude_sessions"]) == 2 and res[-1].spoken_reply == "Started 2 Claude sessions in your home folder."
 
 
 def test_finder_then_folder_then_sort_under_auto_without_the_model():

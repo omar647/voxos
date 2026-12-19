@@ -44,6 +44,8 @@ def describe(a: Action) -> str | None:
         return f"opened a terminal{where}"
     if t == "start_claude":
         where = f" in {os.path.basename(str(g['path']).rstrip('/'))}" if g.get("path") else ""
+        if str(g.get("path") or "").rstrip("/") == "~":
+            where = " in your home folder"
         return f"started Claude{where}"
     if t == "create_note":
         return f"made a note called {g.get('title')}"
