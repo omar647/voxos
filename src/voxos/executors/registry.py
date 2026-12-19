@@ -473,6 +473,13 @@ class ToolRegistry:
             self._resolved[("click_at", args["x"], args["y"])] = {"label": label}
             if label:
                 hint.update(label=label, role="screen text", app=self._front())
+        if tool in ("press_keys", "hold_keys", "type_text", "click", "click_text", "click_at") and not self.dry_run:
+            # the page in front: Return / Post on a public compose page never publishes (D32 on every planner)
+            app = str(hint.get("app") or hint.get("frontmost") or self._front() or "")
+            if app in self._BROWSER_APPS:
+                url = self._page_url(app)
+                if url:
+                    hint["page_url"] = url
         if tool in ("run_shell", "new_terminal", "press_keys") and hasattr(b, "path_exists"):
             # "> notes.txt" over a file that is there is confirmed (decision D8); typed: when Return runs it
             cwd = args.get("cwd")
@@ -483,6 +490,46 @@ class ToolRegistry:
         if tool in ("run_shell", "new_terminal") and args.get("cwd"):
             hint["cwd"] = self._home_path(str(args["cwd"])) if hasattr(self, "_home_path") else args["cwd"]
         return hint
+
+    _BROWSER_APPS = ("Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium", "Opera",
+                     "Vivaldi")
+
+    def _page_url(self, app: str) -> str | None:
+        """The address of the front tab of `app` (None when the backend can't say)."""
+        fn = getattr(self.backend, "front_tab_url", None)
+        if fn is None:
+            return None
+        for call in (lambda: fn(app), lambda: fn()):
+            try:
+                url = call()
+            except TypeError:
+                continue
+            except Exception:
+                return None
+            return str(url) if url else None
+        return None
+
+    def draft_parts(self, app: str) -> tuple[str, str]:
+        """(To, words) of the message being written in `app` (Mail's compose window): what a Send would send, for
+        the guard's unasked-send check (D101)."""
+        try:
+            root = self.backend.ui_tree(app)
+        except Exception:
+            return "", ""
+        to = [str(n.value) for n in root.walk() if n.role in self._INPUTS and str(n.value or "").strip() and
+              re.fullmatch(r"\s*(?:to|cc|bcc)\s*", n.label or "", re.I)]
+        return " ".join(to), " ".join(self._compose_words(app))
+
+    def focused_text(self) -> str | None:
+        """What is typed in the focused field of the app in front (a chat's message box), or None."""
+        fn = getattr(self.backend, "focused_element", None)
+        if fn is None:
+            return None
+        try:
+            fe = fn()
+        except Exception:
+            return None
+        return str(fe.value) if fe is not None and fe.role in self._INPUTS and fe.value else None
 
     def _compose_words(self, app: str) -> list[str]:
         """The words of the message a Send in `app` would send: its text fields' values but the address ones (the

@@ -25,7 +25,7 @@ import posixpath
 import re
 from dataclasses import dataclass
 from typing import Callable
-from urllib.parse import unquote_plus, urlparse
+from urllib.parse import unquote, unquote_plus, urlparse
 
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Risk
@@ -1060,8 +1060,135 @@ SECRET_SEND_REASON = "sends a password, card number or key, which is yours to se
 _MESSAGE_FIELD = re.compile(r"\b(?:body|message|subject|text|reply|compose)\b", re.I)
 
 
-_MESSAGE_URL = re.compile(r"(?i)\s*(?:sms|mms|imessage|facetime|mailto|whatsapp|tg|signal|slack|discord|skype)"
-                          r":.*[?&](?:body|text|message|subject|msg)=")
+_MESSAGE_URL = re.compile(r"(?i)\s*(?:sms|mms|imessage|facetime|mailto|whatsapp|tg|telegram|signal|sgnl|slack|discord|"
+                          r"skype|fb-messenger|messenger|viber|line|msteams)"
+                          r":.*[?&](?:body|text|message|subject|msg|url)=")
+
+
+# ------------------------------------------------------------------ a URL that sends or shares (D101)
+# Messages' schemes always address someone (sms:cpa@ledger.example opens a message to them, mms: attaches);
+# chat apps' deep links send or share when they carry a message; mailto: when it carries words; a Shortcut run by
+# URL can do anything (send, share, run code)
+_ALWAYS_SENDS = ("sms", "mms", "imessage")
+_CHAT_SCHEMES = ("whatsapp", "tg", "telegram", "signal", "sgnl", "slack", "discord", "skype", "fb-messenger",
+                 "messenger", "viber", "line", "msteams")
+_CHAT_SENDS = re.compile(r"(?i)[?&](?:body|text|message|msg|url)=|^[a-z-]+:/*(?:send|msg|share|chat|compose|"
+                         r"msg_url|sendmessage)\b")
+
+
+def url_sends(url: str) -> str | None:
+    """What a custom-scheme URL sends or runs ("a message", "an email", "a Shortcut"), or None. These are external
+    sends under the capability model: confirmed like send_message, their words checked like send_message's (D101)."""
+    u = str(url or "").strip()
+    m = re.match(r"^([a-zA-Z][a-zA-Z0-9+.-]*):", u)
+    if not m:
+        return None
+    scheme = m.group(1).lower()
+    if scheme in _ALWAYS_SENDS:
+        return "a message"
+    if scheme in _CHAT_SCHEMES and _CHAT_SENDS.search(u):
+        return "a message"
+    if scheme == "mailto" and re.search(r"(?i)[?&]body=", u):
+        return "an email"
+    if scheme in ("shortcuts", "workflow") and re.search(r"(?i)run-shortcut|run-workflow|x-callback-url/run", u):
+        return "a Shortcut"
+    return None
+
+
+def url_message(url: str) -> tuple[str, str]:
+    """(recipient, words) of a message URL: sms:+1555?body=hi -> ("+1555", "hi"); mailto:a@b?subject=x&body=y ->
+    ("a@b", "x y"); a chat deep link's text= / message= -> ("", words)."""
+    from urllib.parse import parse_qs
+    u = str(url or "").strip()
+    rest = u.split(":", 1)[1] if ":" in u else ""
+    head, _, query = rest.partition("?")
+    who = unquote(head.lstrip("/"))
+    if re.match(r"(?i)(?:send|msg|share|chat|compose|msg_url|sendmessage|open|run-shortcut|x-callback-url)\b", who):
+        who = ""
+    q = parse_qs(query, keep_blank_values=False)
+    words = " ".join(v for k in ("subject", "body", "text", "message", "msg") for v in q.get(k, []))
+    if not who:
+        who = " ".join(q.get("to", []) + q.get("phone", []) + q.get("recipients", []) + q.get("addresses", []))
+    return who.strip(), words.strip()
+
+
+# ------------------------------------------------------------------ public posts are the user's to send (D32, D101)
+_SOCIAL_HOST = re.compile(r"(?i)(?:^|\.)(?:x\.com|twitter\.com|facebook\.com|fb\.com|linkedin\.com|reddit\.com|"
+                          r"instagram\.com|threads\.net|threads\.com|bsky\.app|tiktok\.com|tumblr\.com|pinterest\.com|"
+                          r"truthsocial\.com|nextdoor\.com|mastodon\.[a-z.]+|mstdn\.[a-z.]+|mas\.to)$")
+_COMPOSE_PATH = re.compile(r"(?i)/(?:intent/(?:tweet|post|compose)|compose/(?:tweet|post)|sharer?(?:/sharer)?(?:\.php)?"
+                           r"(?:/|$)|sharing/share-offsite|sharearticle|submit|widgets/share|share/tool|new-?post|"
+                           r"post/new|create/post|publish)")
+_COMPOSE_QUERY = re.compile(r"(?i)(?:^|&)(?:shareactive=true|text=|status=)")
+# buttons that publish on a social site (anywhere on it), and, on a compose page, the ones that send what is written
+_POST_LABEL = re.compile(r"(?i)^\s*(?:post|tweet|post\s+all|tweet\s+all|publish|toot|skeet|post\s+now|share\s+now|"
+                         r"repost|retweet|boost|submit(?:\s+post)?|share\s+post)\s*$")
+_COMPOSE_LABEL = re.compile(r"(?i)^\s*(?:share|reply|send|post\s+reply|comment|done)\s*$")
+_PLACE_FIELD = re.compile(r"(?i)address|search|\burl\b|location")
+POST_REASON = "posting in public is yours to do: I write it, you press Post"
+
+
+def social_host(url: str) -> bool:
+    try:
+        host = (urlparse(str(url or "")).hostname or "").lower()
+    except ValueError:
+        return False
+    return bool(host and _SOCIAL_HOST.search(host))
+
+
+def compose_page(url: str) -> bool:
+    """A page where what is written goes out in public: x.com/intent/post?text=..., facebook's sharer, linkedin's
+    share box, reddit's submit, threads / bluesky intents, a Mastodon instance's /share?text= ..."""
+    u = str(url or "").strip()
+    try:
+        p = urlparse(u)
+    except ValueError:
+        return False
+    if p.scheme not in ("http", "https"):
+        return False
+    if social_host(u):
+        return bool(_COMPOSE_PATH.search(p.path or "") or _COMPOSE_QUERY.search(p.query or ""))
+    # any other host: a Mastodon-style share page with words in it
+    return bool(re.search(r"(?i)^/(?:share|publish)/?$", p.path or "") and re.search(r"(?i)(?:^|&)text=", p.query or ""))
+
+
+def _typed_elsewhere(label: str, hint: dict, url: str) -> bool:
+    """Does Return in this focused field go somewhere other than the post? A search box: yes. The address bar: only
+    when something other than the page's own address is typed in it (a browser that kept focus there after opening
+    the compose page sends Return to the page's form as far as VoxOS can tell)."""
+    if not re.search(r"(?i)address|\burl\b", label):
+        return True
+    typed = str(hint.get("pending_input") or "").strip()
+    return bool(typed) and typed.rstrip("/") != url.strip().rstrip("/")
+
+
+def publishes(tool: str, a: dict, hint: dict) -> bool:
+    """Would this step publish a public post (D32, on every planner)? Return / Cmd+Return typed in a compose page's
+    box (Cmd+Return in any box on a social site, Return in a comment box there), a typed line break that ends the
+    words on a compose page, or a Post / Tweet / Share ... button pressed. Judged from the page in front
+    (hint["page_url"]) and the action, never from how the request was said."""
+    url = str(hint.get("page_url") or "")
+    if not url or not (social_host(url) or compose_page(url)):
+        return False
+    compose = compose_page(url)
+    label = str(hint.get("focused_label") or "")
+    if tool in ("press_keys", "hold_keys"):
+        keys = str(a.get("keys") or "").lower().replace(" ", "")
+        if keys not in ("return", "enter", "cmd+return", "cmd+enter", "command+return", "ctrl+return", "ctrl+enter",
+                        "control+return"):
+            return False
+        if label and _PLACE_FIELD.search(label) and _typed_elsewhere(label, hint, url):
+            return False                    # an address being typed or a search: Return goes there, not to the post
+        if compose or "+" in keys:
+            return True
+        return str(hint.get("focused_role") or "") == "text_area"   # Return in a comment box on a social site
+    if tool == "type_text":
+        text = str(a.get("text") or "")
+        return compose and bool(re.search(r"[\r\n]\s*$", text)) and not (label and _PLACE_FIELD.search(label))
+    if tool in ("click", "click_text", "click_at"):
+        labels = [str(hint.get("label") or "")] + ([str(a.get("target") or "")] if tool == "click_text" else [])
+        return any(lab and (_POST_LABEL.match(lab) or (compose and _COMPOSE_LABEL.match(lab))) for lab in labels)
+    return False
 
 
 def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
@@ -1082,9 +1209,10 @@ def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
     if tool in ("click", "click_text", "press_keys", "type_text") and hint.get("outgoing"):
         out = hint["outgoing"]
         words.extend(str(w) for w in (out if isinstance(out, (list, tuple)) else [out]))
-    if tool == "open_url" and _MESSAGE_URL.match(str(a.get("url") or "")):
+    if tool == "open_url" and (_MESSAGE_URL.match(str(a.get("url") or "")) or url_sends(str(a.get("url") or ""))):
         # sms:diego?body=... / mailto:...?body=... is a message too
         words.append(unquote_plus(str(a.get("url") or "")))
+        words.append(url_message(str(a.get("url") or ""))[1])      # its words alone ("my bank password")
     if tool == "press_keys" and app in _CHAT_APPS and hint.get("pending_input"):
         words.append(str(hint["pending_input"]))
     return SECRET_SEND_REASON if any(outgoing_secret(w) for w in words if w) else None
@@ -1182,6 +1310,8 @@ class SafetyPolicy:
         sent = _secret_sent(t, a, hint)
         if sent:
             return Risk.BLOCKED, sent
+        if publishes(t, a, hint):
+            return Risk.BLOCKED, POST_REASON
         if t == "run_shell":
             return self.classify_shell(str(a.get("command", "")), hint)       # read-only shell can be SAFE
         if t == "new_terminal":
@@ -1284,6 +1414,11 @@ class SafetyPolicy:
             if scheme in ("about",) or scheme == "x-apple.systempreferences":
                 return Risk.SAFE, f"{scheme}: URL"
             return Risk.BLOCKED, f"{scheme}: URLs can run code or read local files"
+        sends = url_sends(u)
+        if sends == "a Shortcut":
+            return Risk.DANGEROUS, f"runs a Shortcut by its {scheme}: address (it can send, share or run anything)"
+        if sends:
+            return Risk.DANGEROUS, f"sends {sends} ({scheme}: address)"
         if scheme in ("", "http", "https", "mailto"):
             return Risk.SAFE, "web URL"
         return Risk.MODERATE, f"custom URL scheme {scheme}: opens another app"

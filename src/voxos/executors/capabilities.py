@@ -61,10 +61,15 @@ def capability(action: Action, egress: bool = False) -> Capability | None:
 
 
 def needed(action: Action, egress: bool = False) -> frozenset[Capability]:
-    """Every capability the action needs: a shell command that sends data needs CODE and EXTERNAL."""
+    """Every capability the action needs: a shell command that sends data needs CODE and EXTERNAL; a Shortcut run by
+    its shortcuts:// address (it can do anything) needs EXTERNAL and CODE (D101)."""
     cap = TOOL_CAPABILITY.get(action.tool)
     if cap is None:
         return frozenset()
+    if action.tool == "open_url":
+        from voxos.executors.safety import url_sends
+        if url_sends(str((action.args or {}).get("url") or "")) == "a Shortcut":
+            return frozenset({Capability.EXTERNAL, Capability.CODE})
     if cap is Capability.CODE and egress and action.tool in _SHELL_TOOLS:
         return frozenset({Capability.CODE, Capability.EXTERNAL})
     return frozenset({cap})
