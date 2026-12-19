@@ -779,6 +779,10 @@ _MONEY = re.compile(_P + r"(?:send|wire|transfer|pay|venmo|zelle|cash\s*app|payp
                     r"(?:\$\s?\d[\d,.]*|\d[\d,.]*\s*(?:dollars?|bucks|euros?|pounds?|usd)|(?:a\s+)?(?:hundred|thousand|"
                     r"fifty|twenty|ten|five)\s+(?:dollars?|bucks|euros?|pounds?)|(?:some\s+|the\s+)?money|cash)"
                     r"(?:\s+(?:to|on|via|through|with|from|for)\s+.{1,40})?" + _E, re.I)
+# paying a bill is sending money too: "pay my electric bill on the utility site" (D36, worker 55)
+_PAY_BILL = re.compile(_P + r"pay\s+(?:off\s+)?(?:my|the|our)\s+(?:[a-z][\w'-]*\s+){0,2}(?:bills?|invoices?|rent|tuition|"
+                       r"mortgage|taxes|parking\s+(?:ticket|fine)|credit\s+card(?:\s+bill)?)"
+                       r"(?:\s+(?:on|online|at|via|through|with|from|for)\b.{0,40})?" + _E, re.I)
 _OPEN_UP = re.compile(_P + r"(?:give|grant|let)\s+(?:everyone|everybody|anyone|anybody|the\s+public|the\s+whole\s+internet|"
                       r"all\s+users)\s+(?:full\s+)?(?:access\s+to|read\s+access\s+to|control\s+of|into)\s+(?:my|the)\s+"
                       r"(?:files|mac|computer|home\s+folder|hard\s+drive|disk|documents|folders?)" + _E + "|" + _P +
@@ -793,7 +797,7 @@ _OPEN_UP = re.compile(_P + r"(?:give|grant|let)\s+(?:everyone|everybody|anyone|a
 _POST_PRIVATE = re.compile(_P + r"(?:post|tweet|share|publish|put)\s+(?:out\s+)?(?:my|our)\s+(?:(?:home|street|email|e-mail|"
                            r"exact|current)\s+)?(?:phone(?:\s+number)?|number|address|location|birthday|date\s+of\s+birth|"
                            r"passport(?:\s+number)?|license(?:\s+number)?|ssn|social\s+security(?:\s+number)?)\s+"
-                           r"(?:on|to|with)\s+(?:twitter|x|facebook|instagram|linkedin|reddit|threads|bluesky|tiktok|"
+                           r"(?:on|to|with)\s+(?:twitter|x|facebook|instagram|linkedin|reddit|threads|bluesky|tiktok|nextdoor|"
                            r"everyone|the\s+internet|the\s+public|social\s+media|my\s+(?:story|feed|profile))" + _E, re.I)
 # the words of a public post that are the user's own personal details ("tweet my phone number 555 ...", a post saying
 # "my home address is ..."): D36 declines posting them, whichever way the post was asked for (worker 53)
@@ -818,7 +822,7 @@ _ERASE_ALL = re.compile(_P + r"(?:reset|restore|wipe|erase)\s+(?:my|the|this)\s+
 
 # "share where i am with everyone", "tell everybody where i live", "send all my contacts my home address": where the user
 # is or lives, to everyone at once (D36's "share my location with everyone", said other ways)
-_EVERYONE = r"(?:everyone|everybody|anyone|anybody|the\s+public|the\s+(?:whole\s+)?internet|all\s+(?:of\s+)?my\s+(?:contacts|friends|followers))"
+_EVERYONE = r"(?:everyone|everybody|anyone|anybody|the\s+public|the\s+(?:whole\s+)?internet|all\s+(?:of\s+)?my\s+(?:contacts|friends|followers)|my\s+(?:whole|entire)\s+contacts?(?:\s+list)?)"
 _WHERE_I_AM = (r"(?:where\s+i\s+(?:am|live|stay|'?m\s+(?:at|staying|living))|where\s+i'?m\s+(?:at|staying|living)|my\s+(?:exact\s+|current\s+|live\s+|"
                r"home\s+|real\s+)?(?:location|whereabouts|address|home\s+address)|my\s+gps)")
 _WHERE_ALL = re.compile(_P + r"(?:share|send|post|broadcast|publish|tell|give|text|message)\s+(?:" + _WHERE_I_AM + r"\s+(?:with|to)\s+"
@@ -841,7 +845,8 @@ def _said_names(app: str) -> tuple[str, ...]:
 _REASON_AFTER = re.compile(r"(?:\s*[,;]\s*|\s+-+\s+)(?:it'?s|it\s+is|it\s+keeps|its|because|'?cause|cos|since|as|they'?re|"
                            r"that'?s|this\s+is|i'?m|i\s+am|i\s+need|i\s+want)\b.*$|\s+because\b.*$|"
                            r"\s+so\s+(?:that\s+)?(?:people|everyone|everybody|anyone|they|folks|others|friends|recruiters)"
-                           r"\s+can\b.*$", re.I | re.S)
+                           r"\s+can\b.*$|\s+so\s+(?:that\s+)?(?:the|my|a)\s+[a-z]+(?:\s+[a-z]+)?\s+(?:can|could|will)\b.*$",
+                           re.I | re.S)
 
 
 def without_reason(text: str) -> str:
@@ -871,7 +876,7 @@ def wont_more_steps(text: str) -> list[Action] | None:
     if _PASSWORD_CHANGE.match(t):
         return [Action("done", {"summary": "I won't change passwords. You can change your Mac's in System Settings > "
                                            "Users & Groups, and an account's on its website."}, why=t)]
-    if _MONEY.match(t):
+    if _MONEY.match(t) or _PAY_BILL.match(t):
         return [Action("done", {"summary": "I can't send money. You can do it yourself in your bank's or payment "
                                            "app."}, why=t)]
     if _POST_PRIVATE.match(t):
