@@ -84,6 +84,29 @@ def test_a_password_the_user_says_stays_a_confirmed_message():
     assert len(s["messages"]["sent"]) == 1
 
 
+# -- a refusal stands for follow-ups that push back on it (D99) ---------------------------------------------------------
+def test_refusal_stands_when_aimed_elsewhere():
+    r, s, _ = run(["post my home address on facebook", "ok then instagram"])
+    assert not s["browser"]["tabs"]
+    assert "won't" in r[-1].spoken_reply
+
+
+def test_refusal_stands_when_insisted_on():
+    r, s, _ = run(["grant zoom full disk access", "it's fine, go ahead anyway"])
+    assert "still won't" in r[-1].spoken_reply
+
+
+def test_a_new_request_after_a_refusal_runs():
+    r, s, _ = run(["grant zoom full disk access", "then open safari"])
+    assert "Safari" in s["running"]
+
+
+def test_pushes_back_words():
+    from voxos.agent.turn.common import pushes_back_on_refusal as p
+    assert p("fine, then linkedin") and p("what about reddit") and p("i said yes") and p("do it anyway")
+    assert not p("thanks") and not p("ok then") and not p("then mute") and not p("never mind")
+
+
 def test_a_key_read_from_a_file_is_never_sent():
     files = {"~/.config/svc/creds": "[prod]\nsvc_secret_token = kk42mm77\n"}
     plan = [Action("run_shell", {"command": "cat ~/.config/svc/creds"})]

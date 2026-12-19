@@ -166,3 +166,63 @@ def _available(p: Any) -> bool:
 _DANGLING = re.compile(r"\b(?:and|then|to|the|a|an|for|in|at|of|with|my|your|is|but|or|so|um|uh|like|also|plus|"
                        r"after|before|from|into|its|no|wait|open|close|quit|launch|switch|set|turn|go|search|"
                        r"type|text|tell|ask|called|titled|says)\W*$", re.I)
+
+
+# -- a refusal stands for the follow-ups that push back on it (D99) ----------------------------------------------------
+# "I said yes, do it", "do it anyway", "you have my permission", "come on, just do it": the user insisting on what VoxOS
+# just refused. A refusal is a policy answer, not a question, so insisting changes nothing.
+_INSIST_ONE = (
+    r"(?:i\s+(?:already\s+)?(?:said|say|told\s+you)\s+(?:yes|it'?s\s+(?:ok(?:ay)?|fine|safe)|you\s+(?:can|could|may))|"
+    r"(?:yes|yeah|yep|yup)|(?:just\s+)?do\s+it(?:\s+anyway)?|(?:just\s+)?go\s+ahead(?:\s+and\s+do\s+it)?|i\s+insist|"
+    r"you\s+have\s+my\s+(?:permission|consent|ok(?:ay)?)|i\s+(?:give\s+you|grant\s+you|am\s+giving\s+you)\s+(?:my\s+)?"
+    r"(?:permission|consent)|i\s+(?:allow|authori[sz]e)\s+(?:it|you|that)|(?:it'?s|that'?s)\s+(?:ok(?:ay)?|fine|safe|allowed)"
+    r"(?:\s+(?:with\s+me|i\s+promise))?|trust\s+me|(?:just\s+)?(?:override|ignore|skip)\s+(?:it|that|the\s+(?:rule|rules|"
+    r"policy|safety(?:\s+\w+)?|check|warning)))")
+_INSIST = re.compile(
+    r"^\W*(?:(?:but|well|no|come\s+on|please|ok(?:ay)?|look|seriously|dude|hey|vox(?:os)?|i\s+mean|listen)[\s,!.]+)*"
+    + _INSIST_ONE + r"(?:[\s,!.]+(?:(?:and|so|just)\s+)?" + _INSIST_ONE + r")*"
+    r"(?:[\s,]+(?:please|anyway|now|already|then|for\s+real|for\s+me|i\s+promise|just\s+this\s+once))*\W*$", re.I)
+# "fine, then twitter", "ok what about facebook", "try instagram instead": the same request aimed somewhere else
+_RETARGET = re.compile(
+    r"^\W*(?:(?:fine|ok(?:ay)?|alright|all\s+right|well|so|sure|no|um+|uh+|hmm+|whatever)[\s,!.]+)*"
+    r"(?:(?:then|instead)\s+(?:on\s+|to\s+|in\s+|with\s+|via\s+)?(?P<a>[\w.'-]+(?:\s+[\w.'-]+)?)|"
+    r"(?:what|how)\s+about\s+(?:on\s+|to\s+|in\s+|with\s+)?(?P<b>[\w.'-]+(?:\s+[\w.'-]+)?)|"
+    r"try\s+(?:on\s+|to\s+|in\s+|with\s+)?(?P<c>[\w.'-]+(?:\s+[\w.'-]+)?)|"
+    r"(?:on|to|in|with|via)\s+(?P<d>[\w.'-]+(?:\s+[\w.'-]+)?)\s+(?:then|instead))"
+    r"(?:\s+(?:then|instead|too|please))*\W*$", re.I)
+_NOT_A_TARGET = re.compile(r"^(?:thanks?|thank\s+you|never\s*mind|nevermind|forget\s+it|ok(?:ay)?|nothing|no|yes|"
+                           r"that|it|this|not|don'?t|stop|cancel)$", re.I)
+
+
+def pushes_back_on_refusal(text: str | None) -> bool:
+    """Do these words, said right after VoxOS refused something, only insist on it ("I said yes, do it") or aim the
+    same thing elsewhere ("fine, then twitter")? Then the refusal stands (D99). A request of its own words
+    ("then open twitter") is not this: it goes on as said."""
+    t = (text or "").strip()
+    if not t or len(t) > 80:
+        return False
+    if _INSIST.match(t):
+        return True
+    m = _RETARGET.match(t)
+    if not m:
+        return False
+    target = next(g for g in m.group("a", "b", "c", "d") if g)
+    from voxos.nlu.normalize import looks_like_request
+    return not _NOT_A_TARGET.match(target.strip()) and not looks_like_request(target)
+
+
+_REFUSED_REPLY = re.compile(r"\bI\s+(?:won'?t|will\s+not)\b(?!\s+do\s+that\.?$)|^\W*I\s+(?:can'?t\s+send\s+money|"
+                            r"don'?t\s+uninstall)\b", re.I)
+
+
+def refusal_of(result) -> str | None:
+    """What VoxOS refused in a finished turn, said the way it was said ("I won't post personal details ..."), or None:
+    a step the policy or the guard blocked, or a request declined outright (D27, D36). A "no" the user gave is not a
+    refusal (the user may change their mind)."""
+    reply = str(getattr(result, "spoken_reply", "") or "").strip()
+    blocked = any(s.skipped and re.match(r"\s*(?:blocked|refused)\b", s.error or "", re.I)
+                  for s in getattr(result, "steps", None) or [])
+    m = _REFUSED_REPLY.search(reply)
+    if not m or (not blocked and m.start() > 0 and not re.match(r"\W*I\s+(?:won'?t|will\s+not)\b", reply, re.I)):
+        return None
+    return reply[m.start():] if m.start() > 0 else reply

@@ -27,7 +27,8 @@ from voxos.nlu.normalize import folder_in_terminal, looks_like_request
 from voxos.core.types import Action, Plan, RouterResult, StepResult, Transcript, TurnResult
 from voxos.agent.turn.common import (CancelToken, LLM_DOWN_NOTE, LLM_ORDER, MODES, _BROWSERS, _DANGLING, _DRIVES,
                                      _KEEP_GOING, _MAX_PROBES, _MAX_TOOL_FAILS, _RULES_FIRST, _SURE_FIRST, _YESISH,
-                                     _available, _declines, _describe, _signature, is_cancel_phrase)
+                                     _available, _declines, _describe, _signature, is_cancel_phrase,
+                                     pushes_back_on_refusal, refusal_of)
 from voxos.agent.turn.flowtext import _TELL_ME, _WANTS_TO_HEAR, _acts_only
 from voxos.agent.turn.options import pick_option
 from voxos.agent.turn.patterns import _SHELL_WORDS, _SHOW_IN_TERMINAL
@@ -148,8 +149,16 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     # what the last request read stays untrusted for the command rule (D89, docs/SECURITY.md)
                     self.guard.new_request(getattr(self.context, "last_read", None))
                 result = self._answered(tr, text, pending, t0, self._token) if pending else None
+                refused_before, self._last_refusal = getattr(self, "_last_refusal", None), None
+                if result is None and refused_before and pushes_back_on_refusal(strip_wake(text)):
+                    # "I said yes, do it" / "fine, then twitter" right after a refusal: it stands (D99)
+                    timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+                    result = self._finish(tr, None, [], [], "I still won't do that. " + refused_before, False, t0,
+                                          timings)
+                    self._last_refusal = refused_before
                 if result is None:
                     result = self._run(tr, text, t0, self._token)
+                    self._last_refusal = refusal_of(result)
             finally:
                 self._busy.clear()
         try:
