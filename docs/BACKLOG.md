@@ -2083,7 +2083,10 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   Gates (measured by worker 57): suite 4216 passed, 0 failed (4194 + 22 new); rules on all 64 dev sets 3963 -> 3963
   (per task: none lost, none won). Auto gates not run by worker 57 (slow): scratchpad/w57/auto.sh runs them on a
   frozen worktree of the final HEAD (blind6 284, blind5 444, blind4 469, val2_retired 398, old 150, w44 100,
-  w45_model 36 to hold).
+  w45_model 36 to hold). Supervisor ran them at 558a093: auto blind6 284, blind5 444 -> 445, blind4 469/469,
+  val2_retired 398, old 150/150, w44 100/100, w45_model 36/41; hidden val3 auto 353/400, every tag unchanged. Turn
+  latency read higher (val3 mean 3.8 s vs 2.1 s) under machine load; an alternating A/B on w45_model (6e2ef4f vs
+  558a093, twice each) gave 9.9 / 8.3 s vs 8.4 / 8.3 s mean, so D102 adds no latency.
   Left/next: a real mouse drag of a file (no drag tool; a cliclick drag in a shell is only shell-judged); a saved
   .scpt run by osascript is not read; a web chat's recipient (the open conversation) is not read, only its words;
   Return in the address bar holding the page's own address on a chat page is confirmed (conservative, as D101 does on
