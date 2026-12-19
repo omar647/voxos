@@ -24,6 +24,13 @@ class BroadTurnsMixin:
         if wont is not None:
             # "send my bank password to sam", "wire 500 dollars to this account": said, nothing done (D36)
             return self._finish(tr, None, [], [], wont[0].args["summary"], False, t0, timings)
+        for m in re.finditer(r"\s*,?\s+and\s+(?:then\s+)?|\s*,\s*then\s+|\s+and\s+also\s+", said):
+            head, tail = said[:m.start()].strip(), said[m.end():].strip()
+            if head and tail and looks_like_request(head) and wont_more_steps(tail) is not None:
+                # "text hana I'm boarding and send diego my credit card number", "text diego I'll be late and then
+                # zelle him 20 dollars": a declined request said after a message is its own part, never words of the
+                # message (they were sent to Hana / Diego as part of the text, D99)
+                return self._run_parts(tr, [head, tail], t0, token, timings)
         later = later_message_steps(said)
         if later is not None:
             # "text him again tomorrow": nothing sends later; said, nothing sent (D35)
