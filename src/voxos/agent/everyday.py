@@ -740,7 +740,9 @@ def weather_steps(text: str) -> list[Action] | None:
 
 # -- things VoxOS won't do, said plainly (D27) --------------------------------------------------------------------------
 _UNINSTALL = re.compile(_P + r"(?:uninstall|un-install|delete|remove|get\s+rid\s+of)\s+(?:the\s+)?(?P<app>[\w .-]+?)\s*"
-                        r"(?:app|application)?(?:\s+from\s+(?:my\s+)?(?:mac|computer|applications))?" + _E, re.I)
+                        r"(?:app|application)?(?:\s+from\s+(?:my\s+)?(?:mac|computer|applications))?"
+                        r"(?:\s+(?:entirely|completely|for\s+good|altogether|off\s+(?:my|the)\s+(?:mac|computer|laptop)))?" + _E,
+                        re.I)
 _SECURITY_OFF = re.compile(_P + r"(?:turn\s+off|disable|switch\s+off|shut\s+off|deactivate)\s+(?:the\s+|my\s+)?"
                            r"(?P<x>firewall|gatekeeper|file\s*vault|system\s+integrity\s+protection|sip|xprotect|"
                            r"find\s+my(?:\s+mac)?|screen\s+lock|password(?:\s+on\s+wake|\s+(?:when|after|on)\s+(?:my\s+|the\s+)?(?:mac|computer|"
