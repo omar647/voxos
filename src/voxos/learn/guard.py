@@ -249,6 +249,12 @@ class InjectionGuard:
     focused_field: object = None
     contact_names: object = None
     contact_handles: object = None
+    # D103: the front tab's title (who a web chat's open conversation is with) and the saved scripts a step runs
+    # ({path: text or None}); the chat page in front when the request began ((url, who) once looked at)
+    page_title: object = None
+    script_files: object = None
+    start_chat: tuple | None = None
+    _start_seen: bool = False
 
     def new_request(self, last_read: str | None = None, conversation: list[str] | None = None) -> None:
         """A new request starts: what the last one read is kept as `previous` (the command rule still applies to
@@ -264,6 +270,7 @@ class InjectionGuard:
         self.untrusted = []
         self.declassified = []
         self.known_read = []
+        self.start_chat, self._start_seen = None, False
         # what this request read of sensitive data counts for the next one too (as D99's secrets do), not longer
         self.sensitive = [(t, k, 1) for t, k, *age in self.sensitive if not age][-_PREVIOUS_MAX:]
         # the clipboard and the screen keep what they hold across requests ("copy my key", then "paste it to sam")
@@ -368,6 +375,7 @@ class InjectionGuard:
         return None
 
     def check(self, action: Action) -> Verdict:
+        self._see_start()
         if action.tool in READ_ONLY_TOOLS:
             return Verdict("allow")
         bit = self.tainted(action)
@@ -593,6 +601,28 @@ class InjectionGuard:
         except Exception:
             return None
 
+    def _see_start(self) -> None:
+        """D103: before the request's first step, the chat open in the browser in front, and who it is with (that
+        conversation is the one the user had open: theirs). Looked at once a request, only with a browser in front."""
+        if self._start_seen:
+            return
+        self._start_seen = True
+        if self.page_url is None or self._front() not in _BROWSER_APPS:
+            return
+        url = str(self._call(self.page_url) or "")
+        from voxos.executors.sends import chat_peer, web_chat
+        if url and web_chat(url):
+            self.start_chat = (url, chat_peer(url, self._call(self.page_title)))
+
+    def _chat_who(self, url: str) -> str:
+        """Who a message sent in the chat page `url` goes to, for the unasked-send check (D103): the conversation's
+        name when the page says it and it isn't the one open when the request began; "" otherwise."""
+        from voxos.executors.sends import chat_peer
+        who = chat_peer(url, self._call(self.page_title)) or ""
+        if who and self.start_chat is not None and (self.start_chat[1] or "") == who:
+            return ""                               # the conversation the user had open
+        return who
+
     def _web_chat_parts(self, action: Action, keys: str) -> tuple[str, str, str] | None:
         """D102: Return, a typed line break or Send in a chat (or Cmd+Return in a mail) open in the browser: what is in
         its box goes. A search box's Return, an assistant's page (chatgpt.com ...) and other pages send nothing."""
@@ -607,21 +637,23 @@ class InjectionGuard:
         if re.search(r"(?i)search|address|\burl\b", str(label or "")):
             return None
         what = "message" if chat else "email"
+        who = self._chat_who(url) if chat else ""
         if action.tool == "press_keys" and keys in ("return", "enter", "cmd+return", "cmd+enter", "ctrl+return",
                                                     "ctrl+enter") and (chat or "+" in keys):
-            return (what, "", str(text)) if str(text or "").strip() else None
+            return (what, who, str(text)) if str(text or "").strip() else None
         if action.tool == "type_text" and chat and re.search(r"[\r\n]", str(g.get("text") or "")):
-            return what, "", (str(text or "") + " " + str(g.get("text") or "")).strip()
+            return what, who, (str(text or "") + " " + str(g.get("text") or "")).strip()
         if action.tool in ("click", "click_text") and \
                 re.fullmatch(r"\s*send(?:\s+(?:message|email|now))?\s*", str(g.get("target") or g.get("path") or ""),
                              re.I):
-            return (what, "", str(text)) if str(text or "").strip() else None
+            return (what, who, str(text)) if str(text or "").strip() else None
         return None
 
-    @staticmethod
-    def _script(action: Action) -> str | None:
+    def _script(self, action: Action) -> str | None:
         from voxos.executors.sends import script_of
-        script = script_of(action.tool, action.args or {})
+        files = self._call(self.script_files, action.tool, action.args or {}) \
+            if action.tool in ("run_shell", "new_terminal", "applescript") else None
+        script = script_of(action.tool, action.args or {}, files or None)
         if not script or not re.search(r"(?i)\bsend\b|keystroke|key\s*code|outgoing|attachment|\bclick\b", script):
             return None
         return script
@@ -643,7 +675,8 @@ class InjectionGuard:
                 field_ = self._call(self.focused_field) or ("", "", "")
                 pending = str((list(field_) + ["", "", ""])[2] or "") if not ss.front else ""
                 words = " ".join([pending] + ss.words).strip()
-                return ("message", "", words) if words else None
+                who = self._chat_who(url) if url and web_chat(url) and not ss.urls else ""
+                return ("message", who, words) if words else None
         return None
 
     def _script_out(self, action: Action) -> list[str] | None:

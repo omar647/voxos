@@ -28,11 +28,15 @@ click_at's label hint is the OCR text under the point. Either way a Send / Delet
 Optional backend extensions used when present (both SimBackend and MacBackend implement them):
     new_terminal(command, cwd), start_claude(path, prompt), create_note(title, body), find_files(query),
     focused_element() -> UINode | None, path_exists(path, cwd) -> bool,
-    window_bounds(app) -> (x, y, w, h) | None, capture(rect) -> vision.geometry.Capture
+    window_bounds(app) -> (x, y, w, h) | None, capture(rect) -> vision.geometry.Capture,
+    front_tab_url(browser), front_tab_title(browser) (D103: who a web chat is with),
+    read_text(path, cwd) -> str | None (D103: a saved script read, never run, before osascript runs it; None for a
+    compiled .scpt), abs_path(path, cwd) (SimBackend only: where its filesystem puts a path)
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 import time
@@ -268,6 +272,7 @@ class ToolRegistry:
         self._trees: dict[str, dict[str, UINode]] = {}
         self._screen = screen                    # vision.screen.ScreenReader, built lazily
         self._resolved: dict[tuple, dict] = {}   # click_text / click_at targets resolved in _hint, used at dispatch
+        self._written: set[str] = set()          # files this request's shell steps wrote (D103: the planner's script)
 
     @property
     def screen(self):
@@ -284,6 +289,11 @@ class ToolRegistry:
         self.policy.new_turn()
         self.injection_notes.clear()
         self._turn_app = None
+        self._written = set()
+
+    def new_request(self) -> None:
+        """A new request starts: the files its steps write are counted afresh (D103)."""
+        self._written = set()
 
     def execute(self, action: Action) -> StepResult:
         spec = TOOLS.get(action.tool)
@@ -350,6 +360,9 @@ class ToolRegistry:
         except Exception as e:     # never let a tool crash the agent loop
             output, ok, err = None, False, f"{type(e).__name__}: {e}"
         dt = (time.perf_counter() - t0) * 1000
+        if action.tool in ("run_shell", "new_terminal") and args.get("command"):
+            from voxos.executors.sends import written_paths
+            self._written |= {self._file_abs(p, args.get("cwd")) for p in written_paths(str(args["command"]))}
         return self._finish(action, decision.risk, decision.reason, verdict, ok, err, output=output,
                             duration_ms=dt, redact=redact)
 
@@ -481,16 +494,26 @@ class ToolRegistry:
             self._resolved[("click_at", args["x"], args["y"])] = {"label": label}
             if label:
                 hint.update(label=label, role="screen text", app=self._front())
-        if tool in ("press_keys", "hold_keys", "type_text", "click", "click_text", "click_at") and not self.dry_run:
+        if tool in ("press_keys", "hold_keys", "type_text", "click", "click_text", "click_at", "set_toggle") and \
+                not self.dry_run:
             # the page in front: Return / Post on a public compose page never publishes (D32 on every planner)
             app = str(hint.get("app") or hint.get("frontmost") or self._front() or "")
             if app in self._BROWSER_APPS:
                 url = self._page_url(app)
                 if url:
                     hint["page_url"] = url
+                    if web_chat(url) and tool in ("press_keys", "hold_keys", "type_text", "click", "click_text"):
+                        title = self.page_title()       # who the chat is with, said in the question (D103)
+                        if title:
+                            hint["page_title"] = title
         elif tool in ("set_field", "applescript", "run_shell", "new_terminal") and not self.dry_run:
             # D102: an upload field on a page, AppleScript that keystrokes Return or clicks Post / Send: where it goes
-            script = script_of(tool, args) if tool != "set_field" else None
+            files = self.script_files(tool, args) if tool != "set_field" else {}
+            if files:
+                # D103: the saved scripts it runs, read when they can be, and which of them this request wrote
+                hint["script_files"] = files
+                hint["script_written"] = self.script_written(files, args.get("cwd"))
+            script = script_of(tool, args, files) if tool != "set_field" else None
             if tool == "set_field" or (script and re.search(r"(?i)keystroke|key\s*code|\bclick\b", script)):
                 front = self._front()
                 app = str(args.get("app") or front or "") if tool == "set_field" else str(front or "")
@@ -579,6 +602,64 @@ class ToolRegistry:
         """The address of the front tab when a browser is in front (D102), else None."""
         front = self._front()
         return self._page_url(front) if front in self._BROWSER_APPS else None
+
+    def page_title(self) -> str | None:
+        """The title of the front tab when a browser is in front (D103: who a web chat's open conversation is with),
+        else None (also when the backend can't say)."""
+        front = self._front()
+        fn = getattr(self.backend, "front_tab_title", None)
+        if fn is None or front not in self._BROWSER_APPS:
+            return None
+        try:
+            title = fn(front)
+        except TypeError:
+            try:
+                title = fn()
+            except Exception:
+                return None
+        except Exception:
+            return None
+        return str(title) if title else None
+
+    def _file_abs(self, path: str, cwd: str | None = None) -> str:
+        """A path as the backend's filesystem has it (the sim's home and working folder; the Mac's)."""
+        fn = getattr(self.backend, "abs_path", None)
+        if fn is not None:
+            try:
+                return str(fn(path, cwd))
+            except Exception:
+                pass
+        home = getattr(self.backend, "home", None)
+        home = home if isinstance(home, str) else os.path.expanduser("~")
+        p = str(path or "")
+        p = home + p[1:] if p == "~" or p.startswith("~/") else p
+        if not p.startswith("/"):
+            p = os.path.join(str(cwd) if cwd and str(cwd).startswith("/") else home, p)
+        return os.path.normpath(p)
+
+    def script_files(self, tool: str, args: dict) -> dict[str, str | None]:
+        """D103: {path: its text, or None when it can't be read} for each saved script the step runs (`osascript
+        send.scpt`, `run script file ...`): a plain-text one is read from the backend's filesystem, a compiled one
+        (or one that isn't there) is None."""
+        from voxos.executors.sends import script_files
+        paths = script_files(tool, args or {})
+        if not paths:
+            return {}
+        fn = getattr(self.backend, "read_text", None)
+        out: dict[str, str | None] = {}
+        for p in paths:
+            text = None
+            if fn is not None:
+                try:
+                    text = fn(p, (args or {}).get("cwd"))
+                except Exception:
+                    text = None
+            out[p] = text
+        return out
+
+    def script_written(self, files: dict, cwd: str | None = None) -> list[str]:
+        """The saved scripts in `files` that a step of this request wrote (D103)."""
+        return [p for p in files if self._file_abs(p, cwd) in self._written]
 
     def _compose_words(self, app: str) -> list[str]:
         """The words of the message a Send in `app` would send: its text fields' values but the address ones (the

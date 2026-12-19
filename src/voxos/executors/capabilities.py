@@ -61,9 +61,11 @@ def capability(action: Action, egress: bool = False) -> Capability | None:
     return cap
 
 
-def needed(action: Action, egress: bool = False) -> frozenset[Capability]:
+def needed(action: Action, egress: bool = False, hint: dict | None = None) -> frozenset[Capability]:
     """Every capability the action needs: a shell command that sends data needs CODE and EXTERNAL; a Shortcut run by
-    its shortcuts:// address (it can do anything) needs EXTERNAL and CODE (D101)."""
+    its shortcuts:// address (it can do anything) needs EXTERNAL and CODE (D101). `hint` (the registry's): the saved
+    scripts the step runs (D103): one that sends needs EXTERNAL too, and so does one that can't be read when a step
+    of this request wrote it (the planner's own script, which could send anything)."""
     cap = TOOL_CAPABILITY.get(action.tool)
     if cap is None:
         return frozenset()
@@ -73,18 +75,24 @@ def needed(action: Action, egress: bool = False) -> frozenset[Capability]:
             return frozenset({Capability.EXTERNAL, Capability.CODE})
     if cap is Capability.CODE and egress and action.tool in _SHELL_TOOLS:
         return frozenset({Capability.CODE, Capability.EXTERNAL})
-    if cap is Capability.CODE and _sends(action):
+    files = (hint or {}).get("script_files") or None
+    if cap is Capability.CODE and _sends(action, files):
         return frozenset({Capability.CODE, Capability.EXTERNAL})
+    if cap is Capability.CODE and files:
+        from voxos.executors.sends import unreadable_scripts
+        written = set((hint or {}).get("script_written") or ())
+        if any(p in written for p in unreadable_scripts(files)):
+            return frozenset({Capability.CODE, Capability.EXTERNAL})
     return frozenset({cap})
 
 
-def _sends(action: Action) -> bool:
+def _sends(action: Action, files: dict | None = None) -> bool:
     """AppleScript (or osascript in a shell) that sends a text or an email or a file, and `open -a Mail <file>`:
     they reach outside the Mac like send_message does (D102)."""
     from voxos.executors.sends import attached_files, script_of, script_sends
     a = action.args or {}
-    script = script_of(action.tool, a)
-    if script and re.search(r"(?i)\bsend\b|attachment|POSIX\s+file", script):
+    script = script_of(action.tool, a, files)
+    if script and re.search(r"(?i)\bsend\b|attachment|POSIX\s+file|\bPath\(", script):
         ss = script_sends(script)
         if any(k in ss.kinds for k in ("text", "email")) or ss.files:
             return True

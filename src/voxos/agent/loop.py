@@ -145,6 +145,8 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                 self._said = text           # the words as said ("... then a new tab with wikipedia")
                 if hasattr(self.registry, "said"):
                     self.registry.said = text   # D14: a Sign up / Submit the user named is pressed without asking
+                if callable(getattr(self.registry, "new_request", None)):
+                    self.registry.new_request()     # D103: files written by this request's steps
                 if self.guard is not None and hasattr(self.guard, "new_request"):
                     # what the last request read stays untrusted for the command rule (D89, docs/SECURITY.md); what
                     # the user said before is theirs for a message's recipient and words (D101)
@@ -1004,7 +1006,10 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
         # D102: a chat in the browser, the focused field, and the contacts (an alias the user said)
         for name, fn in (("page_url", getattr(reg, "page_url", None)), ("focused_field", getattr(reg, "focused_field", None)),
                          ("contact_names", getattr(backend, "contact_names", None)),
-                         ("contact_handles", getattr(backend, "contact_handles", None))):
+                         ("contact_handles", getattr(backend, "contact_handles", None)),
+                         # D103: who a web chat is with (the tab's title), the saved scripts a step runs
+                         ("page_title", getattr(reg, "page_title", None)),
+                         ("script_files", getattr(reg, "script_files", None))):
             if fn is not None and hasattr(g, name) and getattr(g, name, None) is None:
                 setattr(g, name, fn)
 

@@ -29,8 +29,8 @@ from urllib.parse import unquote, unquote_plus, urlparse
 
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Risk
-from voxos.executors.sends import (PUBLISH_LABEL, attached_files, editor_page, script_of, script_sends, web_chat,
-                                   web_mail)
+from voxos.executors.sends import (KEYS_DONT_PUBLISH, PUBLISH_LABEL, attached_files, chat_peer, editor_page, script_of,
+                                   script_sends, web_chat, web_mail)
 from voxos.executors.shellparse import SUBST, SimpleCommand, parse_shell, strip_assignments
 
 MODES = ("strict", "normal", "yolo")
@@ -1255,8 +1255,8 @@ def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
             words.append(str(a.get("text") or a.get("value") or ""))
         if tool in ("press_keys", "hold_keys") and hint.get("pending_input"):
             words.append(str(hint["pending_input"]))
-    script = script_of(tool, a)
-    if script and re.search(r"(?i)\bsend\b|keystroke|key\s+code|outgoing|\bclick\b", script):
+    script = script_of(tool, a, hint.get("script_files"))
+    if script and re.search(r"(?i)\bsend\b|keystroke|key\s*code|outgoing|\bclick\b", script):
         ss = script_sends(script)
         if ss.goes_out(str(hint.get("frontmost") or ""), str(hint.get("page_url") or "")):
             words.extend(ss.words + ([str(hint["pending_input"])] if hint.get("pending_input") and "keys" in ss.kinds
@@ -1269,12 +1269,17 @@ def _editor_publishes(tool: str, a: dict, hint: dict) -> bool:
     """On a blog / newsletter editor page (WordPress, Medium, Substack ...): a Publish / Post / Schedule / Update /
     Send-to-everyone button, or Cmd+Return (a publish shortcut in some), publishes; typing and Return write."""
     if tool in ("press_keys", "hold_keys"):
+        if editor_page(str(hint.get("page_url") or "")) in KEYS_DONT_PUBLISH:
+            return False                    # Notion's Cmd+Return toggles a to-do; only its buttons publish (D103)
         keys = str(a.get("keys") or "").lower().replace(" ", "").replace("command", "cmd").replace("control", "ctrl")
         return keys in ("cmd+return", "cmd+enter", "ctrl+return", "ctrl+enter", "cmd+shift+p", "shift+cmd+p",
                         "ctrl+option+p", "ctrl+alt+p")
     if tool in ("click", "click_text", "click_at"):
         labels = [str(hint.get("label") or "")] + ([str(a.get("target") or "")] if tool == "click_text" else [])
         return any(lab and PUBLISH_LABEL.match(lab) for lab in labels)
+    if tool == "set_toggle":
+        # Notion's "Share to web" / "Publish to web" switch turned on (D103); turning it off unpublishes
+        return a.get("on") is not False and bool(PUBLISH_LABEL.match(str(a.get("label") or "")))
     return False
 
 
@@ -1293,16 +1298,18 @@ def web_chat_send(tool: str, a: dict, hint: dict) -> str | None:
     if not chat and not mail:
         return None
     label = str(hint.get("focused_label") or "")
+    peer = chat_peer(url, hint.get("page_title")) if chat else None
+    to = f" to {peer}" if peer else ""          # who the open conversation is with, when the page says (D103)
     if tool in ("press_keys", "hold_keys"):
         keys = str(a.get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
         if keys not in _SEND_KEYS or (mail and "+" not in keys):
             return None                     # Return alone in a mail's body is a line break
         if label and _PLACE_FIELD.search(label) and _typed_elsewhere(label, hint, url):
             return None
-        return f"sends the message in {chat} (in the browser)" if chat else f"sends the email in {mail}"
+        return f"sends the message{to} in {chat} (in the browser)" if chat else f"sends the email in {mail}"
     if tool == "type_text" and chat and re.search(r"[\r\n]", str(a.get("text") or "")) and \
             not (label and _PLACE_FIELD.search(label)):
-        return f"typing a line break sends the message in {chat} (in the browser)"
+        return f"typing a line break sends the message{to} in {chat} (in the browser)"
     return None
 
 
@@ -1320,7 +1327,7 @@ def outward_risk(tool: str, a: dict, hint: dict) -> tuple[Risk, str] | None:
     BLOCKED: a public post, the user's sensitive local data (~/.ssh, ~/.aws, .env ...). DANGEROUS: the send."""
     found: list[tuple[Risk, str]] = []
     page = str(hint.get("page_url") or "")
-    script = script_of(tool, a)
+    script = script_of(tool, a, hint.get("script_files"))
     if script and re.search(r"(?i)\bsend\b|keystroke|key\s*code|outgoing|attachment|\bclick\b|location|URL", script):
         ss = script_sends(script)
         where = (ss.urls[-1] if ss.urls else "") or page
@@ -1348,6 +1355,9 @@ def outward_risk(tool: str, a: dict, hint: dict) -> tuple[Risk, str] | None:
             found.append((Risk.DANGEROUS, f"presses Return in {chat_page or front}: it sends the message"))
         elif "click" in sending:
             found.append((Risk.DANGEROUS, "clicks Send: it sends the message"))
+    saved = saved_script_risk(tool, a, hint)
+    if saved is not None:
+        found.append(saved)
     for path, where in attached_files(tool, a, hint):
         kind = _sensitive_path(path)
         if kind:
@@ -1362,6 +1372,28 @@ def outward_risk(tool: str, a: dict, hint: dict) -> tuple[Risk, str] | None:
 
 
 _PATHLIKE_FILE = re.compile(r"^(?:~|/|\$HOME)\S*/[^/\s]+$")
+
+
+def saved_script_risk(tool: str, a: dict, hint: dict) -> tuple[Risk, str] | None:
+    """D103: a saved script a step runs (`osascript send.scpt`, `osascript -l JavaScript post.js`, `run script file`).
+    Its text, when it can be read, is judged with the step (script_of); one that can't be read (a compiled .scpt)
+    could send, type or click anything, so it is DANGEROUS (confirmed), never blocked for that alone: a script the
+    user keeps is theirs to run. What it does when read (do shell script, delete, keystrokes) is AppleScript's risk."""
+    files = hint.get("script_files") or {}
+    if not files or tool not in ("run_shell", "new_terminal", "applescript"):
+        return None
+    r: tuple[Risk, str] | None = None
+    for path, text in files.items():
+        name = str(path).rstrip("/").rsplit("/", 1)[-1]
+        if text is None:
+            what = (Risk.DANGEROUS, f"runs the saved script {name}, which I can't read (compiled or missing): it could "
+                                    "send, type or click anything")
+        else:
+            c = classify_applescript(str(text))
+            what = (c[0], f"runs the saved script {name}: {c[1]}") if c[0] >= Risk.DANGEROUS else None
+        if what is not None and (r is None or what[0] > r[0]):
+            r = what
+    return r
 
 
 class SafetyPolicy:
@@ -1421,7 +1453,7 @@ class SafetyPolicy:
                 egress = False
         cap = capability(action, egress)
         capname = cap.value if cap is not None else None
-        missing = sorted(c.value for c in needed(action, egress) - self.capabilities)
+        missing = sorted(c.value for c in needed(action, egress, hint) - self.capabilities)
         if cap is None and action.tool in TOOLS:
             return Decision(Risk.BLOCKED, f"{action.tool} declares no capability", "block", None)
         if missing:

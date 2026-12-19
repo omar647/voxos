@@ -873,6 +873,43 @@ class MacBackend:
             return None
         return url or None
 
+    def front_tab_title(self, browser: str | None = None) -> str | None:
+        """The title of the front window's current tab in the browser in front (D103: who a web chat is with; only
+        verifiable live)."""
+        browser = browser or self.frontmost_app()
+        if browser not in (*self._TAB_SCRIPTS, *self._CHROMIUM):
+            return None
+        tab, title = ("current tab", "name") if browser == "Safari" else ("active tab", "title")
+        try:
+            out = self.run_applescript(f'tell application "{browser}" to get {title} of {tab} of front window').strip()
+        except BackendError:
+            return None
+        return out or None
+
+    def read_text(self, path: str, cwd: str | None = None, limit: int = 262144) -> str | None:
+        """A plain-text file's content, read (never run) so a saved script can be judged before osascript runs it
+        (D103). None for a compiled .scpt ('FasdUAS'), a bundle, a binary, a file too big or not there, and anything
+        in VoxOS's own folder."""
+        p = os.path.expanduser(str(path or ""))
+        if not p.startswith("/"):
+            p = os.path.join(os.path.expanduser(str(cwd)) if cwd else os.path.expanduser("~"), p)
+        p = os.path.realpath(p)
+        if p.startswith(os.path.realpath(os.path.expanduser("~/.voxos"))):
+            return None
+        try:
+            if not os.path.isfile(p) or os.path.getsize(p) > limit:
+                return None
+            with open(p, "rb") as f:
+                data = f.read(limit)
+        except OSError:
+            return None
+        if data.startswith(b"FasdUAS") or b"\x00" in data:
+            return None
+        try:
+            return data.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+
     def list_tabs(self) -> list[dict]:
         """Every tab of every open browser that VoxOS can drive: {browser, window, index, url, title} (window and
         index 1-based, as the browser numbers them). Asks each browser; one that won't answer is left out."""

@@ -40,6 +40,7 @@ import copy
 import fnmatch
 import posixpath
 import re
+import shlex
 from datetime import datetime
 from typing import Callable
 from urllib.parse import parse_qs, quote, urlparse
@@ -327,6 +328,21 @@ class SimBackend:
                 if rest and "/" not in rest:
                     names.add(rest)
         return sorted(names)
+
+    def abs_path(self, path: str, cwd: str | None = None) -> str:
+        """A path as this filesystem has it ("~" is the sim's home, relative paths from cwd or the shell's folder)."""
+        return self._abs(path, self._abs(cwd) if cwd else None)
+
+    def read_text(self, path: str, cwd: str | None = None) -> str | None:
+        """A plain-text file's content (D103: a saved script read before it runs); None for a file that isn't there
+        or isn't text (a compiled .scpt starts 'FasdUAS', or holds NUL bytes)."""
+        content = self.files.get(self.abs_path(path, cwd))
+        if content is None:
+            return None
+        content = str(content)
+        if content.startswith("FasdUAS") or "\x00" in content:
+            return None
+        return content
 
     def path_exists(self, path: str, cwd: str | None = None) -> bool:
         return self._exists(self._abs(path, self._abs(cwd) if cwd else None))
@@ -823,6 +839,12 @@ class SimBackend:
         if not self.tabs or not any(KIND.get(a) == "browser" for a in self.running):
             return None
         return self.tabs[self.active_tab if 0 <= self.active_tab < len(self.tabs) else -1]["url"]
+
+    def front_tab_title(self, browser: str | None = None) -> str | None:
+        """The title of the tab in front (None with no browser open): a chat page's says who it is with (D103)."""
+        if not self.tabs or not any(KIND.get(a) == "browser" for a in self.running):
+            return None
+        return self.tabs[self.active_tab if 0 <= self.active_tab < len(self.tabs) else -1].get("title") or None
 
     def close_tab(self, app: str | None = None) -> str:
         if not self.tabs:
@@ -1465,11 +1487,51 @@ class SimBackend:
             return []
         if any(b["app"] == app for b in shown):
             return []
-        lines = self.page_text.get(self._active()["url"], [])
+        url = self._active()["url"]
+        lines = self.page_text.get(url, [])
         x0, y0 = WINDOW_BOUNDS[0] + 40, WINDOW_BOUNDS[1] + 120
-        return [{"text": t, "label": "", "x": float(x0), "y": float(y0 + 36 * i),
-                 "w": float(min(1360, 9 * len(t) + 10)), "h": 24.0, "on_click": None, "state": None, "app": app,
-                 "page": True} for i, t in enumerate(lines[:20])]
+        out = [{"text": t, "label": "", "x": float(x0), "y": float(y0 + 36 * i),
+                "w": float(min(1360, 9 * len(t) + 10)), "h": 24.0, "on_click": None, "state": None, "app": app,
+                "page": True} for i, t in enumerate(lines[:20])]
+        return out + self._page_controls(url, app, y0 + 36 * len(out))
+
+    def _page_controls(self, url: str, app: str, y: float) -> list[dict]:
+        """D103: the page's links, form fields and buttons as OCR sees them (what is written on them, where), below its
+        text, so look sees what read_ui sees: a link's words (clicking goes to its address), a field's label beside
+        its box and what is typed in it (a password as dots), a button's label. Only on pages a task set up (text, a
+        form, a sign-in page); other pages' generic links stay out of look, as before."""
+        low = urlparse(url).path.lower()
+        if not (self.page_text.get(url) or self._form_for(url) is not None or
+                any(w in low for w in ("login", "signin", "sign-in"))):
+            return []
+        form = self._form_for(url)
+        keys = [f"page:{lab}" for lab in (self.web_forms[form]["fields"] if form is not None else [])]
+        keys += ["page:email", "page:password"] if any(w in low for w in ("login", "signin", "sign-in")) else []
+        items: list[tuple[str, str | None, str]] = []          # (text, on_click, kind)
+        fields = 0
+        for n in self._page(url, app):
+            if n.role == "link" and n.label:
+                items.append((n.label, f"navigate:{n.value}", "link"))
+            elif n.role in ("text_field", "text_area", "secure_text_field", "search_field"):
+                key = keys[fields] if fields < len(keys) else f"page:{n.label}"     # the page's fields, in order
+                fields += 1
+                items.append((n.label, f"focus:{key}", "field"))
+                if n.value:
+                    items.append((n.value, f"focus:{key}", "value"))
+            elif n.role == "button" and n.label:
+                items.append((n.label, f"press:{n.label}", "button"))
+        bottom = WINDOW_BOUNDS[1] + WINDOW_BOUNDS[3] - 30
+        step = 36.0 if items and y + 36 * len(items) <= bottom else max(18.0, (bottom - y) / max(1, len(items)))
+        out = []
+        for i, (text, eff, kind) in enumerate(items):
+            top = y + step * i
+            if top + 16 > bottom:
+                break
+            x = WINDOW_BOUNDS[0] + (300 if kind == "value" else 40)
+            out.append({"text": text, "label": kind, "x": float(x), "y": float(top),
+                        "w": float(min(1000, 9 * len(text) + 10)), "h": float(min(24.0, step - 4)), "on_click": eff,
+                        "state": None, "app": app, "page": True})
+        return out
 
     def click_at(self, x: float, y: float, double: bool = False) -> None:
         w, h = SCREEN_SIZE
@@ -1493,6 +1555,14 @@ class SimBackend:
                                                                    and d["label"] == box["label"])]
         elif eff.startswith("navigate:") and self.tabs:
             self._navigate(eff.split(":", 1)[1])
+        elif eff.startswith("focus:") and box.get("page") and self.frontmost:
+            self._focus_field(self.frontmost, eff.split(":", 1)[1])     # a page's field clicked: typing goes there
+        elif eff.startswith("press:") and box.get("page") and self.frontmost and self.tabs:
+            label = eff.split(":", 1)[1]
+            node = next((n for n in self._page(self._active()["url"], self.frontmost)
+                         if n.role == "button" and n.label == label), None)
+            if node is not None and node.on_press is not None:
+                node.on_press()                                          # a page's button: pressed as read_ui's is
 
     # ------------------------------------------------------------------ system
     def set_volume(self, level: int) -> None:
@@ -2325,6 +2395,19 @@ class SimBackend:
     def _sh_osascript(self, args, stdin, ctx):
         if len(args) >= 2 and args[0] == "-e":
             return 0, self.run_applescript("\n".join(a for i, a in enumerate(args) if i % 2 == 1)) + "\n", ""
+        if "-e" in args[:-1]:                   # -l JavaScript -e ...: recorded (JXA isn't interpreted)
+            return 0, self.run_applescript("\n".join(args[i + 1] for i, a in enumerate(args[:-1]) if a == "-e")) + \
+                "\n", ""
+        from voxos.executors.sends import _osascript_files
+        files = _osascript_files(shlex.join(["osascript"] + list(args)))
+        if files:
+            # a saved script (D103): plain text is run as -e would be; a compiled one is recorded as run
+            path = self._abs(files[0], ctx.cwd)
+            if path not in self.files:
+                return 1, "", f"osascript: {files[0]}: No such file or directory\n"
+            text = self.read_text(path)
+            return 0, (self.run_applescript(text) if text is not None else
+                       (self.applescripts.append(f"[compiled script {path}]") or "")) + "\n", ""
         return 1, "", "sim osascript: only -e is supported\n"
 
     def _sh_claude(self, args, stdin, ctx):
