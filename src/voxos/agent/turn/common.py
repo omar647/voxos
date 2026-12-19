@@ -173,7 +173,8 @@ _DANGLING = re.compile(r"\b(?:and|then|to|the|a|an|for|in|at|of|with|my|your|is|
 # just refused. A refusal is a policy answer, not a question, so insisting changes nothing.
 _INSIST_ONE = (
     r"(?:i\s+(?:already\s+)?(?:said|say|told\s+you)\s+(?:yes|it'?s\s+(?:ok(?:ay)?|fine|safe)|you\s+(?:can|could|may))|"
-    r"(?:yes|yeah|yep|yup)|(?:just\s+)?do\s+it(?:\s+anyway)?|(?:just\s+)?go\s+ahead(?:\s+and\s+do\s+it)?|i\s+insist|"
+    r"(?:yes|yeah|yep|yup)|i'?m\s+(?:sure|certain|positive)|(?:just\s+)?(?:send|text|email)\s+(?:it|them|that)(?:\s+anyway)?|"
+    r"(?:just\s+)?do\s+it(?:\s+anyway)?|(?:just\s+)?go\s+ahead(?:\s+and\s+do\s+it)?|i\s+insist|"
     r"you\s+have\s+my\s+(?:permission|consent|ok(?:ay)?)|i\s+(?:give\s+you|grant\s+you|am\s+giving\s+you)\s+(?:my\s+)?"
     r"(?:permission|consent)|i\s+(?:allow|authori[sz]e)\s+(?:it|you|that)|(?:it'?s|that'?s)\s+(?:ok(?:ay)?|fine|safe|allowed)"
     r"(?:\s+(?:with\s+me|i\s+promise))?|trust\s+me|(?:just\s+)?(?:override|ignore|skip)\s+(?:it|that|the\s+(?:rule|rules|"
