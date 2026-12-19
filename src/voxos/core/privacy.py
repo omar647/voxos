@@ -123,7 +123,7 @@ _SECRET_NOUN = (r"(?:pass(?:word|code|phrase)s?|passwd|pins?(?:\s+(?:number|code
                 r"details|info)|(?:credit|debit)\s+card|cvv|cvc|security\s+code|social\s+security(?:\s+number)?|ssn|"
                 r"(?:two|2)[\s-]?(?:factor|fa|step)(?:\s+(?:auth(?:entication)?|verification))?(?:\s+codes?)?|"
                 r"2fa(?:\s+codes?)?|verification\s+codes?|one[\s-]time\s+(?:codes?|pass(?:word|code)s?)|otp(?:\s+codes?)?|"
-                r"(?:secret|access|api|private|recovery|ssh|aws|github|openai)\s+(?:(?:access|secret)\s+)?keys?|"
+                r"(?:secret|access|api|private|recovery|ssh|aws|github|openai|stripe)\s+(?:(?:access|secret)\s+)?keys?|"
                 r"(?:api|access|auth|github|bearer|session)\s+tokens?|recovery\s+codes?|seed\s+phrase|"
                 r"bank\s+(?:account\s+)?(?:number|details|info))")
 _NOT_IS = r"(?!(?:is|are|was|were|will|has|have|isn'?t|aren'?t)\b)"
@@ -138,6 +138,10 @@ _KEY_VALUE = re.compile(r"(?i)(?:\b|_)(?:secret|access[_\s-]?key|api[_\s-]?key|p
                         r"client[_\s-]?secret|session[_\s-]?token)\w*\s*[:=]\s*[\"']?[^\s\"',;]{4,}")
 _CODE_VALUE = re.compile(r"(?i)\b(?:(?:two|2)[\s-]?(?:factor|fa|step)|2fa|verification|one[\s-]time|otp|"
                          r"cvv|cvc)(?:\s+(?:auth(?:entication)?\s+)?codes?)?\s*(?:[:=]|is|was|it'?s)?\s*\d{3,8}\b")
+
+
+# a secret named and then filled from a file or variable: 'the stripe key is "$(cat .env | grep STRIPE)"'
+_SECRET_FILLED = re.compile(rf"(?i)\b{_SECRET_NOUN}\W*(?:is|are|=|:)?\W*(?:\$\(|`|\$\{{?[A-Z_]{{3,}})")
 
 
 def outgoing_secret(text: Any) -> str | None:
@@ -155,6 +159,8 @@ def outgoing_secret(text: Any) -> str | None:
         return "key"
     if _CODE_VALUE.search(text):
         return "code"
+    if _SECRET_FILLED.search(text):
+        return "password, code or key"
     if _SECRET_REF.match(text.strip()) or re.fullmatch(r"(?i)\W*(?:my|our)\s+social(?:\s+number)?\W*", text):
         return "password, code or key"
     return None

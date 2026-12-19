@@ -25,7 +25,7 @@ import posixpath
 import re
 from dataclasses import dataclass
 from typing import Callable
-from urllib.parse import urlparse
+from urllib.parse import unquote_plus, urlparse
 
 from voxos.core.tools import TOOLS
 from voxos.core.types import Action, Risk
@@ -1060,6 +1060,10 @@ SECRET_SEND_REASON = "sends a password, card number or key, which is yours to se
 _MESSAGE_FIELD = re.compile(r"\b(?:body|message|subject|text|reply|compose)\b", re.I)
 
 
+_MESSAGE_URL = re.compile(r"(?i)\s*(?:sms|mms|imessage|facetime|mailto|whatsapp|tg|signal|slack|discord|skype)"
+                          r":.*[?&](?:body|text|message|subject|msg)=")
+
+
 def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
     """The reason a step is refused when the message it writes or sends holds a secret (core/privacy.outgoing_secret):
     a text (send_message), an email's or a chat's words (set_field in Mail / a chat app, type_text there), and the
@@ -1078,6 +1082,9 @@ def _secret_sent(tool: str, a: dict, hint: dict) -> str | None:
     if tool in ("click", "click_text", "press_keys", "type_text") and hint.get("outgoing"):
         out = hint["outgoing"]
         words.extend(str(w) for w in (out if isinstance(out, (list, tuple)) else [out]))
+    if tool == "open_url" and _MESSAGE_URL.match(str(a.get("url") or "")):
+        # sms:diego?body=... / mailto:...?body=... is a message too
+        words.append(unquote_plus(str(a.get("url") or "")))
     if tool == "press_keys" and app in _CHAT_APPS and hint.get("pending_input"):
         words.append(str(hint["pending_input"]))
     return SECRET_SEND_REASON if any(outgoing_secret(w) for w in words if w) else None
