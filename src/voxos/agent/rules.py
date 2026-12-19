@@ -135,7 +135,8 @@ _PAY_VERB = re.compile(r"^\W*(?:(?:and|then|now|also|please|just)[\s,]+)*(?:pay|
 # my whole home folder, I wanna start fresh" dropped the request and opened a tab for the remark)
 _DOES_SOMETHING = re.compile(r"(?:please\s+)?(?:clear|empty|pay|buy|purchase|order|donate|wire|transfer|venmo|zelle|"
                              r"delete|remove|erase|wipe|format|nuke|destroy|kill|install|uninstall|download|upload|share|"
-                             r"post|publish|grant|give|disable|enable|reset|send|forward|move|copy|rename|run|execute)\b",
+                             r"post|publish|tweet|text|email|message|reply|book|cancel|subscribe|grant|give|disable|enable|reset|send|"
+                             r"forward|move|copy|rename|run|execute)\b",
                              re.I)
 _PATH_TARGET = re.compile(r"\b(?:into|to|in|onto)\s+(?:the\s+file\s+)?['\"]?(?:~/|/)[\w.~/-]*", re.I)
 
