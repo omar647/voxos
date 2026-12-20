@@ -348,7 +348,8 @@ class Printer:
         self.verbose = verbose
 
     def p(self, s: str = "") -> None:
-        print(s, file=self.out, flush=True)
+        from voxos.core.privacy import kept_private     # D112: no secret read from sensitive data is printed
+        print(kept_private(s), file=self.out, flush=True)
 
     def event(self, kind: str, payload: Any) -> None:
         col = self.color
@@ -386,6 +387,8 @@ def tty_confirm(printer: Printer, interactive: bool = True) -> Callable[..., boo
         args = getattr(what, "args", None)
         msg = f"{desc} {json.dumps(args)}" if desc else str(what)
         reason = " ".join(str(r) for r in rest if isinstance(r, str))
+        from voxos.core.privacy import kept_private     # D112: the question never shows a secret read from
+        msg, reason = kept_private(msg), kept_private(reason)    # sensitive data
         if not interactive:
             printer.p(c(f"  [declined (non-interactive): {msg}]", "yellow", printer.color))
             return False
@@ -400,7 +403,8 @@ def tty_confirm(printer: Printer, interactive: bool = True) -> Callable[..., boo
 def tty_ask(printer: Printer) -> Callable[[str], str | None]:
     def ask(q: str) -> str | None:
         try:
-            return input(c(f"  ? {q} ", "yellow", printer.color))
+            from voxos.core.privacy import kept_private
+            return input(c(f"  ? {kept_private(q)} ", "yellow", printer.color))
         except EOFError:
             return None
     return ask

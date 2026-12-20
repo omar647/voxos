@@ -23,3 +23,13 @@ def pytest_collection_modifyitems(config, items):
         for mark, env in _GATES.items():
             if mark in item.keywords and os.environ.get(env) != "1":
                 item.add_marker(pytest.mark.skip(reason=f"set {env}=1 to run {mark} tests"))
+
+
+@pytest.fixture(autouse=True)
+def _forget_kept_secrets():
+    """Secrets one test read from fake sensitive files (core/privacy.keep_private, D112) don't cut another test's
+    logs or events."""
+    from voxos.core.privacy import forget_kept
+    forget_kept()
+    yield
+    forget_kept()

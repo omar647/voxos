@@ -31,7 +31,8 @@ OUTPUT_MAX = 500        # a step's output is cut to this many characters
 def _short(v: Any, n: int = OUTPUT_MAX) -> str | None:
     if v is None:
         return None
-    s = str(v)
+    from voxos.core.privacy import kept_private
+    s = kept_private(str(v))        # D112: before the cut, so no piece of a secret is left at the end
     return s if len(s) <= n else s[: n - 1] + "…"
 
 
@@ -52,6 +53,11 @@ class EventWriter:
     def emit(self, type_: str, **fields: Any) -> dict:
         obj = {"v": VERSION, "type": type_, "t": round(self.clock(), 3)}
         obj.update({k: v for k, v in fields.items() if v is not None})
+        # D112: a secret read from the user's sensitive data (a step's output, a plan's or step's args, a note) is
+        # never shown by the app: cut to "[kept private]" by provenance, whatever its shape
+        from voxos.core.privacy import kept_private_obj, kept_values
+        if kept_values():
+            obj = kept_private_obj(json.loads(json.dumps(obj, ensure_ascii=False, default=str)))
         line = json.dumps(obj, ensure_ascii=False, default=str)
         with self._lock:
             if not self.closed:

@@ -226,6 +226,12 @@ _POINTS_AT = (
                 re.I), frozenset({Source.FILE})),
     (re.compile(r"\b(?:the|this|that|current|my)\s+(?:web\s*)?(?:page|site|website|web\s*site|article|tab|post|"
                 r"recipe|blog\s+post)\b", re.I), frozenset({Source.PAGE})),
+    # D112: an email or a message read this request or the one before ("make a note of the email from bob", "save
+    # that message to a file", "put her text in a note"): whichever of the two it was, the user may call either
+    (re.compile(r"\b(?:the|this|that|these|those|his|her|their|my|your|its|last|latest|newest|first|an?|each|every)"
+                r"\s+(?:[\w'-]+\s+){0,3}?(?:e-?mails?|mails?|messages?|texts?|dms?|imessages?|replies|reply|"
+                r"threads?|inbox)\b|\bwhat\s+(?:\w+\s+){0,2}(?:wrote|emailed|texted|messaged|sent)\b", re.I),
+     frozenset({Source.EMAIL, Source.MESSAGE})),
 )
 # tools that write only on this Mac: a note, or the words typed into a local editor
 _NOTE_TOOLS = frozenset({"create_note", "add_to_note", "replace_in_note", "rename_note"})
@@ -286,6 +292,21 @@ def unsayable(content: str) -> list[str]:
     for v in list(out):
         out.update(ln.strip() for ln in v.splitlines() if len(ln.strip()) >= 8 and ln.strip() not in ids)
     return sorted(out, key=len, reverse=True)
+
+
+def _same_text(text: str, pool: list) -> bool:
+    """Most of `text`'s words are in the pool's texts (the context's copy of a read, reformatted)."""
+    words = set(_WORDS.findall(text.lower()))
+    have = set(_WORDS.findall(" ".join(str(x) for x in pool).lower()))
+    return bool(words) and len(words & have) >= 0.8 * len(words)
+
+
+def _keep_private(content: str) -> None:
+    """D112: the secrets in text read from sensitive data are kept out of everything VoxOS writes or emits (the
+    event stream, the printed steps, the audit and session logs, the saved context, skills: core/privacy.redact and
+    kept_private), by provenance, from the moment the step that read them has run."""
+    from voxos.core.privacy import keep_private
+    keep_private(unsayable(content))
 
 
 def _write_targets(command: str) -> list[str] | None:
@@ -434,6 +455,7 @@ class InjectionGuard:
     script_files: object = None
     start_chat: tuple | None = None
     _start_seen: bool = False
+    last_request_read: list = field(default_factory=list)
 
     def new_request(self, last_read: str | None = None, conversation: list[str] | None = None) -> None:
         """A new request starts: what the last one read is kept as `previous` (the command rule still applies to
@@ -446,6 +468,7 @@ class InjectionGuard:
             carried.append(last_read if isinstance(last_read, Tainted) else Tainted(str(last_read), Source.PREVIOUS))
         merged = [x for x in self.previous if x not in carried] + carried
         self.previous = merged[-_PREVIOUS_MAX:]
+        self.last_request_read = carried[-_PREVIOUS_MAX:]     # D112: what the request just before read
         self.untrusted = []
         self.declassified = []
         self.known_read = []
@@ -629,6 +652,8 @@ class InjectionGuard:
                 out |= srcs
         if Source.PAGE in out and self._front() in _BROWSER_APPS:
             out |= {Source.SCREEN, Source.TAB_TITLE}     # the page in front, looked at without naming the browser
+        if Source.EMAIL in out and self._front() in _SENDING_APPS:
+            out |= {Source.SCREEN}                       # the email / message in front, read without naming the app
         return frozenset(out)
 
     def _local_write(self, action: Action) -> bool:
@@ -647,15 +672,20 @@ class InjectionGuard:
         """D109 (1): a local note or file whose read words all come from a source the user pointed at ("make a note
         with what i copied" and the note holds the clipboard's text): that source; None when the step isn't a local
         write, repeats nothing read, or repeats text from somewhere the user didn't point at."""
-        if not self.untrusted or not self._local_write(action):
+        # D112: what was read this request or the one before ("read the email from bob", then "save that message to
+        # a file"); the source is the read step's provenance, pointed at by the request's words
+        pool = list(self.untrusted) + [x for x in self.last_request_read if x not in self.untrusted]
+        if not pool or not self._local_write(action):
             return None
         pointed = self._pointed_sources()
         if not pointed:
             return None
-        mine = [x for x in self.untrusted if source_of_text(x) in pointed]
+        mine = [x for x in pool if source_of_text(x) in pointed]
         if not mine or self.tainted(action, mine) is None:
             return None
-        others = [x for x in self.untrusted if source_of_text(x) not in pointed]
+        # what the context remembered of the last read (Source.PREVIOUS) is the same text again, not another source
+        others = [x for x in pool if source_of_text(x) not in pointed and not
+                  (source_of_text(x) is Source.PREVIOUS and _same_text(str(x), mine))]
         if others and self.tainted(action, others) is not None:
             return None
         return source_of_text(next((x for x in mine if self.tainted(action, [x]) is not None), mine[0]))
@@ -686,12 +716,10 @@ class InjectionGuard:
         what was read from there this request or the one before, whatever planner wrote the words."""
         if not isinstance(text, str) or not text or not self.sensitive:
             return text
-        out = text
-        for content, _kind, *_ in self.sensitive:
-            for piece in unsayable(str(content)):
-                if piece in out:
-                    out = out.replace(piece, _KEPT)
-        return out
+        from voxos.core.privacy import cut_values
+        # D112: a piece re-spelled ('w J a l r X U t n ...', split over lines, dashes put in) is cut too
+        pieces = {p for content, _kind, *_ in self.sensitive for p in unsayable(str(content))}
+        return cut_values(text, pieces, _KEPT)
 
     def secret_sent(self, action: Action) -> Source | None:
         """D99: a message, an email's words or a web address that repeats a secret value from text read this request
@@ -718,10 +746,11 @@ class InjectionGuard:
             outgoing = self._script_out(action)         # an AppleScript's message or email (D102)
         else:
             return None
-        from voxos.core.privacy import secret_values
+        from voxos.core.privacy import holds_value, secret_values
         for x in list(self.untrusted) + [x for x in self.previous if x not in self.untrusted]:
             for v in secret_values(str(x)):
-                if any(v in o for o in outgoing if o):
+                # D112: re-spelled or a piece of 8+ of its characters counts as the value
+                if any(holds_value(o, v) for o in outgoing if o):
                     return source_of_text(x)
         return None
 
@@ -748,6 +777,7 @@ class InjectionGuard:
                 for x in _strings(step.output):
                     if str(x).strip():
                         self.sensitive.append((str(x), kind))
+                        _keep_private(str(x))
             if re.search(r"\bpbcopy\b|set the clipboard", code):
                 self.clipboard_sensitive = kind or self._repeats_sensitive(code)
             return
@@ -755,6 +785,7 @@ class InjectionGuard:
             for x in _strings(step.output):
                 if str(x).strip():
                     self.sensitive.append((str(x), self.shown_sensitive))
+                    _keep_private(str(x))
             return
         if a.tool in ("open_file", "open_url"):
             # what is on the screen now: a key opened in TextEdit, Finder showing ~/.ssh (or something else)
@@ -781,9 +812,13 @@ class InjectionGuard:
         low = str(text or "")
         if not low.strip():
             return None
+        from voxos.core.privacy import respelled_spans
         for content, kind, *_ in self.sensitive:
             for piece in _pieces(content):
                 if piece in low:
+                    return kind
+            for piece in unsayable(content):
+                if respelled_spans(low, piece):       # D112: a secret re-spelled or a piece of it
                     return kind
         return None
 

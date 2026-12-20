@@ -95,7 +95,8 @@ VoxOS was started from (kept, documented: `voxos privacy` shows the resolved pat
 - `core/privacy.py`: `redact()` / `redact_obj()` (passwords after their label, API keys / tokens by shape, private
   key blocks, JWTs, Bearer tokens, Luhn-valid card numbers, SSNs), `append_private` / `write_private` (0600 files,
   0700 folders, existing files tightened). Used by the audit log, the session log and its feedback writer, the saved
-  context, skills, mic-test recordings and config, the planner pin.
+  context, skills, mic-test recordings and config, the planner pin. Since D112 (worker 67) `redact()` also cuts, by
+  provenance, any secret read from sensitive data this session (`privacy.kept_private`, 3b).
 - `core/retention.py`: the stores above with their defaults, overridable in ~/.voxos/config.json
   (`{"retention": {"sessions": {"days": 14, "max_mb": 20}}}`); `prune` (too old, then too big, oldest first, the
   newest file always kept); `clear`. Pruned automatically when a real (Mac backend) session starts.
@@ -223,8 +224,31 @@ wording (D88).
   A command's echo of its own arguments (the paths and file names it was given, and the "cp:" its error starts with:
   "cp: /Users/user/Downloads/x.pdf: No such file") is not read text (`guard._without_own_words`), so a retry with
   the real path found by find_files is not refused under D89; everything else the command printed still counts.
-  Not covered: a secret the planner re-spells (spaced out, split) in a reply; the app's step display (on the Mac)
-  still shows the read's output.
+  (Worker 65 left a re-spelled secret and the app's step display; both closed by worker 67, next item.)
+- What D109 left (worker 67, D112). (1) Nothing secret is emitted or stored: every secret `unsayable` finds in text
+  read from D101's sensitive data is remembered, in memory only, the moment the read step has run
+  (`guard._keep_private` -> `privacy.keep_private`, values of 6+ characters, at most 400, never saved), and cut to
+  "[kept private]" from everything VoxOS writes or shows: the `--events jsonl` stream the macOS app displays (every
+  event, before a step's output is cut to 500 characters: `events.EventWriter.emit` / `_short`), the printed steps
+  and questions (`cli.Printer.p`, `tty_confirm`, `tty_ask`), a question spoken aloud (`VoiceSession.ask`), and,
+  through `privacy.redact`, the audit log, the session log and its feedback lines, the saved context; the skill
+  library (`SkillLibrary.save`) too. The asked part (the access key ID, a user, a region) is shown as before; a
+  session that read nothing sensitive is written exactly as before. (2) A re-spelled secret is the secret
+  (`privacy.respelled_spans` / `holds_value` / `cut_values`): letters and digits are compared with whitespace,
+  punctuation, dashes and line breaks between them dropped, so "w J a l r X U t n ...", a key split over lines and
+  "W-J-A-L-R-X-U-T-N-F-E-M-I-K-7" match. The whole value matches case-folded; a piece of 8+ characters matches only
+  when it can't be ordinary words (it has a digit, or mixed case), case-folded only with a digit, and runs on
+  case-folded as far as text and value agree. A plain word-like value ("hunter") matches only as words of its own,
+  never inside another word ("secretary"). Used where VoxOS speaks (`guard.spoken`), where it stores and emits, and
+  where it sends: `guard.secret_sent` (D99 / D107: a password read from wifi.txt typed spaced out into a text is
+  blocked) and `guard._repeats_sensitive` (D101). (3) An email or a message is a D109 source: a request that refers
+  to one ("make a note of the email from bob", "save that message to a file", "put her latest text in a note",
+  "what bob wrote") points at what was read from Mail or a chat (`Source.EMAIL` / `Source.MESSAGE`, the screen when
+  Mail or a chat is in front) this request or the one before (`guard.last_request_read`); a local note or file of
+  only that text is written without a question. What the email asks for (a send, a command, a page) is judged as
+  read text as before; a request that doesn't point at it still asks (a note) or refuses (a command, D89).
+  Not covered: a secret said as words ("w as in whiskey", "dash"); a value under 6 characters is cut where VoxOS
+  speaks but not from every log line; `printf '<read text>' | sh` is left to the shell policy, as before.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd

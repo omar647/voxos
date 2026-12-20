@@ -19,6 +19,10 @@ tests: `tests/test_voice_events.py`.
 
 Keys whose value would be `null` are left out.
 
+A secret VoxOS read from the user's sensitive data (`~/.aws`, `~/.ssh`, `.env` files ...: docs/SECURITY.md 3b, D112)
+never appears in any event: wherever it would (a step's `output` or `args`, a plan, a question, a reply), it reads
+`[kept private]`. The part the user asked for (an access key ID, a user name) is shown.
+
 ## Types
 
 | type | keys | when |

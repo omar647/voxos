@@ -87,7 +87,7 @@ def redact(text: Any) -> Any:
     """`text` with every secret in it replaced by a [redacted...] mark. Non-strings come back unchanged."""
     if not isinstance(text, str) or not text:
         return text
-    out = text
+    out = kept_private(text)        # a secret read from the user's sensitive data (D112), whatever its shape
     for rx, what in _TOKEN_SHAPES:
         out = rx.sub(f"[redacted:{what}]", out)
     out = _LABELLED.sub(_labelled, out)
@@ -250,3 +250,157 @@ def secret_values(text: Any) -> set[str]:
         if _card(m) != m.group(0):
             out.add(m.group(0))
     return out
+
+
+# -- a secret re-spelled, and secrets kept private by where they came from (D112) -------------------------------------
+KEPT = "[kept private]"
+RESPELL_MIN = 8          # characters of a secret that, re-spelled or as a piece of it, show the secret is there
+
+
+def _skeleton(text: str) -> tuple[str, list[int]]:
+    """The letters and digits of `text` in order (whitespace, punctuation, dashes and line breaks between them
+    dropped), with each one's position in `text`."""
+    chars, where = [], []
+    for i, ch in enumerate(text):
+        if ch.isalnum():
+            chars.append(ch)
+            where.append(i)
+    return "".join(chars), where
+
+
+def _distinctive(piece: str) -> bool:
+    """A run of a secret's characters that can't be ordinary words: it has a digit, or upper and lower case letters
+    mixed (a key's base64), never a run of only lower-case (or only upper-case) letters ('examplekey')."""
+    return any(c.isdigit() for c in piece) or (any(c.islower() for c in piece) and any(c.isupper() for c in piece))
+
+
+def respelled_spans(text: str, value: str, min_len: int = RESPELL_MIN) -> list[tuple[int, int]]:
+    """Where `text` holds `value`, or a piece of at least `min_len` of its letters and digits, however re-spelled:
+    spaced out ('w J a l r ...'), split across lines, with dashes or dots put in. The whole value is matched
+    case-folded when it has 6+ letters and digits; a piece of it only when the piece is distinctive (a digit, or
+    mixed case: _distinctive), case-folded only when it has a digit. Spans in `text`, merged, in order."""
+    if not isinstance(text, str) or not isinstance(value, str) or not text or not value:
+        return []
+    vs, _ = _skeleton(value)
+    ts, where = _skeleton(text)
+    if len(vs) < 6 or len(ts) < min(len(vs), min_len):
+        return []
+    covered: list[tuple[int, int]] = []
+    tl, vl = ts.lower(), vs.lower()
+
+    def find_all(hay: str, needle: str, at: int | None = None, whole_words: bool = False) -> None:
+        start = hay.find(needle)
+        while start >= 0:
+            end = start + len(needle)
+            if at is not None:
+                # a piece found: it runs on, case-folded, as far as text and value agree ('W-J-A-L-R-X-U-T-N-F-E-M-I-K-7'
+                # found by 'TNFEMIK7' is cut from its 'W')
+                i, j = start, at
+                while i > 0 and j > 0 and tl[i - 1] == vl[j - 1]:
+                    i, j = i - 1, j - 1
+                k, m = end, at + len(needle)
+                while k < len(tl) and m < len(vl) and tl[k] == vl[m]:
+                    k, m = k + 1, m + 1
+                covered.append((i, k))
+            else:
+                a, b = where[start], where[end - 1] + 1
+                if not whole_words or ((a == 0 or not text[a - 1].isalnum()) and
+                                       (b >= len(text) or not text[b].isalnum())):
+                    covered.append((start, end))
+            start = hay.find(needle, start + 1)
+
+    if len(vs) <= min_len or vl in tl:
+        # the whole value: a plain word-like one ('hunter', 'correcthorse') only as words of its own, never inside
+        # another word ('secretary')
+        find_all(tl, vl, whole_words=not _distinctive(vs))
+    if len(vs) > min_len:
+        for i in range(len(vs) - min_len + 1):
+            w = vs[i:i + min_len]
+            if not _distinctive(w):
+                continue
+            if any(c.isdigit() for c in w):
+                find_all(tl, w.lower(), at=i)
+            else:
+                find_all(ts, w, at=i)
+    if not covered:
+        return []
+    covered.sort()
+    merged = [list(covered[0])]
+    for a, b in covered[1:]:
+        if a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    return [(where[a], where[b - 1] + 1) for a, b in merged]
+
+
+def holds_value(text: str, value: str) -> bool:
+    """`text` repeats the secret `value`: as it is, or re-spelled / in a piece of 8+ characters (respelled_spans)."""
+    if not isinstance(text, str) or not value:
+        return False
+    return value in text or bool(respelled_spans(text, value))
+
+
+def cut_values(text: Any, values, mark: str = KEPT) -> Any:
+    """`text` with every value in `values` (as it is, or re-spelled: respelled_spans) replaced by `mark`."""
+    if not isinstance(text, str) or not text:
+        return text
+    out = text
+    vals = sorted({str(v) for v in values if isinstance(v, str) and len(v.strip()) >= 3}, key=len, reverse=True)
+    for v in vals:
+        if v in out:
+            if _distinctive(v) or not v[0].isalnum() or not v[-1].isalnum():
+                out = out.replace(v, mark)
+            else:       # a word-like value ('secret') only as a word of its own, never inside 'secretary'
+                out = re.sub(r"(?<![^\W_])" + re.escape(v) + r"(?![^\W_])", mark, out)
+    for v in vals:
+        spans = respelled_spans(out, v)
+        for a, b in reversed(spans):
+            if mark in out[a:b] and out[a:b].strip() == mark:
+                continue
+            out = out[:a] + mark + out[b:]
+    return out
+
+
+# secrets read from the user's sensitive data (D101) this session: never written down or shown, by provenance,
+# whatever shape they have. In memory only, never saved; filled by the injection guard as it reads (learn/guard.py).
+_KEPT_VALUES: list[str] = []
+_KEPT_MAX = 400
+_KEPT_MIN = 6            # a shorter value is cut where it is said (guard.spoken), not from every log line
+
+
+def keep_private(values) -> None:
+    """Remember secret values read this session so nothing VoxOS writes or emits holds them (kept_private)."""
+    for v in values or ():
+        v = str(v or "").strip()
+        if len(v) >= _KEPT_MIN and v not in _KEPT_VALUES:
+            _KEPT_VALUES.append(v)
+    del _KEPT_VALUES[:-_KEPT_MAX]
+
+
+def forget_kept() -> None:
+    _KEPT_VALUES.clear()
+
+
+def kept_values() -> list[str]:
+    return list(_KEPT_VALUES)
+
+
+def kept_private(text: Any) -> Any:
+    """`text` with every secret read from the user's sensitive data this session cut to '[kept private]'."""
+    if not _KEPT_VALUES or not isinstance(text, str) or not text:
+        return text
+    return cut_values(text, _KEPT_VALUES)
+
+
+def kept_private_obj(v: Any, _depth: int = 0) -> Any:
+    """kept_private over a JSON-like value (dicts, lists, strings); other values unchanged."""
+    if not _KEPT_VALUES or _depth > 20:
+        return v
+    if isinstance(v, str):
+        return kept_private(v)
+    if isinstance(v, dict):
+        return {k: kept_private_obj(x, _depth + 1) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [kept_private_obj(x, _depth + 1) for x in v]
+    return v

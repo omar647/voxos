@@ -389,7 +389,8 @@ class VoiceSession:
             self._answers.queue.clear()
         self._asking.set()
         try:
-            self.tts.speak(question, block=True)
+            from voxos.core.privacy import kept_private     # D112: a question never says a secret read from
+            self.tts.speak(kept_private(question), block=True)   # sensitive data (a guard reason quoting it)
             return self._answers.get(timeout=self.ask_timeout)
         except queue.Empty:
             return None

@@ -308,9 +308,10 @@ class SkillLibrary:
 
     def save(self, skill: Skill) -> Path:
         self._skills[skill.name] = skill
-        from voxos.core.privacy import write_private
+        from voxos.core.privacy import kept_private_obj, write_private
         p = self.dir / self._file(skill.name)
-        write_private(p, json.dumps(skill.to_dict(), indent=1))     # 0600: a skill holds what was typed
+        # 0600: a skill holds what was typed; never a secret read from sensitive data (D112)
+        write_private(p, json.dumps(kept_private_obj(skill.to_dict()), indent=1))
         return p
 
     def delete(self, name: str) -> bool:
