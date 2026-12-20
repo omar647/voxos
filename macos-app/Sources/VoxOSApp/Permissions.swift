@@ -92,11 +92,18 @@ final class PermissionCenter: ObservableObject {
     }
 }
 
-/// Runs the read-only setup checks (files on disk and one GET to Ollama's /api/tags).
+/// Runs the read-only setup checks (files on disk and one GET to Ollama's /api/tags), then the backend's own
+/// `voxos doctor --json` (router model, mlx-whisper, Vosk, the pinned planner's digest...; ../docs/CLI_JSON.md),
+/// which never prompts for a permission and never opens the microphone.
 @MainActor
 final class SetupChecker: ObservableObject {
     @Published private(set) var checks: [SetupCheck] = []
+    /// The backend's checks (`voxos doctor --json`), permissions left out (they have their own page).
+    @Published private(set) var backendChecks: [SetupCheck] = []
+    /// Why the backend's checks are missing (no VoxOS folder yet, an older backend without `doctor --json`...).
+    @Published private(set) var backendNote: String?
     @Published private(set) var running = false
+    private var backendRequiredOK = true
 
     func refresh(settings: AppSettings) {
         running = true
@@ -111,14 +118,40 @@ final class SetupChecker: ObservableObject {
                       (resp as? HTTPURLResponse)?.statusCode == 200 else { return nil }
                 return data
             }()
-            let all = probe.backendChecks(backendPath: path) + [probe.ollamaInstalledCheck()]
+            let folder = probe.backendChecks(backendPath: path)
+            let all = folder + [probe.ollamaInstalledCheck()]
                 + probe.ollamaChecks(tagsJSON: body, model: model)
+            let (rows, requiredOK, note): ([SetupCheck], Bool, String?) = folder.allSatisfy(\.ok)
+                ? Self.doctor(backendPath: path)
+                : ([], true, "The backend's own checks run once the VoxOS folder and its .venv are set up.")
             await MainActor.run {
                 self.checks = all
+                self.backendChecks = rows
+                self.backendRequiredOK = requiredOK
+                self.backendNote = note
                 self.running = false
             }
         }
     }
 
-    var allOK: Bool { !checks.isEmpty && checks.allSatisfy(\.ok) }
+    /// `voxos doctor --json` in the VoxOS folder: the backend's checks as rows, whether its required ones pass, and
+    /// why there are none (an older backend without the flag answers with text, not JSON).
+    nonisolated static func doctor(backendPath: String) -> ([SetupCheck], Bool, String?) {
+        let cmd: BackendCommand
+        do {
+            cmd = try BackendQuery.command(.doctor, backendPath: backendPath)
+        } catch {
+            return ([], true, "\(error)")
+        }
+        let r = OneShotCommand.run(cmd, timeout: 30)
+        do {
+            let report = try DoctorReport.decode(stdout: r.stdout)
+            return (report.setupRows, report.requiredBackendOK, nil)
+        } catch {
+            return ([], true, "The backend's own checks aren't available: \(error)")
+        }
+    }
+
+    /// The app's checks all pass, and the backend's required ones (an optional one, like Vosk, may fail).
+    var allOK: Bool { !checks.isEmpty && checks.allSatisfy(\.ok) && backendRequiredOK }
 }

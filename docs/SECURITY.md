@@ -240,6 +240,8 @@ wording (D88).
 - The app log (~/Library/Logs/VoxOS) and the pid file are 0600 in 0700 folders; app logs older than 30 days are
   removed at start.
 - The planner check's reason reaches the menu (the `planner` event, or the `[planner check failed: ...]` line).
-- The app always passes `--policy normal` and has no setting for the policy.
+- The app always passes `--policy normal` and has no setting for the policy. Its Safety pane shows the backend's own
+  `voxos policy --json --policy normal` (worker 59, docs/CLI_JSON.md), built from a real SafetyPolicy; onboarding shows
+  `voxos doctor --json`, which reads permission states without prompting and never opens the microphone.
 - The Claude key can come from the Keychain (read only) or a chmod 600 file, and never goes into the environment of
   commands VoxOS runs (core/apikey.py). Test runs write no real audit log (VOXOS_AUDIT_DIR in tests/conftest.py).

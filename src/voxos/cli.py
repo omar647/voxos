@@ -4,7 +4,8 @@
   voxos say "<utterance>"    one shot
   voxos listen [--ptt]       voice loop (mic -> VAD -> Whisper -> agent -> say)
   voxos bench                run data/benchmark.jsonl on SimBackend, write docs/RESULTS.md
-  voxos doctor               check permissions, mic, Ollama, API key source, router model
+  voxos doctor [--json]      check permissions, mic, Ollama, API key source, router model
+  voxos policy [--json]      the safety policy: mode, capabilities, what is confirmed or blocked
   voxos selfcheck [--live]   walk through the Mac-only paths one by one (live: on this Mac, asks first)
 
 Common flags: --backend sim|mac (default sim), --planner auto|rules|ollama|claude, --policy strict|normal|yolo,
@@ -822,12 +823,47 @@ def cmd_selfcheck(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    if getattr(args, "json", False):
+        return cmd_doctor_json(args)
     pr = Printer()
     bad = 0
     for name, ok, detail in doctor_checks(args):
         bad += not ok
         pr.p(f"{c('ok  ', 'green', pr.color) if ok else c('FAIL', 'red', pr.color)} {name}: {detail}")
     return 0 if bad == 0 else 1
+
+
+def doctor_probes(args=None):
+    """The real probes for `doctor --json` (voxos/doctor.py; tests monkeypatch this)."""
+    from voxos.doctor import Probes
+    return Probes(api_key=lambda: api_key_check(args))
+
+
+def cmd_doctor_json(args) -> int:
+    """voxos doctor --json: one JSON object on stdout (schema voxos.doctor v1, docs/CLI_JSON.md). Exit 0 when every
+    required check passes, else 1; the object is written either way. Never prompts, never opens the microphone."""
+    from voxos.doctor import report
+    rep = report(doctor_probes(args))
+    sys.stdout.write(json.dumps(rep, sort_keys=False) + "\n")
+    return 0 if rep["ok"] else 1
+
+
+def cmd_policy(args) -> int:
+    """voxos policy [--json]: the safety policy a session with these --policy / --capabilities would run under
+    (schema voxos.policy v1, docs/CLI_JSON.md)."""
+    from voxos.executors.policy_info import describe, text_summary
+    try:
+        d = describe(args.policy, args.capabilities)
+    except ValueError as e:
+        print(f"voxos policy: {e}", file=sys.stderr)
+        return 2
+    if args.json:
+        sys.stdout.write(json.dumps(d) + "\n")
+    else:
+        pr = Printer()
+        for line in text_summary(d):
+            pr.p(line)
+    return 0
 
 
 # -- argument parsing -----------------------------------------------------------------------------------------------
@@ -900,6 +936,12 @@ def build_parser() -> argparse.ArgumentParser:
     dr.add_argument("--api-key-file", default=None, help="check this Claude key file too (as on text / say / listen)")
     dr.add_argument("--api-key-keychain", default=None, metavar="SERVICE[:ACCOUNT]",
                     help="check this Keychain item too (read only)")
+    dr.add_argument("--json", action="store_true",
+                    help="one JSON object on stdout for a front end (docs/CLI_JSON.md); never prompts for permissions")
+    po = sub.add_parser("policy", help="show the safety policy: mode, capabilities, what is confirmed or blocked")
+    po.add_argument("--policy", choices=("strict", "normal", "yolo"), default="normal")
+    po.add_argument("--capabilities", default=None, help="as on text / say / listen (default all)")
+    po.add_argument("--json", action="store_true", help="one JSON object on stdout (docs/CLI_JSON.md)")
     sub.add_parser("mic-test", help="read a few commands aloud; picks the most accurate speech model for your voice")
     rt = sub.add_parser("retrain", help="retrain the local model from your usage (gated; keeps versions)")
     rt.add_argument("--force", action="store_true", help="train even with few new examples")
@@ -927,7 +969,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {"text": cmd_text, "say": cmd_say, "listen": cmd_listen, "bench": cmd_bench, "doctor": cmd_doctor,
             "selfcheck": cmd_selfcheck,
             "mic-test": cmd_mic_test,
-            "retrain": cmd_retrain, "privacy": cmd_privacy, "model": cmd_model}
+            "retrain": cmd_retrain, "privacy": cmd_privacy, "model": cmd_model, "policy": cmd_policy}
 
 
 def main(argv: list[str] | None = None) -> int:

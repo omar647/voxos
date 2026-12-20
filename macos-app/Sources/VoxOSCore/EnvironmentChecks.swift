@@ -3,8 +3,10 @@ import Foundation
 /// Read-only setup checks for onboarding. Nothing here installs, pulls or starts anything: each failing check
 /// carries the command for the user to run themselves.
 public struct SetupCheck: Equatable, Identifiable, Sendable {
-    public enum ID: String, Sendable {
+    public enum ID: Hashable, Sendable {
         case backendFolder, pythonVenv, ollamaInstalled, ollamaRunning, model
+        /// One of the backend's own checks (`voxos doctor --json`), by its check id.
+        case backend(String)
     }
 
     public let id: ID

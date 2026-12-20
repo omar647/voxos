@@ -68,13 +68,28 @@ private struct GeneralSettings: View {
 }
 
 private struct SafetySettings: View {
-    private let policy = PolicySummary.normal
+    @EnvironmentObject var model: AppModel
+    /// The backend's own answer (`voxos policy --json --policy normal`); until it comes, or if it can't be had,
+    /// the built-in summary below.
+    @State private var report: PolicyReport?
+    @State private var problem: String?
+
+    private var policy: PolicySummary { report.map(PolicySummary.init(report:)) ?? .normal }
 
     var body: some View {
         Form {
             Section("Confirmations") {
                 LabeledContent("Safety confirmations", value: policy.confirmationsOn ? "On" : "Off")
                 LabeledContent("Policy", value: policy.mode)
+                if let r = report {
+                    Text("This policy \(r.modeText).")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LabeledContent("Capabilities", value: r.capabilities.granted.joined(separator: ", "))
+                    if !r.alwaysConfirmed.isEmpty {
+                        LabeledContent("Always confirmed", value: r.alwaysConfirmed.joined(separator: ", "))
+                    }
+                    LabeledContent("Steps per request", value: "at most \(r.maxActionsPerTurn)")
+                }
                 Text("Read-only: the app always runs the backend with this policy, and confirmations can't be turned off here.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -83,9 +98,26 @@ private struct SafetySettings: View {
                     Label(rule, systemImage: "checkmark.shield").fixedSize(horizontal: false, vertical: true)
                 }
                 Text(PolicySummary.strictNote).font(.caption).foregroundStyle(.secondary)
+                Text(sourceNote)
+                    .font(.caption2).foregroundStyle(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
+        .onAppear(perform: load)
+        .onChange(of: model.settings.backendPath) { _, _ in load() }
+    }
+
+    private var sourceNote: String {
+        if report != nil { return "From the backend (voxos policy --json)." }
+        guard let why = problem else { return "Built-in summary." }
+        return "Built-in summary: the backend's own description isn't available (\(why))."
+    }
+
+    private func load() {
+        model.loadPolicy { r, why in
+            report = r
+            problem = why
+        }
     }
 }
 

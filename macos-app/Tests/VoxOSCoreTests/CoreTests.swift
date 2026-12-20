@@ -740,3 +740,90 @@ final class PrivacyTests: XCTestCase {
         XCTAssertFalse(StdinCommand.canType(eventsMode: true, running: true, confirming: false, asking: true))
     }
 }
+
+/// `voxos doctor --json` and `voxos policy --json` (../docs/CLI_JSON.md): the commands, and decoding their answers.
+final class BackendReportTests: XCTestCase {
+    static let doctorJSON = #"{"v":1,"schema":"voxos.doctor","ok":false,"voxos":"0.1.0","python":{"version":"3.12.8","executable":"/v/.venv/bin/python"},"checks":[{"id":"accessibility","title":"Accessibility permission","kind":"permission","ok":true,"required":true,"detail":"granted","fix":null},{"id":"input_device","title":"Microphone input","kind":"audio","ok":false,"required":true,"detail":"no input device","fix":"connect a microphone"},{"id":"ollama","title":"Ollama","kind":"service","ok":true,"required":false,"detail":"answering","fix":null},{"id":"planner_model","title":"Planner model","kind":"model","ok":false,"required":false,"detail":"voxos-planner in Ollama isn't the pinned model","fix":"voxos model check"},{"id":"vosk","title":"Vosk (game mode)","kind":"component","ok":false,"required":false,"detail":"not installed","fix":"uv pip install vosk"}],"permissions":{"accessibility":"granted","microphone":"not_determined","screen_recording":"denied","automation":"unknown"},"input_device":null,"planner":{"model":"voxos-planner","source":"pin","pinned":true,"pin_file":"/h/.voxos/planner.json","digest":"aaaaaaaaaaaa","installed":true,"installed_digest":"cccccccccccc","digest_ok":false,"prompt":"compact","output_format":"schema-why","examples":0},"ollama":{"reachable":true,"host":"http://localhost:11434","models":["voxos-planner:latest"]},"paths":{"install":{"path":"/v","exists":true}},"some_future_key":1}"#
+
+    static let policyJSON = #"{"v":1,"schema":"voxos.policy","mode":"normal","mode_text":"confirms dangerous steps","modes":[{"mode":"normal","text":"confirms dangerous steps"}],"confirm":{"safe":false,"moderate":false,"dangerous":true,"blocked":false},"confirm_from":"dangerous","capabilities":{"granted":["read","local","external","code"],"all":["read","local","external","code"],"words":{"read":"read the screen"},"all_granted":true},"max_actions_per_turn":40,"base_risk_is_floor":true,"tools":[{"tool":"open_app","base_risk":"safe","capability":"local","granted":true,"confirmed_at_base":false},{"tool":"send_message","base_risk":"dangerous","capability":"external","granted":true,"confirmed_at_base":true}],"rules":[{"id":"dangerous_confirmed","decision":"confirm","applies":true,"text":"Dangerous steps wait for your yes."},{"id":"x","decision":"block","applies":false,"text":"Not in this mode."}]}"#
+
+    func testQueryCommands() throws {
+        let d = try BackendQuery.command(.doctor, backendPath: "/Users/me/voxos", baseEnvironment: [:], fileExists: { _ in true })
+        XCTAssertEqual(d.executable, "/Users/me/voxos/voxos")
+        XCTAssertEqual(d.workingDirectory, "/Users/me/voxos")
+        XCTAssertEqual(d.arguments, ["doctor", "--json"])
+        XCTAssertEqual(d.environment["NO_COLOR"], "1")
+        let p = try BackendQuery.command(.policy, backendPath: "/v", baseEnvironment: [:], fileExists: { _ in true })
+        XCTAssertEqual(p.arguments, ["policy", "--json", "--policy", "normal"])     // the app's only policy
+        XCTAssertFalse(p.arguments.contains("yolo"))
+        XCTAssertThrowsError(try BackendQuery.command(.doctor, backendPath: "", baseEnvironment: [:], fileExists: { _ in true }))
+        XCTAssertThrowsError(try BackendQuery.command(.doctor, backendPath: "/v", baseEnvironment: [:], fileExists: { _ in false }))
+    }
+
+    func testDoctorDecoding() throws {
+        let r = try DoctorReport.decode(stdout: "a warning line\n" + Self.doctorJSON + "\n")
+        XCTAssertFalse(r.ok)
+        XCTAssertEqual(r.checks.count, 5)
+        XCTAssertEqual(r.permissions["microphone"], "not_determined")
+        XCTAssertNil(r.inputDevice)
+        XCTAssertEqual(r.planner?.digestOk, false)
+        XCTAssertEqual(r.planner?.installedDigest, "cccccccccccc")
+        XCTAssertEqual(r.paths["install"], DoctorReport.PathInfo(path: "/v", exists: true))
+        // permissions and Ollama-up are the app's own rows; the rest are the backend's
+        XCTAssertEqual(r.backendChecks.map(\.id), ["input_device", "planner_model", "vosk"])
+        XCTAssertFalse(r.requiredBackendOK)                         // the input device is required
+        let rows = r.setupRows
+        XCTAssertEqual(rows.map(\.id), [.backend("input_device"), .backend("planner_model"), .backend("vosk")])
+        XCTAssertEqual(rows[2].title, "Vosk (game mode) (optional)")
+        XCTAssertEqual(rows[1].fixCommand, "voxos model check")
+    }
+
+    func testDoctorOnlyOptionalFailuresAreOK() throws {
+        let json = Self.doctorJSON.replacingOccurrences(of: #""ok":false,"required":true,"detail":"no input device""#,
+                                                        with: #""ok":true,"required":true,"detail":"Mic""#)
+        XCTAssertTrue(try DoctorReport.decode(stdout: json).requiredBackendOK)
+    }
+
+    func testOlderBackendOrOtherAnswers() {
+        // an older backend: argparse rejects --json, nothing on stdout
+        XCTAssertThrowsError(try DoctorReport.decode(stdout: "")) {
+            guard case ReportError.notJSON = $0 else { return XCTFail("\($0)") }
+        }
+        XCTAssertThrowsError(try DoctorReport.decode(stdout: "ok   Ollama: models: qwen2.5:7b"))
+        XCTAssertThrowsError(try DoctorReport.decode(stdout: Self.policyJSON)) {
+            XCTAssertEqual($0 as? ReportError, .wrongSchema("voxos.policy"))
+        }
+        XCTAssertThrowsError(try PolicyReport.decode(stdout: #"{"v":2,"schema":"voxos.policy"}"#)) {
+            XCTAssertEqual($0 as? ReportError, .newerVersion(2))
+        }
+    }
+
+    func testPolicyDecodingAndSummary() throws {
+        let r = try PolicyReport.decode(stdout: Self.policyJSON)
+        XCTAssertEqual(r.mode, "normal")
+        XCTAssertEqual(r.confirmFrom, "dangerous")
+        XCTAssertTrue(r.confirmationsOn)
+        XCTAssertEqual(r.maxActionsPerTurn, 40)
+        XCTAssertEqual(r.capabilities.granted, ["read", "local", "external", "code"])
+        XCTAssertEqual(r.alwaysConfirmed, ["send_message"])
+        XCTAssertEqual(r.ruleTexts, ["Dangerous steps wait for your yes."])      // rules not in effect are left out
+        let s = PolicySummary(report: r)
+        XCTAssertEqual(s.mode, "normal")
+        XCTAssertTrue(s.confirmationsOn)
+        XCTAssertEqual(s.rules, r.ruleTexts)
+    }
+
+    func testRunKeepsStdoutApart() throws {
+        // a /bin/sh stand-in for ./voxos: JSON on stdout, a warning on stderr
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("voxos-q-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let launcher = dir.appendingPathComponent("voxos")
+        try "#!/bin/sh\necho 'warn' >&2\necho '{\"v\":1,\"schema\":\"voxos.policy\",\"mode\":\"normal\",\"mode_text\":\"m\",\"confirm_from\":\"dangerous\",\"capabilities\":{\"granted\":[],\"all\":[],\"words\":{}},\"max_actions_per_turn\":40,\"tools\":[],\"rules\":[]}'\n"
+            .write(to: launcher, atomically: true, encoding: .utf8)
+        chmod(launcher.path, 0o755)
+        let r = OneShotCommand.run(try BackendQuery.command(.policy, backendPath: dir.path), timeout: 10)
+        XCTAssertEqual(r.status, 0)
+        XCTAssertEqual(r.stderr, "warn\n")
+        XCTAssertEqual(try PolicyReport.decode(stdout: r.stdout).maxActionsPerTurn, 40)
+    }
+}

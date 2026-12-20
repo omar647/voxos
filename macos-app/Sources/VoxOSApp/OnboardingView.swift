@@ -89,6 +89,15 @@ struct SetupPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(setup.checks) { CheckRow(check: $0) }
+                    if !setup.backendChecks.isEmpty || setup.backendNote != nil {
+                        Divider()
+                        Text("The backend's checks (voxos doctor)").font(.headline)
+                        ForEach(setup.backendChecks) { CheckRow(check: $0) }
+                        if let note = setup.backendNote {
+                            Text(note).font(.caption).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
             }
             HStack {

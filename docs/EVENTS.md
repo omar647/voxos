@@ -91,6 +91,11 @@ push-to-talk, as every line did before; stdin closing doesn't end the session.
   (`security find-generic-password -w`); VoxOS never writes a Keychain item. A key file must be chmod 600. The key
   goes to the planner directly, never into the environment of commands VoxOS runs. Code: `src/voxos/core/apikey.py`.
 
+## One-shot JSON commands
+
+`voxos doctor --json` (the backend's health) and `voxos policy --json` (the safety policy in effect) each answer with
+one JSON object; they are documented in docs/CLI_JSON.md.
+
 ## Versioning
 
 A change that removes or renames a key or a type, or changes a value's meaning, raises `v`. Adding a type or a key

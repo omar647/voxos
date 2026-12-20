@@ -173,6 +173,34 @@ final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: the backend's policy (`voxos policy --json --policy normal`, for Settings > Safety)
+
+    /// The policy the backend runs `listen` with, from the backend itself; nil and why when it can't say (no VoxOS
+    /// folder yet, an older backend without `voxos policy`). Off the main thread; the answer comes on the main actor.
+    func loadPolicy(done: @escaping @MainActor (PolicyReport?, String?) -> Void) {
+        let cmd: BackendCommand
+        do {
+            cmd = try BackendQuery.command(.policy, backendPath: settings.backendPath)
+        } catch {
+            done(nil, "\(error)")
+            return
+        }
+        Task.detached {
+            let r = OneShotCommand.run(cmd, timeout: 30)
+            let (report, why) = Self.decodePolicy(stdout: r.stdout, stderr: r.stderr)
+            await MainActor.run { done(report, why) }
+        }
+    }
+
+    nonisolated private static func decodePolicy(stdout: String, stderr: String) -> (PolicyReport?, String?) {
+        do {
+            return (try PolicyReport.decode(stdout: stdout), nil)
+        } catch {
+            let err = stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (nil, err.isEmpty ? "\(error)" : "\(error) (\(err.prefix(200)))")
+        }
+    }
+
     private func appendLog(_ text: String, isError: Bool = false) {
         log.append(text, isError: isError)
         fileLog.write(text)
