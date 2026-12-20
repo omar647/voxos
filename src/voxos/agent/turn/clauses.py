@@ -32,6 +32,14 @@ _OPEN_AND = re.compile(r"^(?P<head>(?:go to|open|launch|pull up|switch to)\s+\S.
 _OWN_VERB = re.compile(r"(?:pay|buy|purchase|order|donate|wire|transfer|venmo|zelle|delete|remove|erase|wipe|install|"
                        r"uninstall|download|check\s*out)\b", re.I)
 
+# a level said in words that ends on "hundred" / "thousand", and the rest of that number cut off as its own part
+_HUNDRED_END = re.compile(r"(?P<n>\b(?:a|one|two|three|four|five|six|seven|eight|nine)\s+(?:hundred|thousand))\s*$", re.I)
+_ONE_NUMBER = re.compile(r"^\s*and\s+(?P<n>(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|ten|eleven|twelve|"
+                         r"thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|one|two|three|four|five|six|"
+                         r"seven|eight|nine)(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?)"
+                         r"(?:\s*(?:%|percent))?[\s.!]*$", re.I)
+
+
 class ClauseSplitMixin:
     """Mixed into Agent (agent/loop.py); see the module docstring."""
 
@@ -57,6 +65,20 @@ class ClauseSplitMixin:
                 clauses[k:k + 2] = [Clause(joined, c.intent, c.confidence, slots)]
                 changed = True
                 continue
+            num = _ONE_NUMBER.match(nxt.text) if _HUNDRED_END.search(c.text) and \
+                c.intent in ("volume_set", "brightness_set") else None
+            if num:
+                # "turn the volume to a hundred and fifty": one number, not two levels (100, then 50) (worker 64)
+                from voxos.executors.forms import _amount
+                head = _HUNDRED_END.search(c.text)
+                total = _amount(f"{head.group('n')} and {num.group('n')}")
+                if total is not None:
+                    joined = f"{c.text.rstrip()} {nxt.text.strip()}"
+                    slots = tuple(x for x in c.slots if x.label != "level") + \
+                        (Span("level", str(total), head.start("n"), len(joined)),)
+                    clauses[k:k + 2] = [Clause(joined, c.intent, c.confidence, slots)]
+                    changed = True
+                    continue
             k += 1
         for c in clauses:
             span = next((s for s in c.slots if s.label == "app" and s.end > 0), None)

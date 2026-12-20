@@ -61,6 +61,17 @@ from voxos.agent.turn.rewrite import (_number_said, _refer_split, app_after_er, 
                                       apps_one_by_one, each_its_own, first_said_last, read_then_act, site_then_play,
                                       terminal_cd, thing_it, verb_for_each)
 
+_NO_PATH = re.compile(r"no such file or directory|cannot stat|can't stat|does not exist", re.I)
+
+
+def _missing_path_failed(action: Action, step: StepResult) -> bool:
+    """A command run for its effect (mkdir / cp / mv / rm / open ...) that failed because a path in it isn't there."""
+    out = step.output
+    return action.tool == "run_shell" and isinstance(out, dict) and bool(out.get("exit_code")) and \
+        _acts_only(str((action.args or {}).get("command", ""))) and \
+        bool(_NO_PATH.search(str(out.get("stderr") or "") + "\n" + str(out.get("stdout") or "")))
+
+
 class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRepairsMixin, RecoveryMixin,
             WhichOneMixin, RecallMixin, FlowsMixin, BroadTurnsMixin, SpecialTurnsMixin, LiteralStepsMixin, ScreenMixin,
             NotesMixin, MailMixin, PeopleMixin):
@@ -422,6 +433,22 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                         break
                     action = said or action
                     gone = self._said_file_gone(action, text)
+                    near = self._near_file(gone) if gone and action.tool == "open_file" and self.ask is not None \
+                        else None
+                    if near:
+                        # "open resumee.pdf" with only resume.pdf there: asked once, as for a missing app (D1)
+                        # (worker 64: the turn ended with "Sorry, I couldn't find resumee.pdf")
+                        q = (f"I couldn't find {gone}. Open {os.path.basename(near)} in "
+                             f"{os.path.basename(os.path.dirname(near)) or 'your home folder'} instead?")
+                        ans = self._execute(Action("ask_user", {"question": q}, why=f"no {gone}, but a file near it"))
+                        steps.append(ans)
+                        self._emit("step", ans)
+                        if ans.ok and _YESISH.search(str(ans.output or "")) and not _declines(ans.output):
+                            action = Action("open_file", {"path": near}, why=action.why, id=action.id)
+                            gone = None
+                        else:
+                            done_summary, finished = f"Sorry, I couldn't find {gone}.", True
+                            break
                     if gone:
                         # "list my thesis folder and open chapter2.md" with no chapter2.md anywhere: say so. The
                         # planner opened ch1.md instead, and "delete report.txt" with none ran rm on a guessed path
@@ -524,7 +551,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                         step = picked
                 if not step.ok and not step.skipped and not token.cancelled:
                     # a form refused for a required field the user didn't give: ask for it, fill it, send again
-                    filled = self._fill_required(step, steps)
+                    filled = self._fill_required(step, steps, text)
                     if filled is not None:
                         step = filled
                 if not step.ok and not step.skipped and not token.cancelled and \
@@ -637,6 +664,13 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     break
                 if spec is not None and spec.observes and pname not in ("rules", "replay"):
                     rest = plan.actions[ai + 1:]
+                    if _missing_path_failed(action, step):
+                        # "cp ~/Downloads/budget-2026.xlsx ~/Desktop" on a guessed name: No such file. The command
+                        # did nothing, so the turn isn't done: planned again with the error seen (worker 64: the
+                        # turn ended there, "and it said: No such file or directory")
+                        failures[sig] = failures.get(sig, 0) + 1
+                        need_replan = True
+                        break
                     if action.tool in ("run_shell", "applescript") and rest and all(a.tool == "done" for a in rest) \
                             and not self._looked_before_acting(action, text, steps, refused):
                         # the plan ends with this command and says it is done: nothing more to plan (asking again

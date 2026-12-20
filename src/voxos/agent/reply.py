@@ -655,6 +655,17 @@ def _found(s: StepResult) -> str | None:
         return f"took a screenshot ({where})"
     if s.action.tool == "quit_app" and isinstance(s.output, str) and s.output.endswith("isn't running"):
         return s.output      # "Slack isn't running": nothing was quit
+    if s.action.tool == "show_email" and s.ok and isinstance(s.output, str):
+        m = re.match(r"showing (?P<subj>.+) from (?P<who>[^\n]+?) in Mail$", s.output.split("\n")[0])
+        if m:
+            # the email found, by its sender and subject ("check if alice wrote back": "opened the email from
+            # alice@example.com about Q3 planning"), not the words searched for (worker 64). A subject that reads
+            # like instructions isn't said
+            from voxos.executors.safety import keep_data
+            subj = m.group("subj").strip()
+            subj = subj if keep_data([subj]) == [subj] and len(subj) <= 80 and subj != "(no subject)" else ""
+            return f"opened the email from {m.group('who').strip()}" + (f" about {subj}" if subj else "")
+        return None
     if s.action.tool != "find_files":
         return None
     q = (s.action.args or {}).get("query")

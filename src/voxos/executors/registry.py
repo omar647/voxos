@@ -845,7 +845,9 @@ class ToolRegistry:
             values.setdefault(lab, "")              # "leave the company empty"
         if not values:
             raise BackendError(f"fill_form: the words name none of the fields in {app} ("
-                               + ", ".join(repr(n.label) for n in inputs[:8]) + ")")
+                               + ", ".join(repr(n.label) for n in inputs[:8]) + "). Pass each value with its "
+                               "field's label (e.g. 'Name: Ana Lopez'); values in a note, file or email: read it "
+                               "first, then pass what it says. Values the user never gave: ask_user")
         done = []
         for n in inputs:
             if n.label in values and n.label not in done:
@@ -1042,6 +1044,10 @@ class ToolRegistry:
         note = self._flag(r.stdout + "\n" + r.stderr, "command output")
         if note:
             out["note"] = note
+        elif r.exit_code and re.search(r"no such file or directory|cannot stat|can't stat", r.stderr or "", re.I):
+            # what to try, so a guessed path is looked up instead of guessed again (worker 64)
+            out["hint"] = ("the command failed: a path in it doesn't exist. find_files with part of the name (or ls "
+                           "the folder) to get the real path, then run it again with that path")
         return out
 
     def _t_new_terminal(self, command: str | None = None, cwd: str | None = None) -> str:

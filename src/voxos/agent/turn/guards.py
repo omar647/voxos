@@ -612,4 +612,34 @@ class StepGuardsMixin:
             return None                 # it is somewhere: the step's own failure (or the replan) puts it right
         return name
 
+    def _near_file(self, name: str) -> str | None:
+        """The one file whose name is one or two letters off the name said ("resumee.pdf" for resume.pdf: an ASR or
+        typing slip), with the same extension; None when there is none or several. Found the way find_files finds
+        (a name search for the start of the name, as Spotlight's mdfind -name does on the Mac)."""
+        import difflib
+        stem, ext = os.path.splitext(name.lower())
+        bk = getattr(self.registry, "backend", None)
+        if bk is None or len(stem) < 4 or not ext:
+            return None
+        seen: dict[str, None] = {}
+        for k in range(len(stem) - 1, max(3, len(stem) - 3) - 1, -1):
+            try:
+                for h in bk.find_files(stem[:k]) or []:
+                    seen.setdefault(str(h), None)
+            except Exception:
+                return None
+            if len(seen) >= 50:
+                break
+        near = []
+        for h in seen:
+            base = os.path.basename(h.rstrip("/")).lower()
+            b_stem, b_ext = os.path.splitext(base)
+            if b_ext != ext or base == name.lower() or "/." in h:
+                continue
+            if re.findall(r"\d+", b_stem) != re.findall(r"\d+", stem):
+                continue                # draft2.md for draft3.md: another file (a version), not a slip
+            if difflib.SequenceMatcher(None, stem, b_stem).ratio() >= 0.8 and abs(len(stem) - len(b_stem)) <= 2:
+                near.append(h)
+        return near[0] if len(near) == 1 else None
+
     _reply_send_unsaid = staticmethod(_reply_send_unsaid)

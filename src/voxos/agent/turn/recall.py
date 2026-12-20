@@ -34,6 +34,13 @@ _NO_FIX = re.compile(r"^(?:no|nope|sorry|actually|oops)\b[\s,.!]+(?:(?:i\s+meant
                      re.I)
 
 
+# the reply of a text / email that didn't go because the name said isn't a contact (shortcuts.py)
+_NOT_SENT = re.compile(r"^(?:Okay|Sorry), I didn't (?:text|email) (?P<name>[^:]+?): there's no contact called ")
+# "oh I meant amara", "sorry, I meant amara": the person meant, said on its own
+_MEANT_WHO = re.compile(r"^(?:(?:no|nope|sorry|oops|wait|actually|oh)[\s,]+)*(?:i\s+meant|i\s+mean)\s+"
+                        r"(?P<n>[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?)[\s.!]*$", re.I)
+
+
 _SAME_BUT = re.compile(r"^(?:(?:and|now|ok(?:ay)?|so)[\s,]+)*(?:(?:do\s+|try\s+)?(?:the\s+)?same\s+(?:thing\s+|search\s+|again\s+)?"
                        r"(?:but\s+)?(?:for|with)|(?:now\s+)?(?:do|try)\s+(?:it|that|one)\s+for|(?:and\s+)?what\s+about)\s+"
                        r"(?P<x>[\w' .-]{1,40}?)(?:\s+(?:instead|now|too))?[?.!]*$", re.I)
@@ -490,6 +497,19 @@ class RecallMixin:
             if hits and first not in was.split() and not any(h.lower() == was for h in hits):
                 # "text alex see you soon" / "no I meant sam": the same words to Sam (the text to Alex already went)
                 return f"send the same to {name}"
+        if hist and who is None:
+            who = _MEANT_WHO.match(text.strip())
+        gone = _NOT_SENT.match(str(getattr(hist[-1], "reply", "") or "")) if hist and who else None
+        if gone:
+            # "text jamie i'm here" -> no contact called Jamie, nothing sent / "oh i meant amara": that request
+            # again, to the contact named now (worker 64: "i meant amara" was planned as opening an app Amara)
+            name, old = who.group("n").strip(), gone.group("name").strip()
+            first = name.lower().split()[0]
+            last = (hist[-1].utterance or "").strip()
+            hits = [c for c in self._contacts() if c.lower() == name.lower() or c.lower().split()[0] == first]
+            at = re.search(r"(?<![\w'])" + re.escape(old) + r"(?![\w'])", last, re.I)
+            if hits and at and first != old.lower().split()[0]:
+                return last[:at.start()] + name + last[at.end():]
         from voxos.agent.undo import fixed_line, word_fix
         fix = word_fix(text)
         if fix and hist:
