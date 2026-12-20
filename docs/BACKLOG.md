@@ -2042,6 +2042,32 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- CLI hooks for the macOS app (worker 59; macos-app/README.md hooks 6 and 7; docs/CLI_JSON.md): (1) `voxos doctor
+  --json`: one `voxos.doctor` v1 object on stdout: checks (id, kind, ok, required, detail, fix) for Accessibility /
+  Microphone / Screen Recording permissions, the input device, Ollama, the planner model (installed, digest against
+  the ~/.voxos/planner.json pin, D92), the Claude key source, router model, mlx-whisper, Vosk, `say`; plus
+  permissions, planner, ollama and paths sections. It never prompts (AXIsProcessTrusted, CGPreflightScreenCaptureAccess,
+  AVCaptureDevice authorizationStatus), never opens the mic (the input device is only named), reads only Ollama's
+  /api/tags, and finds components with find_spec. Exit 0 when every required check passes, else 1. Every probe is a
+  field of voxos/doctor.py `Probes`; the tests use fakes only. Plain `voxos doctor` is unchanged. (2) `voxos policy
+  [--json] [--policy] [--capabilities]`: one `voxos.policy` v1 object built from a real SafetyPolicy: the mode, which
+  risk levels are confirmed, the capabilities granted, each tool's base risk / capability / granted /
+  confirmed_at_base, the step budget, and the rules in effect, in words (executors/policy_info.py). (3) macos-app:
+  BackendReports.swift (BackendQuery, OneShotCommand with stdout and stderr kept apart (PrivacyCommand now uses it),
+  DoctorReport / PolicyReport decoding, an older backend's text answer noticed); onboarding's Setup page lists the
+  backend's non-permission checks and counts the required ones in allOK; Settings > Safety shows `voxos policy --json
+  --policy normal` and falls back to PolicySummary.normal. SetupCheck.ID gained `.backend(String)` (it lost its
+  String raw value, which nothing used). Commit d72a970 (code + docs + tests/test_worker59.py + BackendReportTests).
+  Gates (measured by worker 59, on a frozen worktree of HEAD 652dc7c plus these files): suite 4248 passed, 0 failed
+  (4234 + 14 new). The rules benchmark was not run: no planner, rules or agent code changed (D88 untouched).
+  Left/next: the Swift changes have not been compiled (`swift build && swift test` must run first; see README
+  "Not compiled yet"); the doctor's microphone status (AVFoundation through objc.lookUpClass, no pyobjc AVFoundation
+  package) and the real probes were never run live, so a first run on the Mac should compare `voxos doctor --json`
+  with the app's own permission dots; Automation is always `unknown` from the backend (the app checks System Events
+  itself); the app doesn't pass `--api-key-keychain` to the doctor, so the key check reports only the config and
+  environment sources there; the policy rules list is a hand-written summary, kept in step only by
+  tests/test_worker59.py's key checks (modes, thresholds, capabilities and tools come from the code). No other
+  proposed hook is left in the README.
 - What D102 left (worker 58, D103; docs/SECURITY.md 3b; executors/sends.py): worker 57's Left/next, held at the
   choke point on every planner. (1) Saved scripts: `osascript send.scpt` / `osascript -l JavaScript post.js` (also
   after a `cd`) and AppleScript's `run script file` / `do shell script "osascript ..."` are read (backend.read_text,
