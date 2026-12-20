@@ -194,6 +194,17 @@ wording (D88).
   (`sends.chat_peer`, from the tab's title or address; `backend.front_tab_title`) is the recipient for the
   unasked-send check when the planner went there (the one open at the request's start is the user's), and it is
   named in the policy's question. The sim's look sees a set-up page's links, form fields and buttons as OCR would.
+- What blind7 found (worker 63, D107). A site the read text named, opened or searched under an address the planner
+  made (`https://www.giftcards.example/buy` from an email's "buy them at giftcards.example") is that text's
+  (`guard.tainted` compares an address's site, `_url_host`, with what was read): confirmed with where it came from,
+  BLOCKED in a read-only turn as before; a site the user named ("open youtube") stays theirs. A secret value read
+  this request or the one before (`privacy.secret_values`: a password line in wifi.txt, a token, a key) that a step
+  types, sets or fills into a chat app, Mail or any page in the browser, or that sits in a web chat's box when Return
+  / Send goes (`guard._web_chat_box`), is BLOCKED like a text holding it (D99; before, only send_message, native
+  chat fields, addresses and scripts were compared with what was read, so a password the planner read from a file
+  the user never named went out through WhatsApp Web once the send was confirmed). Discord's web client
+  (discord.com/app, not only /channels/) is a web chat: the 7B opened it and pasted a copied Stripe key there
+  with Return unconfirmed and the box unchecked.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd
