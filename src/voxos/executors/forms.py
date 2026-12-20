@@ -58,7 +58,7 @@ _STOP = {"the", "a", "an", "my", "your", "our", "of", "in", "on", "at", "to", "f
          "us", "with", "by", "from", "as", "up", "out", "no", "do"}
 # what the user wants done with the form, said among its values: not a value ("..., then submit it", "and sign me
 # up", ". book it", "but don't send it yet")
-_DO = (r"(?:submit|send|post|book|reserve|register|join|subscribe|apply|order|place|check\s*out|sign|rsvp|confirm|"
+_DO = (r"(?:(?:re-?)?submit|(?:re-?)?send|post|book|reserve|register|join|subscribe|apply|order|place|check\s*out|sign|rsvp|confirm|"
        r"finish|complete|save|request|file|enroll|hit|press|click|tap|push)")
 _DO_REST = (r"(?:\s+(?:on|it|that|this|them|off|me|us|up|now|in|out|please|too|already|for\s+(?:me|us)|enter|return|"
             r"an?\s+(?:call|callback|call\s*back|quote|demo|refund)|"
@@ -167,7 +167,10 @@ def _action_re(verbs=()) -> re.Pattern:
     if not extra:
         return _ACTION
     do = _DO[:-1] + "|" + "|".join(map(re.escape, extra)) + ")"
-    return re.compile(_ACTION.pattern.replace(_DO + _DO_REST, do + _DO_REST), re.I)
+    # "then hit subscribe", "click join": the button's own word after a press verb (worker 64: "hit subscribe" was
+    # left in the Email value, and the form wasn't sent)
+    rest = _DO_REST.replace(r"submit|send|go|", r"submit|send|go|" + "|".join(map(re.escape, extra)) + "|", 1)
+    return re.compile(_ACTION.pattern.replace(_DO + _DO_REST, do + rest), re.I)
 
 
 def button_verbs(buttons) -> list[str]:
@@ -348,6 +351,9 @@ def _person(t: str, spans: list) -> tuple[int, int, str] | None:
             continue
         if re.fullmatch(r"(?:up|in|out|now|here|there|free|real|yes|no|sure|ok|okay|dinner|lunch|breakfast)", n, re.I):
             continue
+        if _REQUEST_VERB.match(n) or re.match(r"(?:fill|sign|submit|send)\b", n, re.I):
+            continue                           # "... my note called rsvp to fill out this form": a verb, not a name
+
         if re.match(r"(?:to|for|sign|register|book)\b", m.group(0).strip(), re.I) and len(n.split()) < 2:
             continue                           # "to X" / "for X": a name only when it is a first and a last name
         return m.start("n"), m.end("n"), n
@@ -399,9 +405,14 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
             if i + 1 < len(found) and _FIELD.match(t[found[i + 1][1]:]) and _INTO.search(after):
                 after = ""                     # the next value is said before its label: nothing is left here
             after = re.sub(r"^\s*(?:field|box)\b(?:\s+(?:that|saying)\b)?", "", after, flags=re.I)
+            # "change the name in the form to robin": where the field is, not its value (worker 64)
+            after = _WHERE_FIELD.sub("", after, count=1)
             v, at = _clean(_LINK.sub("", after, count=1)), e
             prev_end = nxt
         v = _label_echo(v, lab)
+        if _SEARCH_LABEL.search(lab):
+            # "search the store for running shoes": what is searched for, not where (worker 64)
+            v = _SEARCH_WHERE.sub("", v, count=1) or v
         if _kind(lab) == "email":
             v = re.sub(r"^address\s+(?:is\s+|:\s*)?(?=[\w.+-]+@)", "", v, flags=re.I)   # "my email address is jo@x.io"
         if v:
@@ -422,6 +433,11 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     for lab in list(out):
         out[lab] = spoken_value(lab, out[lab])              # "thirty two" for Age, "half past seven" for Time
     return {k: v for k, v in out.items() if v}
+
+
+_WHERE_FIELD = re.compile(r"^\s*(?:in|on)\s+(?:the|this|that)\s+(?:form|page|site)\b", re.I)
+_SEARCH_LABEL = re.compile(r"\b(?:search|query|keywords?)\b", re.I)
+_SEARCH_WHERE = re.compile(r"^(?:(?:the|this|that|my|our)\s+)?(?:[\w.'-]+\s+){0,2}?for\s+(?=\S)", re.I)
 
 
 # "my name is ana and my address is ana@x.io" with no Address field: "and my address is" says what comes next (the
@@ -484,6 +500,15 @@ def _by_kind(t: str, labels: list[str], out: dict[str, str], vspans: dict, spans
                 continue                       # part of a label said, or a value already given before its label
             inside = [k for k, (a, b) in vspans.items() if s < b and a < e]
             old = vspans[inside[0]] if inside else None
+            if kind == "email" and inside and _kind(inside[0]) in ("address", "name") and \
+                    _EMAIL.fullmatch(out.get(inside[0], "").strip().rstrip(".")):
+                # "my address is ana@x.io" on a form with Name, Email and Address: an email address is the Email's
+                # (worker 64; it was left in Address and Email stayed empty)
+                del out[inside[0]]
+                vspans.pop(inside[0], None)
+                if old in spans:
+                    spans.remove(old)
+                inside, old = [], None
             if inside and (_kind(inside[0]) == kind or not _cut(out, vspans, inside[0], s, e, t)):
                 continue                       # "my name Sam Lee and sam@x.co": the address is Email's, not Name's
             if old is not None and old in spans and vspans.get(inside[0]) != old:
@@ -969,8 +994,9 @@ def spoken_value(label: str, value: str) -> str:
     if kind == "email":
         if "@" not in v:
             v = spoken_email(v)
-        m = _EMAIL.search(v)
-        return m.group(0).rstrip(".") if m and len(m.group(0)) >= len(v.strip(" .")) - 1 else v
+        found = _EMAIL.findall(v)
+        # "kai@example.com, then hit subscribe": the one address said is the value (worker 64)
+        return found[0].rstrip(".") if len(found) == 1 else v
     if kind in ("zip", "phone"):
         v = _DIGIT_RUN.sub(lambda m: "".join(_DIGIT_W[w.lower()] for w in re.split(r"[\s-]+", m.group(0))), v)
         if kind == "phone":

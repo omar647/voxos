@@ -276,6 +276,12 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
                 any(re.search(_label_re(lab), rest, re.I) for lab in got) or cleared):
             return None
         submit, held = said_actions(t, verbs, labels)
+        from voxos.executors.forms import _SEARCH_LABEL
+        if not submit and not held and got and all(_SEARCH_LABEL.search(k) for k in got) and \
+                re.match(r"^\W*(?:(?:please|now|ok(?:ay)?|and|then|so)\s+)*search\b", t, re.I):
+            # "search the store for running shoes" on a page with a search box: the search is run, not only typed
+            # (worker 64: the box was filled and nothing searched)
+            submit = True
         secret = re.search(r"(?:\s*,?\s*(?:and|with|plus)\s+)?(?:the\s+|my\s+)?\b(?:password|passcode|pin)\b(?:\s+is)?\s*:?\s*\S+",
                            rest, re.I)
         if secret and re.sub(r"\s+", " ", (rest[:secret.start()] + rest[secret.end():])).strip(" ,"):
@@ -363,7 +369,8 @@ def submit_steps(text: str, page_values, page_buttons=None) -> list[Action] | No
     if not any(str(v or "").strip() for v in values.values()):
         # nothing filled in yet: only "sign me up" / "register" / the form's own button word is for this form (a bare
         # "send it" may be about something else). The form then says what it needs, and that is asked for.
-        own = r"sign\s+(?:me\s+|us\s+)?up|register(?:\s+me)?|rsvp|subscribe(?:\s+me)?|join"
+        own = r"sign\s+(?:me\s+|us\s+)?up|register(?:\s+me)?|rsvp|subscribe(?:\s+me)?|join|" \
+              r"(?:submit|send)\s+(?:the|this)\s+form"      # (worker 64: "submit the form" is about this form)
         if not values or not re.search(r"\b(?:" + own + "|" + "|".join(map(re.escape, verbs or ["x^"])) + r")\b", t, re.I):
             return None
         buttons = list(page_buttons() if page_buttons is not None else [])
