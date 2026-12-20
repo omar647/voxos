@@ -359,6 +359,9 @@ class ShortcutsMixin:
             # "check my calendar and text sam when my next meeting is": the message is what the first part finds,
             # not those words; the planner reads it and writes the message (never sent as said)
             found = None
+        replied = self._reply_email_for(text, found[1][0], found[1][1]) if found is not None and not found[0] else None
+        if replied:
+            return text, replied, None      # "reply to tobias saying ..." with only his email address: his email
         if found is not None:
             found = self._recipient_fixed(found)
             after = trailing_request(text, self._installed())

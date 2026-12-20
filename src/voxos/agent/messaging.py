@@ -845,9 +845,32 @@ def names_capitalised(msg: str, contacts: list[str] | None) -> str:
     return msg
 
 
+# "tell ken the ride is at 8 and send it", "write back to ken that sunday works then hit send": the words that send
+# it aren't the message (a text is sent anyway). Kept when they are the message's own words: "tell ken I'll sign it
+# and send it", "ask sam to scan it and send it", "can you review it and send it".
+_SEND_IT_TAIL = re.compile(r"\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)(?:(?:hit|press|click|tap)\s+send(?:\s+(?:on\s+)?it)?|"
+                           r"send\s+(?:it|that|the\s+(?:text|message))(?:\s+(?:off|now|right\s+away))?)"
+                           r"(?:\s+(?:please|for\s+me))?\s*$", re.I)
+_SEND_IT_OWN = re.compile(r"\b(?:i'?ll|i\s+will|we'?ll|we\s+will|you'?ll|you\s+will|i\s+can|we\s+can|i'?d|we'?d|let\s+me|"
+                          r"can\s+you|could\s+you|would\s+you|will\s+you|please|gonna|need\s+to|needs\s+to|have\s+to|"
+                          r"has\s+to|want\s+you\s+to|remember\s+to|forget\s+to)\b|"
+                          r"^(?:tell|ask|remind)\s+[\w'-]+(?:\s+[\w'-]+)?\s+to\b", re.I)
+
+
+def without_send_it(t: str) -> str:
+    """The request without a trailing "and send it" / "then hit send" said to VoxOS (see _SEND_IT_TAIL)."""
+    m = _SEND_IT_TAIL.search(t or "")
+    if not m or not t[:m.start()].strip():
+        return t
+    head = t[:m.start()]
+    if not re.search(r"\b(?:hit|press|click|tap)\s+send", m.group(0), re.I) and _SEND_IT_OWN.search(head):
+        return t
+    return head.rstrip(" ,")
+
+
 def _parse_message(text: str, contacts: list[str] | None = None,
                    chats: list[str] | None = None) -> tuple[str, str] | None:
-    t = _LEAD.sub("", text.strip().rstrip("!?.").strip())
+    t = without_send_it(_LEAD.sub("", text.strip().rstrip("!?.").strip()))
     if re.match(r"^(?:reply|respond|answer|write\s+back)\b", t, re.I) and \
             re.search(r"\be-?mails?\b|^\S+(?:\s+back)?\s+to\s+(?:it|that|this)\b", t, re.I):
         return None                             # "reply to bob's lunch email saying ...", "reply to it: ...": an email

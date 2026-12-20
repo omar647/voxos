@@ -28,6 +28,31 @@ _REFERABLE_KINDS = ("app", "url", "file", "folder", "terminal", "note")
 class MailMixin:
     """Mixed into Agent (agent/loop.py); see the module docstring."""
 
+    def _reply_email_for(self, text: str, to: str, body: str) -> list[Action] | None:
+        """'reply to tobias saying the invoice is fine', 'write back to ken that sunday works then hit send' when every
+        handle the person has is an email address and one inbox email came from it: a reply to that email (Reply,
+        the words, Send only when "send" was said, D5), not an iMessage to the address. A contact with a phone
+        number is still texted (D106). None when it isn't that."""
+        if not body or not re.match(r"^\W*(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|so|hey|just)[\s,]+)*"
+                                    r"(?:reply|respond|answer|write\s+back)\b", text or "", re.I):
+            return None
+        b = getattr(self.registry, "backend", None)
+        try:
+            handles = [str(h).strip().lower() for h in (b.contact_handles(str(to)) or [])]
+            box = [m for m in (b.mail_messages() or []) if isinstance(m, dict)]
+        except Exception:
+            return None
+        if not handles or any("@" not in h for h in handles):
+            return None
+        if sum(1 for m in box if any(h in str(m.get("from") or "").lower() for h in handles)) != 1:
+            return None
+        from voxos.agent.mail import _HOLD, reply_email_steps
+        from voxos.agent.messaging import without_send_it
+        from voxos.executors.named import emails_that_fit
+        said = text.strip().rstrip(" .!")
+        send = " and send it" if without_send_it(said) != said and not _HOLD.search(said) else ""
+        return reply_email_steps(f"reply to {to} saying {body}{send}", lambda q: len(emails_that_fit(q, box)))
+
     def _email_address_known(self, steps: list[Action]) -> list[Action]:
         """'email dad saying happy birthday' with only a phone number for Dad: Mail can't send it to him, so his
         email address is asked for (and used), never a mail sent to a name with no address."""

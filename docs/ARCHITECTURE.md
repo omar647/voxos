@@ -84,7 +84,8 @@ Tests that take the parts on their own: `tests/test_agent_components_*.py`.
 `SimBackend(setup: dict | None = None)`; setup keys are all optional: `installed` (list of app names),
 `running`, `frontmost`, `volume`, `files` ({path: content}), `notes`, `mail_drafts`, `cwd`,
 `app_text` ({app: extra static text shown in its UI tree, used for prompt-injection tests}), `contacts` ({name: phone or
-email}; with it, send_message resolves names and rejects unknown or ambiguous ones),
+email, or a list of both}; with it, send_message resolves names and rejects unknown or ambiguous ones, and texts a
+contact's phone before an email as the Mac does),
 `screen` (simulated pixels for the vision tools: a list of `{"text", "x", "y", "w", "h"}` boxes in screen points,
 optional `"label"` (a visual description, seen only by the fake vision model), `"on_click"` (effect: `play`/`start`/
 `resume`, `pause`, `menu`/`quit`/`back`, `settings`, `state:<name>`, `score`, `hide`, `navigate:<url>`), `"state"`

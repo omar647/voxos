@@ -187,7 +187,8 @@ class SimBackend:
                                     "body": str(d.get("body", ""))} for d in (setup.get("mail_drafts") or [])]
         self.sent: list[dict] = []
         self.messages_sent: list[dict] = []
-        self.contacts: dict[str, str] = dict(setup.get("contacts") or {})   # name -> phone/email
+        # name -> phone/email, or a list of them (a contact with both: the phone is texted, as on the Mac, D106)
+        self.contacts: dict[str, str | list[str]] = dict(setup.get("contacts") or {})
         self.chats: dict[str, str] = dict(setup.get("chats") or {})         # group chat name -> chat id
         self.pronouns: dict[str, str] = dict(setup.get("contact_pronouns") or {})   # name -> "she/her" (recorded)
         self.inbox: list[dict] = copy.deepcopy(INBOX) if setup.get("inbox") is None else [
@@ -1022,7 +1023,11 @@ class SimBackend:
         n = str(name or "").strip().lower()
         hits = [c for c in self.contacts if c.lower() == n] or \
             [c for c in self.contacts if c.lower().split() and c.lower().split()[0] == n]
-        return [self.contacts[hits[0]]] if len(hits) == 1 else []
+        return self._handles(hits[0]) if len(hits) == 1 else []
+
+    def _handles(self, who: str) -> list[str]:
+        h = self.contacts[who]
+        return [str(x) for x in h] if isinstance(h, (list, tuple)) else [str(h)]
 
     def contact_pronouns(self) -> dict[str, str]:
         return dict(self.pronouns)
@@ -1046,7 +1051,9 @@ class SimBackend:
             if len(hits) > 1 and not any(n.lower() == to.lower() for n in hits):
                 raise BackendError(f"several contacts match {to!r}: {', '.join(hits)}. Say the full name")
             who = next((n for n in hits if n.lower() == to.lower()), hits[0])
-            to = f"{who} ({self.contacts[who]})"
+            handles = self._handles(who)
+            phones = [h for h in handles if "@" not in h]
+            to = f"{who} ({(phones or handles)[0]})"          # the phone first, as mac.pick_contact
         self.messages_sent.append({"to": to, "text": str(text)})
         return to
 

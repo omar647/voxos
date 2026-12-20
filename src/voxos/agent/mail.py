@@ -30,7 +30,8 @@ _HOLD = re.compile(r"[\s,]*(?:\b(?:but|and|just)\s+)*(?:(?:don't|do\s+not|dont)\
                    r"leave\s+it\s+(?:as\s+a\s+draft|unsent|in\s+drafts)|(?:just\s+)?(?:as|save\s+it\s+as)\s+a\s+draft|"
                    r"i'?ll\s+send\s+it(?:\s+myself)?(?:\s+later)?|not\s+(?:sending|send)\s+it(?:\s+yet)?|"
                    r"hold\s+off\s+on\s+sending(?:\s+it)?)[.!]*", re.I)
-_SEND_IT = re.compile(r"\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)send\s+(?:it|that|the\s+email)?\s*[.!]*$", re.I)
+_SEND_IT = re.compile(r"\s*,?\s*(?:and\s+(?:then\s+)?|then\s+)(?:(?:hit|press|click|tap)\s+send(?:\s+(?:it|that|the\s+email))?|"
+                      r"send\s+(?:it|that|the\s+email)?)\s*[.!]*$", re.I)
 _LEAD = re.compile(r"^(?:(?:please|can you|could you|would you|uh|um|so|ok(?:ay)?|hey|just|go ahead and)[\s,]+)+", re.I)
 _NAME = r"[a-z][\w'-]*(?:\s+[a-z][\w'-]*)?"
 _NEW = [
