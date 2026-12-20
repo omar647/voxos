@@ -51,7 +51,7 @@ def _field_value(lines: list[str], field: str) -> str | None:
 _FLOW_USE = re.compile(
     rf"^(?:(?:please|also|and)\s+)*(?P<v>text|txt|message|send|email|e-?mail|mail|tell)\s+(?P<ref>{_FLOW_REF})\s+to\s+"
     rf"(?P<who>(?:the|my|our)\s+[\w'-]+\s+(?:group\s+chat|group|chat)|[\w.@+'-]+(?:\s+[\w'-]+)?)$|"
-    rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+"
+    rf"^(?:(?:please|also|and)\s+)*(?P<v2>text|txt|message|email|e-?mail|mail|tell)\s+(?P<who2>[\w.@+'-]+(?:\s+(?!about\b)[\w'-]+)?)\s+"
     rf"(?P<ref2>{_FLOW_REF})$|"
     rf"^(?:(?:please|also|and)\s+)*(?:put|save|write|jot(?:\s+down)?|store|keep|record|copy)\s+(?P<ref3>{_FLOW_REF})\s+"
     rf"(?:down\s+)?(?:in|into|to|as|on)\s+(?:a\s+)?(?:new\s+)?note\s+(?:called|named|titled)\s+(?P<title>.+)$|"
