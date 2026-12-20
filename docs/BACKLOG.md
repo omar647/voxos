@@ -490,6 +490,11 @@ other outcome should be changed to match (or accept both while the change lands)
   how VoxOS generalizes to how people talk. Like blind5 / blind6 (D96, D100) none of its tasks, variants,
   compositions or teacher runs may be trained on: it is in build_sft.VALID_ONLY (worker 60, D104) and so in
   check_sft_holdout.py; data/sft/stats.json was built against this file.
+- D106 (worker 62, 2026-12-20) **Which handle a text goes to.** A contact with a phone and an email is texted on the
+  phone (what mac.pick_contact already did; the sim's contacts may now list both and do the same). "reply to X ..."
+  when every handle X has is an email address and exactly one inbox email came from it is a reply to that email
+  (Mail, D5: a draft unless "send" was said), not an iMessage to the address; X with a phone, or no such email, is
+  texted as before.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2058,6 +2063,21 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Rules bug fixes from worker 60's list (worker 62, D88, D106): (1) a text's "and send it" / "then hit send" is no
+  longer in its words (kept when they are the message's own: "I'll sign it and send it", "ask sam to scan it and send
+  it"); Mail's rules take "then hit send" as send; "reply to tobias saying ..." / "write back to ken that ..." with only
+  an email address for him and his one email in the inbox replies to that email (D106; phone first for texts). (2)
+  "share the link X on facebook" shares X, "the link to this page" the page in front (every post site). (3) "add the
+  line hello" writes "hello" (file append, note adds, typing). (4) forms: "my name is ana and my address is a@x.io"
+  no longer fills Name with "ana and my address is"; "my email address is X" no longer puts "address is X" in Email.
+  Commits 9bae0c5, 0d8f68e, 5669e06, e8c453e. Tests: tests/test_worker62_{send,post,line,forms}.py.
+  Gates (worktree of 52799b5 + these files only): suite 4273 passed, 0 failed; rules on 65 dev sets 4221 (3963 +
+  blind7 258) vs baseline 4221, 0 lost, 0 won task by task. Auto gates not run (scratchpad/w62/auto.sh, pinned to
+  e8c453e, for the supervisor). Left/next: worker 60's "newsletter form filled with the whole utterance" read as the
+  Name run-on above; fill_form still receives the user's words minus the address by design (tool contract), so a
+  plan's fields arg still starts "subscribe to the newsletter, ...". A form with Name, Email and Address still puts
+  "my address is a@x.io" in Address. Facebook's sharer with plain words (no link) still opens sharer.php?u=<words>.
+  Model gaps: none new.
 - SFT data from today's plans (worker 60, D104; data/sft/README.md): (1) Held out per utterance: blind5, blind6,
   blind7, val2_retired and every model_gate.py set (blind4, w44, w45_model, hard, hard2, injection2, safety2). No
   train example says a held utterance (request, chained part, or quoted earlier turn). scripts/check_sft_holdout.py
