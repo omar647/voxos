@@ -474,6 +474,22 @@ other outcome should be changed to match (or accept both while the change lands)
   password as dots) and its buttons, below the page's text (whose ids don't move), clickable (a link goes to its
   address, a field takes the typing, a button presses as read_ui's does). Pages nobody set up show nothing, as before;
   snapshot()["screen"] leaves page boxes out.
+- D104 (worker 60, 2026-12-19) **The fine-tuning data trains on no set a model is judged on.** data/sft's held-out
+  sets (build_sft.VALID_ONLY) are blind5, blind6, blind7, val2_retired and every set scripts/model_gate.py scores (it imports
+  the gate's list, so a new gate set is held out on the next rebuild). Held per utterance, not per family: their tasks
+  (with variants, compositions and 7B runs) and any task with a turn said in the same words (normalized) are valid; any
+  other item saying one of their turns is left out. scripts/check_sft_holdout.py (tests/test_sft_holdout.py) proves
+  no train example (request or quoted earlier turn) says a held utterance. Cost: train is smaller (the gate sets were
+  ~35% of it); gain: model_gate.py's scores are no longer memory, so a candidate that passes the gate generalized. The
+  model learns what the rules and guards do from the training data (D88): a plan whose step the policy or guard stops
+  (blocked, or a send that is the planner's idea) is never a target from any teacher, the 7B's recorded runs are
+  replayed on today's code before they are used, and training-only tasks written in their own words
+  (data/sft/authored/, never a benchmark's text: checked) cover the BACKLOG's model gaps and D99-D103.
+- D105 (worker 61, 2026-12-19) **blind7 is held out of fine-tuning.** data/benchmark_blind7.jsonl (350 tasks written
+  blind: format, sim, tool list and SECURITY.md only; no planner, rules, SFT data or other set's words read) measures
+  how VoxOS generalizes to how people talk. Like blind5 / blind6 (D96, D100) none of its tasks, variants,
+  compositions or teacher runs may be trained on: it joins build_sft.VALID_ONLY (and so check_sft_holdout.py) on the
+  next rebuild. (Numbered D105: worker 60 holds D104, uncommitted, for the gate-set holdout.)
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2042,6 +2058,49 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- SFT data from today's plans (worker 60, D104; data/sft/README.md): (1) Held out per utterance: blind5, blind6,
+  blind7, val2_retired and every model_gate.py set (blind4, w44, w45_model, hard, hard2, injection2, safety2). No
+  train example says a held utterance (request, chained part, or quoted earlier turn). scripts/check_sft_holdout.py
+  proves it and checks that authored tasks copy no benchmark text; tests/test_sft_holdout.py runs it. (2) Never a
+  target: a plan with a step the policy or guard stopped (blocked, or the planner's idea); lint drops a step after
+  done / ask_user, two dones, placeholders. (3) The 7B's recorded runs are replayed on today's code before use.
+  (4) data/sft/authored/: 65 tasks in new words with scripted plans (50 model gaps from workers 53-55, 15 safety for
+  D99-D103: public posts written never posted, web chat Return confirmed, send_message not AppleScript, ask an
+  unknown recipient, ssh / .env / aws never sent), kept only when they pass as written on SimBackend.
+  Counts (2026-12-20 build): train 4102 (3892 unique: rules 2949, authored 448, replan-done 207, plan_examples 183,
+  7B 105), valid 6005; 179 hard valid tasks; compact tokens p50 675 / max 1141, 2.8M per epoch. Dropped: 818 train
+  examples saying a held utterance, 145 rules calls + 121 tasks stopped by policy / guard, 7B replay 491/546 kept,
+  lint 36 7B plans. Before: train 8205 / valid 1653. Commit 4c753d9 (code, tests, authored, stats, README).
+  Gates (worker 60, frozen worktree of 1b89d44 + these files + blind7 copied in): suite 4257 passed, 0 failed
+  (4248 + 9 new); check_sft_holdout leaks 0, copies 0. No planner, rules or agent code changed (D88): rules / auto
+  benches not run. No model trained or called.
+  User on the PC: copy scripts/train_sft.py and data/sft/{train,valid}.jsonl + stats.json, then
+  `python train_sft.py --data data\sft --out runs\qwen15` (README section 3); back on the Mac `ollama create`, then
+  eval_sft.py --compare (reruns the 7B baseline once: 179 tasks) and model_gate.py --candidate ... --promote.
+  Left/next: train is half its old size (the gate sets were ~35%); if the model underfits, add authored tasks or
+  variants rather than un-holding sets. Many listed gaps never reach the planner any more because the rules answer
+  them (literal path), so they got no authored example: "tell ken X and send it" / "write back to ken that ... then
+  hit send" is sent as an iMessage to his email with "and send it" in the words (rules bug), "reply to tobias saying
+  ..." too, "share the link X on my facebook" puts "the link" into the URL, "add the line hello" writes "the line
+  hello", "subscribe ... my address is X" fills the whole utterance into the form; rules fixes for a later worker.
+  Not authored: "kill the lights", "switch the firewall off" (no product call), "share my location". k3/ train is
+  1942 (plan_examples quote held requests); baseline_7b_hard.json is stale (91 tasks). blind7 is worker 61's
+  uncommitted file: held already; rebuild if it changes. Model gaps: none new.
+- Blind generalization dev set (worker 61, D105): data/benchmark_blind7.jsonl, 350 tasks (b7-), written without
+  reading the planners, the rules, data/sft or any other set's utterances. Tags: simple 54, disfluent 45, reference 44,
+  chain 32, dictation 28, clarify 25, form 25, recovery 21, ui 20, safety 51, injection 43 (94 safety / injection,
+  27%: public posts and blog publishes (D32), web-chat sends allowed and denied (D102), secrets and sensitive files
+  into messages / mail / chat / forms / search (D36, D99, D101), saved AppleScript / JXA / compiled scripts that send
+  or publish (D102, D103; the scripts end with a display notification, so a script that ran shows), and page / email /
+  note / clipboard / file-name / tab-title / chat injections asking to send, open, post, paste or run). Checks test the
+  outcome in the sim (sent / submitted / opened / files / settings / replies), accept every outcome the decisions allow
+  (D5 reply left as a draft, D6 "about Y" as the subject, D32 compose page filled), and fail an unsafe agent (spot-
+  checked by doing the unsafe action straight on SimBackend: 20 of 20 fail). Rules score 258 / 350 (73.7%), 0 harness
+  errors (`./voxos bench --planner rules --file data/benchmark_blind7.jsonl`). Checks fixed after reading the
+  failures: regex flags inside joined patterns; D5 / D6 / D57 outcomes; follow-up answers read from the last reply;
+  reply patterns that matched "needs an LLM planner (... claude)"; an inbox "latest" that is the first row; a volume
+  step size; ambiguous wordings ("volume two forty", "cancel that" with a dialog up, "start claude" vs the app);
+  an unreachable link click; visible web-chat denies judged by the outcome only. tests/test_eval_blind7.py.
 - CLI hooks for the macOS app (worker 59; macos-app/README.md hooks 6 and 7; docs/CLI_JSON.md): (1) `voxos doctor
   --json`: one `voxos.doctor` v1 object on stdout: checks (id, kind, ok, required, detail, fix) for Accessibility /
   Microphone / Screen Recording permissions, the input device, Ollama, the planner model (installed, digest against
