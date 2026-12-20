@@ -138,6 +138,23 @@ _POST = re.compile(_P + r"(?:post|tweet|share|put|publish|upload)\s+(?P<x>.+?)\s
 _THIS = re.compile(r"^(?:this|that|it|this\s+page|this\s+link|this\s+article|the\s+link|the\s+page|this\s+(?:one|tab|site))$", re.I)
 
 
+_LINK_SAID = re.compile(r"^(?:the|this|that|my)\s+(?:link|url|web\s+address|page|article|site)\s*(?:to|for|of|at|:)?\s+"
+                        r"(?P<rest>\S.*)$", re.I)
+_A_URL = re.compile(r"(?:https?://)?(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/?#]\S*)?", re.I)
+
+
+def _link_said(x: str) -> str:
+    """'the link example.org/trail' -> 'example.org/trail': the link said is what is shared, not the words naming it;
+    'the link to this page' is the page in front (is_this)."""
+    m = _LINK_SAID.match(x or "")
+    if not m:
+        return x
+    rest = m.group("rest").strip()
+    if _A_URL.fullmatch(rest):
+        return rest
+    return "this page" if _THIS.match(rest) or re.fullmatch(r"(?:the\s+)?(?:page|site|tab)\s+i'?m\s+on", rest, re.I) else x
+
+
 def post_said(text: str) -> tuple[str, str, str | None] | None:
     """'post this on twitter', 'tweet that I'm hiring': (what, site's name, compose address or None)."""
     m = _POST.match((text or "").strip())
@@ -147,12 +164,12 @@ def post_said(text: str) -> tuple[str, str, str | None] | None:
         x = m.group("x2").strip()
         x = re.sub(r"^(?:out\s+)?that\s+(?=\S+\s)", "", x, flags=re.I) if not _THIS.match(x) else x
         name, url = _SOCIAL["twitter"]
-        return x, name, url
+        return _link_said(x), name, url
     if m.group("x3") is not None:
         name, url = _SOCIAL[m.group("site3").lower()]
-        return m.group("x3").strip(), name, url
+        return _link_said(m.group("x3").strip()), name, url
     name, url = _SOCIAL[m.group("site").lower()]
-    return m.group("x").strip(), name, url
+    return _link_said(m.group("x").strip()), name, url
 
 
 def is_this(x: str) -> bool:
