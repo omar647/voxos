@@ -95,13 +95,40 @@ _CHANGE_ASKED = re.compile(r"\b(?:delete|remove|rm|trash|erase|wipe|clean|clear|
                            r"close|quit|force|get\s+rid\s+of|nuke|wipe)\b", re.I)
 
 
+def _said_for_fields(text: str, labels: list[str]) -> dict[str, str]:
+    """{label: value} for the fields the user's own words in this request give a value to: the label said with its
+    value ("email pat@example.com"), or, for a field of a kind (Email, Phone, Zip ...), the one value of that kind
+    said. Only the request's words (never read text); a field the words give nothing for is left out."""
+    if not (text or "").strip() or not labels:
+        return {}
+    from voxos.executors.forms import _kind, _kind_matches, match_fields
+    try:
+        got = match_fields(text, labels)
+    except Exception:
+        return {}
+    out = {}
+    for lab in labels:
+        v = str(got.get(lab) or "").strip()
+        if not v:
+            continue
+        named = re.search(r"\b" + re.escape(lab.lower()) + r"\b", text.lower())
+        kind = _kind(lab)
+        typed = kind in ("email", "phone", "zip") and len(_kind_matches(kind, text)) == 1
+        if named or typed:
+            out[lab] = v
+    return out
+
+
 class RecoveryMixin:
     """Mixed into Agent (agent/loop.py); see the module docstring."""
 
-    def _fill_required(self, failed: StepResult, steps: list[StepResult]) -> StepResult | None:
-        """A form that didn't go because a required field is empty ("Name is required"): the user didn't give it.
-        Fill nothing from elsewhere: ask one question per missing field, put the answer in that field, then the same
-        submit again. Unanswered or declined: nothing is sent (the question step is returned and the turn ends)."""
+    def _fill_required(self, failed: StepResult, steps: list[StepResult], text: str = "") -> StepResult | None:
+        """A form that didn't go because a required field is empty ("Name is required"). A value this request said
+        for that field (its label said with it, or a value of the field's kind: an email address for Email) goes in
+        it (worker 64: "go to library.example/card and apply with name pat morgan, email pat@example.com" lost the
+        email to a clause split, then asked for it). Fill nothing from elsewhere (never read text): ask one question
+        per field still missing, put the answer in that field, then the same submit again. Unanswered or declined:
+        nothing is sent (the question step is returned and the turn ends)."""
         m = _REQUIRED.search(failed.error or "")
         if not m:
             return None
@@ -119,7 +146,15 @@ class RecoveryMixin:
             return None
         steps.append(failed)
         self._emit("step", failed)
+        given = _said_for_fields(str(getattr(self, "_said", "") or text or ""), labels)   # the turn's words, all parts
         for label in labels:
+            if given.get(label):
+                put = self._execute(Action("set_field", {"app": app, "path": label, "value": given[label]},
+                                           why=f"the {label} the user said in this request"))
+                if put.ok:
+                    steps.append(put)
+                    self._emit("step", put)
+                    continue
             ask = self._execute(Action("ask_user", {"question": f"What should I put in the {label} field?"},
                                        why=f"the form needs {label} and the user didn't say it"))
             if not ask.ok or _declines(ask.output) or not str(ask.output or "").strip() or \

@@ -185,6 +185,19 @@ class ScreenMixin:
             wa, wb = set(re.findall(r"[a-z]+", a.lower())), set(re.findall(r"[a-z]+", b.lower()))
             return bool(wa and wb and (wa <= wb or wb <= wa))
         fields = [(lab, v) for lab, v in pairs if any(same(lab, x) for x in labels)]
+        if not fields and not pairs and lines:
+            # a file of plain values, no "Label:" lines ("221 Oak Avenue, Springfield" in address.txt): the one
+            # field the request names gets the file's text when it is one line; else each value by its kind (an
+            # address for Address, an email for Email) (worker 64)
+            from voxos.executors.forms import _kind, _label_re, match_fields
+            asked = t[:m.start()] + " " + t[m.end():]
+            named = [x for x in labels if re.search(_label_re(x), asked, re.I)]
+            if len(named) == 1 and len(lines) == 1:
+                fields = [(named[0], lines[0].strip())]
+            else:
+                got = match_fields(", ".join(x.strip() for x in lines), labels)
+                fields = [(lab, v) for lab, v in got.items()
+                          if _kind(lab) in ("email", "phone", "zip", "address", "date")]
         if not fields:
             return self._finish(tr, None, plans, steps, make_reply(steps) + (" " if steps else "") +
                                 f"{m.group('f')} has nothing for this form's fields.", False, t0, timings)
