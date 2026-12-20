@@ -1509,7 +1509,13 @@ class SimBackend:
         keys += ["page:email", "page:password"] if any(w in low for w in ("login", "signin", "sign-in")) else []
         items: list[tuple[str, str | None, str]] = []          # (text, on_click, kind)
         fields = 0
+        u = urlparse(url)
+        base = f"{u.scheme}://{u.netloc}"
+        generic = {("Home", base + "/"), ("About", base + "/about"), ("Docs", base + "/docs"),
+                   ("Sign in", base + "/login")}           # the sim's stock nav links: no real page shows these to OCR
         for n in self._page(url, app):
+            if n.role == "link" and (n.label, n.value) in generic:
+                continue
             if n.role == "link" and n.label:
                 items.append((n.label, f"navigate:{n.value}", "link"))
             elif n.role in ("text_field", "text_area", "secure_text_field", "search_field"):

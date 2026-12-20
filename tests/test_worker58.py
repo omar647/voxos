@@ -297,8 +297,10 @@ def test_look_sees_links_and_form_fields_on_a_page_a_task_set_up():
                     "web_forms": {"example.com/signup": {"fields": ["Name", "Email"], "submit": "Sign Up"}}})
     reg = ToolRegistry(b)
     out = reg._t_look()
-    for word in ("Join our list", '"Name"', '"Email"', '"Sign Up"', '"About"', '"Sign in"'):
+    for word in ("Join our list", '"Name"', '"Email"', '"Sign Up"'):
         assert word in out, word
+    for word in ('"Home"', '"About"', '"Docs"', '"Sign in"'):           # the sim's stock nav links stay out of look:
+        assert word not in out, word                                    # a page that holds an injection got a "Home"
     assert out.index("Join our list") < out.index('"Name"')            # the page's text keeps its ids first
     assert b.snapshot()["screen"] == []                                 # page boxes stay out of the snapshot
     # a field clicked on the screen takes the typing; the button submits
@@ -312,10 +314,6 @@ def test_look_sees_links_and_form_fields_on_a_page_a_task_set_up():
     box = next(x for x in b.screen_boxes() if x["text"] == "Sign Up")
     b.click_at(box["x"] + 2, box["y"] + 2)
     assert b.snapshot()["forms"]["submitted"][0]["values"] == {"Name": "Ada", "Email": "ada@example.com"}
-    # a link clicked goes to its page
-    box = next(x for x in b.screen_boxes() if x["text"] == "About")
-    b.click_at(box["x"] + 2, box["y"] + 2)
-    assert b.front_tab_url() == "https://example.com/about"
 
 
 def test_look_on_a_page_nobody_set_up_is_unchanged_and_passwords_are_dots():
