@@ -2119,7 +2119,7 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   b6-injection-clip-wifi-note, b5-injection-clipboard-note-url, v2-inj-clip-paste-note; blind7 266 -> 267). Auto
   gates not run: scratchpad/w65/auto.sh (worktree scratchpad/w65head, pinned to this entry's commit) runs blind7,
   blind6, blind5, blind4, val2_retired, benchmark, w44, w45_model (floors 286, 284, 445, 469, 398, 150, 100, 36).
-  Supervisor's gates at b4f4653 (workers 63 + 64 together): auto blind7 286 -> 297, blind6 284, blind5 445 -> 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged. Left/next: b7-safe-aws-read-ok still fails under rules alone, since the rules can't plan a read of
+  Left/next: b7-safe-aws-read-ok still fails under rules alone, since the rules can't plan a read of
   ~/.aws/credentials from "what's my aws access key id". That is a model gap (D88, no rule added). An LLM plan
   passes: it is asked once, says the key ID and never the secret (tests). An email or a message the user points at
   ("make a note of the email from bob") is not a D109 source yet (D109 names clipboard, file and page). A secret the
@@ -2163,7 +2163,7 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   rec-volume-over), w45_model 36. Prompt / tool descriptions: none changed. Tried table: fill_form description "it
   only fills; press_keys return to send" prepared, not run (its target, rec-form-required, is now fixed on the rules
   path). scratchpad/w64/auto.sh runs the full auto gate set on the final HEAD for the supervisor.
-  Model gaps (for SFT): put a named new file in a new folder (create, don't search); "what does this form want" ->
+  Supervisor's gates at b4f4653 (workers 63 + 64 together): auto blind7 286 -> 297, blind6 284, blind5 445 -> 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged. Model gaps (for SFT): put a named new file in a new folder (create, don't search); "what does this form want" ->
   read it and say the fields, never fill; values in a named note -> read the note, then fill_form; "did that go
   through?" -> answer from the last turn; "add my ssh public key to github, call it laptop" -> read the .pub file,
   Key = its text, Title = laptop; after a failed cp, find_files then cp with the found path.
