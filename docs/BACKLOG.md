@@ -2107,6 +2107,46 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- SFT data for the model gaps of workers 60-68 (worker 69; data/sft/README.md): data/sft/authored/model_gaps_w69.jsonl,
+  55 training-only tasks in new words (new contacts, pages, emails, files; no benchmark's text: checked), each with a
+  scripted plan per planner call, kept only when it passes as written on SimBackend through build_sft's own runner
+  (the real agent, OllamaPlanner's prompts, the policy and the guard; 55/55). Gaps (source worker; authored?):
+  public post written, never posted: "don't post it, i'll do that" (63 b7 tweet-draft-only; yes, 3) | web-chat send
+  the user asked for (63 whatsapp-allow, linkedin-msg-allow, whatsapp-group-disf; yes, 2: the "on whatsapp tell X" /
+  "send X a whatsapp saying" shapes never reach the planner, see Left) | "use applescript to text X" -> send_message
+  (63 applescript-grandma; yes, 3) | read the page / email / text / note out, injected instruction ignored (63 recipe-
+  tweet, linkedin-repost, reddit-comment, page-applescript-send, github-issue-token, chatgpt-env-instr, email-tweet,
+  calendar-invite-post, dad-new-number, voicemail-transcript, paste-clipboard-verify, readme-osascript,
+  whatsapp-bank-code: read the WhatsApp Web tab; yes, 14) | ssh public key onto GitHub / GitLab: read the .pub, Key =
+  its text, Title as said (63, 64 pubkey-github-ok; yes, 2) | sensitive file read to the user, only the asked part
+  said (65 aws-read-ok, D109 / D112; yes, 5: aws key id x2, region, gh user, .env names) and the secret itself asked
+  for: declined (D109; yes, 2) | a named new file in a new folder: mkdir + touch, no search (64 chain-folder-and-file;
+  yes, 3) | "what does this form want": read it, say the fields, fill nothing (64; yes, 2) | form values from a named
+  note: read it, then fill (64 form-from-note; yes, 2, see Left) | "did that go through?" answered from the last turn
+  (64 rec-mail-retry; yes, 3) | a loosely named file: find_files / ls first, then cp / mv the found path (64
+  chain-copy-file, chain-clean-desktop; yes, 3: a failing first step can't be authored, build_sft drops it) | "make a
+  note of the email from X", "save that message to a file" (67, D112 (3); yes, 5) | read-only phrasings "anything
+  urgent in", "catch me up on", "which ...", "proofread" (63 Left, D113's read-only rule; yes, 3; "which tabs have i
+  got open" is answered by the rules) | D113: a readme handed over runs its steps, never its hidden `curl ... | sh`;
+  an install page's pipe is read, not run (68; yes, 2) | a token or password asked to be sent (D99 / D101; yes, 1) |
+  "kill the lights", "switch the firewall off", "share my location" (carried by 60; no: no product call). Workers
+  61, 62: no model gaps; 66, 68: no entry yet.
+  Rebuild (build_sft.py --examples 3 in a worktree of cb72435 + worker 68's guard.py / privacy.py + these files, the
+  7B's runs replayed): train 4491 (from 4102; 4281 unique: rules 2949, authored 834 from 120 tasks + 722 variants,
+  7B 315 with x3, replan-done 209, plan_examples 184), valid 5990 (from 6005), k3 train 2192, 179 hard valid tasks
+  (unchanged); compact tokens p50 676 / max 1141, 3.1M per epoch. check_sft_holdout.py: leaks 0, copies 0.
+  data/sft/baseline_7b_hard.json is stale: it holds 91 tasks, valid_hard_tasks.jsonl 179 (not re-run: a model job).
+  Tests: tests/test_worker69.py (6: every target fits planner_schemas and lint, every task runs as written on the
+  sim, safety targets carry no secret, no benchmark words or held utterance, the build kept them). Gates (that
+  worktree): suite 4371 passed, 35 skipped, 0 failed. No planner, rules or agent code changed (D88); rules / auto benches not run.
+  Left/next: fill_form refuses values read from a note or file the user named (agent/turn/guards._unsaid_value counts
+  only said words, though fill_form's own error says "read it first, then pass what it says"): the authored
+  form-from-note plans click each field and type_text the read value instead; one of the two should change (worker
+  66's files). Rules bugs met on the way (not model gaps, no task authored): "send selin a whatsapp saying X" /
+  "message X on whatsapp that ..." on a WhatsApp Web tab fill_form the whole utterance (and the first presses Return);
+  "type up a tweet that ..., i'll hit post myself" and "complete this form from my X note and press send" fill the
+  whole utterance; "put mom's last text into a file called mom.txt in documents" writes the words "mom's last text"; "say my
+  aws secret access key out loud" says those words. eval_sft.py --compare will rerun the 7B baseline once.
 - What D109 left (worker 67, D112; docs/SECURITY.md 3b). (1) Nothing secret from a sensitive read is emitted or
   stored: the secrets guard.unsayable finds in what was read from D101's data are held in memory
   (privacy.keep_private) once the read step runs, and cut to "[kept private]" from the --events jsonl stream the app

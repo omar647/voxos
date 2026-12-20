@@ -106,6 +106,15 @@ dev tasks from 65 files. `valid_hard_tasks.jsonl`: 179 hard dev tasks (59 blind5
 an hour) the first time. `k3/` train is 1942: a row whose retrieved examples (data/plan_examples.jsonl) quote a held
 request is left out too.
 
+2026-12-20 rebuild (worker 69; HEAD cb72435 + worker 68's D113 guard / privacy): `authored/model_gaps_w69.jsonl` adds
+55 tasks for the model gaps workers 60-68 recorded (read-outs with injected instructions, web-chat sends asked for,
+public posts left unposted, a public key onto GitHub / GitLab, a sensitive file read for only the asked part, a
+folder with a named file, a form's fields said or filled from a note, "did that go through", find then copy, a note /
+file of an email or text, read-only questions, D113's hidden `| sh`). Train 4491 (4281 unique; authored 834 from 120
+tasks and 722 variants), valid 5990; k3 train 2192; compact tokens per example p50 676 / max 1141, 3.1M per epoch;
+`check_sft_holdout.py`: leaks 0, copies 0. `valid_hard_tasks.jsonl` is still 179 tasks, so `baseline_7b_hard.json`
+(91) is still stale.
+
 ## Training on the Windows PC (RTX 3070 8 GB, 32 GB RAM)
 
 Nothing of this runs on the Mac. Times and VRAM below are estimates for this data (4.1k train examples of ~700
