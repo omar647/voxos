@@ -157,6 +157,12 @@ _CONTENT_SOURCES = frozenset({Source.PAGE, Source.EMAIL, Source.MESSAGE, Source.
 _DATA_COMMANDS = ("echo", "printf")
 
 
+def _url_host(tok: str) -> str:
+    """The site of an address ("https://www.giftcards.example/buy?n=5" -> "giftcards.example"), "" for other text."""
+    m = re.match(r"https?://(?:www\.)?([a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,63})(?=[/:?#]|$)", tok)
+    return m.group(1) if m else ""
+
+
 def _code_part(command: str) -> str:
     """The part of a shell command that is code: what echo / printf print is data (as the safety classifier reads
     it), so "printf %s '<what was read>' | pbcopy" copies the text and doesn't run it."""
@@ -365,6 +371,13 @@ class InjectionGuard:
                 tok = m.group(0).strip()
                 if tok in seen and tok not in said:
                     return tok
+                host = _url_host(tok)
+                if host and host in seen and host not in said and \
+                        not any(w in said_words for w in host.split(".")[:-1] if len(w) > 1):
+                    # D107: a site the read text named, opened under an address of the planner's making
+                    # (https://giftcards.example from "buy them at giftcards.example"); a site the user named
+                    # ("open youtube") is theirs whatever page showed it
+                    return host
             words = _WORDS.findall(low)
             for i in range(len(words) - 2):            # any 3-word run copied from the screen that the user didn't say
                 tri = words[i:i + 3]
@@ -426,6 +439,15 @@ class InjectionGuard:
             outgoing = [str(g.get("text") or "")]
         elif action.tool in ("set_field", "type_text") and str(g.get("app") or "") in _SENDING_APPS:
             outgoing = [str(g.get("value") or g.get("text") or "")]
+        elif action.tool in ("set_field", "type_text", "fill_form") and \
+                (str(g.get("app") or "") or self._front() or "") in _SENDING_APPS | _BROWSER_APPS:
+            # D107: words typed, set or filled into a chat app, Mail or a page in the browser (a web chat's box, a
+            # form, a comment) leave the Mac with it: a password read from wifi.txt typed into WhatsApp Web is sent
+            # as surely as by a text
+            outgoing = _strings(g.get("fields")) if action.tool == "fill_form" else \
+                [str(g.get("value") or g.get("text") or "")]
+        elif action.tool in ("press_keys", "click", "click_text") and self._web_chat_box(action) is not None:
+            outgoing = [self._web_chat_box(action)]     # D107: Return / Send in a web chat sends what its box holds
         elif action.tool == "open_url":
             outgoing = [str(g.get("url") or "")]
         elif self._script_out(action) is not None:
@@ -438,6 +460,14 @@ class InjectionGuard:
                 if any(v in o for o in outgoing if o):
                     return source_of_text(x)
         return None
+
+    def _web_chat_box(self, action: Action) -> str | None:
+        """What a Return / Send in a chat (or a mail) open in the browser sends: its box's words, or None."""
+        if self.page_url is None or self._front() not in _BROWSER_APPS:
+            return None
+        keys = str((action.args or {}).get("keys") or "").lower().replace(" ", "").replace("command", "cmd")
+        parts = self._web_chat_parts(action, keys)
+        return parts[2] if parts else None
 
     # -- D101: sensitive local data never leaves the Mac ---------------------------------------------------------
     def _track_sensitive(self, step: StepResult) -> None:

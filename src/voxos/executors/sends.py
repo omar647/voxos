@@ -28,7 +28,7 @@ from urllib.parse import urlparse
 _WEB_CHATS: tuple[tuple[str, str | None, str], ...] = (
     (r"web\.whatsapp\.com", None, "WhatsApp Web"),
     (r"(?:www\.)?messenger\.com", None, "Messenger"),
-    (r"(?:www\.|ptb\.|canary\.)?discord(?:app)?\.com", r"/channels/", "Discord"),
+    (r"(?:www\.|ptb\.|canary\.)?discord(?:app)?\.com", r"/(?:channels/|app(?:/|$))", "Discord"),   # /app: its client
     (r"app\.slack\.com", r"/client/", "Slack"),
     (r"[\w-]+\.slack\.com", r"/(?:messages|archives|client)/", "Slack"),
     (r"web\.telegram\.org", None, "Telegram"),

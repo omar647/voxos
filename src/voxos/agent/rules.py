@@ -627,6 +627,12 @@ def _said_browser(text: str) -> str | None:
     return BROWSERS.get(m.group(1).lower()) if m else None
 
 
+# the clipboard named as a note's words ("make a note with what i copied"): the words are the clipboard's (worker 63)
+_CLIPBOARD_SAID = re.compile(r"(?:with\s+|of\s+|from\s+)?(?:what(?:ever)?(?:'s|\s+is)?\s+)?(?:i(?:'ve|\s+have)?\s+(?:just\s+)?"
+                             r"(?:copied|selected)|(?:on|in)\s+(?:my|the)\s+clipboard|(?:my|the)\s+clipboard(?:'s)?"
+                             r"(?:\s+contents?)?)", re.I)
+
+
 class RulePlanner:
     name = "rules"
 
@@ -1367,6 +1373,8 @@ class RulePlanner:
             if line:
                 from voxos.agent.fileops import line_words
                 text = line_words(line.group("x"))     # "add the line hello": hello (the router took "line hello")
+            if text.strip().lower() in ("a", "an", "the"):
+                raise Escalate("nothing to type")   # "write a script that texts ...": the router's "a" isn't words
             if re.match(r"^\W*(?:(?:please|now|and|then|can\s+you)\s+)*(?:text|txt|message|imessage|dm)\s", c.text, re.I):
                 raise Escalate("a text to someone, not typing")
             made = [a for a in (getattr(ctx, "last_actions", None) or []) if a.tool == "run_shell" and
@@ -1512,9 +1520,10 @@ class RulePlanner:
                     not re.search(r"\b(?:notes?|jot|memo|write\s+down|list|remind|remember|title[d]?)\b", c.text, re.I):
                 raise Escalate("a note nobody asked for")   # "... and pick dark" read as a note (worker 53); in Notes
                 # ("in notes click new note and type buy milk") the words are still the note's
-            if not c.slot("text") and re.search(r"\b(?:clipboard|copied|what\s+i\s+(?:copied|selected))\b", c.text, re.I):
+            if re.search(r"\b(?:clipboard|copied|what\s+i\s+(?:copied|selected))\b", c.text, re.I) and \
+                    (not c.slot("text") or _CLIPBOARD_SAID.fullmatch(c.slot("text").strip(" .!?"))):
                 # "make a note called links out of whatever's on my clipboard": the words are the clipboard's, not
-                # an empty note (worker 53)
+                # an empty note (worker 53), nor the words "what i copied" (worker 63)
                 raise Escalate("a note of what was copied")
             body = c.slot("text")
             found = re.search(rf"(?<![\w']){re.escape(body)}", c.text, re.I) if body else None
