@@ -181,6 +181,10 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                     self._last_refusal = refusal_of(result)
             finally:
                 self._busy.clear()
+        if self.guard is not None and callable(getattr(self.guard, "spoken", None)):
+            # D109: a secret read from the user's sensitive data (a secret key, a private key's body, a password) is
+            # never said, whatever planner wrote the reply; the part asked for (an access key ID) is
+            result.spoken_reply = self.guard.spoken(result.spoken_reply)
         try:
             self.context.update(result)
         except Exception:
@@ -994,6 +998,14 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
     # -- execution ----------------------------------------------------------------------------------------------
     def _execute(self, action: Action) -> StepResult:
         g = self.guard
+        if g is not None and action.tool in ("say", "notify") and callable(getattr(g, "spoken", None)):
+            # D109: what a step says or shows holds no secret read from sensitive data either (an LLM's say)
+            args = dict(action.args or {})
+            for k in ("text", "message", "title"):
+                if isinstance(args.get(k), str):
+                    args[k] = g.spoken(args[k])
+            if args != (action.args or {}):
+                action = Action(action.tool, args, why=action.why, id=action.id)
         if g is not None:
             v = g.check(action)
             if v.decision == "block":

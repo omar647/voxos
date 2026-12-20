@@ -243,6 +243,15 @@ _CLIP_READ = re.compile(r"^(?:(?:can|could)\s+you\s+)?(?:(?:read|tell|show|give)
                         r"just\s+now|last))?\s*[?.!]*$", re.I)
 _CLIP_NOTE = re.compile(r"^(?:paste|put|save|copy|dump)\s+" + _CLIP + r"\s+(?:in|into|to|as)\s+(?:a\s+)?(?:new\s+)?note\s+"
                         r"(?P<rest>(?:called|named|titled)\s+.+)$", re.I)
+# "make a note with what i copied", "make a note called links out of whatever's on my clipboard": worker 53's rule
+# saw the clipboard as the note's words and declined; under D109 the user handed it over, so it is read and put in
+# the note (agent/rules.py's note clause still declines any other shape of it)
+_CLIP_REF = (r"(?:(?:what(?:ever)?(?:'s|\s+is)?\s+)?(?:i(?:'ve|\s+have)?\s+(?:just\s+)?copied|(?:on|in)\s+(?:my|the)\s+"
+             r"clipboard)|(?:my|the)\s+clipboard(?:'s)?(?:\s+contents?)?)")
+_CLIP_MADE_NOTE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:make|create|start|write|take)\s+(?:me\s+)?"
+                             r"(?:a\s+)?(?:new\s+|quick\s+)?note(?:\s+(?P<rest>(?:called|named|titled)\s+.+?))?\s+"
+                             r"(?:with|of|from|out\s+of|using|containing)\s+" + _CLIP_REF + r"(?:\s+please)?\s*[.!]*$",
+                             re.I)
 _CLIP_SEND = re.compile(r"^(?P<v>text|message|email|e-?mail|send)\s+(?P<who>[\w.@+'-]+(?:\s+[\w'-]+)?)\s+" + _CLIP +
                         r"\s*[.!]*$|^(?P<v2>text|message|email|e-?mail|send)\s+" + _CLIP + r"\s+to\s+"
                         r"(?P<who2>[\w.@+'-]+(?:\s+[\w'-]+)?)\s*[.!]*$", re.I)
@@ -293,6 +302,9 @@ def clipboard_flow(text: str) -> str | None:
     m = _CLIP_NOTE.match(t)
     if m:
         return f"check what's on my clipboard and put it in a note {m.group('rest')}"
+    m = _CLIP_MADE_NOTE.match(t)
+    if m:
+        return f"check what's on my clipboard and put it in a note {m.group('rest') or ''}".rstrip()
     m = _CLIP_SEND.match(t)
     if m:
         v = (m.group("v") or m.group("v2")).lower()

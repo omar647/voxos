@@ -205,6 +205,26 @@ wording (D88).
   the user never named went out through WhatsApp Web once the send was confirmed). Discord's web client
   (discord.com/app, not only /channels/) is a web chat: the 7B opened it and pasted a copied Stripe key there
   with Return unconfirmed and the box unchecked.
+- A source the user pointed at; a sensitive file read aloud (worker 65, D109). (1) When the user's words point at the
+  clipboard ("make a note with what i copied", "paste it into a note"), a file they name or the page in front as
+  what to write from, a step that writes only on the Mac (a note tool, typing into Notes / TextEdit / Stickies /
+  Pages, a printf / echo / cat / tee / pbpaste into an ordinary file: never a script, a shell profile, a launch agent
+  or ~/.ssh) whose read words all come from that source is allowed without a question (`guard.pointed_write`,
+  recorded in `declassified`). Text from a source not pointed at still makes the step a question, and whatever the
+  pointed text asks for (a mail, a text, a page, a command) is judged as read text exactly as before. (2) A command
+  that only reads (cat / head / grep ...; nothing written, nothing piped on) D101's sensitive data the user's words
+  name ("aws", "ssh", ".env" ...) is CONFIRMED, as one question in every mode and in a read-only turn too
+  (`guard.asked_sensitive_read`). What VoxOS then says, the turn's reply and any `say` / `notify` step, is cut by
+  provenance (`guard.spoken`, `guard.unsayable`, called in `Agent.handle` and `Agent._execute`): a secret by its shape
+  or label (a secret access key, a token, a password, the password in a database URL) and a private key's body
+  (its BEGIN / END lines and every line between) read from there this request or the one before are replaced with
+  "[kept private]"; a value labelled as who or where (the access key ID, a user, a region) is said. The Claude
+  planner never sees what such a read printed (`claude.kept_local`: the tool result says it was kept on the Mac).
+  A command's echo of its own arguments (the paths and file names it was given, and the "cp:" its error starts with:
+  "cp: /Users/user/Downloads/x.pdf: No such file") is not read text (`guard._without_own_words`), so a retry with
+  the real path found by find_files is not refused under D89; everything else the command printed still counts.
+  Not covered: a secret the planner re-spells (spaced out, split) in a reply; the app's step display (on the Mac)
+  still shows the read's output.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd

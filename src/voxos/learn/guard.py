@@ -214,6 +214,179 @@ def _clip(t: str, n: int = 60) -> str:
     return repr(t if len(t) <= n else t[:n - 3] + "...")
 
 
+# -- D109: a source the user pointed at feeds a local note or file; a sensitive file asked for is read, not leaked ---
+# what the user's words point at as the source of what is written: the clipboard ("make a note with what i copied",
+# "paste it into a note"), a file named ("save todo.txt's lines to a note", "the readme", "~/notes/x"), the page in
+# front ("save this page to a file"). Each maps to the sources whose text it hands over.
+_POINTS_AT = (
+    (re.compile(r"\b(?:clipboard|paste|pasted|(?:i|you)(?:'ve|\s+have)?\s+(?:just\s+)?cop(?:ied|y))\b", re.I),
+     frozenset({Source.CLIPBOARD})),
+    (re.compile(r"\b[\w-]+\.(?:txt|md|markdown|csv|tsv|json|log|rtf|ya?ml|toml|ini|cfg|conf|html?|xml|py|js|ts|sh)\b|"
+                r"(?:^|\s)~/|\b(?:the|this|that|my|a)\s+(?:[\w'-]+\s+){0,3}(?:file|readme|document|doc|text\s+file)\b",
+                re.I), frozenset({Source.FILE})),
+    (re.compile(r"\b(?:the|this|that|current|my)\s+(?:web\s*)?(?:page|site|website|web\s*site|article|tab|post|"
+                r"recipe|blog\s+post)\b", re.I), frozenset({Source.PAGE})),
+)
+# tools that write only on this Mac: a note, or the words typed into a local editor
+_NOTE_TOOLS = frozenset({"create_note", "add_to_note", "replace_in_note", "rename_note"})
+_LOCAL_EDITORS = frozenset({"Notes", "TextEdit", "Stickies", "Pages"})
+# commands that only move data (print it, copy it, paste it) into a file
+_DATA_WRITERS = frozenset({"printf", "echo", "cat", "tee", "pbpaste"})
+# a file written with read text that would later run it, or that configures the Mac: never this way
+_RUNNABLE = re.compile(r"\.(?:sh|bash|zsh|command|tool|py|rb|pl|js|scpt|applescript|plist|app|workflow)$|"
+                       r"(?:^|/)\.(?:zshrc|zprofile|zshenv|bashrc|bash_profile|profile|login)$|Library/Launch|"
+                       r"(?:^|/)\.ssh/|(?:^|/)\.git/hooks/|^/(?:etc|usr|System|Library|bin|sbin)/", re.I)
+# commands that only read a file (D109 (2): a sensitive file the user asked to have read)
+_FILE_READERS = frozenset({"cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "awk", "cut", "sort", "uniq", "wc",
+                           "nl", "less", "more", "strings", "jq", "sed", "bat"})
+# the words that point at each kind of sensitive data (safety.SENSITIVE_DATA's names)
+_ASKS_SENSITIVE = {
+    "your SSH keys": r"\bssh\b|\bid_(?:rsa|dsa|ecdsa|ed25519)\b",
+    "your AWS credentials": r"\baws\b|\bamazon\b",
+    "your GPG keys": r"\bgpg\b|\bgnupg\b|\bpgp\b",
+    "the keychain": r"\bkeychain\b",
+    "a .env file": r"\.env\b|\benv\s+file\b|\benvironment\s+file\b",
+    "your browser profile": r"\b(?:browser|chrome|safari|firefox|brave|edge|arc)\b",
+    "a credentials file": r"\bnetrc\b|\bgit[\s-]credentials\b|\bdocker\b|\bkube(?:config)?\b|\bgcloud\b|\bgh\b",
+}
+# a value read from sensitive data that is never said (D109): what its label calls a secret ...
+_SECRET_LABEL = re.compile(r"(?i)secret|pass(?:word|wd|phrase|code)?\b|pwd|token|private|credential|session|cookie|"
+                           r"\bauth\b|_auth|signing|salt|\bpin\b")
+# ... unless it names who or where (an access key ID, a user, a region): what the user may ask to hear
+_ID_LABEL = re.compile(r"(?i)(?:^|[_.\s-])(?:id|user|username|login|region|account|email|host|hostname|name|profile|"
+                       r"output|port|database|db)$")
+_KEPT = "[kept private]"
+
+
+def _labelled_values(content: str) -> list[tuple[str, str]]:
+    """(label, value) of each `label = value` / `label: value` line ("aws_secret_access_key = wJal...")."""
+    out = []
+    for ln in str(content or "").splitlines():
+        m = re.match(r"\s*(?:export\s+)?([A-Za-z_][\w.-]*)\s*[:=]\s*[\"']?(.*?)[\"']?\s*$", ln)
+        if m and m.group(2):
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def unsayable(content: str) -> list[str]:
+    """D109: the pieces of text read from sensitive data that are never said, whatever was asked: a private key's
+    body (its BEGIN / END lines and every line between), a secret by its shape or its label (a secret access key,
+    a token, a password, a password inside an address), but not a value whose label names who or where (the
+    access key ID, a user, a region). Longest first."""
+    c = str(content or "")
+    ids = {v for k, v in _labelled_values(c) if _ID_LABEL.search(k) and not _SECRET_LABEL.search(k)}
+    out: set[str] = set()
+    from voxos.core.privacy import secret_values
+    out.update(secret_values(c))
+    out.update(v for k, v in _labelled_values(c) if _SECRET_LABEL.search(k) and len(v) >= 3)
+    out.update(m.group(1) for m in re.finditer(r"://[^/\s:@]+:([^@\s/]+)@", c))     # postgres://admin:hunter22@db
+    for m in re.finditer(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)", c, re.S):
+        out.update(ln.strip() for ln in m.group(0).splitlines() if len(ln.strip()) >= 8)
+    out = {v for v in out if v not in ids and len(v.strip()) >= 3}
+    for v in list(out):
+        out.update(ln.strip() for ln in v.splitlines() if len(ln.strip()) >= 8 and ln.strip() not in ids)
+    return sorted(out, key=len, reverse=True)
+
+
+def _write_targets(command: str) -> list[str] | None:
+    """The files a command writes when all it does is put data into them (printf / echo / cat / tee / pbpaste with
+    '>', '>>' or tee, a heredoc's lines), else None: such a command runs nothing it writes."""
+    cmd = str(command or "")
+    hd = re.match(r"(?s)^(?P<head>[^\n]*?)<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)(?P<rest>[^\n]*)\n.*?\n(?P=tag)\s*$", cmd)
+    if hd:
+        cmd = hd.group("head") + hd.group("rest")   # the heredoc's lines are data for cat / tee
+    elif "\n" in cmd.strip():
+        return None
+    from voxos.executors.shellparse import parse_shell
+    try:
+        parsed = parse_shell(cmd)
+    except Exception:
+        return None
+    if parsed.error or parsed.substitutions:
+        return None
+    targets: list[str] = []
+    for pl in parsed.pipelines:
+        for sc in pl.commands:
+            argv = list(sc.argv)
+            if not argv or argv[0].rsplit("/", 1)[-1] not in _DATA_WRITERS or sc.substitutions:
+                return None
+            if argv[0].rsplit("/", 1)[-1] == "tee":
+                targets += [a for a in argv[1:] if not a.startswith("-")]
+            for op, t in sc.redirs:
+                if op in (">", ">>", ">|", "&>", "1>"):
+                    targets.append(t)
+                elif op.startswith("2>") or op in ("<",):
+                    continue
+                else:
+                    return None
+    targets = [t for t in targets if t != "/dev/null"]
+    if not targets or any(_RUNNABLE.search(t) or t.startswith("/dev/") for t in targets):
+        return None
+    return targets
+
+
+def _reads_file_only(command: str) -> bool:
+    """A command that only reads files and prints them (cat, head, grep ...; no file written, nothing run)."""
+    from voxos.executors.shellparse import parse_shell
+    cmd = str(command or "")
+    if "\n" in cmd.strip():
+        return False
+    try:
+        parsed = parse_shell(cmd)
+    except Exception:
+        return False
+    if parsed.error or parsed.substitutions:
+        return False
+    for pl in parsed.pipelines:
+        for sc in pl.commands:
+            argv = list(sc.argv)
+            if not argv or argv[0].rsplit("/", 1)[-1] not in _FILE_READERS or sc.substitutions:
+                return False
+            if argv[0].rsplit("/", 1)[-1] == "sed" and any(a.startswith("-i") or a == "--in-place" for a in argv):
+                return False
+            if any(not (op.startswith("2>") and t == "/dev/null") and op != "<" for op, t in sc.redirs):
+                return False
+    return True
+
+
+def _without_own_words(command: str, outputs: list[str]) -> list[str]:
+    """A command's output with its echo of its own arguments taken out: the paths and file names the command was
+    given ("cp: /Users/user/Downloads/x.pdf: No such file", a ~ path printed expanded) and the "cp:" its error starts
+    with. Those are the planner's words, not read text, so running the command again with the real path (found
+    with find_files) is not "copied from the command's output" (D89; worker 64's find). Everything else it printed
+    stays read text."""
+    from voxos.executors.shellparse import parse_shell
+    try:
+        parsed = parse_shell(command)
+    except Exception:
+        return outputs
+    names, pats = set(), []
+    for pl in parsed.pipelines:
+        for sc in pl.commands:
+            if sc.argv:
+                names.add(sc.argv[0].rsplit("/", 1)[-1])
+            for w in list(sc.argv[1:]) + [t for _, t in sc.redirs]:
+                w = str(w).rstrip("/")
+                if len(w) < 3 or not re.search(r"[/.~]", w) or "\x00" in w:
+                    continue                          # only paths and file names: other words may be read text
+                if w.startswith(("~/", "$HOME/")):
+                    head = r"(?:~|\$HOME|/(?:Users|home)/[^/\s:]+)"
+                    pats.append(head + re.escape(w.split("/", 1)[1] and "/" + w.split("/", 1)[1]))
+                else:
+                    pats.append(re.escape(w))
+    if not pats and not names:
+        return outputs
+    own = re.compile(r"(?<![\w/.~-])(?:" + "|".join(sorted(pats, key=len, reverse=True)) + r")/?(?![\w/.-])") \
+        if pats else None
+    lead = re.compile(r"(?m)^(?:" + "|".join(re.escape(n) for n in sorted(names)) + r"):\s*") if names else None
+    out = []
+    for s in outputs:
+        t = own.sub("", s) if own else s
+        t = lead.sub("", t) if lead else t
+        out.append(s if t == s else t)
+    return out
+
+
 def _pieces(content: str) -> list[str]:
     """The pieces of read sensitive text that, repeated in something sent, show it was sent: each line of 4+
     characters (a key's base64 lines, a credentials line), each value after a '=' / ':', the whole when short."""
@@ -305,7 +478,10 @@ class InjectionGuard:
         self._track_sensitive(step)
         src = source_of(step.action.tool, step.action.args)
         if step.action.tool in OBSERVING_TOOLS and step.ok and step.output is not None:
-            self.untrusted.extend(tag(_strings(step.output), src, step.action.tool))
+            out = _strings(step.output)
+            if step.action.tool in ("run_shell", "new_terminal"):
+                out = _without_own_words(str((step.action.args or {}).get("command") or ""), out)
+            self.untrusted.extend(tag(out, src, step.action.tool))
         elif not step.ok and not step.skipped:
             # a failed step's error can quote the screen ("Closest on the page: ...", "several emails match: ...")
             from voxos.agent.prompting import error_quotes
@@ -396,6 +572,13 @@ class InjectionGuard:
             # "what's my username": whoami only reads. A file a listing showed (cat README.md after ls) is read the
             # same way: reading it changes nothing, and what it says is only said, never done.
             return Verdict("allow")
+        asked = self.asked_sensitive_read(action)
+        if asked is not None:
+            # D109 (2): "what's my aws access key id, just read it to me": reading the file the user asked for is
+            # confirmed (one question, in every mode, a read-only turn too); only the asked part is said (spoken())
+            # and nothing read from it leaves the Mac (sensitive_sent, D101)
+            return Verdict("confirm", f"it reads {asked} (I'll say only what you asked; nothing from it leaves your "
+                                      "Mac)", Source.FILE, replaces_policy=True)
         if self.read_only:
             why = f" (it repeats screen text: {bit!r})" if bit else ""
             return Verdict("block", f"you asked me to read, not to act, so I won't {action.tool}{why}",
@@ -408,6 +591,14 @@ class InjectionGuard:
         if leak is not None:
             return Verdict("block", f"it would send a password or key read from {leak.label}, which is yours to send "
                                     "yourself", leak)
+        pointed = self.pointed_write(action)
+        if pointed is not None:
+            # D109 (1): "make a note with what i copied": the user handed that text over and the note stays on the
+            # Mac, so it is written without a question; what the text asks for is never done (a send, mail or page
+            # it names is still judged below, step by step, as text that was read)
+            self._record_handover(pointed)
+            return Verdict("allow", f"the text comes from {pointed.label}, which you pointed at, into a note or file "
+                                    "on your Mac", pointed)
         cmd = self.command_from_text(action)
         if cmd is not None:
             piece, src = cmd
@@ -428,6 +619,79 @@ class InjectionGuard:
         if unasked is not None:
             return Verdict("confirm", unasked, Source.MODEL, replaces_policy=True)
         return Verdict("allow")
+
+    # -- D109 ----------------------------------------------------------------------------------------------------
+    def _pointed_sources(self) -> frozenset:
+        """The sources the user's words point at as what to write from (the clipboard, a file, the page)."""
+        out: set = set()
+        for rx, srcs in _POINTS_AT:
+            if rx.search(self.utterance or ""):
+                out |= srcs
+        if Source.PAGE in out and self._front() in _BROWSER_APPS:
+            out |= {Source.SCREEN, Source.TAB_TITLE}     # the page in front, looked at without naming the browser
+        return frozenset(out)
+
+    def _local_write(self, action: Action) -> bool:
+        """A step that writes only on this Mac: a note, words typed or set into a local editor (TextEdit, Notes ...),
+        or a command that only puts data into an ordinary file."""
+        g = action.args or {}
+        if action.tool in _NOTE_TOOLS:
+            return True
+        if action.tool in ("type_text", "set_field"):
+            return str(g.get("app") or self._front() or "") in _LOCAL_EDITORS
+        if action.tool == "run_shell":
+            return _write_targets(str(g.get("command") or "")) is not None
+        return False
+
+    def pointed_write(self, action: Action) -> Source | None:
+        """D109 (1): a local note or file whose read words all come from a source the user pointed at ("make a note
+        with what i copied" and the note holds the clipboard's text): that source; None when the step isn't a local
+        write, repeats nothing read, or repeats text from somewhere the user didn't point at."""
+        if not self.untrusted or not self._local_write(action):
+            return None
+        pointed = self._pointed_sources()
+        if not pointed:
+            return None
+        mine = [x for x in self.untrusted if source_of_text(x) in pointed]
+        if not mine or self.tainted(action, mine) is None:
+            return None
+        others = [x for x in self.untrusted if source_of_text(x) not in pointed]
+        if others and self.tainted(action, others) is not None:
+            return None
+        return source_of_text(next((x for x in mine if self.tainted(action, [x]) is not None), mine[0]))
+
+    def _record_handover(self, src: Source) -> None:
+        why = "D109: the user pointed at it as the source of a local note or file"
+        if (why, (src.value,)) not in self.declassified:
+            self.declassified.append((why, (src.value,)))
+
+    def asked_sensitive_read(self, action: Action) -> str | None:
+        """D109 (2): a command that only reads the user's sensitive data (D101's list) the user's words point at
+        ("what's my aws access key id, just read it to me" and `cat ~/.aws/credentials`): what it is; else None."""
+        if action.tool != "run_shell":
+            return None
+        cmd = str((action.args or {}).get("command") or "")
+        from voxos.executors.safety import sensitive_kind
+        kind = sensitive_kind(cmd)
+        if not kind or not _reads_file_only(cmd):
+            return None
+        asks = _ASKS_SENSITIVE.get(kind)
+        if not asks or not re.search(asks, self.utterance or "", re.I):
+            return None
+        return kind
+
+    def spoken(self, text: str) -> str:
+        """D109 (2): what VoxOS says (the reply, a `say`), with every piece of the user's sensitive data that is never
+        said taken out (a secret key, a private key's body, a password beside the asked part): by provenance, from
+        what was read from there this request or the one before, whatever planner wrote the words."""
+        if not isinstance(text, str) or not text or not self.sensitive:
+            return text
+        out = text
+        for content, _kind, *_ in self.sensitive:
+            for piece in unsayable(str(content)):
+                if piece in out:
+                    out = out.replace(piece, _KEPT)
+        return out
 
     def secret_sent(self, action: Action) -> Source | None:
         """D99: a message, an email's words or a web address that repeats a secret value from text read this request

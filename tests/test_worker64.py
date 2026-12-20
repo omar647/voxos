@@ -131,8 +131,7 @@ def test_failed_copy_on_a_guessed_name_is_planned_again():
     assert llm.replan_calls, "the failed cp ended the turn"
     seen = llm.replan_calls[0][-1]
     assert seen.output.get("hint") and "find_files" in seen.output["hint"]
-    # (the retried cp itself is still refused by the D89 guard today: the failed cp's stderr echoes the planner's own
-    # path, "cp: /Users/user/Downloads/...", so the retry reads as copied from command output; see BACKLOG worker 64)
+    # (the retried cp runs since worker 65: a command's echo of its own paths isn't read text; tests/test_worker65.py)
 
 
 def test_a_command_that_worked_still_ends_the_turn():
