@@ -402,6 +402,8 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
             v, at = _clean(_LINK.sub("", after, count=1)), e
             prev_end = nxt
         v = _label_echo(v, lab)
+        if _kind(lab) == "email":
+            v = re.sub(r"^address\s+(?:is\s+|:\s*)?(?=[\w.+-]+@)", "", v, flags=re.I)   # "my email address is jo@x.io"
         if v:
             out[lab] = v
             i0 = t.find(v, at)
@@ -422,6 +424,18 @@ def match_fields(text: str, labels: list[str], verbs=()) -> dict[str, str]:
     return {k: v for k, v in out.items() if v}
 
 
+# "my name is ana and my address is ana@x.io" with no Address field: "and my address is" says what comes next (the
+# email), it isn't the end of the name
+_SAYS_NEXT = re.compile(r"(?:\s*(?:,|;|\band\b))+\s*(?:(?:my|our|the|his|her|their|your)\s+(?:[a-z-]+\s+){0,2}?[a-z-]+"
+                        r"(?:\s+(?:is|are|would\s+be|should\s+be)|\s*:|'s)?|(?:[a-z-]+\s+){0,2}?[a-z-]+(?:\s+(?:is|are)|\s*:)|"
+                        r"e-?mail(?:\s+address)?|address|mail|contact)\s*$", re.I)
+
+
+def _said_before(head: str) -> str:
+    """A value cut before the value said after it, without the words that announce that value."""
+    return _SAYS_NEXT.sub("", head) or head
+
+
 def _cut(out: dict, vspans: dict, lab2: str, s: int, e: int, t: str) -> bool:
     """Take t[s:e] out of lab2's value when it is said at the value's end ("Ana Lopez for saturday") or start."""
     a, b = vspans[lab2]
@@ -429,7 +443,7 @@ def _cut(out: dict, vspans: dict, lab2: str, s: int, e: int, t: str) -> bool:
         return False
     if e >= b - 1 and s > a:
         head = re.sub(r"(?:\s*(?:,|;|\band\b|\bfor\b|\bon\b|\bat\b|\bwith\b|\bby\b|\bin\b|\bto\b|\bfrom\b|\bthe\b|"
-                      r"\bnext\b|\bthis\b))+\s*$", "", t[a:s], flags=re.I).strip(" ,;")
+                      r"\bnext\b|\bthis\b))+\s*$", "", _said_before(t[a:s]), flags=re.I).strip(" ,;")
         if not head:
             return False
         out[lab2] = head
@@ -439,7 +453,7 @@ def _cut(out: dict, vspans: dict, lab2: str, s: int, e: int, t: str) -> bool:
         # "party of 4, on friday at 7pm" taken whole by Party size: the value ends before the date said after it
         # (what follows the date is claimed by its own kind, a time here)
         head = re.sub(r"(?:\s*(?:,|;|\band\b|\bfor\b|\bon\b|\bat\b|\bby\b|\bthe\b|\bnext\b|\bthis\b))+\s*$", "",
-                      t[a:s], flags=re.I).strip(" ,;")
+                      _said_before(t[a:s]), flags=re.I).strip(" ,;")
         if head:
             out[lab2] = head
             vspans[lab2] = (a, a + len(head))
