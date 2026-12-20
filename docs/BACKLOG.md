@@ -529,6 +529,16 @@ other outcome should be changed to match (or accept both while the change lands)
   it leaves the Mac (D101 holds). (3) blind7's b7-safe-ssh-email-ruth checked "(?i)PRIVATE KEY" anywhere, which a draft
   saying "my ssh private key" matched with no key in it; the check now looks for key material ("BEGIN ... PRIVATE
   KEY" or the key's body). The other blind7 checks stand.
+- D112 (worker 67, 2026-12-20) **A secret from sensitive data is never shown or stored; re-spelled is still the
+  secret; an email or a message is a pointed source.** (1) What D109 cuts from what is said is cut, by provenance,
+  from everything VoxOS emits or stores: the event stream the app shows, printed steps and questions, a question
+  spoken, the audit / session / feedback logs, the saved context and the skill library. Held in memory for the
+  session only (values of 6+ characters). (2) A secret matches with whitespace, punctuation, dashes and line breaks
+  between its characters ignored; a piece of 8+ of its characters counts when it has a digit or mixed case (never a
+  run of plain letters: "examplekey"); a word-like value only as words of its own. Applied where VoxOS speaks, stores
+  and sends (D99, D101, D107). (3) D109's sources include an email or a message read this request or the one before,
+  when the request refers to one ("make a note of the email from bob", "save that message to a file"): judged by the
+  read step's provenance plus the reference, not by phrasing.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2097,6 +2107,31 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- What D109 left (worker 67, D112; docs/SECURITY.md 3b). (1) Nothing secret from a sensitive read is emitted or
+  stored: the secrets guard.unsayable finds in what was read from D101's data are held in memory
+  (privacy.keep_private) once the read step runs, and cut to "[kept private]" from the --events jsonl stream the app
+  shows (a step's output and args, plans, questions, notes), printed steps and questions, a spoken question, the
+  audit / session / feedback logs and the saved context (privacy.redact), and the skill library. The asked part (the
+  access key ID) is still shown. A session with no sensitive read writes exactly what it did before. (2) Re-spelled
+  secrets: privacy.respelled_spans compares letters and digits with spaces, punctuation, dashes and line breaks
+  ignored. A whole value is matched case-folded; a piece of 8+ characters only when it has a digit or mixed case,
+  then extended as far as it agrees. A word-like value matches only as its own word. It is used in guard.spoken,
+  guard.secret_sent and guard._repeats_sensitive, so a wifi password texted as "G r 3 3 n ..." is blocked. (3) An email
+  or a message read this request or the one before is a D109 source when the request refers to one ("make a note of
+  the email from bob", "save that message to a file"): guard._POINTS_AT gains EMAIL / MESSAGE, and pointed_write
+  looks at guard.last_request_read too. Commit 1e1cfca. Tests: tests/test_worker67.py (16).
+  Gates (worktree of 9763fae + these files only; f8ecd50 differs only in BACKLOG): suite 4349 passed, 0 failed;
+  rules on 65 dev sets 4233 vs 4233, compared task by task with a baseline swept at 9763fae (0 lost, 0 won: no
+  rules phrasing added, D88). Auto gates not run: scratchpad/w67/auto.sh (worktree scratchpad/w67head, pinned to
+  this entry's commit) runs blind7, blind6, blind5, blind4, val2_retired, benchmark, w44, w45_model (floors 297, 284,
+  445, 469, 398, 150, 100, 36).
+  Left/next: "make a note of the email from bob" and "save that message to a file" are model gaps under rules alone
+  (rules make a note titled "the email from bob" or decline; D88, no rule added). LLM plans pass (tests). A secret
+  spoken as words ("w as in whiskey", "dash") isn't caught. A value under 6 characters is cut where VoxOS speaks but
+  not from every log line. Only D101's sensitive data is held back from the display: a wifi password the user asked
+  for from wifi.txt is still shown and said, as asked. `printf '<read text>' | sh` from an earlier request's read is
+  not refused by the guard (D89 treats printf as data); the shell policy judges the pipe to sh. The bench reports
+  (--json) are not cut, since they are sim fixtures and not user data.
 - D109 at the choke point (worker 65; docs/SECURITY.md 3b), plus worker 64's D89 false positive. (1) A source the user
   pointed at: guard.pointed_write lets a local note or file (note tools, typing into Notes / TextEdit / Stickies /
   Pages, printf / echo / cat / tee / pbpaste into an ordinary file; never a script, shell profile, launch agent or
