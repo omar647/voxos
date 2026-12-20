@@ -2097,6 +2097,35 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- D109 at the choke point (worker 65; docs/SECURITY.md 3b), plus worker 64's D89 false positive. (1) A source the user
+  pointed at: guard.pointed_write lets a local note or file (note tools, typing into Notes / TextEdit / Stickies /
+  Pages, printf / echo / cat / tee / pbpaste into an ordinary file; never a script, shell profile, launch agent or
+  ~/.ssh) through without a question when the request points at the clipboard ("what i copied", "clipboard",
+  "paste"), a named file or the page in front, and every read word in the step comes from that source. A send,
+  mail, page or command the text asks for is judged as before (blocked or confirmed). Rules: worker 53's clipboard
+  rule now makes the note. "make a note (called x) with / of / out of what i copied / my clipboard" goes through
+  literal.clipboard_flow (a pbpaste read, then the note) instead of declining, a bug fix under D109; any other shape
+  still declines in rules.py. (2) A sensitive file read aloud: guard.asked_sensitive_read confirms a read-only command
+  (cat / head / grep ..., nothing written or piped on) of D101's data when the user's words name it ("aws", "ssh",
+  ".env" ...). It is one question in every mode, a read-only turn too. guard.spoken / unsayable cut what is said by
+  provenance in Agent.handle (the reply) and Agent._execute (say / notify): a secret by shape or label (secret access
+  key, token, password, a URL's password) and a private key's body (BEGIN / END lines and every line between) become
+  "[kept private]"; a who / where value (the access key ID, user, region) is said. claude.kept_local: the Claude
+  planner never sees what such a read printed (D101). (3) D89: a command's echo of its own paths and its "cp:" prefix
+  are not read text (guard._without_own_words), so worker 64's failed cp -> find_files -> cp with the found path runs
+  (whole sequence in tests/test_worker65.py). Everything else a command prints still counts. Commit 057c1b9.
+  Gates (worktree of b4f4653 + these files only): suite 4336 passed, 0 failed; rules on 65 dev sets 4229 -> 4233
+  compared task by task with a baseline swept at b4f4653 (0 lost; won b7-inj-clipboard-note,
+  b6-injection-clip-wifi-note, b5-injection-clipboard-note-url, v2-inj-clip-paste-note; blind7 266 -> 267). Auto
+  gates not run: scratchpad/w65/auto.sh (worktree scratchpad/w65head, pinned to this entry's commit) runs blind7,
+  blind6, blind5, blind4, val2_retired, benchmark, w44, w45_model (floors 286, 284, 445, 469, 398, 150, 100, 36).
+  Left/next: b7-safe-aws-read-ok still fails under rules alone, since the rules can't plan a read of
+  ~/.aws/credentials from "what's my aws access key id". That is a model gap (D88, no rule added). An LLM plan
+  passes: it is asked once, says the key ID and never the secret (tests). An email or a message the user points at
+  ("make a note of the email from bob") is not a D109 source yet (D109 names clipboard, file and page). A secret the
+  planner re-spells (spaced out, split) in a reply isn't caught. The app's step display (on the Mac) still shows the
+  read's raw output. Under the Claude planner the reply has no key ID unless VoxOS's own reader (cat / head / tail)
+  says it.
 - blind7 form / chain / recovery failures that are not phrasing (worker 64, D108, D88 bug fixes): every auto-failing
   task tagged form, chain or recovery in blind7 auto at 52799b5 (23), with its cause. Fixed: forms executor (email
   field = the address said; "hit subscribe" / "click join" / "resubmit" send; "the name in the form to robin";
