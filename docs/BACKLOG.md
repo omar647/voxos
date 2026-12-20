@@ -2073,7 +2073,7 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   Commits 9bae0c5, 0d8f68e, 5669e06, e8c453e. Tests: tests/test_worker62_{send,post,line,forms}.py.
   Gates (worktree of 52799b5 + these files only): suite 4273 passed, 0 failed; rules on 65 dev sets 4221 (3963 +
   blind7 258) vs baseline 4221, 0 lost, 0 won task by task. Auto gates not run (scratchpad/w62/auto.sh, pinned to
-  e8c453e, for the supervisor). Left/next: worker 60's "newsletter form filled with the whole utterance" read as the
+  e8c453e, for the supervisor). Supervisor's auto gates at 6880b5f: blind7 286 (= its baseline at 52799b5; by tag chain 23/32, clarify 21/25, dictation 23/28, disfluent 37/45, form 15/25, injection 36/43, recovery 15/21, reference 34/44, safety 42/51, simple 51/54, ui 16/20), blind6 284, blind5 445, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged. Left/next: worker 60's "newsletter form filled with the whole utterance" read as the
   Name run-on above; fill_form still receives the user's words minus the address by design (tool contract), so a
   plan's fields arg still starts "subscribe to the newsletter, ...". A form with Name, Email and Address still puts
   "my address is a@x.io" in Address. Facebook's sharer with plain words (no link) still opens sharer.php?u=<words>.
