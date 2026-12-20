@@ -202,9 +202,18 @@ _MOVE = re.compile(r"^(?P<verb>move|copy|cp|mv)\s+(?:the\s+file\s+)?" + _FILE.fo
 _BACKUP = re.compile(r"^(?:back\s+up|make\s+a\s+(?:copy|backup)\s+of|duplicate|copy)\s+" + _FILE.format(n="f") +
                      _IN.format(n="where") + r"\s+(?:as|to|called|named)\s+" + _FILE.format(n="g") +
                      r"(?:\s+in\s+the\s+same\s+(?:folder|place|directory))?$", re.I)
-_APPEND = re.compile(r"^(?:add|append|put|write)\s+(?:a\s+(?:new\s+)?line\s+(?:saying\s+|that\s+says\s+)?)?"
+_APPEND = re.compile(r"^(?:add|append|put|write)\s+(?:(?:a|the|this)\s+(?:new\s+)?line\s+(?:saying\s+|that\s+says\s+)?)?"
                      r"(?P<x>'[^']+'|\"[^\"]+\"|.+?)\s+(?:to|at\s+the\s+end\s+of|onto|into)\s+(?:the\s+end\s+of\s+)?"
                      r"(?:my\s+|the\s+)?" + _FILE.format(n="f") + _IN.format(n="where") + r"$", re.I)
+# "add the line buy milk to my list", "a new line saying done": the words of the line, not the words naming it
+_LINE_LEAD = re.compile(r"^(?:a|the|this)\s+(?:new\s+)?line\s+(?:saying\s+|that\s+says\s+|reading\s+)?(?=\S)", re.I)
+
+
+def line_words(x: str) -> str:
+    """What to add when it was said as a line: 'the line hello' -> 'hello'."""
+    return _LINE_LEAD.sub("", x or "", count=1)
+
+
 _CREATE = re.compile(r"^(?:make|create|touch|add)\s+(?:an?\s+)?(?:new\s+)?(?:empty\s+|blank\s+)?(?:file\s+)?(?:called\s+|named\s+)?"
                      + _FILE.format(n="f") + r"\s+(?:in|on|inside)\s+(?P<where>(?:my\s+|the\s+)?[\w .~-]+?)$", re.I)
 _MKDIR_MOVE = re.compile(r"^(?:make|create)\s+(?:a\s+)?(?:new\s+)?folder\s+(?:called|named)\s+(?P<d>[\w.-]+)\s+"

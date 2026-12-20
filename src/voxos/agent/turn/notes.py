@@ -272,7 +272,8 @@ class NotesMixin:
             return None
         if not titles:
             return None
-        x, why = m.group("x").strip().strip("\"'“”"), (text or "").strip()
+        from voxos.agent.fileops import line_words
+        x, why = line_words(m.group("x").strip()).strip("\"'“”"), (text or "").strip()
         recent = self.context.last_note
         touched = any(a.tool in ("create_note", "add_to_note", "rename_note") or
                       (a.tool in ("click", "read_ui") and (a.args or {}).get("app") == "Notes")

@@ -611,7 +611,8 @@ def note_add_steps(text: str, last_note: str | None, why: str | None = None) -> 
     title = title or last_note
     if not title:
         raise Escalate("which note?")
-    item = _SAID_FILLER.sub("", added.group("x").strip()) or added.group("x").strip()
+    from voxos.agent.fileops import line_words
+    item = line_words(_SAID_FILLER.sub("", added.group("x").strip()) or added.group("x").strip())
     if len(item) > 2 and item[0] in "'\"‘“" and item[-1] in "'\"’”":
         item = item[1:-1].strip()       # "add 'buy stamps' to my list": the words, not the quotes
     return [Action("add_to_note", {"title": title, "text": item}, why=why)]
@@ -1361,6 +1362,11 @@ class RulePlanner:
             text = c.slot("text")
             if not text:
                 raise Escalate("nothing to type")
+            line = re.match(r"^\W*(?:(?:please|now|and|then|just|can\s+you)\s+)*(?:add|type|write|put|insert|enter)\s+"
+                            r"(?P<x>(?:a|the|this)\s+(?:new\s+)?line\s+\S.*?)[.!]?$", c.text, re.I)
+            if line:
+                from voxos.agent.fileops import line_words
+                text = line_words(line.group("x"))     # "add the line hello": hello (the router took "line hello")
             if re.match(r"^\W*(?:(?:please|now|and|then|can\s+you)\s+)*(?:text|txt|message|imessage|dm)\s", c.text, re.I):
                 raise Escalate("a text to someone, not typing")
             made = [a for a in (getattr(ctx, "last_actions", None) or []) if a.tool == "run_shell" and
