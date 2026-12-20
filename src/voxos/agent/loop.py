@@ -262,6 +262,7 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
         """One turn: what was said, rewritten the way it was meant (_rewrite_said), then the requests answered
         without a planner (_shortcut), then plan -> act -> verify -> replan (_plan_and_act)."""
         timings = {"router_ms": 0.0, "plan_ms": 0.0, "exec_ms": 0.0}
+        self._cond_unchecked = None         # a condition the rules can't check, said in this request (D111)
         text, result = self._rewrite_said(tr, text, t0, token, timings)
         if result is not None:
             return result
@@ -294,10 +295,11 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
                              r"put|add|create|type|click|take)\b", text or "", re.I):
             # a cancel the router heard; "open it" is never one (it ended a turn with "Okay." and nothing done)
             return self._finish(tr, router, [], [], "Okay.", True, t0, timings)
-        learned = self._learning(tr, text, router, t0, timings) if literal is None else None
+        unchecked = getattr(self, "_cond_unchecked", None)
+        learned = self._learning(tr, text, router, t0, timings) if literal is None and not unchecked else None
         if learned is not None:
             return learned
-        parts = self._understood_parts(text, router) if literal is None and text else None
+        parts = self._understood_parts(text, router) if literal is None and text and not unchecked else None
         if parts is not None:
             # "make a note called errands and then add milk to it": a chain the rules can't take whole, but whose
             # every part they understand, one after the other: each part done as said, with what the one before did
@@ -326,6 +328,14 @@ class Agent(SaidMixin, ShortcutsMixin, ClauseSplitMixin, StepGuardsMixin, StepRe
             plan, pname = Plan(literal, "rules", text, notes="literal"), "rules"
         elif self.context.is_repeat(text) and self.context.last_actions:
             plan, pname = Plan(self.context.replay_actions(), "replay", text), "replay"
+        elif unchecked:
+            # "... and if it's quiet turn it up": the LLM planners only; with none, nothing is done and it is said why
+            chain = self.llm_chain()
+            if not chain:
+                self._needed_llm()
+                errors.append(f"I can't check whether {unchecked} myself, so I didn't do any of that. "
+                              f"That needs an LLM planner.")
+            plan, pname = self._first_plan(chain, text, router, errors) if chain else (None, "")
         else:
             plan, pname = self._first_plan(self._chain(router), text, router, errors)
         timings["plan_ms"] += self._ms(t)

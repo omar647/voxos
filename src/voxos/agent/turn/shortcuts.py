@@ -109,6 +109,15 @@ class ShortcutsMixin:
                 return text, None, cond         # "if bluetooth is on, turn it off" with it off: said, nothing done
             if cond:
                 text = cond         # the branch that applies, as a request of its own (D53)
+            else:
+                from voxos.agent.conditional import condition_said
+                said = condition_said(text)
+                if said:
+                    # "open spotify and if it's quiet turn it up to sixty": a condition VoxOS can't check here. The
+                    # rules never do a part of it unconditionally (they turned the volume up, Spotify never opened):
+                    # the LLM planners take the whole request, or it is said that it wasn't done (D53, D111)
+                    self._cond_unchecked = said
+                    return text, None, None
         if text and forced is None:
             across = self._same_other_way(tr, text, t0, timings, token)
             if across is not None:

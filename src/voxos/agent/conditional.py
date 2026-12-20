@@ -115,6 +115,38 @@ def parse(text: str, installed: list[str] | None = None) -> Cond | None:
     return None
 
 
+# "open spotify and if it's quiet turn it up to sixty", "if it's raining, close the blinds": a part said only if
+# something holds. A condition parse() / holds() can't take is never done unconditionally by the rules (worker 66:
+# the volume was turned up and Spotify never opened); the LLM planners take it. Not "if you can" (politeness), not
+# "if" inside a message's or a note's words ("text sam that if he's late ...", "ask him if ..."), not "check if ...".
+_ANY_IF = re.compile(r"(?:^" + _LEAD[1:] + r"|[,;]\s*(?:and\s+|then\s+|but\s+)*|\s(?:and|then|but|so)\s+(?:then\s+|only\s+)?|"
+                     r"(?<=\w)\s+(?=(?:only\s+)?(?:if|unless)\s))"
+                     r"(?:only\s+)?(?:if|unless)\s+(?P<c>\S.*)$", re.I)
+_POLITE_IF = re.compile(r"(?:you\s+(?:can|could|would|will|want|wanna|like|have\s+(?:a\s+)?(?:time|chance|a\s+sec\w*|a\s+minute)|"
+                        r"don'?t\s+mind|get\s+a\s+(?:chance|sec\w*))|possible|needed|necessary|so|not|any|"
+                        r"(?:it'?s|it\s+is|that'?s|that\s+is)(?:n'?t|\s+not)?\s+(?:not\s+)?(?:too\s+much|no\s+(?:trouble|bother|problem)|"
+                        r"(?:a\s+)?(?:trouble|bother|problem|hassle))|that'?s\s+"
+                        r"(?:ok(?:ay)?|alright|fine)|it'?s\s+(?:ok(?:ay)?|alright|fine)|i\s+(?:may|might))\b", re.I)
+_SAID_WORDS = re.compile(r"\b(?:that|saying|says|say|said|asking|ask|asks|tell|telling|write|writing|type|typing|dictate|"
+                         r"search|searching|google|look\s+up|find|play|what|see|check|wonder|know|"
+                         r"notes?|remind(?:er)?|message|reply|text|txt|e-?mail|mail|post|tweet|whether)\b|[:\"\u201c]", re.I)
+
+
+def condition_said(text: str) -> str | None:
+    """The condition said in the request ("it's quiet"), or None. (Agent._conditional checks the ones parse() reads
+    and holds() can look at; any other is left to the LLM planners.)"""
+    t = (text or "").strip().rstrip("?!.")
+    m = _ANY_IF.search(t)
+    if not m:
+        return None
+    before, cond = t[:m.start()], m.group("c")
+    if _POLITE_IF.match(cond) or _SAID_WORDS.search(before):
+        return None
+    said = re.split(r"\s*,\s*|\s+(?:then|turn|set|open|close|quit|play|pause|mute|text|send|make|put|add|start|"
+                    r"switch|go|show|take)\b", cond, maxsplit=1, flags=re.I)[0].strip()
+    return said or cond
+
+
 def holds(c: Cond, backend) -> bool | None:
     """Whether the condition is true now, or None when it can't be checked."""
     try:
