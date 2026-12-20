@@ -50,6 +50,14 @@ def known_folder(phrase: str, folders: Iterable[str]) -> str | None:
         near = {n for n in names if n and len(n) >= 5 and _one_slip(want, n)}
         if len(near) == 1:
             hits = [f for f in folders if _tok(os.path.basename(f.rstrip("/"))) in near]
+    if not hits and len(want) >= 4 and " " not in p:
+        # "a terminal in opengrid" with opengrid-main (and opengrid-main/opengrid-terminal inside it): the first word
+        # of a folder's name, when every folder it starts lies in one of them (worker 66: the folder was dropped and
+        # the terminal opened at home)
+        first = [f for f in folders if _tok(re.split(r"[-_. ]+", os.path.basename(f.rstrip("/")))[0]) == want]
+        top = min(first, key=lambda f: f.count("/")) if first else None
+        if top and all(f == top or f.startswith(top.rstrip("/") + "/") for f in first):
+            hits = [top]
     if not hits:
         return None
     return min(hits, key=lambda f: f.count("/"))

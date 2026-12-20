@@ -925,6 +925,9 @@ class RulePlanner:
             if bare:    # "in voxos run echo hello ...": a project said by its own name, first
                 here = next((f for f in self.folders if os.path.basename(f.rstrip("/")).lower() == bare.group(1).lower()),
                             None)
+                if here is None:
+                    from voxos.agent.terminal import known_folder
+                    here = known_folder(bare.group(1), self.folders)    # "in opengrid, run ls": opengrid-main
         out = []
         for a in actions:
             if a.tool in ("run_shell", "new_terminal"):
