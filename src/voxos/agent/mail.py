@@ -121,6 +121,25 @@ def new_email_steps(text: str, address_of: Callable[[str], str | None] | None = 
         if not addr:
             return None              # not someone with an email address: the planners take it
         to = addr
+        if address_of:
+            # "email lena and yuki that ...", "email lena, yuki and ruth ...": every name said is a recipient of the
+            # one email (worker 66: "and yuki that ..." was the body)
+            more: list[str] = []
+            while True:
+                nm = re.match(r"^\s*(?:,\s*(?:and\s+)?|\s+and\s+)(?P<n>[a-z][\w'-]*)(?:\s+(?P<n2>[a-z][\w'-]*))?"
+                              r"(?=[\s,:]|$)", rest, re.I)
+                if not nm or nm.group("n").lower() in ("then", "say", "saying", "tell", "ask", "send", "also", "that"):
+                    break
+                got = address_of(f"{nm.group('n')} {nm.group('n2')}") if nm.group("n2") else None
+                end = nm.end()
+                if not got:
+                    got, end = address_of(nm.group("n")), nm.end("n")
+                if not got or got == to or got in more:
+                    break
+                more.append(got)
+                rest = rest[end:]
+            if more:
+                to = ", ".join([to] + more)
     subject = body = None
     r = rest
     sm = _SUBJ.match(r)

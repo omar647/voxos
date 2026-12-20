@@ -60,12 +60,17 @@ class MailMixin:
         b = getattr(self.registry, "backend", None)
         if to is None or "@" in str(to.args.get("value") or "") or not hasattr(b, "contact_handles"):
             return steps
-        name = str(to.args.get("value") or "").strip()
-        try:
-            handles = list(b.contact_handles(name) or [])
-        except Exception:
-            return steps
-        if not handles or any("@" in h for h in handles):
+        names = [n.strip() for n in str(to.args.get("value") or "").split(", ")]   # "Lena Fischer, Yuki Tanaka"
+        name = None
+        for n in names:
+            try:
+                handles = list(b.contact_handles(n) or [])
+            except Exception:
+                return steps
+            if handles and not any("@" in h for h in handles):
+                name = n        # the first one said with only a phone number
+                break
+        if name is None:
             return steps
         if self.ask is None:
             return [Action("done", {"summary": f"I don't have an email address for {name}."}, why="no email address")]
@@ -75,7 +80,8 @@ class MailMixin:
         got = re.search(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", said.replace(" ", "")) if answer else None
         if not got or _declines(str(answer)) or is_cancel_phrase(str(answer)):
             return [Action("done", {"summary": f"Okay, I didn't email {name}."}, why="no email address given")]
-        return [Action(a.tool, {**a.args, "value": got.group(0).lower()}, why=a.why, id=a.id) if a is to else a
+        value = ", ".join(got.group(0).lower() if n == name else n for n in names)
+        return [Action(a.tool, {**a.args, "value": value}, why=a.why, id=a.id) if a is to else a
                 for a in steps]
 
     def _mail_steps(self, text: str) -> list[Action] | None:
