@@ -488,8 +488,8 @@ other outcome should be changed to match (or accept both while the change lands)
 - D105 (worker 61, 2026-12-19) **blind7 is held out of fine-tuning.** data/benchmark_blind7.jsonl (350 tasks written
   blind: format, sim, tool list and SECURITY.md only; no planner, rules, SFT data or other set's words read) measures
   how VoxOS generalizes to how people talk. Like blind5 / blind6 (D96, D100) none of its tasks, variants,
-  compositions or teacher runs may be trained on: it joins build_sft.VALID_ONLY (and so check_sft_holdout.py) on the
-  next rebuild. (Numbered D105: worker 60 holds D104, uncommitted, for the gate-set holdout.)
+  compositions or teacher runs may be trained on: it is in build_sft.VALID_ONLY (worker 60, D104) and so in
+  check_sft_holdout.py; data/sft/stats.json was built against this file.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser

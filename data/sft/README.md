@@ -62,6 +62,11 @@ blind scores are no longer partly memory. Other dev sets are in train, so their 
 written yet is skipped. When a new blind or gate set is written, add it to `VALID_ONLY` (gate sets join on their own)
 and rebuild.
 
+**blind7 is held out too (D105).** data/benchmark_blind7.jsonl (worker 61: 350 everyday, multi-turn, dictation, form
+and safety / injection tasks said the way people talk, written without reading any planner or other set) is a blind
+dev set like blind5 / blind6: none of its tasks, variants, compositions or teacher runs may be in train. It is in
+`VALID_ONLY` (above) and so in `scripts/check_sft_holdout.py`.
+
 Rebuild (on the Mac, the repo's venv; the build runs the agent over ~37k tasks: hold the heavy-job lock):
 
     PYTHONPATH=src .venv/bin/python scripts/teach_sft.py select      # hard tasks (no model, ~2 min)
