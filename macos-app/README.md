@@ -173,9 +173,8 @@ persistence and migration, setup checks, hotkey parsing, log buffering and line 
 `logs/sessions`, `logs/audit` and the app log folder are ever cleared), the pid-file safety check, and the child
 process (line delivery, stdin newlines, stop escalation to SIGKILL, no double start).
 
-Not compiled yet: worker 59's Swift changes (`BackendReports.swift`, the `SetupCheck.ID.backend` case, `Privacy`
-now built on `OneShotCommand`, the Setup page's backend checks, the Safety pane from `voxos policy --json`, and the
-`BackendReportTests`) were written without a Swift toolchain run; the next `swift build && swift test` checks them.
+Compiled (2026-12-20, at 1b89d44): `swift build` completes and `swift test` runs 58 XCTests with 0 failures,
+including worker 59's `BackendReportTests`.
 
 Not verified: the app has not been launched during development. The UI (including the Confirm / Cancel box and Clear
 my data), the permission prompts, the hotkey, the Keychain lookup and a real `voxos listen --events jsonl` session
