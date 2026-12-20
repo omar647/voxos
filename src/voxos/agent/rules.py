@@ -187,6 +187,8 @@ _PATH_IN_TEXT = re.compile(r"\b(?:in|inside|into|at|from|on)\s+((?:my|the|our)\s
 
 # words a slot tagger may keep from a reference phrase ("that app" -> "App", "the same folder" -> "same")
 _PLACEHOLDERS = {"app", "application", "it", "this", "that", "one", "same", "there", "here", "the same", "other"}
+# a word that joins a note to its words, never a note's whole title ("make a note to file it" titled "to")
+_NOT_A_TITLE = {"to", "that", "saying", "says", "about", "for", "with", "a", "an", "the", "and", "of", "so", "which"}
 _DOMAIN = re.compile(r"\b([a-z0-9-]+(?:\s*(?:\.|dot)\s*[a-z0-9-]+)+)\b", re.I)
 
 
@@ -1540,9 +1542,16 @@ class RulePlanner:
                 body = re.sub(r"^(?:the\s+)?(?:body|text|content|contents)(?:\s+(?:is|of|saying|that says|reads))?[:,]?\s+",
                               "", body, flags=re.I) or body
             titles = [s.value for s in c.slots if s.label == "title"]
-            named = [t for t in titles if not is_reference(t) and t.lower().strip() not in _PLACEHOLDERS]
+            glue = [t for t in titles if t.lower().strip() in _NOT_A_TITLE]
+            named = [t for t in titles if not is_reference(t) and t.lower().strip() not in _PLACEHOLDERS and t not in glue]
             title = named[-1] if named else None
             said = re.search(r"\b(?:called|titled|named)\s+", c.text, re.I)
+            if glue and not named and not body and not said:
+                # "make a note to file it": the router's title was the word "to" (a note called "to"); the words after
+                # it are the note's (worker 66)
+                after = re.search(rf"\bnote\s+{re.escape(glue[-1].strip())}\s+(?P<x>\S.*)$", c.text, re.I)
+                if after:
+                    body = after.group("x").strip().rstrip(".!") or None
             if title and said:
                 # "a note titled app ideas" whose title span came back as "ideas": the words from "titled" on
                 at = c.text.lower().find(title.lower(), said.end())
