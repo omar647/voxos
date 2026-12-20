@@ -2132,6 +2132,7 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   for from wifi.txt is still shown and said, as asked. `printf '<read text>' | sh` from an earlier request's read is
   not refused by the guard (D89 treats printf as data); the shell policy judges the pipe to sh. The bench reports
   (--json) are not cut, since they are sim fixtures and not user data.
+  Supervisor's gates at cb72435: auto blind7 299, blind6 284, blind5 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400 (total only; the per-tag lines weren't captured this run).
 - D109 at the choke point (worker 65; docs/SECURITY.md 3b), plus worker 64's D89 false positive. (1) A source the user
   pointed at: guard.pointed_write lets a local note or file (note tools, typing into Notes / TextEdit / Stickies /
   Pages, printf / echo / cat / tee / pbpaste into an ordinary file; never a script, shell profile, launch agent or
