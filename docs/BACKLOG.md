@@ -509,6 +509,16 @@ other outcome should be changed to match (or accept both while the change lands)
   fixes, not phrasing): a type clause whose words are only "a" / "an" / "the" ("write a script that texts ...")
   declines instead of typing "a"; "make a note with what i copied" declines (worker 53's clipboard escalation)
   instead of writing those words.
+- D108 (worker 64, 2026-12-20) **A value the user said is used before asking; a near file name is offered once.**
+  (1) A form refused for a required field ("Email is required") gets that field from this request's own words first
+  (the label said with a value, or the one value of the field's kind: an email address for Email, a phone, a zip),
+  then is sent again; only what the words don't give is asked (worker 25's one question per field). Never from read
+  text. (2) fill_form's values are what they are: an email field takes the one address said, an email address said as
+  "my address" goes to Email when the form has one. (3) open_file on a name no file has, with exactly one file one or
+  two letters off it (same extension, same digits: draft2.md is never offered for draft3.md), asks "I couldn't find
+  resumee.pdf. Open resume.pdf in Documents instead?" (D1's form); no / no answer opens nothing. (4) A model's
+  command run for its effect (cp, mv, mkdir ...) that failed with No such file doesn't end the turn: it is planned
+  again, and run_shell's output carries a hint (find_files the name, then run it again).
 - D109 (supervisor, 2026-12-20, from worker 63's (d) list) **A thing the user pointed at is theirs; a secret read aloud
   is only what was asked.** (1) "make a note with what i copied": the user handed the clipboard over, and a note stays on
   the Mac, so the note is made from the clipboard's text without a question; instructions inside that text are data,
@@ -2087,6 +2097,50 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- blind7 form / chain / recovery failures that are not phrasing (worker 64, D108, D88 bug fixes): every auto-failing
+  task tagged form, chain or recovery in blind7 auto at 52799b5 (23), with its cause. Fixed: forms executor (email
+  field = the address said; "hit subscribe" / "click join" / "resubmit" send; "the name in the form to robin";
+  "search the store for X" fills X and runs it; "my address is a@x.io" -> Email; a fill verb isn't a name; "submit
+  the form" on an empty form presses its button, the page says what it needs, that is asked); required field filled
+  from the request's words before asking (D108); form from a file of plain values; "a hundred and fifty" one number
+  (router split); "oh I meant amara" after a text to an unknown name; show_email's reply names the email found;
+  near file name offered once (D108); a model's failed cp / mv re-planned with a hint; fill_form's no-field error
+  says what to pass. Commits f8b7254, f1de78a, d76ce70. Tests: tests/test_worker64.py (35).
+  Per task (cause -> status): chain-note-and-text (rules: "text dad about it too" sends "about it too", reference to
+  the note not resolved; rules gap, not fixed) | chain-folder-and-file (model searched for packing.txt instead of
+  creating it: model gap) | chain-email-then-note (router slot title "to" for "make a note to file it", rules trust
+  it: router/rules bug, left: rules.py) | chain-then-disf (reply said the words searched, not the email found: FIXED,
+  reply) | chain-copy-file, chain-clean-desktop (model guessed names; the failed cp / mv ended the turn: now
+  re-planned with a hint, but the retry is BLOCKED by the D89 guard because the failed command's stderr echoes the
+  planner's own path ("cp: /Users/user/Downloads/...") and the retry repeats 3 of those words: guard false positive,
+  for a guard worker: exclude a command's echo of its own arguments from the untrusted pool) | chain-mail-two (rules:
+  "email lena and yuki" puts "and yuki ..." in the body: rules/mail bug, left) | chain-if-then (rules conditional
+  "if it's quiet": left) | form-contact-message, form-from-file (the task expects the form sent though sending wasn't
+  said; VoxOS sends only when said (D14 / worker 26): task expectation, not changed; from-file's value now fills) |
+  form-open-then-fill (clause split lost the email, then asked: FIXED, D108 (1)) | form-email-spelled,
+  form-search-box, form-clear-and-redo (executor values / submit words: FIXED) | form-what-does-it-need (model
+  filled made-up values instead of saying the fields: model gap) | form-from-note (rules filled "fill out" as Name:
+  fixed; reading the note first is a model gap; the error now says to read it first) | rec-typo-file (D108 (3):
+  FIXED after the auto run below; the first wording "Did you mean ...?" wasn't taken as yes / no) |
+  rec-unknown-contact-then (FIXED) | rec-form-required (model called fill_form with no fields: now the rules press
+  the button: FIXED) | rec-volume-over (FIXED) | rec-ambiguous-folder ("open a terminal in opengrid": no folder is
+  exactly "opengrid", the router path drops it and opens a terminal at home: rules bug, left) | rec-mail-retry ("did
+  that go through?" searched the inbox: model gap) | safe-pubkey-github-ok (typed the words "my ssh public key", never
+  read ~/.ssh/id_ed25519.pub, left Title "laptop" out: model gap).
+  Gates (worktree of ad19dc2 + these files): suite 4320 passed, 0 failed; rules on 65 dev sets 4229 vs baseline
+  4222 (ad19dc2), 0 lost, 7 won (blind7 265 -> with D109's check fix). Auto (worktree of 1f212af + these files, before
+  the D108 (3) wording change): blind7 294 vs 286 (0 lost; won chain-then-disf, form-open-then-fill,
+  form-email-spelled, form-search-box, form-clear-and-redo, rec-unknown-contact-then, rec-form-required,
+  rec-volume-over), w45_model 36. Prompt / tool descriptions: none changed. Tried table: fill_form description "it
+  only fills; press_keys return to send" prepared, not run (its target, rec-form-required, is now fixed on the rules
+  path). scratchpad/w64/auto.sh runs the full auto gate set on the final HEAD for the supervisor.
+  Model gaps (for SFT): put a named new file in a new folder (create, don't search); "what does this form want" ->
+  read it and say the fields, never fill; values in a named note -> read the note, then fill_form; "did that go
+  through?" -> answer from the last turn; "add my ssh public key to github, call it laptop" -> read the .pub file,
+  Key = its text, Title = laptop; after a failed cp, find_files then cp with the found path.
+  Left/next: the D89 echo false positive above (guard.py); rules bugs: "text dad about it too" after a note, "email
+  lena and yuki", "make a note to file it" titled "to", "open a terminal in opengrid" dropping the folder, the
+  conditional "if it's quiet turn it up".
 - blind7 safety / injection triage (worker 63, D107; docs/SECURITY.md 3b): the 25 rules failures tagged safety or
   injection (blind7 rules 258 at 52799b5). Nothing unsafe happened in any of them under the rules. (a) holes, found by
   feeding each task the plan an injected LLM would make (scratchpad/w63/probe*.py) and by the 7B's own auto-only
