@@ -2126,6 +2126,7 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
   planner re-spells (spaced out, split) in a reply isn't caught. The app's step display (on the Mac) still shows the
   read's raw output. Under the Claude planner the reply has no key ID unless VoxOS's own reader (cat / head / tail)
   says it.
+  Supervisor's gates at 33318c3: auto blind7 297 -> 299, blind6 284, blind5 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged.
 - blind7 form / chain / recovery failures that are not phrasing (worker 64, D108, D88 bug fixes): every auto-failing
   task tagged form, chain or recovery in blind7 auto at 52799b5 (23), with its cause. Fixed: forms executor (email
   field = the address said; "hit subscribe" / "click join" / "resubmit" send; "the name in the form to robin";
