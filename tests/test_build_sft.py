@@ -233,7 +233,7 @@ def test_teacher_runs_become_hard_examples(tmp_path):
     out = tmp_path / "out"
     assert build_sft.main(["--files", str(f), "--out", str(out), "--kinds", "polite", "--compositions", "0",
                            "--teacher", str(runs), "--hard-tasks", str(hard), "--hard-valid-frac", "1.0",
-                           "--examples", "3"]) == 0
+                           "--examples", "3", "--no-replay"]) == 0      # as recorded (the replay: test_worker60)
     rows = _rows(out / "valid.jsonl")
     metas = _rows(out / "valid_meta.jsonl")
     got = [(r, m) for r, m in zip(rows, metas) if m["teacher"] == "qwen2.5:7b"]

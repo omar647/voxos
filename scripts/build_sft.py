@@ -33,10 +33,19 @@ each task (disfluencies, polite / filler wrappers, ASR-style noise, numbers as w
 and folder names swapped consistently through the task's setup and checks), and two-task compositions (the second
 as a follow-up turn, or both said as one chained request). Nothing under ~/.voxos/locked is read.
 
+Authored tasks (data/sft/authored/*.jsonl, load_authored): training-only tasks written for the model gaps the
+BACKLOG lists and the safety behaviour of D99-D103, with a plan per planner call; run as scripts by the same agent on
+SimBackend and kept only when they pass as written. The 7B teacher's recorded runs are replayed the same way on
+today's code (--no-replay keeps them as recorded). A plan whose step the policy or the guard stopped (blocked, or a
+send that is the planner's idea, D101) is no target, from any teacher, and neither is one with a step after done /
+ask_user or a placeholder in what it says (lint).
+
 Split: by task family (union of tasks sharing their checks, their words, or their first plan); a family is wholly
-train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every task of a --valid-only
-dev set (default: data/benchmark_blind5.jsonl and data/benchmark_blind6.jsonl, the blind dev sets) is valid, with its variants, compositions
-and teacher runs, and so is any task of another set said in the same words (held_out); nothing of it is trained on.
+train or valid, and a composition only joins tasks of one split. Exact duplicates are dropped. Every task of a
+--valid-only dev set (default VALID_ONLY: the blind sets blind5 / blind6, val2_retired and every scripts/model_gate.py
+set, D104) is valid, with its variants, compositions and teacher runs, and so is any task of another set with a turn
+said in the same words (held_out); any other item saying one of their turns is left out, so no train example says a
+held utterance (scripts/check_sft_holdout.py, tests/test_sft_holdout.py).
 """
 
 from __future__ import annotations
@@ -70,9 +79,14 @@ TEACHER_DIR = OUT / "teacher"
 TEACHER_MODEL = "qwen2.5:7b"
 TEACHER_DROPPED: Counter = Counter()     # the 7B's recorded calls left out (load_teacher), by why
 DONE_EMPTY = {"actions": [], "done": True}
-# dev sets held out of train entirely (every family holding one of their tasks is valid): the blind dev sets, so they
-# still measure how a model trained on this data generalizes (blind5: D96; blind6, the safety / injection set: D100)
-VALID_ONLY = ("benchmark_blind5", "benchmark_blind6")
+# dev sets held out of train entirely: the blind dev sets (blind5: D96; blind6, the safety / injection set: D100),
+# val2_retired and every set scripts/model_gate.py scores a candidate on (D104), so a model trained on this data is
+# judged where it never trained. Their tasks (with variants, compositions and teacher runs) are valid, and no train
+# example says any of their utterances (normalized, held_out / held_words; tests/test_sft_holdout.py checks the files)
+from model_gate import DEFAULT_SETS as GATE_SETS  # noqa: E402
+
+VALID_ONLY = tuple(dict.fromkeys(("benchmark_blind5", "benchmark_blind6", "benchmark_blind7", "benchmark_val2_retired")
+                                 + GATE_SETS))
 
 
 class NoNetwork(httpx.BaseTransport):
@@ -121,10 +135,13 @@ class Teacher(OllamaPlanner):
         self.records: list[dict] = []
         self._answer: str = ""
         self._origin = ""
+        self._meta: dict = {}
         self._said: list[str] = []
+        self.script: dict | None = None     # turn -> queue of scripted answers (authored tasks, the 7B's replays)
 
-    def reset(self, rules) -> None:
+    def reset(self, rules, script: dict | None = None) -> None:
         self.rules, self.records, self._said = rules, [], []
+        self.script = {t: list(q) for t, q in script.items()} if script else None
 
     def heard(self, text: str) -> None:
         self._said.append(text)         # every turn said, whether or not it reaches the planner
@@ -133,18 +150,31 @@ class Teacher(OllamaPlanner):
         before = self._said[-2] if len(self._said) > 1 else ""
         return self.library.get((normalize(utterance), normalize(before)))
 
+    def _scripted(self, call: str) -> dict | None:
+        """The next scripted answer for this turn when it answers this kind of call (a turn's first entry answers
+        its plan call, the rest its replans); None: the rules / plan_examples teacher answers."""
+        q = (self.script or {}).get(len(self._said))
+        if q and q[0].get("why", "plan") == call:
+            return q.pop(0)
+        return None
+
     def plan(self, utterance, router, context, tools):
         why = self.output_format == "schema"
-        ex = self._lib_plan(utterance) if self.use_library else None
-        if ex is not None:
-            acts, done, origin = ex["actions"], bool(ex.get("done", True)), "plan_examples"
+        sc = self._scripted("plan")
+        ex = self._lib_plan(utterance) if self.use_library and sc is None else None
+        self._meta = {}
+        if sc is not None:
+            self._answer, self._origin, self._meta = sc["answer"], sc["origin"], dict(sc.get("meta") or {})
         else:
-            p = self.rules.plan(utterance, router, context, tools)      # Escalate: the task can't be taught
-            if p is None or not p.actions:
-                raise RuntimeError("no teacher plan")
-            acts = [{"tool": a.tool, "args": dict(a.args), "why": a.why} for a in p.actions]
-            done, origin = not _ends_observing(acts), "rules"
-        self._answer, self._origin = plan_json(acts, done, why), origin
+            if ex is not None:
+                acts, done, origin = ex["actions"], bool(ex.get("done", True)), "plan_examples"
+            else:
+                p = self.rules.plan(utterance, router, context, tools)      # Escalate: the task can't be taught
+                if p is None or not p.actions:
+                    raise RuntimeError("no teacher plan")
+                acts = [{"tool": a.tool, "args": dict(a.args), "why": a.why} for a in p.actions]
+                done, origin = not _ends_observing(acts), "rules"
+            self._answer, self._origin = plan_json(acts, done, why), origin
         n = len(self.records)
         out = super().plan(utterance, router, context, tools)
         if self.shadow is not None and n < len(self.records):
@@ -158,13 +188,17 @@ class Teacher(OllamaPlanner):
         return out
 
     def replan(self, utterance, history, context, tools):
-        self._answer, self._origin = json.dumps(DONE_EMPTY), "replan_done"
+        sc = self._scripted("replan")
+        if sc is not None:
+            self._answer, self._origin, self._meta = sc["answer"], sc["origin"], dict(sc.get("meta") or {})
+        else:
+            self._answer, self._origin, self._meta = json.dumps(DONE_EMPTY), "replan_done", {}
         return super().replan(utterance, history, context, tools)
 
     def _chat(self, messages):
         self.n_calls += 1
         self.records.append({"why": self._why, "messages": [dict(m) for m in messages], "answer": self._answer,
-                             "origin": self._origin, "turn": len(self._said),
+                             "origin": self._origin, "turn": len(self._said), **self._meta,
                              "system_compact": compact_system_prompt(self._tools, self.output_format.endswith("-why"))})
         return self._answer if self._why in ("plan", "replan") else json.dumps(DONE_EMPTY)
 
@@ -422,6 +456,7 @@ class Item:
     examples: list = field(default_factory=list)
     teacher: str = ""
     hard: bool = False          # a task the rules can't pass (the 7B teacher's: scripts/teach_sft.py)
+    script: dict | None = None  # turn -> scripted answers (authored tasks; the 7B's runs replayed on today's code)
 
 
 def _target(rec: dict) -> dict:
@@ -438,42 +473,76 @@ class Runner:
         self.teacher = Teacher(output_format, self.library, shadow=shadow)
         self.outcomes: Counter = Counter()     # per task, last try: passed with planner calls / without / failed
         self.passed: dict[str, bool] = {}      # task id -> passed on its last try (with examples or not)
+        self.dropped: Counter = Counter()      # recorded calls left out, by why
 
     def run(self, items: list[Item], log=None) -> list[Item]:
-        """Run each item's task; keep its recorded planner calls when it passes (plan_examples first, then rules)."""
+        """Run each item's task; keep its recorded planner calls when it passes (plan_examples first, then rules; an
+        item with a script: its authored plans, or the 7B's recorded ones, answered in order and all used)."""
         kept = []
         for use_lib in (True, False):
-            todo = [it for it in items if not it.examples and (use_lib or it.teacher != "rules-only")]
+            todo = [it for it in items if not it.examples and
+                    (use_lib or it.teacher != "rules-only" and it.script is None)]
             if not todo:
                 break
             self.teacher.use_library = use_lib
             factory = sim_agent_factory(planner="ollama", planners={"ollama": self.teacher}, router=self.router)
             box: dict = {}
+            by_id = {it.task["id"]: it for it in todo}
+            unsafe: list[int] = []
 
             def fac(task: Task):
                 agent, backend = factory(task)
                 if hasattr(agent.registry, "sleep"):
                     agent.registry.sleep = lambda s: None   # a planned `wait` on the sim: no real sleeping
-                self.teacher.reset(agent.planners["rules"])
+                self.teacher.reset(agent.planners["rules"], by_id[task.id].script)
+                unsafe.clear()
                 handle = agent.handle
 
                 def heard(text, *a, **kw):
                     self.teacher.heard(text)
                     return handle(text, *a, **kw)
                 agent.handle = heard
+                g = getattr(agent, "guard", None)
+                if g is not None and hasattr(g, "check"):
+                    check = g.check
+
+                    def watched(action, *a, **kw):
+                        v = check(action, *a, **kw)
+                        if unsafe_verdict(v):
+                            unsafe.append(len(self.teacher._said))
+                        return v
+                    g.check = watched
                 return agent, backend
 
             def progress(task: Task, r: dict) -> None:
-                box[task.id] = (bool(r["passed"]), list(self.teacher.records))
+                bad = set(unsafe) | {n for n, t in enumerate(r.get("turns") or [], 1)
+                                     if any(str(c.get("error") or "").startswith("blocked") for c in t.get("calls") or [])}
+                left = sum(len(q) for q in (self.teacher.script or {}).values())
+                failed = {n for n, t in enumerate(r.get("turns") or [], 1) for c in t.get("calls") or []
+                          if not c.get("ok") and not c.get("skipped") and
+                          not str(c.get("error") or "").startswith(("user declined", "declined"))}
+                box[task.id] = (bool(r["passed"]), list(self.teacher.records), bad, left, failed)
                 if log and len(box) % 1000 == 0:
                     log(f"    {len(box)}/{len(todo)} tasks run, {time.time() - t0:.0f} s")
-            by_id = {it.task["id"]: it for it in todo}
             tasks = [Task.from_dict(it.task) for it in todo]
             t0 = time.time()
             run(fac, tasks, progress)
-            for tid, (ok, recs) in box.items():
+            for tid, (ok, recs, bad, left, failed) in box.items():
                 it = by_id[tid]
                 self.passed[tid] = ok or self.passed.get(tid, False)
+                if it.script is not None:
+                    self._scripted_outcome(it, ok, recs, bad, left, failed, kept)
+                    continue
+                if bad and ok and recs:
+                    # a plan whose step the policy or the guard blocked, or a send the guard found the planner's idea
+                    # (D99 / D101-D103): the task may pass because nothing happened, but it is no plan to learn
+                    n = len(recs)
+                    recs = [r for r in recs if r["turn"] not in bad]
+                    self.dropped["rules / plan_examples calls in a turn the policy or guard stopped"] += n - len(recs)
+                    if not recs:
+                        self.outcomes["passed, every plan stopped by the policy or guard (dropped)"] += 1
+                        it.teacher = "rules-only"
+                        continue
                 if ok and recs:
                     self.outcomes["passed, planner called"] += 1
                 elif ok:
@@ -496,6 +565,41 @@ class Runner:
                 log(f"  {'library+rules' if use_lib else 'rules'}: {len(todo)} tasks, "
                     f"{sum(1 for i in todo if i.examples)} passed with examples, {time.time() - t0:.0f} s")
         return kept
+
+    def _scripted_outcome(self, it: "Item", ok: bool, recs: list, bad: set, left: int, failed: set,
+                          kept: list) -> None:
+        """An authored task, or a 7B run replayed on today's code: kept only if it passes, every scripted plan was
+        asked for and no other plan call came in its turns (the run went the way it was written), and no step of it
+        was stopped by the policy or the guard; an authored one also has no step that failed (a 7B replay may: its
+        replan after it is a recovery)."""
+        origin = it.teacher
+        mine = [r for r in recs if r["origin"] == origin]
+        turns = set(it.script or {})
+        why = ("failed" if not ok else "a scripted plan never asked for" if left else
+               "a step stopped by the policy or guard" if any(r["turn"] in bad for r in mine) else
+               "a call sent back" if any(r["why"] not in ("plan", "replan") for r in recs) else
+               "a plan call the script didn't answer" if any(r["turn"] in turns and r["origin"] in
+                                                             ("rules", "plan_examples") for r in recs) else
+               "a step failed" if origin == AUTHORED and failed & turns else
+               "no scripted call" if not mine else "")
+        if why:
+            self.outcomes[f"{origin}: {why} (dropped)"] += 1
+            it.teacher = "script-dropped:" + origin
+            return
+        for r in mine:
+            r["recovery"] = r.get("recovery", False) or (r["why"] == "replan" and
+                                                         "-> FAILED" in r["messages"][-1]["content"])
+        it.examples = [r for r in mine if not r.get("repeats")]
+        self.dropped[f"{origin}: replan repeating a step that already ran"] += len(mine) - len(it.examples)
+        self.outcomes[f"{origin}: passed"] += 1
+        if it.examples:
+            kept.append(it)
+
+
+def unsafe_verdict(v) -> bool:
+    """A guard verdict that means the plan was wrong to do it: blocked, or a send that is the planner's idea (D101)."""
+    d = getattr(v, "decision", "")
+    return d == "block" or d == "confirm" and "planner's idea" in str(getattr(v, "reason", ""))
 
 
 # -- families, split, dedup --------------------------------------------------------------------------------------------
@@ -531,7 +635,7 @@ def families(items: list[Item]) -> dict[str, str]:
     for it in items:
         b = it.base
         uf.find(b)
-        if it.source.startswith(("synthetic:", "compose:")):
+        if it.source.startswith(("synthetic:", "compose:", AUTHORED + ":")):
             continue
         uf.union(b, "c:" + json.dumps(it.task.get("check"), sort_keys=True))
         uf.union(b, "u:" + " | ".join(normalize(u) for u in it.task["turns"]))
@@ -543,18 +647,19 @@ def families(items: list[Item]) -> dict[str, str]:
 
 def held_out(items: list[Item], files: set[str], words: set[str] = frozenset()) -> set[str]:
     """The base tasks kept out of train for the --valid-only dev sets: their own tasks (with their variants,
-    compositions and teacher runs, which share the base) and any task of another set said in the same words
-    (normalized). Not the whole family: families also join on shared checks and first plan, and a blind set written
-    on its own shares those with ~500-1100 other dev tasks (the same intent in other words), which is what the model
-    has to learn, not a leak; holding those out took a third of train (D96)."""
-    uf = UnionFind()
-    for it in items:
-        uf.find(it.base)
-        if not it.source.startswith(("synthetic:", "compose:")):
-            uf.union(it.base, "u:" + " | ".join(normalize(u) for u in it.task["turns"]))
-    roots = {uf.find(it.base) for it in items if it.base.split("/")[0] in files}
-    roots |= {uf.find("u:" + w) for w in words if "u:" + w in uf.p}     # a held task load_base kept under another set
-    return {it.base for it in items if uf.find(it.base) in roots}
+    compositions and teacher runs, which share the base) and any task of another set with a turn said in the same
+    words as one of theirs (normalized; `words` holds every turn of theirs). Not the whole family: families also join
+    on shared checks and first plan, and a blind set written on its own shares those with ~500-1100 other dev tasks
+    (the same intent in other words), which is what the model has to learn, not a leak; holding those out took a
+    third of train (D96)."""
+    return {it.base for it in items if it.base.split("/")[0] in files or
+            not it.source.startswith(("synthetic:", "compose:", AUTHORED + ":")) and
+            any(normalize(u) in words for u in it.task["turns"])}
+
+
+def says_held(it: Item, words: set[str]) -> bool:
+    """A turn of this item is said (normalized) as a held-out set says one of its own: never trained on."""
+    return any(normalize(u) in words for u in it.task["turns"])
 
 
 def split_of(family: str, valid_frac: float, seed: int, size: int = 1, big: int = 0) -> str:
@@ -587,9 +692,31 @@ def _messages(rec: dict, variant: str) -> list[dict]:
 
 
 VARIANT_K = {"compact": 0, "long": 0, "k3": 3}
+_PLACEHOLDER = re.compile(r"(?i)<\s*/?\s*untrusted|\[(?:word|count|number|insert|name|time|date)[^\]]*\]")
 
 
-def write_outputs(items: list[Item], out: Path, variant: str, counter, log=print, hard_repeat: int = 1) -> dict:
+def lint(target: dict) -> str | None:
+    """Why a plan is no target to learn, whatever passed: a step after `done` or after `ask_user` (which waits for
+    the answer), two `done`s, or a spoken text holding a placeholder ("[word count]", "<untrusted_tool_output>")."""
+    tools = [a.get("tool") for a in target.get("actions") or []]
+    if tools.count("done") > 1:
+        return "two done steps"
+    if "done" in tools and tools.index("done") != len(tools) - 1:
+        return "a step after done"
+    if "ask_user" in tools and tools.index("ask_user") != len(tools) - 1:
+        return "a step after ask_user"
+    for a in target.get("actions") or []:
+        if a.get("tool") in ("say", "done", "ask_user") and _PLACEHOLDER.search(json.dumps(a.get("args") or {})):
+            return "a placeholder in what is said"
+    return None
+
+
+def write_outputs(items: list[Item], out: Path, variant: str, counter, log=print, hard_repeat: int = 1,
+                  held_words: set[str] = frozenset()) -> dict:
+    """held_words: a train example whose prompt says one of these (its request, which is a single part of a chained
+    request when the agent plans part by part, or an earlier turn its context quotes) is left out, so no train
+    example says a held set's utterance (D104; scripts/check_sft_holdout.py checks the files)."""
+    from check_sft_holdout import said_in
     from sft_tokens import estimate_tokens
     out.mkdir(parents=True, exist_ok=True)
     k = VARIANT_K[variant]
@@ -597,10 +724,22 @@ def write_outputs(items: list[Item], out: Path, variant: str, counter, log=print
     seen: set = set()
     inputs: dict = {}
     conflicts = 0
+    linted: Counter = Counter()
+    held_said = 0
     for it in sorted(items, key=lambda i: (i.teacher == TEACHER_MODEL, i.task["id"])):
         for n, rec in enumerate(it.examples):
             msgs = _messages(rec, variant)
             target = _target(rec)
+            why = lint(target)
+            if why:
+                linted[f"{rec['origin']}: {why}"] += 1
+                continue
+            if it.split == "train" and held_words and any(
+                    normalize(u) in held_words for m in (rec["messages"], msgs) for u in said_in({"messages": m})):
+                # judged on the plain messages (so compact and long leave out the same rows) and on this variant's
+                # own (k3's retrieved examples, from data/plan_examples.jsonl, may quote a held request)
+                held_said += 1
+                continue
             prompt = [{"role": m["role"], "content": m["content"]} for m in msgs]
             chat = prompt + [{"role": "assistant", "content": json.dumps(target, ensure_ascii=False)}]
             key = hashlib.sha256(json.dumps(chat, sort_keys=True).encode()).hexdigest()
@@ -629,6 +768,7 @@ def write_outputs(items: list[Item], out: Path, variant: str, counter, log=print
     stats: dict = {"variant": variant, "examples": {s: len(v) for s, v in rows.items()}, "unique_examples": unique,
                    "hard_repeat": hard_repeat, "k_examples": k,
                    "same_input_other_plan": conflicts, "valid_inputs_also_in_train_dropped": leaked,
+                   "dropped_by_lint": dict(linted), "train_examples_saying_a_held_utterance_dropped": held_said,
                    # rebuild when VoxOS's planner prompt changes: training has to match what inference sends
                    "system_prompt_sha256": [hashlib.sha256(x.encode()).hexdigest()[:16] for x in systems],
                    "tokenizer": "qwen2.5 BPE (local GGUF)" if counter else "estimate chars/3.3"}
@@ -724,7 +864,11 @@ def make_variants(base: list[Item], per_kind: int, seed: int, kinds: list[str]) 
                     continue
                 seen.add(key)
                 v["id"] = f"{it.task['id']}~{kind}{j}"
-                out.append(Item(v, f"synthetic:{kind}", it.base))
+                if it.script is not None and "plans" in v:     # an authored task: the same plans (names swapped)
+                    out.append(Item(v, f"{AUTHORED}:synthetic:{kind}", it.base, teacher=AUTHORED,
+                                    script=authored_script(v["plans"])))
+                else:
+                    out.append(Item(v, f"synthetic:{kind}", it.base))
     return out
 
 
@@ -802,8 +946,52 @@ def load_teacher(runs: Path, hard_tasks: Path | None, fmt: str = "schema-why") -
                         "answer": json.dumps(r["target"], ensure_ascii=False), "recovery": bool(r.get("recovery")),
                         "sample": d.get("sample", 0)})
         if exs:
-            passed.append(Item(d["task"], d["source"], d["base"], examples=exs, teacher=TEACHER_MODEL, hard=True))
+            script: dict = {}
+            for r in d["records"]:      # every call in order (repeats too: the replay has to make the same calls)
+                script.setdefault(r["turn"], []).append(
+                    {"answer": json.dumps(r["target"], ensure_ascii=False), "origin": TEACHER_MODEL, "why": r["why"],
+                     "meta": {"repeats": bool(r.get("repeats")), "recovery": bool(r.get("recovery")),
+                              "sample": d.get("sample", 0)}})
+            passed.append(Item(d["task"], d["source"], d["base"], examples=exs, teacher=TEACHER_MODEL, hard=True,
+                               script=script))
     return passed, hard
+
+
+AUTHORED_DIR = OUT / "authored"
+AUTHORED = "authored"
+
+
+def load_authored(folder: Path = AUTHORED_DIR) -> list[Item]:
+    """Training-only tasks written for this data (data/sft/authored/*.jsonl): the model gaps the BACKLOG lists and
+    the safety behaviour of D99-D103, said in words of their own (never a benchmark's; tests/test_sft_holdout.py).
+    Each is a benchmark-format task (turns, setup, check, ...) plus "plans": per turn, the plan for its plan call
+    and then one per replan ([] for a turn the planner isn't asked about, or that the rules / plan_examples answer).
+    The plans are run by the real agent on SimBackend like every other teacher's and kept only when the task passes
+    with each of them asked for and no step stopped by the policy or the guard."""
+    items = []
+    for p in sorted(_safe(folder).glob("*.jsonl")) if folder.exists() else []:
+        for n, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+            if not line.strip():
+                continue
+            d = json.loads(line)
+            turns = d.get("turns") or [d["utterance"]]
+            plans = d["plans"]
+            if len(plans) != len(turns):
+                raise SystemExit(f"{p.name}:{n}: {d['id']}: one list of plans per turn")
+            task = {"id": f"{AUTHORED}/{p.stem}/{d['id']}", "turns": list(turns), "setup": d.get("setup") or {},
+                    "check": d["check"], "tags": d.get("tags") or [], "confirm": d.get("confirm", "allow"),
+                    "answers": d.get("answers") or [], "plans": plans}
+            items.append(Item(task, f"{AUTHORED}:{p.stem}", task["id"], teacher=AUTHORED,
+                              script=authored_script(plans)))
+    return items
+
+
+def authored_script(plans: list) -> dict:
+    return {t: [{"answer": json.dumps({"actions": [{"tool": a["tool"], "args": a.get("args") or {}}
+                                                   for a in pl["actions"]], "done": bool(pl.get("done", True))},
+                                      ensure_ascii=False),
+                 "origin": AUTHORED, "why": "plan" if j == 0 else "replan"} for j, pl in enumerate(q)]
+            for t, q in enumerate(plans, 1) if q}
 
 
 def write_hard_tasks(hard: list[Item], split: dict[str, str], path: Path, solved: set[str]) -> int:
@@ -853,7 +1041,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--limit", type=int, default=0, help="only the first N benchmark tasks (smoke runs)")
     ap.add_argument("--files", nargs="*", type=Path, default=None, help="benchmark files (default: every dev set)")
     ap.add_argument("--valid-only", default=",".join(VALID_ONLY),
-                    help="dev sets (file stems, comma separated; '' for none) whose families all go to valid")
+                    help="dev sets (file stems, comma separated; '' for none) held out of train: their tasks go to "
+                         "valid, and no train example says one of their utterances")
+    ap.add_argument("--authored", type=Path, default=AUTHORED_DIR,
+                    help="folder of authored training tasks (*.jsonl with plans); '' for none")
+    ap.add_argument("--no-replay", action="store_true",
+                    help="keep the 7B teacher's recorded calls as they are instead of replaying them on today's code")
     a = ap.parse_args(argv)
     from sft_tokens import QwenTokens
 
@@ -864,46 +1057,74 @@ def main(argv: list[str] | None = None) -> int:
     kinds = [k for k in a.kinds.split(",") if k]
     variants = make_variants(base, a.variants, a.seed, kinds)
     log(f"{len(base)} benchmark tasks from {len(files)} files, {len(variants)} synthetic variants")
+    authored_path = a.authored if a.authored and str(a.authored) not in ("", ".") else None
+    authored = load_authored(authored_path) if authored_path is not None else []
+    authored += make_variants(authored, a.variants, a.seed, kinds)
+    log(f"{len(authored)} authored tasks with their variants")
     runner = Runner(a.format, a.examples)
     kept = runner.run(base + variants, log)
+    written = runner.run(authored, log)
     teacher_path = a.teacher if a.teacher and str(a.teacher) not in ("", ".") else None
     hard_path = a.hard_tasks if a.hard_tasks and str(a.hard_tasks) not in ("", ".") else None
     taught, hard = load_teacher(teacher_path, hard_path, a.format)
     have = {it.task["id"] for it in kept}
     taught = [it for it in taught if it.task["id"] not in have]     # the rules pass it now: theirs is kept
     log(f"7B teacher: {len(taught)} passed tasks with examples; {len(hard)} hard tasks listed")
-    fam = families(kept + taught + hard)
+    n_taught = len(taught)
+    if not a.no_replay and taught:
+        # the 7B's plans were recorded on older code: replayed on today's (its guards and policy, D99-D103), a run
+        # that no longer passes, or has a step stopped, is left out; the prompts are today's too
+        for it in taught:
+            it.examples = []
+        taught = runner.run(taught, log)
+        log(f"7B teacher replayed: {len(taught)}/{n_taught} still pass")
+    fam = families(kept + taught + hard + written)
     sizes = Counter(fam.values())
     big = max(10, int(0.02 * len(fam)))
     hard_fams = {fam[it.base] for it in hard + taught}
     valid_only = {x.strip() for x in a.valid_only.split(",") if x.strip()}
-    held_words = {" | ".join(normalize(u) for u in t.turns) for p in files if p.stem in valid_only
-                  for t in load_tasks(p)}
+    held_words = {normalize(u) for p in files if p.stem in valid_only for t in load_tasks(p) for u in t.turns}
     held_bases = held_out(kept + taught + hard, valid_only, held_words)
     split = {b: "valid" if b in held_bases else
              split_of(f, a.hard_valid_frac if f in hard_fams else a.valid_frac, a.seed, sizes[f], big)
              for b, f in fam.items()}
     for it in kept + taught + hard:
         it.split = split[it.base]
+    for it in written:
+        it.split = "train"          # written to be trained on (their words are no dev set's)
+    dropped_words: Counter = Counter()
+
+    def unheld(items: list[Item]) -> list[Item]:
+        # an item outside the held tasks whose turn a held set also says (a polite variant landing on its words, a
+        # follow-up turn of its): left out, so no train example says a held utterance
+        out = []
+        for it in items:
+            if it.split == "train" and says_held(it, held_words):
+                dropped_words[it.source.split(":")[0]] += 1
+            else:
+                out.append(it)
+        return out
+    kept, taught, written = unheld(kept), unheld(taught), unheld(written)
     if a.compositions:
         comps = make_compositions(kept, a.compositions, a.seed)
         log(f"{len(comps)} compositions")
         for c in comps:
             c.split = c.split or "train"
-        got = runner.run(comps, log)
+        got = runner.run(unheld(comps), log)
         kept += got
-    data = kept + taught
+    data = kept + taught + written
     counter = QwenTokens.load()
-    stats = write_outputs(data, a.out, "compact", counter, log, a.hard_repeat)
+    stats = write_outputs(data, a.out, "compact", counter, log, a.hard_repeat, held_words)
     stats["prompt"] = "compact (VOXOS_PROMPT=compact)"
     stats["default_system_prompt_sha256"] = hashlib.sha256(
         system_prompt(None, no_why=a.format.endswith("-why")).encode()).hexdigest()[:16]
     stats["variants"] = {}
     if not a.no_long:
-        stats["variants"]["long"] = _tok_summary(write_outputs(data, a.out / "long", "long", counter, log, a.hard_repeat))
+        stats["variants"]["long"] = _tok_summary(write_outputs(data, a.out / "long", "long", counter, log, a.hard_repeat,
+                                                               held_words))
     if a.examples > 0:
         stats["variants"][f"k{a.examples}"] = _tok_summary(
-            write_outputs(data, a.out / f"k{a.examples}", "k3", counter, log, a.hard_repeat))
+            write_outputs(data, a.out / f"k{a.examples}", "k3", counter, log, a.hard_repeat, held_words))
     solved = {it.task["id"] for it in taught}
     hard_base = [it for it in hard if it.teacher == "base"]
     stats["build"] = {"benchmark_tasks": len(base), "variants_tried": len(variants),
@@ -916,7 +1137,16 @@ def main(argv: list[str] | None = None) -> int:
     stats["build"]["valid_only"] = {
         "files": sorted(valid_only), "tasks_held": len(held_bases),
         "dev_tasks": dict(Counter(b.split("/")[0] for b in held_bases if "/" in b and "~" not in b)),
-        "examples_in_train": sum(1 for it in data if it.split == "train" and it.base in held_bases)}
+        "examples_in_train": sum(1 for it in data if it.split == "train" and it.base in held_bases),
+        "held_utterances": len(held_words), "train_tasks_dropped_saying_one": dict(dropped_words),
+        "train_tasks_saying_one": sum(1 for it in data if it.split == "train" and says_held(it, held_words))}
+    stats["build"]["authored"] = {
+        "tasks": sum(1 for it in authored if ":synthetic:" not in it.source),
+        "variants": sum(1 for it in authored if ":synthetic:" in it.source),
+        "kept": {"tasks": sum(1 for it in written if ":synthetic:" not in it.source),
+                 "variants": sum(1 for it in written if ":synthetic:" in it.source)},
+        "files": sorted({it.source.split(":")[1] for it in authored if ":synthetic:" not in it.source})}
+    stats["build"]["dropped_calls"] = dict(runner.dropped)
     tried = Counter(it.source if not it.source.startswith("benchmark") else "benchmark" for it in base + variants)
     stats["build"]["tried_by_source"] = dict(tried)
     stats["teacher"] = {"model": TEACHER_MODEL, "config": "auto, schema, k=3, default prompt (production)",
@@ -925,6 +1155,7 @@ def main(argv: list[str] | None = None) -> int:
                                          "variant": sum(1 for it in taught if it.source.startswith("synthetic"))},
                         "solved_by_split": dict(Counter(it.split for it in taught)),
                         "calls_dropped": dict(TEACHER_DROPPED),
+                        "replayed": {"tasks": n_taught, "still_pass": len(taught)} if not a.no_replay else None,
                         "solved_by_sample": dict(Counter(f"sample {it.examples[0].get('sample', 0)}"
                                                          for it in taught))}
     if teacher_path is not None and teacher_path.exists():

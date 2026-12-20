@@ -30,9 +30,8 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from voxos.agent import model_pin as mp  # noqa: E402
 
-# benchmark_blind5 and benchmark_blind6 are the sets data/sft holds out of train entirely (D96, D100): the others are in
-# the fine-tuning data, so a candidate trained on it scores high on them by memory; the blind sets are where it has to
-# generalize (blind6: safety and injection)
+# every set here is held out of data/sft's train split (scripts/build_sft.py VALID_ONLY imports this list: D96, D100,
+# D104), so a candidate trained on it is scored on requests it never trained on (blind6: safety and injection)
 DEFAULT_SETS = ("benchmark_blind4", "benchmark_blind5", "benchmark_blind6", "benchmark_val2_retired", "benchmark_w44",
                 "benchmark_w45_model", "benchmark_hard", "benchmark_hard2", "benchmark_injection2", "benchmark_safety2")
 
