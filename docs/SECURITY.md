@@ -273,6 +273,13 @@ wording (D88).
   ~/.zshrc`, `| tee` a launch agent: D109's `_RUNNABLE`) is code too (`guard._writes_runnable`), so the write is
   refused and no later `sh ~/fix.sh` finds it. Not covered: a script written some other way (an editor typed into,
   `cp` of a downloaded file) and then run.
+- A note or file the user named fills a form; a web chat's message goes only to the one named (worker 70, D114).
+  fill_form / set_field values read from a source the user's words point at (a note whose title they said, a file
+  they named, an email / message / the clipboard they refer to) are theirs (`guards._pointed_read`); values read
+  from anywhere else are still refused as never said. On a web chat's page a message's words go in the box and
+  Return is pressed only when `sends.chat_peer` says the open conversation is with the one named; another person's
+  chat, or a page that doesn't say who it is, gets nothing (before, the rules pressed Return in whatever chat was
+  open). A secret asked to be said aloud is declined in the rules too (`literal.say_aloud_steps`).
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd

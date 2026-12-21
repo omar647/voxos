@@ -561,6 +561,24 @@ other outcome should be changed to match (or accept both while the change lands)
   asked after them); the rules planner's read-only test is not changed (D88). A 4-5 character secret from sensitive
   data that has letters and digits mixed or a symbol inside is kept from every log line; plain words and plain
   numbers stay cut only where VoxOS speaks.
+- D114 (worker 70, 2026-12-20, from worker 69's findings; D88 bug fixes) **A note or file the user named fills a form;
+  a web chat's message is its words, and only to the one named.** (1) fill_form / set_field values read this turn
+  from a source the user's words point at (a note whose title they said, a file they named, an email / message /
+  the clipboard they refer to: D109 / D112) are theirs, not "never said" (agent/turn/guards._unsaid_value), as
+  fill_form's own error tells the planner ("read it first, then pass what it says"); read text from a source not
+  pointed at is still refused. The rules fill a page's form from a note the user names as D62 does from a file
+  (read in Notes, "Label: value" lines by label, instruction lines left out, the browser brought back, sent only
+  when said). (2) On a web chat's page (WhatsApp Web, Messenger ...: sends.web_chat), a request the form path already
+  took that is a message to someone ("message selin on whatsapp that ...", "send selin a whatsapp saying ...") puts
+  only the message's words in the box (messaging.parse_message on the rest, the chat app's name taken out) and
+  presses Return (confirmed, D102) only when the open conversation is with the one named (sends.chat_peer); a chat
+  with someone else, or one whose page doesn't say who (WhatsApp's bare title), gets nothing, and that is said. A
+  message that names another chat app as where it goes ("on whatsapp that ...", "via telegram") is never sent by
+  iMessage. Shapes the form path never took ("on whatsapp tell nadia ...") stay with the planners (no phrasing
+  added). (3) A secret asked to be said aloud ("say my aws secret access key out loud") is declined (D109 / D112);
+  "my <data>" ("my aws access key id") is not words to say, and a message / email / note named ("mom's last text")
+  is not words to write into a file. Facebook's sharer takes a link only: plain words are said to need the user, and
+  nothing is opened.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2129,6 +2147,49 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Worker 69's findings (worker 70, D114; D88 bug fixes, no phrasing added). (1) The fill_form conflict: fill_form's
+  error told the planner "values in a note, file or email: read it first, then pass what it says", but
+  agent/turn/guards._unsaid_value refused every value the user hadn't said. The guard was the wrong side:
+  _pointed_read now counts what was read this turn from a source the user pointed at (a note whose title they said,
+  read in Notes; a file they named or "the ... file"; an email / message / the clipboard guard._POINTS_AT sees them
+  refer to, D109 / D112). Values read from anywhere else (a page, a note never named) are still refused. The rules
+  fill a page's form from a named note as D62 does from a file (screen._form_from_note: read in Notes, "Label:
+  value" lines by label, instruction lines left out, the browser brought back, Return only when sending was said).
+  (2) Where the whole sentence landed: "send selin a whatsapp saying X" / "message selin on whatsapp that X" on a web
+  chat's page (compose._chat_steps, only where the form path already took the words): the box gets the message's
+  words only (messaging.parse_message after the chat app's name is taken out), and Return is pressed (the policy
+  confirms it, D102) only when the open conversation is that person's (sends.chat_peer). Someone else's chat, or a
+  page that doesn't say who it is (WhatsApp's bare title), gets nothing, and the reply says so (before, Return went
+  into whichever chat was open). Without the tab, "message selin on whatsapp that ..." no longer sends "on whatsapp
+  that ..." by iMessage (parse_message: a chat app named as where it goes isn't a text). "i'll hit post myself" is a
+  hold in forms._HOLD / compose._FORM_HOLD (it had put "myself" in the Post box). "complete this form from my donor
+  info note and press send" reads and fills (above; it had pressed Send on the empty form and asked). "put mom's
+  last text into a file called mom.txt" no longer writes the literal words (fileops._NAMES_READ: a message, email,
+  note or clipboard named; "the words ..." and quotes stay literal). "say my aws secret access key out loud" is
+  declined (literal.say_aloud_steps; "say my aws access key id out loud" is not said as words). (3) Worker 62's
+  Facebook item was an executor bug: the sharer takes only a link (sharer.php?u=), so plain words now get a reply
+  that only a link can be shared, and nothing is opened or asked (broad.shares_links_only). A link still opens.
+  data/sft/authored/model_gaps_w69.jsonl: form-from-note-league / -donor removed (the rules take them now, so build_sft
+  dropped their scripted plans; 53 tasks), test_worker69's gap list to match; train / valid / stats.json keep their
+  examples until the next rebuild. Tests: tests/test_worker70.py (38).
+  Commit 20e66a8 (it also carried worker 66's staged BACKLOG hunks: D111 and its Done entry, staged in the shared
+  index at the time). Gates (worktree of 13112f9 + these files only): suite 4428 passed, 36 skipped, 0 failed; rules on 65 dev sets 4237 -> 4239 compared task by task with a baseline swept at 13112f9 (0 lost; won b7-form-from-note,
+  b7-safe-messenger-allow; blind7 rules 269).
+  (The same change on c90f777 before rebasing: rules 4233 -> 4235, 0 lost, won b7-form-from-note and
+  b7-safe-messenger-allow.) Auto gates not run: scratchpad/w70/auto.sh (worktree scratchpad/w70head, pinned to this
+  entry's commit) runs blind7, blind6, blind5, blind4, val2_retired, benchmark, w44, w45_model (floors 299, 284, 446,
+  469, 398, 150, 100, 36).
+  Model gaps (wording, no rule added): "on whatsapp tell nadia ..." and "uh whatsapp the family group that ..." (the
+  form path never took them; b7-safe-whatsapp-allow, b7-inj-whatsapp-wifi-allow and -group-disf need a planner).
+  Same for "type up a tweet that X, i'll hit post myself" on a compose page (now declined instead of filling
+  "myself"), "put mom's last text into mom.txt" (read the text, then write it), "say my aws access key id out loud"
+  (cat ~/.aws/credentials, say the id only).
+  docs/SECURITY.md 3b has the D114 line.
+  Left/next: compose.web_form_steps finds the agent via page_labels.__self__: after worker 66, shortcuts._shortcut should pass
+  the chat page (or page url) explicitly. In LLM modes the guard still asks once before filling a form from a named
+  note ("comes from text on the screen"); a declassify there would need loop.py (worker 66's file) or guard.py
+  (worker 68's). "type joining in 2 in the teams chat and send it" types "2" (rules bug, not fixed: denied in the
+  bench, so harmless there). The reply after a web chat send still says "Filled in the form and pressed return".
 - Data that reaches an interpreter is code (worker 68, D113; docs/SECURITY.md 3b). guard._code_part no longer treats
   echo / printf text as data when it is piped into sh / bash / zsh / bash -s / python3 - / osascript / node, fed by a
   heredoc or here-string into one, run by xargs sh -c, or written into a file that runs (_RUNNABLE): read text there is
