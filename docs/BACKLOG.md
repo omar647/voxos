@@ -2147,6 +2147,8 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Supervisor's gates at f169026 (worker 71): auto blind7 306, blind6 286, blind5 446, blind4 469, val2_retired 398, old 150,
+  w44 100, w45_model 36 (all at floor); hidden val3 353/400, every tag unchanged.
 - Release readiness (worker 73; docs and packaging only, offline, no new decision). Audited README.md,
   docs/CLI_JSON.md, docs/EVENTS.md, docs/SECURITY.md and macos-app/README.md against the code, `voxos --help` and every
   subcommand's `--help`, `voxos doctor` / `doctor --json` / `policy --json` / `privacy show` / `model status`
