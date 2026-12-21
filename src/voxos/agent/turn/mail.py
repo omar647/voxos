@@ -84,6 +84,20 @@ class MailMixin:
         return [Action(a.tool, {**a.args, "value": value}, why=a.why, id=a.id) if a is to else a
                 for a in steps]
 
+    def _compose_steps(self, text: str) -> list[Action] | None:
+        """agent/compose.py's email, field by field, with its To checked as the mail path checks it (worker 71, D88):
+        "send an email to lena and yuki saying hi" put "lena and yuki" in To as one name. Several names are the mail
+        path's (one email, every name a recipient, worker 66); a name with only a phone number gets its address
+        asked (D28), as on the mail path."""
+        from voxos.agent.compose import compose_steps
+        steps = compose_steps(text)
+        to = next((a for a in steps or [] if a.tool == "set_field" and str(a.args.get("path")) == "To"), None)
+        if to is None or "@" in str(to.args.get("value") or ""):
+            return steps
+        if re.search(r",|\s(?:and|&)\s", str(to.args.get("value") or ""), re.I):
+            return self._mail_steps(text)     # never one name "lena and yuki": the mail path, or nothing here
+        return self._email_address_known(steps)
+
     def _mail_steps(self, text: str) -> list[Action] | None:
         """New emails, replies to an inbox email, and sending a draft, said the way people say them (agent/mail.py)."""
         if not re.search(r"\b(?:e-?mail|mail|draft|reply|respond|answer|write\s+back|forward)\b", text or "", re.I):
@@ -137,7 +151,8 @@ class MailMixin:
             steps = self._ask_email_body(steps)
         if steps and self.ask is not None and _EMAIL_BARE.match(text.strip()) and \
                 not any(a.tool == "set_field" and str(a.args.get("path")) in ("Subject", "Message Body") for a in steps) \
-                and not any(a.tool == "click" and str(a.args.get("path")) == "Send" for a in steps):
+                and not any(a.tool == "click" and str(a.args.get("path")) == "Send" for a in steps) \
+                and not any(a.tool == "done" for a in steps):     # "Okay, I didn't email Theo": nothing to ask after
             # "email chloe", "send an email to chloe": an email to send with nothing in it yet. What to say is asked
             # (the answer is the body, then it is sent, confirmed); no answer leaves the new message open as before
             to = next((str(a.args.get("value")) for a in steps if a.tool == "set_field" and a.args.get("path") == "To"),

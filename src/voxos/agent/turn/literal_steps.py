@@ -9,7 +9,7 @@ import os
 import re
 import shlex
 from voxos.agent.browser import browser_steps
-from voxos.agent.compose import (app_form_steps, compose_steps, email_steps, form_steps, reply_steps, submit_steps,
+from voxos.agent.compose import (app_form_steps, email_steps, form_steps, reply_steps, submit_steps,
                                  web_form_steps)
 from voxos.agent.literal import (app_read_steps, click_steps, clipboard_steps, field_steps, literal_steps,
                                  newest_mail_steps, page_read_steps, play_on_site_steps, say_aloud_steps,
@@ -455,8 +455,8 @@ class LiteralStepsMixin:
                     Action("press_keys", {"keys": "return"}, why=text.strip())]
         from voxos.agent.mail import is_draft_request
         drafted = self._mail_steps(text) if is_draft_request(text) else None
-        nav = (drafted or browser_steps(text, self.context) or compose_steps(text) or form_steps(text) or
-               web_form_steps(text, self._page_labels, self._page_buttons) or
+        nav = (drafted or browser_steps(text, self.context) or self._compose_steps(text) or form_steps(text) or
+               web_form_steps(text, self._page_labels, self._page_buttons, self._chat_page, self._contacts) or
                submit_steps(text, self._page_values, self._page_buttons) or self._spelled_fix(text) or
                self._window_form_steps(text) or
                email_steps(text) or reply_steps(text, mail) or (None if drafted is not None or is_draft_request(text)

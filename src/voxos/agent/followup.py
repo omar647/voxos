@@ -107,11 +107,14 @@ _WHO = r"(?!(?:a|an|the|this|that|it|text|link|page|with|to)\b)[a-z][\w'-]*(?:\s
 _SEND_PAGE = re.compile(r"^(?:text|send|message|txt)\s+(?:(?P<to1>" + _WHO + r")\s+)?(?:a\s+link\s+to\s+)?(?:that|this|the)\s+"
                         r"(?:page|link|site|website|url|address|tab)(?:\s+to\s+(?P<to2>" + _WHO + r"))?(?:\s+too)?$", re.I)
 # "text it to leila" after a note: what the note says
-# "text dad about it too" after a note: the same, the note named by "about it" (worker 66: "about it too" was sent)
+# "text dad about it too" after a note: the same, the note named by "about it" (worker 66: "about it too" was sent);
+# "text dad that too" names it by "that" (worker 71: "too" was sent)
 _SEND_IT = re.compile(r"^(?:text|send|message|txt)\s+(?:it|that|this|the\s+note|that\s+note)\s+to\s+(?P<to>[a-z][\w' -]*?)"
                       r"(?:\s+(?:too|as\s+well))?$|"
                       r"^(?:text|message|txt|tell)\s+(?P<to2>" + _WHO + r")\s+about\s+(?:it|that|this|the\s+note|that\s+note)"
-                      r"(?:\s+(?:too|as\s+well|also))?$", re.I)
+                      r"(?:\s+(?:too|as\s+well|also))?$|"
+                      r"^(?:text|message|txt|tell|send)\s+(?P<to3>" + _WHO + r")(?<!\sabout)\s+(?:it|that|this|the\s+note|"
+                      r"that\s+note)(?:\s+(?:too|as\s+well|also))?$", re.I)
 # "text what it says to sam", "send sam what it said" after a file was read
 _SEND_READ = re.compile(r"^(?:text|send|message|txt|tell)\s+(?:(?P<to1>[a-z][\w' -]*?)\s+)?what\s+(?:it|that|the\s+file|"
                         r"(?P<who>the\s+email|the\s+message|she|he|they))\s+(?:says|said|wrote|asked|wants)"
@@ -724,7 +727,7 @@ def _more_followups(t: str, ctx, last, note: str | None, contacts: list[str] | N
     m = _SEND_IT.match(t)
     if m and note and last is not None and last.tool in ("create_note", "add_to_note", "rename_note"):
         body = (getattr(ctx, "note_text", {}) or {}).get(note) or note
-        return f"text {(m.group('to') or m.group('to2')).strip()} saying {' '.join(body.split())}"   # the name can't take the words
+        return f"text {(m.group('to') or m.group('to2') or m.group('to3')).strip()} saying {' '.join(body.split())}"   # the name can't take the words
     m = _SEND_READ.match(t)
     hist = list(getattr(ctx, "history", None) or [])
     if m and (m.group("to1") or m.group("to2")) and not m.group("who") and last is not None and \

@@ -97,7 +97,9 @@ class ShortcutsMixin:
                 # "fill in the signup form at gym.example/join with my details from profile.txt": the file read, its
                 # "Label: value" lines put in the form's fields by label, sent only when that was said
                 return text, None, from_file
-        forced = web_form_steps(text, self._page_labels, self._page_buttons) if text and self._page_labels() else None
+        # the chat page and the contacts are passed, not found through page_labels.__self__ (worker 71)
+        forced = web_form_steps(text, self._page_labels, self._page_buttons, self._chat_page, self._contacts) \
+            if text and self._page_labels() else None
         if text and forced is None:
             from voxos.agent.everyday import again_steps
             # "next song" / "and another one", "add bread to my list" / "actually cross it off": the request just

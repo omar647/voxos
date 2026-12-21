@@ -20,7 +20,7 @@ from voxos.agent.files import looks_like_file
 from voxos.agent.terminal import KNOWN_PROGRAMS as _KNOWN_PROGRAMS
 from voxos.core.context import _REFERABLE, Context, is_reference
 from voxos.nlu.normalize import looks_like_request
-from voxos.core.types import Action, Clause, Plan, RouterResult, StepResult
+from voxos.core.types import Action, Clause, Plan, RouterResult, Span, StepResult
 
 
 _NOT_AN_APP = {"the", "a", "an", "my", "thing", "something", "where", "which", "what"}   # "app" is a reference
@@ -448,6 +448,11 @@ def match_folder(phrase: str, folders: Iterable[str]) -> str | None:
 _ADD_TO_NOTE = re.compile(r"^(?:please\s+)?(?:add|append|put|write|throw|stick|pop|jot(?:\s+down)?|chuck|toss)\s+(?P<x>.+?)\s+(?:to|in|into|on|onto)\s+"
                           r"(?:that|this|the|my)\s+(?:(?P<t>[\w' ()&.,:-]+?)\s+)?(?P<n>note|list)"
                           r"(?:[\s,]+(?:please|pls|thanks|thx|ty|thank you))*[.!]*$", re.I)
+# "jot down that the bins go out wednesday": what follows "that" is the note's words, said whole (worker 71: the
+# router cut it at "go out" and typed "wednesday")
+_NOTE_THAT = re.compile(r"^(?:(?:please|can\s+you|could\s+you|ok(?:ay)?|so)[\s,]+)*(?:(?:jot|write|put|note|take)\s+down|"
+                        r"(?:make|take|leave)\s+(?:me\s+)?(?:an?\s+)?(?:quick\s+)?note|note)\s+that\s+(?P<x>\S.*?)[.!]*$",
+                        re.I)
 # "new note: app idea, a dog walking app for cats", "oh quick note - call the bank": what follows the colon is the
 # note, said whole (the router cut it at the comma and kept the colon in the title)
 _COLON_NOTE = re.compile(r"^(?:(?:oh|ok|okay|so|um+|uh+|right|alright)[\s,]+)*(?:(?:please\s+)?(?:jot|write|put|save|stick|"
@@ -706,6 +711,15 @@ class RulePlanner:
             # "add bread to my groceries note thx": the router cut "note thx" off as a clause of its own; the
             # words are one add-to-note as said
             clauses = [Clause(text=utterance.strip(), intent="complex", confidence=1.0)]
+        nt = _NOTE_THAT.match(utterance.strip())
+        if nt and len(clauses) > 1 and clauses[0].intent == "create_note" and \
+                not re.search(r",|;|:|\bthen\b|\.\s", nt.group("x")) and \
+                not any(looks_like_request(p) for p in re.split(r"\band\b", nt.group("x"))[1:]):
+            # "jot down that the bins go out wednesday": the words after "that" are one note, not a note "the bins"
+            # and "wednesday" typed (worker 71); a request after "and" / a comma / "then" stays its own
+            x = nt.group("x")
+            clauses = [Clause(text=utterance.strip(), intent="create_note", confidence=clauses[0].confidence,
+                              slots=(Span("text", x, nt.start("x"), nt.start("x") + len(x)),))]
         if _BLANK_NOTE.match(utterance.strip()):
             # "open a fresh blank note", "new note please": an empty note, the way a person makes one (Notes, Cmd+N)
             return Plan(actions=[Action("open_app", {"name": "Notes"}, why="a new note"),
@@ -1408,6 +1422,17 @@ class RulePlanner:
                     re.match(r"^(?:my|your|our|his|her|their)\b", text, re.I):
                 # "enter my password", "put in my address": what that is, not those words typed
                 raise Escalate("a thing of the user's to enter, not words to type")
+            at = c.text.lower().rfind(text.lower())
+            after = c.text[at + len(text):] if at >= 0 else ""
+            place = re.match(r"\s*(?:in|into|on)\s+(?:the|my|this|our|a)\s+[\w' -]*?\b(?:chat|channel|conversation|"
+                             r"thread|group|dm)\b", after, re.I)
+            sent = re.search(r"\band\s+(?:then\s+)?(?:send|post|submit)\b", after, re.I) or \
+                re.search(r"\s(?:and\s+)?(?:then\s+)?(?:send|post|submit)\s+(?:it|that)(?:\s+off)?\W*$", text, re.I)
+            part = re.search(r"\b(?:type|write|enter|put)\s+\S+\s+\S", c.text[:max(at, 0)] + " x", re.I)
+            if sent or (place and part):
+                # "type joining in 2 in the teams chat and send it": the router's words were "2", and the chat it goes
+                # to and the send were dropped (worker 71); never a part of the words typed where the cursor is
+                raise Escalate("only part of the words, and where they go, would be done")
             return [A("type_text", text=text)]
         if i == "press_keys":
             keys = c.slot("keys")

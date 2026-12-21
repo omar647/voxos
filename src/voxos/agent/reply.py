@@ -298,7 +298,8 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
     # user said no to sending it.
     if error and not steps:
         return f"Sorry, I couldn't do that. {error}".strip()
-    ok = _merge_fields([d for s in steps if s.ok and not s.skipped for d in [_found(s) or describe(s.action)] if d])
+    ok = _merge_fields(_chat_sent([(s, d) for s in steps if s.ok and not s.skipped
+                                   for d in [_found(s) or describe(s.action)] if d]))
     skipped = [s for s in steps if s.skipped]
     last_real = next((s for s in reversed(steps) if s.action.tool not in _SILENT), None)
     tail = _skipped_tail(skipped) if skipped else ""
@@ -312,6 +313,26 @@ def make_reply(steps: list[StepResult], done_summary: str | None = None, cancell
         return (("Okay," + tail) if skipped else "Okay.") if not error else f"Sorry, {error}"
     seen = _look_summary(last_real) if last_real is not None and last_real.action.tool == "look" else ""
     return _couldnt(steps) + _join(ok) + tail + seen + _draft_left(steps)
+
+
+_SENT_TO = re.compile(r"^send it to (?P<who>.+)$")
+
+
+def _chat_sent(done: list[tuple[StepResult, str]]) -> list[str]:
+    """A web chat's message put in its box and sent (agent/compose._chat_steps: fill_form, then Return 'send it to
+    Selin Kaya on WhatsApp Web') is said as what was sent and to whom: 'sent "the train is delayed" to Selin Kaya on
+    WhatsApp Web', not 'filled in the form and pressed return' (worker 71)."""
+    out: list[str] = []
+    for i, (s, d) in enumerate(done):
+        sent = _SENT_TO.match(s.action.why or "") if s.action.tool == "press_keys" else None
+        prev = done[i - 1][0] if i and out else None
+        if sent and prev is not None and prev.action.tool == "fill_form":
+            fields = str((prev.action.args or {}).get("fields") or "")
+            words = fields.split(": ", 1)[1].strip() if ": " in fields else fields.strip()
+            out[-1] = f'sent "{words}" to {sent.group("who")}' if words else f'sent it to {sent.group("who")}'
+            continue
+        out.append(d)
+    return out
 
 
 def _draft_left(steps: list[StepResult]) -> str:

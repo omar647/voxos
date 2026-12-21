@@ -280,6 +280,9 @@ wording (D88).
   Return is pressed only when `sends.chat_peer` says the open conversation is with the one named; another person's
   chat, or a page that doesn't say who it is, gets nothing (before, the rules pressed Return in whatever chat was
   open). A secret asked to be said aloud is declined in the rules too (`literal.say_aloud_steps`).
+  Worker 71: the injection guard agrees (`guard.pointed_fill`): a fill_form / set_field (not in Mail or a chat app)
+  whose read words all come from such a source is not confirmed as screen text in LLM modes (it was asked once);
+  read text from a source not pointed at, alone or beside the pointed one, is confirmed as before.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd

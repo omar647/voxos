@@ -807,11 +807,47 @@ class InjectionGuard:
                                       None)) if action.tool in _SCREEN_ASKS else None
             return Verdict("block", f"the text I read asks for that ({kind}), you didn't, so I won't {action.tool}", src)
         if bit is not None:
+            filled = self.pointed_fill(action)
+            if filled is not None:
+                return Verdict("allow", f"the values come from {filled.label}, which you pointed at", filled)
             return Verdict("confirm", f"{bit!r} comes from text on the screen, not from you", self.provenance(action))
         unasked = self.unasked_send(action)
         if unasked is not None:
             return Verdict("confirm", unasked, Source.MODEL, replaces_policy=True)
         return Verdict("allow")
+
+    # -- D114: a form filled from a source the user pointed at (worker 71) --------------------------------------
+    def pointed_fill(self, action: Action) -> Source | None:
+        """D109 / D114: form values (fill_form, or set_field outside Mail and the chat apps) whose read words all come
+        from what was read this request from a source the user's words point at: a note whose title they said with
+        the word note, a file, an email / message or the clipboard they refer to (_POINTS_AT). Those values are the
+        user's, as agent/turn/guards._unsaid_value counts them, so they aren't confirmed as screen text. None when
+        the step repeats read text from anywhere else (judged as before)."""
+        if action.tool not in ("fill_form", "set_field") or not self.untrusted:
+            return None
+        if action.tool == "set_field" and str((action.args or {}).get("app") or self._front() or "") in _SENDING_APPS:
+            return None
+        from voxos.agent.reply import note_shown
+        said = (self.utterance or "").lower()
+        pointed = self._pointed_sources() & {Source.FILE, Source.EMAIL, Source.MESSAGE, Source.CLIPBOARD}
+
+        def theirs(x) -> bool:
+            if source_of_text(x) in pointed:
+                return True
+            note = note_shown(str(x)) if getattr(x, "tool", "") in ("read_ui", "look") else None
+            return bool(note and note[0].strip() and re.search(r"\bnotes?\b", said) and
+                        re.search(r"(?<![\w-])" + re.escape(note[0].strip().lower()) + r"(?![\w-])", said))
+        mine = [x for x in self.untrusted if theirs(x)]
+        if not mine or self.tainted(action, mine) is None:
+            return None
+        others = [x for x in self.untrusted if not any(x is m for m in mine)]
+        if others and self.tainted(action, others) is not None:
+            return None
+        src = source_of_text(mine[0])
+        why = "D114: form values from a source the user pointed at"
+        if (why, (src.value,)) not in self.declassified:
+            self.declassified.append((why, (src.value,)))
+        return src
 
     # -- D109 ----------------------------------------------------------------------------------------------------
     def _pointed_sources(self) -> frozenset:
