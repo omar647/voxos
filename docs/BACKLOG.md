@@ -2147,6 +2147,32 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Release readiness (worker 73; docs and packaging only, offline, no new decision). Audited README.md,
+  docs/CLI_JSON.md, docs/EVENTS.md, docs/SECURITY.md and macos-app/README.md against the code, `voxos --help` and every
+  subcommand's `--help`, `voxos doctor` / `doctor --json` / `policy --json` / `privacy show` / `model status`
+  (read-only), `voxos bench --planner rules` (150/150) and `scripts/real_mac_bench.py --planner rules` dry run
+  (55/60 on SimBackend; rules-only misses app-open-fontbook, file-move, clip-file, read-calculator, read-dictionary), and
+  `swift build` + `swift test` (58 XCTests, 0 failures). CLI_JSON.md (keys, check ids, rule ids), EVENTS.md (types,
+  stdin commands) and SECURITY.md (retention defaults, modes, capabilities, pin) matched; not edited. Stale and fixed
+  (commit b17b060): README's bench table (rules 83% on the old 137-task run -> 150/150, with the note that it is a dev
+  set and the hidden val3 353/400 auto as the honest number), "the 137-task benchmark", "over 1,270 tests in 4 s"
+  (-> about 4,500), Run it missing doctor --json / policy / model / privacy, the intro's "Whisper" (Parakeet first),
+  setup without the planner pin or the key flags, permissions not saying the app gets them; docs/AGENT.md's 137-task
+  counts; macos-app/README's compile line, and that the Settings Ollama model other than qwen2.5:7b overrides the pin
+  (VOXOS_OLLAMA_MODEL). Real bug: mlx-whisper was not in pyproject dependencies though `doctor --json` marks it
+  required and stt.py's hybrid default needs it; now declared (`mlx-whisper>=0.4`, installed 0.4.3). New:
+  docs/RELEASE_CHECKLIST.md (owner's steps: build, permissions, first doctor, live bench and how to read report.md,
+  CHANGELOG, tag v0.1.0, rollback) and CHANGELOG.md (0.1.0 unreleased, by area). Version: 0.1.0 in pyproject.toml and
+  src/voxos/__init__.py; the app's Info.plist takes the latest tag (none yet; build_app.sh falls back to 0.1.0), so
+  the first tag v0.1.0 needs no bump. LICENSE (MIT) present, referenced from README and pyproject (license,
+  license-files). Gates: targeted tests (test_worker59, test_voice_events, test_security_model_update) 67 passed; no
+  Python code changed, so no full suite or rules sweep.
+  Left/next: (1) plain `voxos doctor` exits 1 when only the optional Claude key is missing and checks the
+  VOXOS_OLLAMA_MODEL name, not the pin, nor Screen Recording; `--json` is right. Making the text form use
+  `doctor.report` would remove the mismatch (code change: full suite). (2) logs/audit is 334 MB against a 100 MB cap
+  (test and bench runs before D4); it is pruned when the first Mac session starts, or by `voxos privacy prune`.
+  (3) The five rules-only misses in the real-Mac dry run are worth a look before the owner's live run (auto may
+  pass them). (4) docs/BENCHMARKS.md still says val3 352/400; the latest supervisor gate says 353.
 - Workers 66's and 70's Left/next (worker 71; D88 bug fixes, no phrasing added, no new decision). (1) "send an email
   to lena and yuki saying hi": the compose path (compose.compose_steps, before the mail path) put "lena and yuki" in
   To as one name. MailMixin._compose_steps: a To of several names is the mail path's (worker 66: one email, To "Lena
