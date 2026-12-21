@@ -746,6 +746,15 @@ _OVERWRITE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:overwrite|
                         r"(?:the\s+(?:words?|text|line)\s+)?(?P<x>\S.*?)\s*[.!]*$", re.I)
 
 
+# words that name something to read rather than the words to write: "mom's last text", "the email from bob", "her
+# latest message", "my clipboard", "what sam wrote" (a message, an email, a note, a page or the clipboard)
+_NAMES_READ = re.compile(r"(?:(?:the|this|that|my|his|her|their|our|your|[\w-]+'s)\s+)(?:(?:last|latest|newest|first|"
+                         r"recent|most\s+recent|new|other|last\s+few|[\w-]+'s)\s+)*(?:e-?mails?|mails?|messages?|texts?|"
+                         r"dms?|imessages?|replies|reply|voicemails?|notes?|clipboard|page|tab|article)"
+                         r"(?:\s+(?:from|to|by|about|of)\s+[\w' .@-]{1,40})?|(?:what|whatever)\s+(?:i\s+)?(?:[\w-]+\s+){0,2}"
+                         r"(?:wrote|emailed|texted|messaged|sent|said|copied)(?:\s+(?:me|us))?", re.I)
+
+
 def write_steps(text: str, fs: Files) -> list[Action] | None:
     t0 = (text or "").strip()
     o = _OVERWRITE.match(t0)
@@ -762,6 +771,12 @@ def write_steps(text: str, fs: Files) -> list[Action] | None:
     if not x or re.search(r"\b(?:and\s+then|then)\b|[;]", x, re.I) or re.fullmatch(
             r"(?:it|that|this|them|the\s+(?:list|result|output|answer|summary)|what\s+.+)", x, re.I):
         return None             # a chain, or words that refer to something read: the planners
+    quoted = re.match(r"['\"“‘]", (m.group("x") or m.group("x2") or "").strip())
+    said_as_words = re.search(r"\b(?:words?|phrase|line)\s+['\"“‘]?" + re.escape(x), text, re.I)
+    if not quoted and not said_as_words and _NAMES_READ.fullmatch(x):
+        # "put mom's last text into mom.txt": that text (D112: a message the user points at is their source),
+        # read first by the planners; not the words "mom's last text" (worker 69)
+        return None
     folder = fs.folder(where) if where else (fs.here or None)
     if where and not folder:
         return None

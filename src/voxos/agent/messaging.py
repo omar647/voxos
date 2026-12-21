@@ -812,12 +812,30 @@ def question_mark(msg: str) -> str:
     return m + "?"
 
 
+# a chat service named in a message request ("message selin on whatsapp that ...", "send selin a whatsapp saying
+# ...", "on messenger tell tomas ..."): where the message goes, not its words
+CHAT_SERVICE = (r"(?:whats\s*app(?:\s+web)?|facebook\s+messenger|messenger|telegram(?:\s+web)?|signal|slack|discord|"
+                r"microsoft\s+teams|teams|google\s+chat|instagram)")
+_ON_SERVICE = re.compile(r"(?:^|\s*,?\s+)(?:on|in|via|over|through|using|with)\s+(?:the\s+)?" + CHAT_SERVICE +
+                         r"(?:\s+(?:app|chat))?\b\s*,?", re.I)
+_A_SERVICE = re.compile(r"\b(?:an?)\s+" + CHAT_SERVICE + r"(?:\s+(?:message|text|msg))?\b", re.I)
+_SERVICE_VERB = re.compile(r"^(?:(?:please|um+|uh+|hey|ok(?:ay)?)[\s,]+)*" + CHAT_SERVICE + r"\s+(?=\S)", re.I)
+# the message's words starting with where it goes ('on whatsapp that ...'), or the recipient ending with it
+_VIA_SERVICE = re.compile(r"^\s*,?\s*(?:on|in|via|over|through|using)\s+(?:the\s+)?" + CHAT_SERVICE + r"\b", re.I)
+_TO_VIA_SERVICE = re.compile(r"\s(?:on|in|via|over|through|using)\s+(?:the\s+)?" + CHAT_SERVICE + r"\s*$", re.I)
+
+
 def parse_message(text: str, contacts: list[str] | None = None,
                   chats: list[str] | None = None) -> tuple[str, str] | None:
     """(recipient, message) if the utterance is a request to text someone, else None. The recipient can name
     several people ("mom and dad"; see recipients()); the message is '' when none was said (the agent asks). A
     spoken question gets its question mark ("text will will you be home" -> "will you be home?")."""
     found = _parse_message(text, contacts, chats)
+    if found and (_VIA_SERVICE.search(found[1] or "") or _TO_VIA_SERVICE.search(" " + found[0])):
+        # "message selin on whatsapp that the train is delayed": a message in another chat app, not a text (worker
+        # 69: "on whatsapp that the train is delayed" went to selin by iMessage). A web chat's page in front takes it
+        # (compose.chat_message); otherwise the planners do
+        return None
     return (found[0], question_mark(names_capitalised(found[1], contacts))) if found and found[1] else found
 
 

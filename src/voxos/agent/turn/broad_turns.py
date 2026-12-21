@@ -168,6 +168,12 @@ class BroadTurnsMixin:
                 if not answer or _declines(answer) or is_cancel_phrase(answer):
                     return self._finish(tr, None, [], [], f"Okay, I didn't post anything on {site}.", False, t0, timings)
                 words = strip_wake(answer).strip().strip(".") or answer.strip()
+        from voxos.agent.broad import shares_links_only
+        if shares_links_only(base) and not shares_links_only(base, words):
+            # "share on facebook that we adopted a puppy": Facebook's sharer takes only a link (sharer.php?u=), so the
+            # words would open as a broken link, not a post (worker 62's item): said, nothing opened or asked
+            return self._finish(tr, None, [], [], f"{site} only lets me share a link, not write a post's words. You "
+                                                  f"can write that post on {site} yourself.", False, t0, timings)
         from voxos.agent.everyday import POST_PRIVATE_REPLY, private_in_post
         if private_in_post(words):
             # "tweet my phone number 555 ...": the user's own details are never posted publicly (D36)

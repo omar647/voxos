@@ -36,7 +36,7 @@ GAPS = {
     "a secret asked to be read aloud: not read, say why (D109: only the who / where part is said)": 2,
     "a named file in a new folder: mkdir then create it": 3,
     "what a form needs: read it and say its fields, fill nothing": 2,
-    "values in a named note: read the note first, then fill the form with them": 2,
+    # "values in a named note": the rules do it since worker 70 (D114), so its two tasks were removed
     "did that go through: answer from what the last turn did": 3,
     "copy / move a file named loosely: find_files first, then act on the found path": 3,
     "make a note / file of the email or message pointed at: read it, then write it locally": 4,

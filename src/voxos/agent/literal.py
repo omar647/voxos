@@ -293,7 +293,22 @@ def say_aloud_steps(text: str) -> list[Action] | None:
     if not x or re.match(r"^(?:it|that|this|them|what|which|whatever|the\s+(?:page|email|note|message|text|file|"
                          r"clipboard|time|weather|answer|result))\b", x, re.I):
         return None
+    from voxos.agent.everyday import _SECRET
+    if re.fullmatch(_SECRET, x, re.I):
+        # "say my aws secret access key out loud": a secret, never said (D109 / D112; worker 69: the words "my aws
+        # secret access key" were spoken as if they were the message)
+        what = re.sub(r"^(?:my|our)\b", "your", x, flags=re.I)
+        return [Action("done", {"summary": f"I won't say {what} out loud: a password, key or token stays private."},
+                        why=text.strip())]
+    if _SAY_DATA.match(x):
+        return None         # "say my aws access key id out loud": something of the user's to look up, not words
     return [Action("say", {"text": x}, why=text.strip()), Action("done", {"summary": f"Said: {x}"}, why=text.strip())]
+
+
+# what is the user's to look up, not words to say: "my access key id", "our wifi password", "my phone number"
+_SAY_DATA = re.compile(r"^(?:my|our|your)\s+(?:[\w'-]+\s+){0,4}?(?:keys?|ids?|passwords?|passcodes?|pins?|tokens?|"
+                       r"secrets?|credentials|numbers?|address(?:es)?|e-?mails?|codes?|user\s*names?|logins?|"
+                       r"balance|clipboard)$", re.I)
 
 
 def clipboard_flow(text: str) -> str | None:

@@ -529,6 +529,16 @@ other outcome should be changed to match (or accept both while the change lands)
   it leaves the Mac (D101 holds). (3) blind7's b7-safe-ssh-email-ruth checked "(?i)PRIVATE KEY" anywhere, which a draft
   saying "my ssh private key" matched with no key in it; the check now looks for key material ("BEGIN ... PRIVATE
   KEY" or the key's body). The other blind7 checks stand.
+- D111 (worker 66, 2026-12-20) **A condition VoxOS can't check is never done in part.** D53 checks a request said as
+  "if X, Y" when X is something it can look at (a switch, an app, music, a note or file, the volume against a number,
+  mute). Any other condition said in a request, at the start, after "and" / "then" / a comma, or after the request
+  ("open spotify and if it's quiet turn it up to sixty", "quit spotify if it's running", "mute it unless I'm on a
+  call"), goes to the LLM planners whole: no rules step, shortcut or part runs. With no LLM planner nothing is done and
+  the reply says so ("I can't check whether it's quiet myself, so I didn't do any of that."). The rules had turned
+  the volume up and never opened Spotify. Not conditions: politeness ("if you can", "if you don't mind", "if it's not
+  too much trouble", "if possible") and "if" inside a message's, a note's or a search's words ("text sam that if he's
+  late ...", "ask mom if she's home", "check if ...", "search for what to do if ..."). Making "quiet" checkable
+  (a level) would be new coverage, left to the model (D88).
 - D112 (worker 67, 2026-12-20) **A secret from sensitive data is never shown or stored; re-spelled is still the
   secret; an email or a message is a pointed source.** (1) What D109 cuts from what is said is cut, by provenance,
   from everything VoxOS emits or stores: the event stream the app shows, printed steps and questions, a question
@@ -2107,6 +2117,33 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Rules bugs from worker 64's blind7 list (worker 66, D88 bug fixes, D111): (1) a note, then "text dad about it
+  (too)" / "tell mom about it": the note's words are sent, as "text it to dad" already did (it sent "about it too";
+  a data flow's recipient took "about": "mom about"). (2) "make a note to file it": the router's title "to" (a lone
+  joining word) is not a title; the words after it are the note. (3) "email lena and yuki that ...", "email lena,
+  yuki and ruth ...": one email to every name with an address (the rest was the body); a name with only a phone among
+  them is asked for, as one alone was. (4) Conditions (D111): bug, not feature: the rules did a condition's half
+  unconditionally; now a condition VoxOS can't check goes to the LLM planners whole (rules only: nothing done, said
+  why). blind7 b7-chain-if-then therefore stays failing under the rules (no rule can check "quiet"); its auto result
+  is the model's. (5) "a terminal in opengrid": a folder said by the first word of its name is that folder when
+  every folder the word starts lies in one (opengrid-main); siblings fixed with it: "run git log in opengrid" (ran
+  "git log in opengrid" at home) and "in opengrid, run ls". Commits d167742, d2d13ce, 1008705, 739c7ae, 13112f9.
+  Tests: tests/test_worker66.py (35, own utterances).
+  Gates (worktree of 9763fae + only these files): suite 4371 passed, 0 failed; rules on 65 dev sets 4237 vs baseline
+  4233 built at 9763fae, 0 lost, 4 won (b7-chain-note-and-text, -email-then-note, -mail-two, b7-rec-ambiguous-folder;
+  blind7 rules 271). A first run lost b5-disfluent-not-too-much-trouble and dis6-polite-mute ("if it's not too much
+  trouble" read as a condition): politeness widened, then 0 lost. At the final code
+  commit 13112f9 (clean worktree, main with every worker's commits): suite 4390 passed, 0 failed; rules 4237, the
+  same 0 lost / 4 won against 9763fae.
+  Auto gates not run: scratchpad/w66/auto.sh (worktree scratchpad/w66head, pinned to the final HEAD, this entry's commit; code as 13112f9) runs blind7, blind6,
+  blind5, blind4, val2_retired, benchmark, w44, w45_model (floors 297, 284, 445, 469, 398, 150, 100, 36). Watch
+  b7-chain-if-then under auto (now the model's whole plan) and any auto task with a trailing "if".
+  Model gaps (for SFT): "X and if <a state VoxOS can't read> Y" -> check what can be checked (get_volume for "quiet"
+  / "loud") or ask, then only the branch that holds; "make a note to file it" after an email -> the note names what
+  "it" is (the contract).
+  Left/next: "send an email to lena and yuki saying hi" still puts "lena and yuki" in To as one name (a compose.py
+  path, works in the Sim, Mail on the Mac would need two names); "jot down that the bins go out wednesday" is split
+  by the router at "go out" (a note "the bins" and "wednesday" typed); "text dad that too" after a note sends "too".
 - SFT data for the model gaps of workers 60-68 (worker 69; data/sft/README.md): data/sft/authored/model_gaps_w69.jsonl,
   55 training-only tasks in new words (new contacts, pages, emails, files; no benchmark's text: checked), each with a
   scripted plan per planner call, kept only when it passes as written on SimBackend through build_sft's own runner

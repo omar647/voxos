@@ -17,6 +17,13 @@ _FORM_FILE = re.compile(r"\b(?P<f>[\w-]+(?:\.[\w-]+)*\.(?:txt|md|csv|rtf|json|vc
                         r"(?P<w>\s+(?:in|on|from)\s+(?:my|the)\s+[\w-]+(?:\s+folder)?)?", re.I)
 
 
+# a note named as where a form's values are (D109: a note the user points at is their source, as a file is): "complete
+# this form from my donor info note", "use the info in my note called rsvp to fill out this form"
+_FORM_NOTE = (re.compile(r"\b(?:my|the)\s+(?P<n>[\w' -]{1,40}?)\s+note\b", re.I),
+              re.compile(r"\bnote\s+(?:called|named|titled)\s+(?P<n>[\w' -]{1,40}?)(?=\s+(?:to|and|then|in|into|on|for|"
+                         r"with)\b|[,.!?]|$)", re.I))
+
+
 _FORM_WORDS = re.compile(r"\b(?:fill(?:\s+\w+)?\s+(?:in|out)|fill\s+(?:the|this|that|it|in)|form|sign\s*up|signup|register|"
                          r"check[\s-]*in|rsvp|apply|intake|enroll)\b", re.I)
 
@@ -145,6 +152,8 @@ class ScreenMixin:
         that, or the file has no line for any field (left to the planners)."""
         t = (text or "").strip().rstrip(".!")
         m = _FORM_FILE.search(t)
+        if not m and _FORM_WORDS.search(t):
+            return self._form_from_note(tr, t, t0, token, timings)
         if not m or not _FORM_WORDS.search(t):
             return None
         url = next((u for u in _COMPOUND.finditer(t) if "@" not in u.group(0) and "/" in u.group(0) and
@@ -222,9 +231,94 @@ class ScreenMixin:
         reply = f"Read {m.group('f')}" + (", then " + done[:1].lower() + done[1:] if done else ".")
         return self._finish(tr, None, plans, steps, reply, ok, t0, timings)
 
+    def _form_from_note(self, tr, t: str, t0: float, token, timings) -> TurnResult | None:
+        """A web form filled from a note the user named ("complete this form from my donor info note and press
+        send"): the note read in Notes, its "Label: value" lines put in the form's fields by label (lines that read
+        like instructions left out), the browser brought back, and the form sent only when sending was said, as
+        _form_from_file does for a file (D62; D109: a note the user points at is their source). Worker 69: the rules
+        pressed Send on the empty form and asked for each field. None when no note of that title is here, no form
+        is on the page, or the note has no line for any field (left to the planners)."""
+        try:
+            titles = {str(x).strip().lower(): str(x) for x in (self.registry.backend.note_titles() or [])}
+        except Exception:
+            return None
+        title = next((titles[n.group("n").strip().lower()] for rx in _FORM_NOTE for n in rx.finditer(t)
+                      if n.group("n").strip().lower() in titles), None)
+        labels = self._page_labels()
+        if title is None or not labels:
+            return None
+        browser = self._front_app()
+        if browser not in self._BROWSERS or getattr(self, "_reading_form_note", False):
+            return None
+        self._reading_form_note = True      # "read my rsvp note" is a request of its own, not this one again
+        try:
+            first = self._run(tr, f"read my {title} note", t0, token)
+        finally:
+            self._reading_form_note = False
+        for st in first.steps:
+            self.context.observe_step(st)
+        from voxos.agent.reply import note_shown
+        shown = [note_shown(st.output) for st in first.steps if st.ok and st.action.tool == "read_ui"]
+        shown = [x for x in shown if x and x[0].strip().lower() == title.lower()]
+        if not shown or token.cancelled:
+            return None if not first.steps else self._finish(tr, first.router, first.plans, first.steps,
+                                                             first.spoken_reply, False, t0, timings)
+        from voxos.executors.safety import keep_data
+        lines = keep_data([x for x in re.split(r"\\n|\n", shown[-1][1]) if x.strip()])
+        pairs = [(a.strip(), b.strip()) for a, _, b in (x.partition(":") for x in lines)
+                 if _ and a.strip() and b.strip() and len(a.split()) <= 4]
+
+        def same(a: str, b: str) -> bool:
+            wa, wb = set(re.findall(r"[a-z]+", a.lower())), set(re.findall(r"[a-z]+", b.lower()))
+            return bool(wa and wb and (wa <= wb or wb <= wa))
+        fields = [(lab, v) for lab, v in pairs if any(same(lab, x) for x in labels)]
+        steps, plans = list(first.steps), list(first.plans)
+        if not fields:
+            return self._finish(tr, None, plans, steps, make_reply(steps) + (" " if steps else "") +
+                                f"Your {title} note has nothing for this form's fields.", False, t0, timings)
+        if self.guard is not None:
+            # the read was only the first part: the request fills the form with the note's values, which the user
+            # named as theirs (lines that read like instructions were left out above)
+            self.guard.declassify(t, "a form filled from a note the user named (D62 / D109)")
+        acts = [Action("focus_app", {"name": browser}, why="back to the form"),
+                Action("fill_form", {"fields": ", ".join(f"{lab}: {v}" for lab, v in fields), "app": browser}, why=t)]
+        from voxos.executors.forms import said_actions, button_verbs
+        rest = "".join(re.split(r"\b(?:my|the)\s+" + re.escape(title) + r"\s+note\b|\bnote\s+(?:called|named|titled)\s+" +
+                                re.escape(title) + r"\b", t, flags=re.I))
+        submit, held = said_actions(rest, button_verbs(self._page_buttons() or []), labels)
+        if submit and not held:
+            acts.append(Action("press_keys", {"keys": "return"}, why="send the form"))
+        plan = Plan(acts, "rules", t, notes="form from a note")
+        self._emit("plan", plan)
+        plans.append(plan)
+        ok = True
+        for a in acts:
+            st = self._execute(a)
+            self._emit("step", st)
+            steps.append(st)
+            if not st.ok or token.cancelled:
+                ok = False
+                break
+        done = make_reply([s for s in steps[len(first.steps):] if s.action.tool != "focus_app"])
+        reply = f"Read your {title} note" + (", then " + done[:1].lower() + done[1:] if done else ".")
+        return self._finish(tr, None, plans, steps, reply, ok, t0, timings)
+
     def _page_labels(self) -> list[str]:
         """The labels of the text fields on the web page in front ([] when a browser isn't in front)."""
         return list(self._page_values())
+
+    def _chat_page(self) -> tuple[str, str | None] | None:
+        """(the chat, who its open conversation is with or None) when the page in front is a web chat (WhatsApp Web,
+        Messenger ...: executors/sends.web_chat / chat_peer, D102 / D103); None for any other page."""
+        from voxos.executors.sends import chat_peer, web_chat
+        reg = getattr(self, "registry", None)
+        try:
+            url = reg.page_url() if reg is not None and hasattr(reg, "page_url") else None
+            title = reg.page_title() if url and hasattr(reg, "page_title") else None
+        except Exception:
+            return None
+        chat = web_chat(url) if url else None
+        return (chat, chat_peer(url, title)) if chat else None
 
     def _window_form(self) -> tuple[str, dict[str, str], list[str]] | None:
         """(app, {label: value}, buttons) of the front window of the app in front when it is a form (text fields and

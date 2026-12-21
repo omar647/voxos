@@ -176,6 +176,17 @@ def is_this(x: str) -> bool:
     return bool(_THIS.match((x or "").strip()))
 
 
+def shares_links_only(base: str | None, words: str | None = None) -> bool:
+    """With only base: does this compose address take a link, not words (Facebook's sharer.php?u=)? With words too:
+    is that what was said (one web address, or "this page")?"""
+    if not base or not re.search(r"[?&]u=$", base):
+        return False
+    if words is None:
+        return True
+    w = (words or "").strip()
+    return bool(_A_URL.fullmatch(w) or w.startswith(("http://", "https://")) and " " not in w)
+
+
 def compose_url(base: str, words: str) -> str:
     return base + quote(words, safe="")
 

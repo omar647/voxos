@@ -66,7 +66,10 @@ _DO_REST = (r"(?:\s+(?:on|it|that|this|them|off|me|us|up|now|in|out|please|too|a
             r"(?:the\s+)?(?:form|order|ticket|request|booking|reservation|application))\b)*")
 _HOLD = (r"(?:(?:don'?t|do\s+not|dont|not)\s+(?:\w+\s+){0,2}?(?:submit|send|sign|press|hit|click|post|book|place|"
          r"register|apply|join)\b[^,.;!]*|hold\s+off\b[^,.;!]*|not\s+yet|without\s+(?:submitting|sending)[^,.;!]*|"
-         r"i'?ll\s+(?:review|check|look|send|submit|do)\b[^,.;!]*|leave\s+it\b[^,.;!]*|"
+         r"i'?ll\s+(?:review|check|look|send|submit|do|post)\b[^,.;!]*|"
+         # "i'll hit post myself": the user presses the button (worker 69: "post myself" was put in a Post box)
+         r"i'?ll\s+(?:hit|press|click|tap|push)\s+(?:the\s+)?[\w-]+(?:\s+button)?(?:\s+(?:myself|me|on\s+my\s+own))?\b[^,.;!]*|"
+         r"leave\s+it\b[^,.;!]*|"
          r"leave\s+[\w\s]{0,40}?\b(?:empty|blank|alone|unsent|as\s+is)\b[^,.;!]*|"
          r"wait\s+(?:before|until|on|to)\b[^,.;!]*)")
 _ACTION = re.compile(r"(?:^|[,.;!:]|\s(?:and|then|but|so|ok(?:ay)?)\b)(?:\s*(?:and|then|but|so|ok(?:ay)?|now|please|"

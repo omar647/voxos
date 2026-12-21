@@ -115,6 +115,10 @@ tasks and 722 variants), valid 5990; k3 train 2192; compact tokens per example p
 `check_sft_holdout.py`: leaks 0, copies 0. `valid_hard_tasks.jsonl` is still 179 tasks, so `baseline_7b_hard.json`
 (91) is still stale.
 
+Worker 70 removed `form-from-note-league` and `form-from-note-donor` from `model_gaps_w69.jsonl` (53 tasks): the
+rules now fill a form from a note the user names (D114), so their scripted model plans are never asked and build_sft
+drops them. train / valid / stats.json still hold their examples until the next rebuild.
+
 ## Training on the Windows PC (RTX 3070 8 GB, 32 GB RAM)
 
 Nothing of this runs on the Mac. Times and VRAM below are estimates for this data (4.1k train examples of ~700

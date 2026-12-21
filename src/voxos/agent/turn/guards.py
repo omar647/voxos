@@ -282,6 +282,42 @@ class StepGuardsMixin:
                 said |= words(s.output)
         return said
 
+    def _pointed_read(self, text: str, steps: list[StepResult]) -> str:
+        """What was read this turn from a source the user's words point at as theirs: a note they named (its title
+        said, read in Notes), a file they named (cat / head ... of it: its name or the words "the ... file"), an
+        email or message they refer to, the clipboard (D109 / D112; guard._POINTS_AT). '' when nothing was."""
+        from voxos.agent.reply import note_shown
+        from voxos.core.provenance import Source, source_of
+        from voxos.learn.guard import _POINTS_AT
+        said = (text or "").lower()
+        pointed: set = set()
+        for rx, srcs in _POINTS_AT:
+            if rx.search(text or ""):
+                pointed |= srcs
+        out: list[str] = []
+        for s in steps:
+            if not s.ok or s.skipped or s.output is None:
+                continue
+            a = s.action.args or {}
+            if s.action.tool in ("read_ui", "look") and str(a.get("app") or "") == "Notes":
+                note = note_shown(s.output)
+                if note and re.search(r"\bnotes?\b", said) and note[0].strip() and \
+                        re.search(r"(?<![\w-])" + re.escape(note[0].strip().lower()) + r"(?![\w-])", said):
+                    out.append(note[1].replace("\\n", "\n"))
+                continue
+            src = source_of(s.action.tool, a)
+            body = s.output.get("stdout") if isinstance(s.output, dict) else s.output
+            if src is Source.FILE:
+                cmd = str(a.get("command") or "")
+                names = [p.rstrip("/").rsplit("/", 1)[-1].lower() for p in shlex_split(cmd)[1:] if "/" in p or
+                         "." in p]
+                if Source.FILE in pointed or any(n and (n in said or n.rsplit(".", 1)[0] in said.split())
+                                                 for n in names):
+                    out.append(str(body or ""))
+            elif src in pointed and src in (Source.EMAIL, Source.MESSAGE, Source.CLIPBOARD):
+                out.append(str(body or ""))
+        return "\n".join(out)
+
     def _unsaid_value(self, action: Action, text: str, steps: list[StepResult]) -> str | None:
         """An LLM filling a field with words the user never said is making it up (live in the bench: a contact form
         needed a name, and the model typed 'Jane Doe' from the email address). It fails with a hint to ask."""
@@ -308,6 +344,13 @@ class StepGuardsMixin:
         words = [w for w in re.findall(r"[a-z]+", str(value).lower()) if len(w) >= 3]
         said = self._said_words(text, steps, keep_whole=str(value))
         new = [w for w in words if w not in said and not (w.endswith("s") and w[:-1] in said)]
+        if new:
+            # values read from a note, file, email or the clipboard the user pointed at ("fill this form with what's
+            # in my donor info note"): theirs, as fill_form's own error says (read it first, then pass what it says;
+            # D109 / D112). Worker 69: those values were refused here as never said. Read text from a source the
+            # user didn't point at is still refused
+            pointed = set(re.findall(r"[a-z]+", self._pointed_read(text, steps).lower()))
+            new = [w for w in new if w not in pointed]
         if not new:
             return None
         return (f"{action.tool}: the user never said {' '.join(new)!r}; don't make up what goes in a field: ask_user "

@@ -191,7 +191,9 @@ _FORM_HOLD = re.compile(r"[\s,]*(?:\bbut\s+|\band\s+|\bjust\s+)*(?:"
                         r"(?:don't|do\s+not|dont)\s+(?:submit|send|hit\s+\w+|click\s+\w+|apply|claim|redeem|sign\s+me\s+up|press\s+\w+)(?:\s+(?:it|that|the\s+form))?(?:\s+yet)?|"
                         r"hold\s+off(?:\s+on\s+(?:sending|submitting)(?:\s+(?:it|that))?)?|"
                         r"(?:not|without)\s+(?:submitting|sending)(?:\s+(?:it|that))?(?:\s+yet)?|"
-                        r"i'?ll\s+(?:review|check|look\s+over|send|submit)\b[^,.;]*|leave\s+it\s+(?:unsent|there|for\s+me)|"
+                        r"i'?ll\s+(?:review|check|look\s+over|send|submit|post)\b[^,.;]*|"
+                        r"i'?ll\s+(?:hit|press|click|tap|push)\s+(?:the\s+)?[\w-]+(?:\s+button)?(?:\s+(?:myself|me|on\s+my\s+own))?\b[^,.;]*|"
+                        r"leave\s+it\s+(?:unsent|there|for\s+me)|"
                         r"wait\s+before\s+(?:sending|submitting)[^,.;]*)[.!]*", re.I)
 _FORM_THEN_SUBMIT = re.compile(r"[\s,]*(?:\band\s+|\bthen\s+|\band\s+then\s+)*(?:submit|send|sign\s+me\s+up|"
                                r"place\s+the\s+order|register\s+me|continue|save|proceed|finish)(?:\s+(?:it|that|the\s+form|me\s+up))?[.!]*$", re.I)
@@ -203,9 +205,63 @@ _AMOUNT_SAID = re.compile(r"^(?:(?:please|just|ok(?:ay)?|and|now|i\s+want\s+to|i
                           r"of\s+(?:them|those|these|it)|items?|pieces?|units?|tickets?|copies))?(?:\s+please)?[.!]*$", re.I)
 
 
+_MESSAGE_BOX = re.compile(r"message|type|write|chat|reply|compose|send", re.I)
+
+
+def chat_message(text: str, contacts: list[str] | None = None) -> tuple[str, str] | None:
+    """(who, words) of a request to message someone in a chat app ("message selin on whatsapp that the train is
+    delayed" -> ("selin", "the train is delayed")), the chat's name taken out; None when it isn't one or says no
+    words. The words are what messaging.parse_message makes of the rest, as for a text."""
+    from voxos.agent.messaging import CHAT_SERVICE, _A_SERVICE, _ON_SERVICE, _SERVICE_VERB, parse_message
+    t = (text or "").strip()
+    if not re.search(CHAT_SERVICE, t, re.I):
+        return None
+    # where it goes, said once before the words ("on whatsapp tell nadia ...", "message selin on whatsapp that ...");
+    # a chat app said inside the words stays theirs ("... that i'm on slack")
+    t = _SERVICE_VERB.sub("message ", t, count=1)
+    t = _A_SERVICE.sub("a message", t, count=1)
+    t = _ON_SERVICE.sub(" ", t, count=1)
+    t = re.sub(r"\s+", " ", t).strip(" ,")
+    found = parse_message(t, contacts)
+    return found if found and found[1].strip() else None
+
+
+def _same_person(said: str, peer: str) -> bool:
+    """'selin' / 'the family group' said, 'Selin Kaya' / 'Family' the chat open: the same one."""
+    stop = {"the", "my", "our", "group", "chat", "a", "an"}
+    s = {w for w in re.findall(r"[a-z0-9]+", said.lower()) if w not in stop}
+    p = {w for w in re.findall(r"[a-z0-9]+", peer.lower()) if w not in stop}
+    return bool(s and p and (s <= p or p <= s))
+
+
+def _chat_steps(t: str, rest: str, held: bool, labels: list[str], chat: tuple, contacts) -> list[Action] | None:
+    """A message to someone, said on a web chat's page (D114): its words in the message box and Return (the policy
+    confirms a web chat's send, D102), only when the conversation open is with the one named; else said, nothing
+    typed. None when the words aren't a message to someone (the form path reads them as before)."""
+    found = chat_message(rest, contacts)
+    if not found:
+        return None
+    to, words = found
+    box = next((x for x in labels if _MESSAGE_BOX.search(x)), labels[0] if len(labels) == 1 else None)
+    if box is None:
+        return None
+    service, peer = chat
+    if not peer:
+        return [Action("done", {"summary": f"I can't tell who the chat open in {service} is with, so I didn't write "
+                                           f"to {to} there. Open the chat with {to}, then ask me again."}, why=t)]
+    if not _same_person(to, peer):
+        return [Action("done", {"summary": f"The chat open in {service} is with {peer}, not {to}, so I didn't write "
+                                           f"anything. Open the chat with {to}, then ask me again."}, why=t)]
+    steps = [Action("fill_form", {"fields": f"{box}: {words}"}, why=t)]
+    if not held:
+        steps.append(Action("press_keys", {"keys": "return"}, why=f"send it to {peer}"))
+    return steps
+
+
 def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Action] | None:
     """The steps for a web form request (see above), or None. page_labels() gives the field labels of the page
-    in front (a browser), [] if there is none; with no address said, the request is for that page's form."""
+    in front (a browser), [] if there is none; with no address said, the request is for that page's form. When
+    page_labels is the agent's own (a bound method), a web chat's page in front is asked about too (_chat_steps)."""
     t = (text or "").strip()
     if not t or "\n" in t:
         return None
@@ -236,6 +292,18 @@ def web_form_steps(text: str, page_labels=None, page_buttons=None) -> list[Actio
         labels = page_labels() or []
         if not labels:
             return None
+        owner = getattr(page_labels, "__self__", None)
+        chat = owner._chat_page() if hasattr(owner, "_chat_page") else None
+        if chat:
+            # "message selin on whatsapp that the train is delayed" on WhatsApp Web: the message's words, not the
+            # whole request, and only into the chat with selin (worker 69: the request filled the box, and
+            # "send selin a whatsapp saying ..." pressed Return in whichever chat was open)
+            contacts = owner._contacts() if hasattr(owner, "_contacts") else None
+            said = _chat_steps(t, rest, bool(hold), labels, chat, contacts)
+            # only where this path already took the words for the page's box (a bug fix, D88: "on whatsapp tell
+            # nadia ..." was never taken here and stays with the planners)
+            if said is not None and web_form_steps(text, lambda: labels, page_buttons) is not None:
+                return said
         from voxos.executors.forms import _label_re, button_verbs, cleared_fields, match_fields, said_actions
         verbs = button_verbs(page_buttons() if page_buttons is not None else [])
         cleared = cleared_fields(t, labels)
