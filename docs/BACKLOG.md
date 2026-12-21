@@ -2147,6 +2147,10 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Supervisor's gates at a04e0d4 (workers 66 + 68 + 70 together; c72ab5d is docs only): auto blind7 299 -> 306, blind6 284 -> 286,
+  blind5 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged. New floors:
+  blind7 306, blind6 286. Note: 20e66a8 (worker 70's message) also holds worker 66's D111 and Done entry (shared-index race;
+  scripts/commit_own.sh now builds each commit from a private index).
 - Worker 69's findings (worker 70, D114; D88 bug fixes, no phrasing added). (1) The fill_form conflict: fill_form's
   error told the planner "values in a note, file or email: read it first, then pass what it says", but
   agent/turn/guards._unsaid_value refused every value the user hadn't said. The guard was the wrong side:
