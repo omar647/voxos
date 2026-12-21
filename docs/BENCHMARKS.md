@@ -19,7 +19,7 @@ Nothing on this page was produced by running anything on a real Mac.
 
 | Set | Tasks | Result | Planner | Notes |
 |---|---:|---|---|---|
-| val3 (hidden) | 400 | **352 / 400 (88.0%)** | auto | Locked set; scored only by the owner with `scripts/score_locked.py`, aggregate reported here. Nobody working on the agent reads its tasks. |
+| val3 (hidden) | 400 | **353 / 400 (88.2%)** | auto | Locked set; scored only by the owner with `scripts/score_locked.py`, aggregate reported here. Nobody working on the agent reads its tasks. |
 | benchmark_big, hidden half | 565 | **477 / 565 (84.4%)** | auto | Locked half of the blind-written big set (docs/BENCHMARK_BIG.md), scored on an **earlier commit**; not re-scored for this page. |
 | benchmark_blind4 (dev) | 469 | 421 / 469 (89.8%) at first sight; **469 / 469** now | auto | Written blind (authors never read the agent code), then **used as a dev set**: its failures were fixed as general behaviours (worker 47, docs/BACKLOG.md). Today's 469/469 is therefore a training-set number, not a generalization estimate. The 421 is the first-sight score. |
 
@@ -27,7 +27,7 @@ Placeholders the owner fills from his own locked scoring runs (aggregates only; 
 
 | Hidden set | Commit | Planner | Passed | Date |
 |---|---|---|---:|---|
-| val3 (hidden, 400 tasks) | _owner_ | auto | 352/400 | _owner_ |
+| val3 (hidden, 400 tasks) | _owner_ | auto | 353/400 | _owner_ |
 | benchmark_big hidden half (565) | _earlier commit, owner_ | auto | 477/565 | _owner_ |
 
 Caveats that apply to every row:
