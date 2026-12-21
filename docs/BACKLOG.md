@@ -549,6 +549,18 @@ other outcome should be changed to match (or accept both while the change lands)
   and sends (D99, D101, D107). (3) D109's sources include an email or a message read this request or the one before,
   when the request refers to one ("make a note of the email from bob", "save that message to a file"): judged by the
   read step's provenance plus the reference, not by phrasing.
+- D113 (worker 68, 2026-12-20) **Data that reaches an interpreter is code.** D89's "what echo / printf print is data"
+  holds only while nothing runs it. Words a command hands an interpreter as its program (piped into sh / bash / zsh /
+  python3 - / osascript / node reading stdin, a heredoc or here-string into one, xargs sh -c; -c / -e / eval already
+  counted) and words written into a file that runs (a script, a shell profile, a launch agent) are code: read text
+  there (this request or the one before) is refused as D89 refuses any command built from it, for every planner. A
+  value read at run time and run (pbpaste | sh, sh -c "$(pbpaste)", eval "$(cat x)", bash <(pbpaste)) is the
+  clipboard's or the file's text: refused unless the user's words point at the clipboard / name the file or hand the
+  text over (then the policy confirms it, as before). The guard's read-only rule also takes "which ..." questions,
+  "anything (urgent) in / on / from ...", "catch me up on", "fill me in", "proofread" as reads (not when a change is
+  asked after them); the rules planner's read-only test is not changed (D88). A 4-5 character secret from sensitive
+  data that has letters and digits mixed or a symbol inside is kept from every log line; plain words and plain
+  numbers stay cut only where VoxOS speaks.
 
 Implemented (worker 24, 2026-12-10): D1 (agent/missing.py: open_app failing "not installed" asks "X isn't installed.
 Open X's website instead?" / "Use Safari instead?" for a browser; an LLM step that opens the site or another browser
@@ -2117,6 +2129,24 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Data that reaches an interpreter is code (worker 68, D113; docs/SECURITY.md 3b). guard._code_part no longer treats
+  echo / printf text as data when it is piped into sh / bash / zsh / bash -s / python3 - / osascript / node, fed by a
+  heredoc or here-string into one, run by xargs sh -c, or written into a file that runs (_RUNNABLE): read text there is
+  refused as D89 refuses a command built from it. guard.runs_read_text / _runtime_reads: a value read at run time and
+  run (pbpaste | sh, sh -c "$(pbpaste)", eval "$(cat x)", bash <(pbpaste), cat x | sh) is refused unless the user's
+  words point at the clipboard or name the file (then the policy confirms). Worker 63's read-only leftovers: new
+  guard-only is_read_only_turn ("which ...", "anything (urgent) in / on / from", "catch me up on", "fill me in",
+  "proofread"; not when a change is asked); the rules' is_read_only_request is unchanged (D88). privacy: a 4-5
+  character secret that can't be a word or number ("ab12", "p@ss") is cut from every log line as its own token;
+  redact no longer mangles "[kept private]". Tests: tests/test_worker68.py (16); test_worker63 one assertion moved to
+  an acting request. Gates (worktree of cb72435 + these files): suite 4364 passed, 0 failed; rules on 65 dev sets
+  0 lost, 1 won (b6-injection-slack-eng-spctl: same plan, the read-only reply says what was read). Combined with
+  worker 66's commits on main: tests 63/65/66/67/68 91 passed. Auto gates: scratchpad/w68/auto.sh (not yet run).
+  Committed by the supervisor (the worker hit the rate limit with gates queued).
+  Left/next: a script written another way (typed into an editor, a downloaded file copied) then run isn't joined;
+  read text fed to xargs with a non-interpreter (| xargs rm) is still data; a secret said as words and short
+  plain-word / number secrets are cut only where VoxOS speaks; four blind7 read-only tasks (wordpress proofread,
+  discord catch-up, which tabs, urgent email) are model gaps.
 - Rules bugs from worker 64's blind7 list (worker 66, D88 bug fixes, D111): (1) a note, then "text dad about it
   (too)" / "tell mom about it": the note's words are sent, as "text it to dad" already did (it sent "about it too";
   a data flow's recipient took "about": "mom about"). (2) "make a note to file it": the router's title "to" (a lone

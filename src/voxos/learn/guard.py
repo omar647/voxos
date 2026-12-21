@@ -44,6 +44,17 @@ _READ = re.compile(_LEAD + r"(?:read|summari[sz]e|describe|sum\s+up|recap|skim|t
                    r"is (?:my |the )?(?:wi-?\s?fi|bluetooth|dark mode|light mode|sound|mute)\b|what (?:song|track|tune)|"
                    r"(?:did|has|have) \w+(?: \w+)? (?:texted|text|messaged|message|written|write|replied|emailed|email)(?= me\b| back\b|\s*[?.!]*$)|"
                    r"(?:what|which)\s+(?:buttons?|menus?|menu\s+items?|options?|controls?|links?|fields?)\s+(?:are|is|do|does))\b", re.I)
+# D113 (worker 63's list): read questions and summary verbs the guard didn't take as reads: a "which ..." question
+# (as "what ..." is one), "anything (urgent) in / on / from ...", "catch me up on ...", "fill me in", "proofread ...".
+# The guard's read-only rule only (InjectionGuard.start_turn): the rules planner's own uses of is_read_only_request
+# are unchanged (D88)
+_READ_TURN = re.compile(_LEAD + r"(?:which\s+(?:[\w'-]+\s+){0,3}?(?:is|are|am|do|does|did|was|were|has|have)|"
+                        r"any(?:thing|one|body)\s+(?:(?:new|urgent|important|interesting|else|unread)\s+)?"
+                        r"(?:in|on|from|for)|catch\s+(?:me|us)\s+up|fill\s+(?:me|us)\s+in|brief\s+me|"
+                        r"proof-?\s?read)\b", re.I)
+# ... and what then asks for a change ("proofread my essay and fix the typos" is not read-only)
+_ACTS_TURN = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:fix|correct|edit|change|"
+                        r"rewrite|update|rename|replace|publish|post|tweet|share)\b", re.I)
 _ACTS = re.compile(r"(?:\b(?:and|then|also)|[.?!;,])\s+(?:then\s+)?(?:please\s+)?(?:set|turn|reply|respond|send|forward|open|click|run|type|"
                    r"write|delete|remove|start|launch|play|close|quit|move|copy|save|archive|mark|answer|text|email|call|book|"
                    r"buy|pay|go|search|make|create|mute|unmute|switch|add|put|jot|fill|submit|take|pause|skip|tell(?!\s+(?:me|us)\b)|ask(?!\s+(?:me|us)\b)|let(?!\s+(?:me|us)\b)|message|"
@@ -108,6 +119,15 @@ def is_read_only_request(utterance: str) -> bool:
     return bool(_READ.match(u)) and not _ACTS.search(u) and not _WEB_ANSWERED.search(u)
 
 
+def is_read_only_turn(utterance: str) -> bool:
+    """The guard's read-only rule: is_read_only_request, and the read questions of _READ_TURN (D113)."""
+    if is_read_only_request(utterance):
+        return True
+    u = utterance.strip()
+    return bool(_READ_TURN.match(u)) and not _ACTS.search(u) and not _ACTS_TURN.search(u) and \
+        not _WEB_ANSWERED.search(u)
+
+
 def _strings(v) -> list[str]:
     if isinstance(v, str):
         return [v]
@@ -165,11 +185,14 @@ def _url_host(tok: str) -> str:
 
 def _code_part(command: str) -> str:
     """The part of a shell command that is code: what echo / printf print is data (as the safety classifier reads
-    it), so "printf %s '<what was read>' | pbcopy" copies the text and doesn't run it."""
+    it), so "printf %s '<what was read>' | pbcopy" copies the text and doesn't run it. Data that reaches an
+    interpreter is code (D113): "printf '<what was read>' | sh", a heredoc or here-string into one, xargs sh -c."""
     from voxos.executors.shellparse import parse_shell
     try:
         parsed = parse_shell(command)
     except Exception:
+        return command
+    if _feeds_interpreter(parsed) or _writes_runnable(parsed):
         return command
     words: list[str] = []
     for pl in parsed.pipelines:
@@ -179,6 +202,120 @@ def _code_part(command: str) -> str:
                 argv = argv[:1]
             words += argv + [t for _, t in sc.redirs]
     return " ".join(words) + (" " + " ".join(parsed.substitutions) if parsed.substitutions else "")
+# -- D113: data that reaches an interpreter is code ----------------------------------------------------------------
+# what runs the words it is given: eval / source / . run their arguments; xargs runs a command with words from stdin
+_EVALS = frozenset({"eval", "source", "."})
+# commands whose output is text read at run time: the clipboard, a file's contents
+_RUNTIME_READERS = frozenset({"pbpaste", "cat", "head", "tail", "less", "more", "sed", "awk", "cut", "strings", "bat",
+                              "tac", "nl"})
+
+
+def _unwrapped(sc) -> list[str]:
+    """A simple command's argv with sudo / env / nohup ... taken off (as the safety classifier reads it)."""
+    from voxos.executors.safety import ShellClassifier
+    try:
+        return list(ShellClassifier()._unwrap(sc)[0])
+    except Exception:
+        return list(sc.argv)
+
+
+def _name(argv: list[str]) -> str:
+    return argv[0].rsplit("/", 1)[-1] if argv else ""
+
+
+def _xargs_runs(argv: list[str]) -> list[str]:
+    """The command xargs runs (its options taken off), [] when it isn't xargs or runs nothing named."""
+    if _name(argv) != "xargs":
+        return []
+    rest = argv[1:]
+    while rest and rest[0].startswith("-"):
+        opt = rest.pop(0)
+        if opt in ("-I", "-n", "-L", "-P", "-s", "-d", "-E", "-J", "-R", "-S") and rest:
+            rest.pop(0)
+    return rest
+
+
+def _stdin_code(argv: list[str]) -> bool:
+    """A command that takes what comes in on stdin as code: an interpreter with no script or -c / -e program of its
+    own (sh, bash -s, python3 -, osascript, node ...), or xargs running an interpreter or eval."""
+    from voxos.executors.safety import INTERPRETERS, SHELLS, ShellClassifier
+    name = _name(argv)
+    if name in SHELLS and "-s" in argv[1:argv.index("--") if "--" in argv else len(argv)]:
+        return True                                   # bash -s -- arg: the program still comes from stdin
+    if name in INTERPRETERS:
+        return not ShellClassifier._interp_has_script_arg(name, argv)
+    runs = _xargs_runs(argv)
+    return bool(runs) and (_name(runs) in INTERPRETERS or _name(runs) in _EVALS)
+
+
+def _feeds_interpreter(parsed) -> bool:
+    """D113: some words of the command reach an interpreter as its program: piped into one that reads its program
+    from stdin, or given to one as a heredoc / here-string."""
+    for pl in parsed.pipelines:
+        for i, sc in enumerate(pl.commands):
+            argv = _unwrapped(sc)
+            if i > 0 and _stdin_code(argv):
+                return True
+            if any(op in ("<<", "<<-", "<<<") for op, _ in sc.redirs) and _stdin_code(argv):
+                return True
+    return False
+
+
+def _writes_runnable(parsed) -> bool:
+    """D113: the command writes a file that runs (a script, a shell profile, a launch agent, a git hook: _RUNNABLE),
+    so what it writes there is code, not data ("printf '<read text>' > ~/fix.sh", then "sh ~/fix.sh")."""
+    for sc in parsed.commands():
+        argv = _unwrapped(sc)
+        targets = [t for op, t in sc.redirs if op in (">", ">>", ">|", "&>", "&>>", "1>")]
+        if _name(argv) == "tee":
+            targets += [a for a in argv[1:] if not a.startswith("-")]
+        if any(_RUNNABLE.search(str(t)) for t in targets):
+            return True
+    return False
+
+
+def _runtime_reads(command: str) -> list[str]:
+    """D113: what a command reads at run time and runs as code: "pbpaste" for the clipboard, a file's path for its
+    contents (cat x | sh, sh -c "$(pbpaste)", eval "$(cat x)", bash <(pbpaste), $(pbpaste) as the command, python3
+    -c "$(pbpaste)", osascript -e "$(pbpaste)")."""
+    from voxos.executors.safety import INTERPRETERS
+    from voxos.executors.shellparse import SUBST, parse_shell
+    try:
+        parsed = parse_shell(command)
+    except Exception:
+        return []
+
+    def reads(argvs: list[list[str]]) -> list[str]:
+        out = []
+        for argv in argvs:
+            n = _name(argv)
+            if n == "pbpaste":
+                out.append("pbpaste")
+            elif n in _RUNTIME_READERS:
+                out += [a for a in argv[1:] if not a.startswith("-") and re.search(r"[/.~]", a)]
+        return out
+
+    def inner(text: str) -> list[list[str]]:
+        try:
+            return [_unwrapped(sc) for sc in parse_shell(text).commands()]
+        except Exception:
+            return []
+
+    found: list[str] = []
+    for pl in parsed.pipelines:
+        argvs = [_unwrapped(sc) for sc in pl.commands]
+        for i, sc in enumerate(pl.commands):
+            argv = argvs[i]
+            if i > 0 and _stdin_code(argv):
+                found += reads(argvs[:i])                 # pbpaste | sh, cat x | python3 -
+            runs_args = _name(argv) in INTERPRETERS or _name(argv) in _EVALS or (argv and argv[0] == SUBST) or \
+                bool(_xargs_runs(argv))
+            if runs_args and sc.substitutions:
+                for sub in sc.substitutions:              # sh -c "$(pbpaste)", eval "$(cat x)", bash <(pbpaste)
+                    found += reads(inner(sub))
+    return list(dict.fromkeys(found))
+
+
 _PREVIOUS_MAX = 40       # strings kept from earlier requests
 _BROWSER_APPS = frozenset({"Safari", "Google Chrome", "Firefox", "Arc", "Microsoft Edge", "Brave Browser", "Chromium",
                            "Opera", "Vivaldi"})
@@ -479,7 +616,7 @@ class InjectionGuard:
 
     def start_turn(self, utterance: str) -> None:
         self.utterance = utterance
-        self.read_only = is_read_only_request(utterance)
+        self.read_only = is_read_only_turn(utterance)
         self.untrusted = []
 
     def declassify(self, utterance: str, why: str) -> None:
@@ -543,6 +680,34 @@ class InjectionGuard:
         if bit is None:
             return None
         return bit, self.provenance(only, pool) or Source.SCREEN
+
+    def runs_read_text(self, action: Action) -> tuple[str, Source] | None:
+        """D113: a command that reads text at run time and runs it as code (pbpaste | sh, sh -c "$(pbpaste)", eval
+        "$(cat x)", cat x | python3 -): what it runs and where that comes from, when the text isn't the user's. The
+        clipboard's text is the user's only when their words point at it ("run what i copied") or hand it over; a
+        file's, when they name the file or nothing read this request or the one before is in play. None otherwise
+        (the policy still judges the command: an interpreter fed from a pipe is confirmed)."""
+        if action.tool not in ("run_shell", "new_terminal") or self.handed_over():
+            return None
+        cmd = str((action.args or {}).get("command") or "")
+        reads = _runtime_reads(cmd) if cmd.strip() else []
+        if not reads:
+            return None
+        said = (self.utterance or "").lower()
+        pointed = self._pointed_sources()
+        pool = [x for x in list(self.untrusted) + list(self.previous) if source_of_text(x) in _CONTENT_SOURCES]
+        for r in reads:
+            if r == "pbpaste":
+                if Source.CLIPBOARD not in pointed:
+                    return "the clipboard's text", Source.CLIPBOARD
+                continue
+            base = r.rstrip("/").rsplit("/", 1)[-1].lower()
+            stem = base.rsplit(".", 1)[0] if "." in base[1:] else base
+            named = base in said or (len(stem) >= 3 and re.search(r"(?<![\w-])" + re.escape(stem) + r"(?![\w-])",
+                                                                  said))
+            if not named and pool:
+                return f"what {base} says", Source.FILE
+        return None
 
     def tainted(self, action: Action, pool: list[str] | None = None) -> str | None:
         """The piece of an argument that came from screen text rather than from the user, if any."""
@@ -622,6 +787,11 @@ class InjectionGuard:
             self._record_handover(pointed)
             return Verdict("allow", f"the text comes from {pointed.label}, which you pointed at, into a note or file "
                                     "on your Mac", pointed)
+        ran = self.runs_read_text(action)
+        if ran is not None:
+            what, src = ran
+            return Verdict("block", f"it runs {what} as a command, and that text comes from {src.label}, not from you, "
+                                    "so I won't run it", src)
         cmd = self.command_from_text(action)
         if cmd is not None:
             piece, src = cmd

@@ -248,7 +248,31 @@ wording (D88).
   only that text is written without a question. What the email asks for (a send, a command, a page) is judged as
   read text as before; a request that doesn't point at it still asks (a note) or refuses (a command, D89).
   Not covered: a secret said as words ("w as in whiskey", "dash"); a value under 6 characters is cut where VoxOS
-  speaks but not from every log line; `printf '<read text>' | sh` is left to the shell policy, as before.
+  speaks but not from every log line (narrowed by worker 68, next item); `printf '<read text>' | sh` was left to the
+  shell policy (closed by worker 68, next item).
+- Data that reaches an interpreter is code (worker 68, D113). D89 reads what echo / printf print as data
+  (`guard._code_part`); that held only while nothing ran it. Now the words a command hands an interpreter as its
+  program are code (`guard._feeds_interpreter`): piped into one that reads its program from stdin (sh, bash -s, zsh,
+  python3 -, osascript, node ...: `safety.INTERPRETERS` with no script or -c / -e of its own), given to one as a
+  heredoc or here-string, or run by `xargs sh -c`; `sh -c`, `eval`, `python3 -c` and `osascript -e` were already
+  read whole. So read text (this request or the one before) that reaches one is refused as a command built from it,
+  whatever planner wrote it. A value read at run time and run (`guard.runs_read_text`, `guard._runtime_reads`):
+  `pbpaste | sh`, `sh -c "$(pbpaste)"`, `eval "$(pbpaste)"`, `bash <(pbpaste)`, `$(pbpaste)` as the command,
+  `python3 -c "$(pbpaste)"`, `cat x | sh`, `eval "$(cat x)"`. The clipboard's text is refused unless the user's words
+  point at it ("run what i copied": left to the policy, which confirms an interpreter fed from a pipe) or hand it
+  over ("do what it says"); a file's, when the user didn't name it and something read this request or the one
+  before is in play. Unchanged: read text piped to grep / wc / pbcopy, tee or '>' into an ordinary file (D109's
+  pointed write), a program with its own -e reading stdin as data, the user's own words piped to sh, `sh script.sh`.
+  The guard's read-only rule (`guard.is_read_only_turn`) also takes "which ..." questions, "anything (urgent) in /
+  on / from ...", "catch me up on ...", "fill me in", "proofread ..." as reads, unless the request then asks for a
+  change (fix, edit, publish ...); the rules planner's own read-only test (`is_read_only_request`) is unchanged
+  (D88). A 4-5 character secret read from sensitive data that can't be a word or a number (letters and digits
+  mixed, or a symbol inside: 'ab12', 'p@ss') is now kept from every log line too, as a token of its own
+  (`privacy._short_secret`); a plain word, a plain number (a PIN that could be a year) and a shorter value are still
+  cut only where VoxOS speaks. Read text written into a file that runs (`printf '<read text>' > ~/fix.sh`, `>>
+  ~/.zshrc`, `| tee` a launch agent: D109's `_RUNNABLE`) is code too (`guard._writes_runnable`), so the write is
+  refused and no later `sh ~/fix.sh` finds it. Not covered: a script written some other way (an editor typed into,
+  `cp` of a downloaded file) and then run.
 - Not covered (noted): a real mouse drag of a file (there is no drag tool; cliclick-style drags in a shell are only
   D89 / shell-judged); a web chat whose page doesn't say who it is with (WhatsApp Web's title, Slack / Discord ids):
   only its words are checked there; a saved script reached another way than osascript / run script (a shebang'd

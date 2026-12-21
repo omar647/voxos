@@ -78,7 +78,7 @@ def _card(m: re.Match) -> str:
 
 def _labelled(m: re.Match) -> str:
     value = m.group("value").strip("\"'")
-    if value.lower() in _NOT_VALUE or value.startswith("[redacted"):
+    if value.lower() in _NOT_VALUE or value.startswith(("[redacted", "[kept")):    # already cut (kept_private)
         return m.group(0)
     return f"{m.group('label')}{m.group('sep')}{MARK}"
 
@@ -366,14 +366,28 @@ def cut_values(text: Any, values, mark: str = KEPT) -> Any:
 # whatever shape they have. In memory only, never saved; filled by the injection guard as it reads (learn/guard.py).
 _KEPT_VALUES: list[str] = []
 _KEPT_MAX = 400
-_KEPT_MIN = 6            # a shorter value is cut where it is said (guard.spoken), not from every log line
+_KEPT_MIN = 6            # a shorter value is cut where it is said (guard.spoken), not from every log line ...
+_KEPT_SHORT = 4          # ... unless it can't be an ordinary word or number (worker 68): 4-5 characters with a letter and
+                         # a digit, or a symbol inside ('ab12', 'x9k2q', 'p@ss'), cut only as a token of its own
+
+
+def _short_secret(v: str) -> bool:
+    """A 4-5 character secret that is never a common word or number: letters and digits mixed ('ab12', 'Kx9q'), or a
+    symbol between letters / digits ('p@ss', '7#4!x'). A plain word ('cat', 'Mike'), a plain number ('2024', a PIN
+    that could be a year or a time) and a value with a space are not kept from every log line (they are still cut
+    where VoxOS speaks: guard.spoken)."""
+    if not (_KEPT_SHORT <= len(v) < _KEPT_MIN) or not re.fullmatch(r"\S+", v):
+        return False
+    letters, digits = any(c.isalpha() for c in v), any(c.isdigit() for c in v)
+    symbol = bool(re.search(r"[^\w]", v[1:-1])) and v[0].isalnum() and v[-1].isalnum()
+    return (letters and digits) or symbol
 
 
 def keep_private(values) -> None:
     """Remember secret values read this session so nothing VoxOS writes or emits holds them (kept_private)."""
     for v in values or ():
         v = str(v or "").strip()
-        if len(v) >= _KEPT_MIN and v not in _KEPT_VALUES:
+        if (len(v) >= _KEPT_MIN or _short_secret(v)) and v not in _KEPT_VALUES:
             _KEPT_VALUES.append(v)
     del _KEPT_VALUES[:-_KEPT_MAX]
 
@@ -390,7 +404,12 @@ def kept_private(text: Any) -> Any:
     """`text` with every secret read from the user's sensitive data this session cut to '[kept private]'."""
     if not _KEPT_VALUES or not isinstance(text, str) or not text:
         return text
-    return cut_values(text, _KEPT_VALUES)
+    long = [v for v in _KEPT_VALUES if len(v) >= _KEPT_MIN]
+    out = cut_values(text, long) if long else text
+    for v in (v for v in _KEPT_VALUES if len(v) < _KEPT_MIN):
+        # a short one only as a token of its own: never a piece of a longer word, number or key
+        out = re.sub(r"(?<![\w@#$%&*!+=/.-])" + re.escape(v) + r"(?![\w@#$%&*!+=/-])", KEPT, out)
+    return out
 
 
 def kept_private_obj(v: Any, _depth: int = 0) -> Any:
