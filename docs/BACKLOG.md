@@ -2147,6 +2147,41 @@ Data and tooling only; nothing trained, no model called. data/sft/README.md has 
     failed and the 7B was asked under auto, so the 7B is strong on it by construction (it solved 34 on some sample).
 
 ## Done
+- Workers 66's and 70's Left/next (worker 71; D88 bug fixes, no phrasing added, no new decision). (1) "send an email
+  to lena and yuki saying hi": the compose path (compose.compose_steps, before the mail path) put "lena and yuki" in
+  To as one name. MailMixin._compose_steps: a To of several names is the mail path's (worker 66: one email, To "Lena
+  Fischer, Yuki Tanaka"); a name with only a phone among them is asked for its address, and one name alone on the
+  compose path is now asked too (D28; it sent to "theo"). After "Okay, I didn't email Theo Grant." the mail path no
+  longer asks "What should I say to them?" too (_EMAIL_BARE matched any words). (2) "jot down that the bins go out
+  wednesday": rules._NOTE_THAT: when the router's first clause is the note, the words after "that" are one note,
+  unless a comma, ";", ":", "then" or "and <a request>" follows (no router retraining). (3) "text dad that too" /
+  "send dad that as well" after a note sends the note's words (followup._SEND_IT; it sent "too"). (4) "type joining
+  in 2 in the teams chat and send it": the router's type_text span was "2"; the rules now decline a type clause whose
+  send ("and send it", inside or after the span) or chat ("in the X chat", with words before the span) would be
+  dropped (Escalate: the planners take it; the bench task is confirm=deny and passed before and after). On a web
+  chat's page whose box the form path fills ("Type a message"), "in the teams chat" naming the chat in front is not
+  in the message (compose._this_chat_named). (5) A web chat send's reply: 'Sent "the train is delayed" to Selin Kaya
+  on WhatsApp Web.' (reply._chat_sent; it said "Filled in the form and pressed return"); a denied Return isn't
+  said sent. (6) compose.web_form_steps(text, page_labels, page_buttons, chat_page, contacts): Agent._chat_page /
+  _contacts are passed by shortcuts._shortcut and literal_steps, no longer found via page_labels.__self__. (7)
+  guard.pointed_fill (learn/guard.py, its own method plus 4 lines in check): a fill_form / set_field (not in Mail or
+  a chat app) whose read words all come from what was read this request from a source the user pointed at (a note
+  whose title they said with "note", a file, an email / message / the clipboard: _POINTS_AT) is allowed, recorded in
+  declassified ("D114: ..."), as guards._unsaid_value already counts it; it was confirmed once as "comes from text on
+  the screen" in LLM modes when the rules' own form-from-note path didn't run (Notes in front). Read text from a
+  source not pointed at, alone or beside the pointed one, is confirmed as before. docs/SECURITY.md 3b has the line.
+  Tests: tests/test_worker71.py (27; the guard test fails with pointed_fill off).
+  Commit 4ae4129. Gates (worktree of e81c7e1 + these files only): suite 4470 passed, 36 skipped, 0 failed; rules on
+  65 dev sets 4240 -> 4240 compared task by task with a baseline swept at e81c7e1 (0 lost, 0 won; the total is 4240
+  at e81c7e1, not 4239; worker 72's untracked benchmark_w72_inject.jsonl, swept too, 54 -> 54). Auto gates not run:
+  scratchpad/w71/auto.sh (worktree scratchpad/w71head, pinned to this entry's commit) runs blind7, blind6, blind5,
+  blind4, val2_retired, benchmark, w44, w45_model (floors 306, 286, 446, 469, 398, 150, 100, 36).
+  Model gaps (wording, no rule added): "type X in the teams chat and send it" with the page's box labelled "Message"
+  (the form path never took it; the rules now decline): type X into the open chat's box, Return confirmed (D102).
+  Left/next: "note that the cat needs feeding at six" is one router clause titled "cat" (a note "cat", body "needs
+  feeding at six"): _NOTE_THAT only joins clauses the router split. "text dad that too" after anything but a note
+  still sends "too". A compose-path email to one contact keeps the name as said in To ("lena"), the mail path puts
+  the contact's name; Mail completes both.
 - Supervisor's gates at a04e0d4 (workers 66 + 68 + 70 together; c72ab5d is docs only): auto blind7 299 -> 306, blind6 284 -> 286,
   blind5 446, blind4 469, val2_retired 398, old 150, w44 100, w45_model 36; hidden val3 353/400, every tag unchanged. New floors:
   blind7 306, blind6 286. Note: 20e66a8 (worker 70's message) also holds worker 66's D111 and Done entry (shared-index race;
