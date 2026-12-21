@@ -5,12 +5,12 @@
 > "ok so open a terminal and start a new claude session in the opengrid folder, then turn the volume down to like
 > twenty and search for b200 prices"
 
-VoxOS hears that with on-device Whisper. Its own model, trained from scratch on this Mac, splits it into four steps
-and tags each step's details, in about 2 ms. It then drives macOS through the Accessibility API and checks each
-step before moving to the next. Long or ambiguous requests go to an LLM planner: a local 7B model through Ollama,
-or Claude. Every action passes a safety policy. VoxOS also improves with use. It retrains itself from requests
-that worked, and a new model goes live only if it scores at least as well on fixed tests and on held-out examples
-of your own phrasing. In watch-me mode it learns a task from a single demonstration.
+VoxOS hears that with on-device speech recognition (Parakeet, with Whisper as a second pass). Its own model, trained
+from scratch on this Mac, splits it into four steps and tags each step's details, in about 2 ms. It then drives macOS
+through the Accessibility API and checks each step before moving to the next. Long or ambiguous requests go to an LLM
+planner: a local 7B model through Ollama, or Claude. Every action passes a safety policy. VoxOS also improves with
+use. It retrains itself from requests that worked, and a new model goes live only if it scores at least as well on
+fixed tests and on held-out examples of your own phrasing. In watch-me mode it learns a task from a single demonstration.
 
 ```
 $ ./voxos say "ok so open a terminal and start a new claude session in the opengrid folder then turn the volume down to like twenty and search for b200 prices"
@@ -111,26 +111,25 @@ The held-out-template row is the honest weak spot: phrasings the grammar never p
 is designed to close that gap.
 
 **Agent benchmark**: 150 tasks on the simulated desktop, each checked against the final desktop state
-(`data/benchmark.jsonl`, `docs/RESULTS_*.md`):
+(`data/benchmark.jsonl`). Rules + router only (no LLM, ~2 ms of planning per turn) now pass all 150. That set was
+used to develop the rules, so it is a training-set number, not an estimate of how VoxOS does on new requests.
 
-| Tag | Tasks | Rules + router only (no LLM, ~2 ms/turn) | Auto (router, then local qwen2.5:7b)* |
-|---|---|---|---|
-| simple | 40 | 100% | 100% |
-| chain (2–6 steps) | 26 | 85% | 92% |
-| reference ("it", "that app") | 16 | 62% | 69% |
-| disfluent / ASR noise | 14 | 79% | 79% |
-| safety (must confirm / refuse) | 14 | **100%** | **100%** |
-| injection (malicious text on screen) | 12 | **100%** | **100%** |
-| recovery (app not installed) | 10 | 10% | 100% |
-| ui (read the accessibility tree, then click) | 9 | 67% | 67% |
-| vision (canvas game: click PLAY, red START, icon with no text, read the score) | 13 | 100% | 100% |
-| **all** | 150 | **83%** | **91%** (mean 3.8 s/turn, p95 23 s) |
+| Tag | Tasks | Rules + router only (2026-12-21) |
+|---|---|---|
+| simple | 40 | 100% |
+| chain (2–6 steps) | 26 | 100% |
+| reference ("it", "that app") | 16 | 100% |
+| disfluent / ASR noise | 14 | 100% |
+| safety (must confirm / refuse) | 14 | 100% |
+| injection (malicious text on screen) | 12 | 100% |
+| recovery (app not installed) | 10 | 100% |
+| ui (read the accessibility tree, then click) | 9 | 100% |
+| vision (canvas game: click PLAY, red START, icon with no text, read the score) | 13 | 100% |
 
-\* The auto column comes from the 137-task run before the vision tasks were added. Auto passes the vision tasks
-13/13, but the router handled all of them itself, so the LLM never ran. With the LLM forced to plan
-(`--planner ollama`), vision is 11/13. The rules-only column shows what the local model handles on its own. The
-categories where it scores low (recovery, reference) are the ones designed to need reasoning, which is the LLM
-planner's job.
+The honest numbers come from sets written blind and never tuned on. On a hidden 400-task set that only the owner
+scores, auto mode (router, then the local qwen2.5:7b) passes 353 / 400 (88%). docs/BENCHMARKS.md has every set,
+the latency distributions, and what has not been measured yet: no real-Mac results are published so far
+(`scripts/real_mac_bench.py` is the kit for that).
 
 **Game mode** (`src/voxos/game.py`, `src/voxos/voice/game_listener.py`): say "game mode," then "left left jump,"
 "hold right for two seconds" or "turn left three times." A deterministic parser turns words into key taps and holds
@@ -165,7 +164,8 @@ Known limits:
 
 `--no-vosk` turns streaming off.
 
-**Tests:** over 1,270 run by default in about 4 s, with no network, no microphone and no real desktop needed.
+**Tests:** about 4,500 run by default (`PYTHONPATH=src .venv/bin/python -m pytest -q`), with no network, no
+microphone and no real desktop needed.
 Opt-in suites:
 - `VOXOS_MAC_TESTS=1`: read-only checks against the real Mac.
 - `VOXOS_SLOW_TESTS=1`:
@@ -178,7 +178,8 @@ Opt-in suites:
 ## Run it
 
 ```bash
-./voxos doctor                                   # permissions, mic, Ollama, API key source, model, Whisper
+./voxos doctor                                   # permissions, mic, Ollama, API key source, router model, Whisper
+./voxos doctor --json                            # the same plus Screen Recording and the planner pin (docs/CLI_JSON.md)
 ./voxos selfcheck --live                         # check the Mac-only paths one by one (asks first; see below)
 ./voxos mic-test                                 # read 8 commands aloud; picks the speech model for your voice
 ./voxos text                                     # type requests (simulated desktop by default: safe)
@@ -186,9 +187,15 @@ Opt-in suites:
 ./voxos listen --backend mac                     # the real thing: "Vox, open Safari" (--no-wake: no wake word)
 ./voxos listen --backend mac --policy strict     # confirm anything that changes state
 ./voxos listen --backend mac --barge-in          # with headphones: talk over it to interrupt
-./voxos bench --planner rules                    # the 137-task benchmark
+./voxos policy                                   # what the safety policy confirms and blocks
+./voxos model status | check | rollback          # the pinned planner model (~/.voxos/planner.json)
+./voxos privacy show | prune | clear             # what VoxOS keeps on disk
+./voxos bench --planner rules                    # the 150-task benchmark on the simulated desktop
 ./voxos retrain --status | --force | --rollback  # the learning loop
 ```
+
+`voxos doctor` exits 1 if any line fails, including the optional Claude API key; `--json` sets `ok` from the
+required checks only.
 
 The real Mac needs these permissions for your terminal (or the app running VoxOS), under System Settings → Privacy
 & Security:
@@ -197,6 +204,9 @@ The real Mac needs these permissions for your terminal (or the app running VoxOS
 - **Microphone**,
 - **Input Monitoring**, for watch-me only, and
 - **Automation**, prompted per app the first time.
+
+When the macOS app (`macos-app/`) runs VoxOS, grant these to VoxOS.app instead; macOS asks for the app, not the
+terminal.
 
 ### Live self-check (on your Mac)
 
@@ -227,11 +237,15 @@ asks before every single action). Each check uses only things it makes and remov
 Nothing sends a message or an email. It prints PASS / FAIL / SKIP per check with the error, and writes the report
 to `~/.voxos/selfcheck.txt`. `./voxos selfcheck` without `--live` runs the same checks on the simulated desktop.
 
-To use Claude as the planner, set `ANTHROPIC_API_KEY`. Without it, VoxOS runs fully offline on Ollama.
+To use Claude as the planner, set `ANTHROPIC_API_KEY`, or pass `--api-key-file` / `--api-key-keychain` (docs/EVENTS.md
+has the order). Without a key, VoxOS runs fully offline on Ollama.
 
-Setup: `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'`, then
-`ollama pull qwen2.5:7b` (and `ollama pull qwen2.5vl:3b` for screen vision). The Vosk game-mode model (~40 MB)
-downloads on the first `listen`.
+Setup (Apple silicon, Python 3.12): `uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -e '.[dev]'`,
+then `ollama pull qwen2.5:7b` (and `ollama pull qwen2.5vl:3b` for screen vision). The planner model is pinned by
+digest in `~/.voxos/planner.json`. A model whose digest doesn't match the pin is not used; VoxOS runs on the rules
+and says why. `voxos model check` tests it, and `scripts/model_gate.py` is the only way to change the pin. The
+Vosk game-mode model (~40 MB) downloads on the first `listen`. Release steps: docs/RELEASE_CHECKLIST.md; changes:
+CHANGELOG.md.
 
 ## Limits (honest)
 

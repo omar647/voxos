@@ -26,6 +26,8 @@ everything the app does, you can also do from a terminal.
 - **Settings**:
   - **General**: VoxOS folder, planner (auto / rules / ollama / claude), Ollama model, the Keychain item holding
     the Claude API key (optional), push-to-talk, wake word, global hotkey.
+    Leave the Ollama model at `qwen2.5:7b` to use the pin in `~/.voxos/planner.json`; any other name is passed as
+    `VOXOS_OLLAMA_MODEL`, which overrides the pin.
   - **Safety**: a read-only view of the policy, from the backend's own `voxos policy --json --policy normal` (the
     mode and what it confirms, the capabilities granted, the tools always confirmed, the step budget and the rules in
     effect), or a built-in summary when the backend can't say (an older backend). The app always passes
@@ -137,6 +139,10 @@ Push a tag and the workflow builds and attaches the artifacts to a GitHub releas
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
+The app's version is the tag without the `v`; keep it equal to `version` in `pyproject.toml` and `__version__` in
+`src/voxos/__init__.py` (the backend's version, shown by `voxos doctor --json`). The full first-release steps are in
+`../docs/RELEASE_CHECKLIST.md`.
+
 It can also be run by hand from the Actions tab. That builds and uploads the artifacts to the run, without a
 release.
 
@@ -173,7 +179,7 @@ persistence and migration, setup checks, hotkey parsing, log buffering and line 
 `logs/sessions`, `logs/audit` and the app log folder are ever cleared), the pid-file safety check, and the child
 process (line delivery, stdin newlines, stop escalation to SIGKILL, no double start).
 
-Compiled (2026-12-20, at 1b89d44): `swift build` completes and `swift test` runs 58 XCTests with 0 failures,
+Compiled (2026-12-21, at f169026): `swift build` completes and `swift test` runs 58 XCTests with 0 failures,
 including worker 59's `BackendReportTests`.
 
 Not verified: the app has not been launched during development. The UI (including the Confirm / Cancel box and Clear

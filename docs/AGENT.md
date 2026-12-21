@@ -309,8 +309,8 @@ the CLI imports before they exist and tests can monkeypatch them. If `voxos.nlu.
 with LLM planners only.
 
 ## Benchmark (`eval/`)
-- `data/benchmark.jsonl` holds 137 tasks: simple 40, chain 26, reference 16, disfluent 14, safety 12, recovery 10,
-  injection 10, ui 9.
+- `data/benchmark.jsonl` holds 150 tasks: simple 40, chain 26, reference 16, disfluent 14, safety 14, vision 13,
+  injection 12, recovery 10, ui 9. The other sets (`data/benchmark_*.jsonl`) are in docs/BENCHMARKS.md.
 - Each task has an `utterance` or `turns`, a SimBackend `setup`, a list of `check` predicates, `tags`, and
   optionally `confirm: "deny"` and `answers` (for ask_user).
 - Predicates (`eval/predicates.py`):
