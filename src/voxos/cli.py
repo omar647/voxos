@@ -4,7 +4,7 @@
   voxos say "<utterance>"    one shot
   voxos listen [--ptt]       voice loop (mic -> VAD -> Whisper -> agent -> say)
   voxos bench                run data/benchmark.jsonl on SimBackend, write docs/RESULTS.md
-  voxos doctor [--json]      check permissions, mic, Ollama, API key source, router model
+  voxos doctor [--json]      check permissions, mic, Ollama, the planner pin, API key source, router model
   voxos policy [--json]      the safety policy: mode, capabilities, what is confirmed or blocked
   voxos selfcheck [--live]   walk through the Mac-only paths one by one (live: on this Mac, asks first)
 
@@ -19,7 +19,6 @@ import argparse
 import json
 from pathlib import Path
 import os
-import shutil
 import sys
 import threading
 from typing import Any, Callable
@@ -142,7 +141,10 @@ def make_agent(args, confirm: Callable[..., bool] | None = None, ask: Callable[[
                              **({"capabilities": caps} if caps else {}))
     key = api_key_for(args) if args.planner in ("auto", "claude") else None
     planners = make_llm_planners(args.planner, **({"api_key": key} if key else {}))
-    planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(registry, "ui_is_thin", None))
+    # the apps on this Mac (asked of the backend on the first plan that needs them; MacBackend lists the app
+    # folders, read only): without them the rules knew only DEFAULT_APPS (worker 74)
+    planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(registry, "ui_is_thin", None),
+                                    installed=getattr(backend, "installed_apps", None))
     ctx = Context(known_folders=[f for f in folders if f.count("/") <= 4][:40])
     logger = None
     if not getattr(args, "no_log", False):
@@ -713,56 +715,14 @@ def api_key_check(args=None, env: dict | None = None, config: dict | None = None
     return ("Claude API key", ok, detail)
 
 
-def doctor_checks(args=None) -> list[tuple[str, bool, str]]:
-    out: list[tuple[str, bool, str]] = []
-    try:
-        from ApplicationServices import AXIsProcessTrusted
-        ok = bool(AXIsProcessTrusted())
-        out.append(("Accessibility permission", ok, "granted" if ok else
-                    "System Settings > Privacy & Security > Accessibility: enable your terminal"))
-    except Exception as e:
-        out.append(("Accessibility permission", False, f"pyobjc unavailable: {e}"))
-    try:
-        import sounddevice as sd
-        dev = sd.query_devices(kind="input")
-        out.append(("Microphone", True, str(dev.get("name", dev))))
-    except Exception as e:
-        out.append(("Microphone", False, str(e)))
-    try:
-        import httpx
-        r = httpx.get("http://localhost:11434/api/tags", timeout=1.5)
-        names = [m.get("name") for m in r.json().get("models", [])]
-        want = os.environ.get("VOXOS_OLLAMA_MODEL", "qwen2.5:7b")
-        out.append(("Ollama", want in names, f"models: {', '.join(names) or 'none'}" +
-                    ("" if want in names else f" (run: ollama pull {want})")))
-    except Exception as e:
-        out.append(("Ollama", False, f"not reachable ({type(e).__name__}); start with: ollama serve"))
-    out.append(api_key_check(args))
-    try:
-        import voxos.nlu.router  # noqa: F401
-        from pathlib import Path
-        root = Path(__file__).resolve().parents[2] / "models" / "router"
-        present = root.exists() and any(root.iterdir())
-        out.append(("Router model", present, str(root) if present else f"missing {root} (train: scripts/train_router.py)"))
-    except Exception as e:
-        out.append(("Router model", False, f"voxos.nlu.router not importable: {e}"))
-    try:
-        import importlib.util
-        ok = importlib.util.find_spec("mlx_whisper") is not None
-        out.append(("mlx-whisper", ok, "installed" if ok else "uv pip install mlx-whisper"))
-    except Exception as e:
-        out.append(("mlx-whisper", False, str(e)))
-    try:
-        import importlib.util
-        from voxos.voice.game_listener import default_model_path
-        has = importlib.util.find_spec("vosk") is not None
-        model = (default_model_path() / "am").exists()
-        out.append(("Vosk (game mode)", has and model,
-                    "installed, model present" if has and model else
-                    ("uv pip install vosk" if not has else f"model downloads on first listen to {default_model_path()}")))
-    except Exception as e:
-        out.append(("Vosk (game mode)", False, str(e)))
-    out.append(("say (TTS)", shutil.which("say") is not None, shutil.which("say") or "not found"))
+def doctor_lines(rep: dict) -> list[tuple[str, str]]:
+    """Plain `voxos doctor`'s lines from doctor.report (the checks `doctor --json` writes, worker 74): (status, text)
+    with status "ok", "FAIL" (a required check failed: exit 1) or "warn" (an optional one did not pass)."""
+    out: list[tuple[str, str]] = []
+    for ck in rep.get("checks", []):
+        status = "ok" if ck["ok"] else ("FAIL" if ck["required"] else "warn")
+        out.append((status, f"{ck['title']}: {ck['detail']}" +
+                    (f"   (fix: {ck['fix']})" if not ck["ok"] and ck.get("fix") else "")))
     return out
 
 
@@ -827,18 +787,26 @@ def cmd_selfcheck(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    """voxos doctor: one line per check, the same checks and exit rule as `doctor --json` (voxos/doctor.py): exit 1
+    only when a required check fails; an optional one (Claude key, Ollama, the planner pin, Screen Recording, the
+    router, Vosk) that doesn't pass is a warning. Read only, never prompts."""
     if getattr(args, "json", False):
         return cmd_doctor_json(args)
+    from voxos.doctor import report
+    rep = report(doctor_probes(args))
     pr = Printer()
-    bad = 0
-    for name, ok, detail in doctor_checks(args):
-        bad += not ok
-        pr.p(f"{c('ok  ', 'green', pr.color) if ok else c('FAIL', 'red', pr.color)} {name}: {detail}")
-    return 0 if bad == 0 else 1
+    colors = {"ok": "green", "FAIL": "red", "warn": "yellow"}
+    for status, text in doctor_lines(rep):
+        pr.p(f"{c(status.ljust(4), colors[status], pr.color)} {text}")
+    bad = sum(1 for ck in rep["checks"] if ck["required"] and not ck["ok"])
+    warn = sum(1 for ck in rep["checks"] if not ck["required"] and not ck["ok"])
+    pr.p(("all required checks pass" if not bad else f"{bad} required check{'s' * (bad != 1)} failed") +
+         (f"; {warn} optional warning{'s' * (warn != 1)}" if warn else ""))
+    return 0 if rep["ok"] else 1
 
 
 def doctor_probes(args=None):
-    """The real probes for `doctor --json` (voxos/doctor.py; tests monkeypatch this)."""
+    """The real probes for `doctor` and `doctor --json` (voxos/doctor.py; tests monkeypatch this)."""
     from voxos.doctor import Probes
     return Probes(api_key=lambda: api_key_check(args))
 

@@ -157,11 +157,12 @@ def test_cli_doctor_json(tmp_path, monkeypatch, capsys):
     assert json.loads(capsys.readouterr().out)["ok"] is False
 
 
-def test_cli_doctor_text_unchanged(monkeypatch, capsys):
-    monkeypatch.setattr(cli, "doctor_checks", lambda args=None: [("Ollama", True, "fine")])
-    monkeypatch.setattr(cli, "doctor_probes", lambda args=None: _boom())
+def test_cli_doctor_text_uses_the_report(monkeypatch, capsys, tmp_path):
+    # worker 74: plain doctor prints doctor.report's checks (it had its own list); the optional key only warns
+    monkeypatch.setattr(cli, "doctor_probes", lambda args=None: fake_probes(tmp_path))
     assert cli.main(["doctor"]) == 0
-    assert "Ollama: fine" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "Ollama: answering" in out and "warn Claude API key: not set" in out and "FAIL" not in out
 
 
 # ------------------------------------------------------------------------------------------------ policy

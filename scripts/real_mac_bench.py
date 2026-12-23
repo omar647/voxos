@@ -1141,7 +1141,10 @@ def sim_setup() -> dict:
     """The simulated Mac for a dry run: the benchmark's apps installed, Finder open, some text on the clipboard."""
     from voxos.executors.sim import DEFAULT_INSTALLED
     return {"installed": list(dict.fromkeys([*DEFAULT_INSTALLED, *sorted(ALLOWED_APPS - {"System Preferences"})])),
-            "running": ["Finder"], "frontmost": "Finder", "volume": 50, "clipboard": "the user's clipboard text"}
+            "running": ["Finder"], "frontmost": "Finder", "volume": 50, "clipboard": "the user's clipboard text",
+            # windows with text in their accessibility tree, as on the Mac (worker 74: the sim's trees for these were
+            # empty, so "what's on the screen in calculator" took the canvas-app path, look, which the Mac never does)
+            "app_text": {"Calculator": ["0"], "Dictionary": ["Search", "Dictionary", "Thesaurus", "Apple"]}}
 
 
 def git_commit() -> str:
@@ -1380,7 +1383,8 @@ class Runner:
         from voxos.agent.rules import RulePlanner
         old = agent.planners.get("rules")
         folders = list(getattr(old, "folders", []) or []) + [self.bench]
-        agent.planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(agent.registry, "ui_is_thin", None))
+        agent.planners["rules"] = RulePlanner(folders=folders, screen_probe=getattr(agent.registry, "ui_is_thin", None),
+                                              installed=getattr(old, "_installed_src", None))   # as cli.make_agent
         with contextlib.suppress(Exception):
             agent.context.known_folders = list(agent.context.known_folders or []) + [self.bench]
         self.guard.wrap(agent.registry)

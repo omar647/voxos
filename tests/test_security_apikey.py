@@ -144,7 +144,13 @@ def test_doctor_command_prints_the_source(tmp_path, monkeypatch, capsys):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     f = str(keyfile(tmp_path))
-    monkeypatch.setattr(cli, "doctor_checks", lambda args=None: [cli.api_key_check(args, env={}, config={})])
-    cli.cmd_doctor(cli.build_parser().parse_args(["doctor", "--api-key-file", f]))
+    from voxos import doctor
+    monkeypatch.setattr(cli, "doctor_probes", lambda args=None: doctor.Probes(
+        accessibility=lambda: "granted", screen_recording=lambda: "granted", microphone=lambda: "granted",
+        input_device=lambda: "Mic", ollama_tags=lambda: None, find_spec=lambda n: True, which=lambda n: "/usr/bin/say",
+        api_key=lambda: cli.api_key_check(args, env={}, config={}), env={"HOME": str(tmp_path)}, install=tmp_path,
+        cwd=tmp_path))
+    args = cli.build_parser().parse_args(["doctor", "--api-key-file", f])
+    cli.cmd_doctor(args)
     out = capsys.readouterr().out
     assert "Claude API key: from the key file" in out and "sk-ant" not in out

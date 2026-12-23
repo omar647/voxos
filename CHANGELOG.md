@@ -52,6 +52,8 @@ detail, and its Decisions D1-D114 record each behaviour choice.
 - `voxos listen --events jsonl` (docs/EVENTS.md), plus `voxos doctor --json` and `voxos policy --json`
   (docs/CLI_JSON.md), for front ends.
 - `voxos selfcheck --live`: the Mac-only paths, one check at a time, each asked about first.
+- `voxos doctor` prints the same checks as `doctor --json` (including the planner pin and Screen Recording) and
+  exits 1 only when a required check fails; an optional one, such as the Claude API key, is a warning.
 
 ### macOS app (new)
 - SwiftUI menu-bar app (`macos-app/`): onboarding with permission status, Start / Stop, Confirm / Cancel for risky

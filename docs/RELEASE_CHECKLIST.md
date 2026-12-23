@@ -38,12 +38,13 @@ The build is ad-hoc signed, which is fine on this Mac. Signing and notarization 
 ## 4. First `voxos doctor` (terminal)
 
 ```bash
-./voxos doctor            # one line per check
-./voxos doctor --json     # also Screen Recording and the planner pin; "ok" uses required checks only
+./voxos doctor            # one line per check: ok, warn (optional) or FAIL (required)
+./voxos doctor --json     # the same checks as JSON; "ok" uses required checks only
 ```
 
-- `FAIL Claude API key` is expected if you don't use Claude. VoxOS then plans with Ollama, but plain `doctor` still
-  exits 1.
+- `warn Claude API key` is expected if you don't use Claude. VoxOS then plans with Ollama. Optional checks only
+  warn; `doctor` exits 1 only on a FAIL (a required check: Accessibility, Microphone permission, input device,
+  mlx-whisper, say). Both forms run the same checks, so `doctor` and `doctor --json` agree.
 - Planner model must say `qwen2.5:7b installed, digest matches the pin`. If it doesn't, VoxOS runs on the rules and
   says why. Run `./voxos model check`. Never pull over the pin.
 - macOS answers permission questions for the process that asks. In a terminal that is Terminal; in the app it is

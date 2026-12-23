@@ -178,8 +178,8 @@ Opt-in suites:
 ## Run it
 
 ```bash
-./voxos doctor                                   # permissions, mic, Ollama, API key source, router model, Whisper
-./voxos doctor --json                            # the same plus Screen Recording and the planner pin (docs/CLI_JSON.md)
+./voxos doctor                                   # permissions, mic, Ollama, the planner pin, API key source, router, Whisper
+./voxos doctor --json                            # the same checks as one JSON object (docs/CLI_JSON.md)
 ./voxos selfcheck --live                         # check the Mac-only paths one by one (asks first; see below)
 ./voxos mic-test                                 # read 8 commands aloud; picks the speech model for your voice
 ./voxos text                                     # type requests (simulated desktop by default: safe)
@@ -194,8 +194,8 @@ Opt-in suites:
 ./voxos retrain --status | --force | --rollback  # the learning loop
 ```
 
-`voxos doctor` exits 1 if any line fails, including the optional Claude API key; `--json` sets `ok` from the
-required checks only.
+`voxos doctor` and `doctor --json` run the same checks and exit 1 only when a required one fails (FAIL). An optional
+check that doesn't pass, such as the Claude API key, is a warning (warn).
 
 The real Mac needs these permissions for your terminal (or the app running VoxOS), under System Settings → Privacy
 & Security:

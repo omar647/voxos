@@ -644,10 +644,14 @@ class RulePlanner:
     name = "rules"
 
     def __init__(self, folders: Iterable[str] | Callable[[], Iterable[str]] | None = None,
-                 default_browser: str = "Safari", volume_step: int = 10, installed: Iterable[str] | None = None,
+                 default_browser: str = "Safari", volume_step: int = 10,
+                 installed: Iterable[str] | Callable[[], Iterable[str]] | None = None,
                  screen_probe: Callable[[str], bool] | None = None):
         """screen_probe(app) -> True when the app's accessibility tree is empty or web-area-only (a game or canvas
-        app), so "what's on the screen" uses look instead of read_ui. ToolRegistry.ui_is_thin fits."""
+        app), so "what's on the screen" uses look instead of read_ui. ToolRegistry.ui_is_thin fits.
+        installed: the apps on this Mac, or a callable giving them (the backend's installed_apps, asked once, on the
+        first plan that needs it); None: only DEFAULT_APPS are known (worker 74: cli.make_agent passed none, so on
+        the Mac "what's on the screen in calculator" escalated as "'Calculator' isn't an app")."""
         self.screen_probe = screen_probe
         self._folders_src = folders
         self._folders: list[str] | None = None
@@ -655,7 +659,28 @@ class RulePlanner:
         self.volume_step = volume_step
         self.sure = False
         self.sure_clauses: list[str] = []
-        self.installed = list(installed) if installed else None
+        self._installed_src = installed
+        self._installed: list[str] | None = None
+        self._installed_known = not callable(installed)
+        if not callable(installed):
+            self._installed = list(installed) if installed else None
+
+    @property
+    def installed(self) -> list[str] | None:
+        if not self._installed_known:
+            self._installed_known = True
+            try:
+                got = list(self._installed_src() or [])
+            except Exception:
+                got = []
+            self._installed = got or None
+        return self._installed
+
+    @installed.setter
+    def installed(self, value: Iterable[str] | None) -> None:
+        self._installed_src = value
+        self._installed_known = True
+        self._installed = list(value) if value else None
 
     @property
     def folders(self) -> list[str]:

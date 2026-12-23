@@ -15,7 +15,9 @@ present: a value that isn't known is `null`.
 ```
 
 Exit status 0 when every **required** check passes, 1 otherwise; the object is written either way. Code:
-`src/voxos/doctor.py`; tests: `tests/test_worker59.py`.
+`src/voxos/doctor.py`; tests: `tests/test_worker59.py`. Plain `voxos doctor` prints the same checks, one line each
+(`ok`, `warn` for an optional check that didn't pass, `FAIL` for a required one), with the same exit status
+(worker 74).
 
 It only looks. No permission is requested (`AXIsProcessTrusted`, `CGPreflightScreenCaptureAccess` and
 `AVCaptureDevice authorizationStatus` never prompt), the microphone is never opened (the default input device is only
