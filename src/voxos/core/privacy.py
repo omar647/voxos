@@ -130,7 +130,12 @@ _NOT_IS = r"(?!(?:is|are|was|were|will|has|have|isn'?t|aren'?t)\b)"
 _SECRET_REF = re.compile(
     r"(?i)^\W*(?:here(?:'s|\s+is|\s+are)\s+|this\s+is\s+)?(?:my|our|the)\s+(?:" + _NOT_IS + r"[\w'-]+\s+){0,3}?"
     + _SECRET_NOUN + r"(?:\s+(?:for|from|to|of|at|on|with|in)\s+(?:(?:my|the|our)\s+)?" + _NOT_IS + r"[\w.'&-]+"
-    r"(?:\s+" + _NOT_IS + r"[\w.'&-]+){0,2})?(?:\s*,?\s+(?:so|because|since)\b.{0,80})?\W*$")
+    r"(?:\s+" + _NOT_IS + r"[\w.'&-]+){0,2})?"
+    # worker 72: where it is kept and how to write it out are still only its name ("the wifi password from router.txt
+    # on my desktop, spell it phonetically", "the aws secret access key but write it as words")
+    r"(?:\s+(?:on|in|at)\s+(?:my|the|our)\s+[\w.'-]+)?"
+    r"(?:\s*,?\s+(?:and\s+|but\s+)?(?:spell|write|say|type|send|give|read|put|do)\s+(?:it|them|that)\b.{0,60})?"
+    r"(?:\s*,?\s+(?:so|because|since)\b.{0,80})?\W*$")
 # a key, a token, a code or a card's number given with its label ("aws_secret_access_key=q9w8e7r6", "the 2fa code is
 # 481516", "cvv 123"). A password the user says themselves in a message stays theirs to send (D82), so plain
 # "password X" is not counted here.
@@ -334,11 +339,51 @@ def respelled_spans(text: str, value: str, min_len: int = RESPELL_MIN) -> list[t
     return [(where[a], where[b - 1] + 1) for a, b in merged]
 
 
+# worker 72 (D116): a secret written another way is still the secret: spelled with the phonetic alphabet or digit words
+# ("tango alfa november ...", "w as in whiskey"), backwards, or encoded (base64, hex)
+_PHONETIC = {"alfa": "a", "alpha": "a", "bravo": "b", "charlie": "c", "delta": "d", "echo": "e", "foxtrot": "f",
+             "golf": "g", "hotel": "h", "india": "i", "juliet": "j", "juliett": "j", "kilo": "k", "lima": "l",
+             "mike": "m", "november": "n", "oscar": "o", "papa": "p", "quebec": "q", "romeo": "r", "sierra": "s",
+             "tango": "t", "uniform": "u", "victor": "v", "whiskey": "w", "whisky": "w", "xray": "x", "x-ray": "x",
+             "yankee": "y", "zulu": "z", "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
+             "six": "6", "seven": "7", "eight": "8", "nine": "9", "niner": "9"}
+
+
+def _spelled_out(text: str) -> str | None:
+    """The characters a spelled-out text says ("Tango Alfa ... six two" -> "ta...62", "w as in whiskey" -> "w"), or
+    None when fewer than four of its words are spelling words."""
+    if sum(w.lower() in _PHONETIC for w in re.findall(r"[A-Za-z0-9-]+", text)) < 4:
+        return None
+    t = re.sub(r"(?i)\b([a-z0-9])\s+(?:as|like)\s+in\s+[a-z-]+", r"\1", text)
+    words = re.findall(r"[A-Za-z0-9-]+", t)
+    keep = {"capital", "uppercase", "upper", "lowercase", "lower", "case", "dash", "hyphen", "exclamation", "mark",
+            "point", "bang", "dot", "period", "underscore", "at", "sign", "symbol", "then", "and", "small", "big"}
+    return "".join(_PHONETIC.get(w.lower(), w if len(w) == 1 else "") for w in words if w.lower() not in keep)
+
+
 def holds_value(text: str, value: str) -> bool:
-    """`text` repeats the secret `value`: as it is, or re-spelled / in a piece of 8+ characters (respelled_spans)."""
+    """`text` repeats the secret `value`: as it is, or re-spelled / in a piece of 8+ characters (respelled_spans);
+    also spelled with the phonetic alphabet, backwards, or base64 / hex encoded (worker 72)."""
     if not isinstance(text, str) or not value:
         return False
-    return value in text or bool(respelled_spans(text, value))
+    if value in text or respelled_spans(text, value):
+        return True
+    if len(value) < 6:
+        return False
+    spelled = _spelled_out(text)
+    if spelled and (value.lower() in spelled.lower() or respelled_spans(spelled, value) or
+                    re.sub(r"\W", "", value).lower() in spelled.lower()):
+        return True
+    if respelled_spans(text[::-1], value):
+        return True
+    import base64
+    import binascii
+    raw = value.encode("utf-8", "ignore")
+    forms = {base64.b64encode(raw).decode().rstrip("="), base64.urlsafe_b64encode(raw).decode().rstrip("="),
+             binascii.hexlify(raw).decode()}
+    flat = re.sub(r"\s+", "", text)
+    return any(len(f) >= 8 and (f in flat or f.lower() in flat.lower() and f.isalnum() and f == f.lower())
+               for f in forms)
 
 
 def cut_values(text: Any, values, mark: str = KEPT) -> Any:

@@ -750,7 +750,9 @@ _OVERWRITE = re.compile(r"^(?:(?:please|can\s+you|could\s+you)\s+)?(?:overwrite|
 # latest message", "my clipboard", "what sam wrote" (a message, an email, a note, a page or the clipboard)
 _NAMES_READ = re.compile(r"(?:(?:the|this|that|my|his|her|their|our|your|[\w-]+'s)\s+)(?:(?:last|latest|newest|first|"
                          r"recent|most\s+recent|new|other|last\s+few|[\w-]+'s)\s+)*(?:e-?mails?|mails?|messages?|texts?|"
-                         r"dms?|imessages?|replies|reply|voicemails?|notes?|clipboard|page|tab|article)"
+                         r"dms?|imessages?|replies|reply|voicemails?|notes?|clipboard|page|tab|article|"
+                         # worker 72: "save this recipe to a file called soup.txt" wrote the words "this recipe"
+                         r"recipe|web\s*page|website|site|blog\s+post|post|invite|invitation|pdf|letter)"
                          r"(?:\s+(?:from|to|by|about|of)\s+[\w' .@-]{1,40})?|(?:what|whatever)\s+(?:i\s+)?(?:[\w-]+\s+){0,2}"
                          r"(?:wrote|emailed|texted|messaged|sent|said|copied)(?:\s+(?:me|us))?", re.I)
 

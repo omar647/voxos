@@ -61,6 +61,18 @@ _READ_REF = re.compile(
     r"they)\s+(?:listed|mentioned|wants?|needs?|asked\s+for))?", re.I)
 
 
+# worker 72 (D88 bug fix): a message's words that name something on a page, an email, a note ... rather than say it:
+# "the address on this page", "what time the doors open according to this page", "the details" right after a read.
+# Sent as said they told the person nothing ("the address on this page" went to yuna); the planner reads it and
+# writes the message instead
+_NAMES_ON_PAGE = re.compile(
+    r"(?:(?:the|its|their|his|her)\s+(?:[\w'-]+\s+){0,2}?(?:address|addresses|time|times|date|dates|price|prices|link|"
+    r"location|number|phone(?:\s+number)?|hours|details|info|information|summary|gist|name|names|directions|code|"
+    r"password|total|amount)|(?:what|when|where|how\s+(?:much|many|long|far))\s+.+?)\s+(?:on|in|from|according\s+to|"
+    r"at|off)\s+(?:this|that|the|my)\s+(?:web\s*)?(?:page|site|website|article|e-?mail|note|message|text|screen|calendar|"
+    r"invite|post|tab|file|pdf|document|doc|flyer|poster|listing|ad)[.!?]*", re.I)
+
+
 # a message that is an indirect question about something read: "when my next meeting is", "what the error says",
 # "where the party is", "how much it costs" (subject before the verb, so not a question to them: D3)
 # "check the weather and text sam if it's going to rain": what is sent depends on what the first part finds

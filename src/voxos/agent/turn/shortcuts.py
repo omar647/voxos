@@ -15,7 +15,7 @@ from voxos.agent.turn.common import CancelToken, _EMAIL_WORD, _bare_request, _de
 from voxos.agent.turn.corrections import _CORRECTION, apply_correction
 from voxos.agent.turn.flowtext import _REFERS_BACK
 from voxos.agent.turn.options import pick_option
-from voxos.agent.turn.patterns import _EMBEDDED_Q
+from voxos.agent.turn.patterns import _EMBEDDED_Q, _NAMES_ON_PAGE, _READ_REF
 from voxos.agent.turn.rewrite import _number_said, _refer_split, terminal_cd
 from voxos.core.types import Action, Plan, Transcript, TurnResult
 from voxos.nlu.normalize import looks_like_request
@@ -363,8 +363,10 @@ class ShortcutsMixin:
             if fixed != text:
                 text = fixed
                 found = split_message(join_spelled(text), self._contacts(), self._chats(text))
-        if found is not None and found[0] and (_EMBEDDED_Q.match(str(found[1][1] or "").strip()) or
-                                               self._CHECK_THEN_IF.match(text.strip())):
+        body_said = str(found[1][1] or "").strip() if found is not None else ""
+        if found is not None and (found[0] and (_EMBEDDED_Q.match(body_said) or self._CHECK_THEN_IF.match(text.strip()))
+                                  or _NAMES_ON_PAGE.fullmatch(body_said) or
+                                  (_READ_REF.fullmatch(body_said.rstrip(".!")) and self.context.last_read)):
             # ("look at my calendar and message alex if i'm free tonight": a message only if the check says so; it
             # sent "if i'm free tonight")
             # "check my calendar and text sam when my next meeting is": the message is what the first part finds,

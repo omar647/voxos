@@ -1507,6 +1507,13 @@ class RulePlanner:
                 cmd = f"echo {into.group('x').strip()} > {into.group('f')}"
             elif re.search(r"\b(?:a\s+file|the\s+file|file\s+called|called|named)\b", cmd, re.I):
                 raise Escalate("a command said in words")   # it ran "echo hello into a file called hello.txt" as is
+            if re.fullmatch(r"(?:what(?:ever)?|everything)\s+(?:i|you)(?:'ve|\s+have|\s+just)?\s+(?:just\s+)?"
+                            r"(?:copied|pasted|wrote|typed)|(?:what(?:'s|\s+is)\s+(?:on|in)\s+)?(?:my|the)\s+clipboard|"
+                            r"(?:the|that|this)\s+(?:command|commands|line|script|snippet|fix)\s+(?:in|from|on|it\s+"
+                            r"(?:says|mentions|gives))\b.*|what\s+(?:it|the\s+\w+)\s+says", cmd.strip(), re.I):
+                # worker 72 (D88 bug fix): "run what i copied in a terminal" ran the words "what i copied": the
+                # command is what was copied / read, which the planners read first (D113 judges running it)
+                raise Escalate("a command named, not said")
             if re.match(r"^(?:run|do|execute)\s+(?:the|my|all\s+the|our)\s+", c.text.strip(), re.I) and \
                     re.match(r"^(?:the\s+|my\s+|our\s+)?(?:unit\s+)?(?:tests?|test\s+suite|build|linter|checks)\b", cmd,
                              re.I):
